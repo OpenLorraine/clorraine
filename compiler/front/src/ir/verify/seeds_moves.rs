@@ -1,0 +1,203 @@
+//! Seeded defects for the move authority: a missing or corrupted move,
+//! alias, discard or initializer move fact reports `invalid move` at the
+//! standard position.
+
+use super::seeds::sites;
+use super::tests::seeded;
+use super::Invariant;
+use crate::ir::actions::{DiscardForm, MoveSource, MoveStrategy};
+use crate::ir::concrete::{for_each_operand, OperandSite, Position};
+use crate::ir::{Statement, ValueKind};
+
+const MOVE: &str = r#"module t;
+import { String, stringOf } from std.text;
+func main(): i32 {
+    let s: String = stringOf("a");
+    s = stringOf("b");
+    return i32(len(s));
+}
+"#;
+
+const POINTER: &str = r#"module t;
+import { String, stringOf } from std.text;
+func main(): i32 {
+    let s: String = stringOf("a");
+    let u: String = stringOf("b");
+    unsafe {
+        let p: raw String = &s;
+        let q: raw String = &u;
+        *p = *q;
+    }
+    return 0;
+}
+"#;
+
+const DISCARD: &str = r#"module t;
+import { String, stringOf } from std.text;
+func make1(): String { return stringOf("a"); }
+func make2(): String { return stringOf("b"); }
+func main(): i32 {
+    let c: bool = true;
+    c ? make1() : make2();
+    return 0;
+}
+"#;
+
+const INIT: &str = r#"module t;
+import { String, stringOf } from std.text;
+func consume(take xs: String): i32 { return i32(len(xs)); }
+let width: i32 = consume(stringOf("abc"));
+func main(): i32 { return width; }
+"#;
+
+fn expect_invalid(result: Result<(), super::Violation>, function: &str, prefix: &str) {
+    let violation = result.expect_err("the corrupted plan must fail verification");
+    assert_eq!(violation.invariant, Invariant::InvalidMove, "{violation}");
+    assert_eq!(violation.function, function, "{violation}");
+    assert!(violation.position.starts_with(prefix), "{violation}");
+}
+
+/// The first operand site of `graph` whose value matches `pred`.
+fn operand_site(graph: &crate::ir::Function, pred: impl Fn(&ValueKind) -> bool) -> OperandSite {
+    let mut found = None;
+    for_each_operand(graph, |site, value| {
+        if found.is_none() && pred(&value.kind) {
+            found = Some(site.clone());
+        }
+    });
+    found.expect("a matching operand site")
+}
+
+#[test]
+fn a_missing_move_fact_is_reported() {
+    let graph = {
+        let result = seeded(MOVE, |_| {}, |_, _| {});
+        assert!(result.is_ok(), "{result:?}");
+        crate::analysis::analyze(
+            crate::profile::Profile::Host,
+            vec![crate::analysis::SourceFile { path: "t.clo".to_owned(), text: MOVE.to_owned() }],
+            crate::analysis::Mode::Full,
+            true,
+        )
+        .typed
+        .expect("type-checked")
+        .1
+        .functions
+        .into_iter()
+        .find(|function| function.name == "main")
+        .expect("main")
+    };
+    let site = operand_site(&graph, |kind| matches!(kind, ValueKind::Place(_) | ValueKind::Temp(_)));
+    let result = seeded(MOVE, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        assert!(plan.bodies_mut()[index].forget_move(&site).is_some(), "the fact is present");
+    });
+    expect_invalid(result, "t::main", "block ");
+}
+
+#[test]
+fn a_corrupted_move_source_is_reported() {
+    let result = seeded(MOVE, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        let graph = fixture.graph("t::main");
+        let site = operand_site(graph, |kind| matches!(kind, ValueKind::Place(_)));
+        let fact = plan.bodies_mut()[index].moves_mut().get_mut(&site).expect("the move fact");
+        fact.source = MoveSource::Temp(999);
+    });
+    expect_invalid(result, "t::main", "block ");
+}
+
+#[test]
+fn a_missing_alias_capture_is_reported() {
+    let result = seeded(POINTER, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        let graph = fixture.graph("t::main");
+        let stores = sites(graph, |statement| matches!(statement, Statement::StorePointer { .. }));
+        let site = stores.first().expect("a pointer store").clone();
+        let fact = plan.bodies_mut()[index].moves_mut().get_mut(&site).expect("the pointer store move fact");
+        assert!(fact.alias.is_some(), "the pointer store records an alias capture");
+        fact.alias = None;
+    });
+    expect_invalid(result, "t::main", "block ");
+}
+
+#[test]
+fn an_empty_move_empties_is_reported() {
+    let result = seeded(POINTER, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        let graph = fixture.graph("t::main");
+        let stores = sites(graph, |statement| matches!(statement, Statement::StorePointer { .. }));
+        let site = stores.first().expect("a pointer store").clone();
+        let fact = plan.bodies_mut()[index].moves_mut().get_mut(&site).expect("the pointer store move fact");
+        assert!(!fact.empties.is_empty(), "the pointer store empties its pointee");
+        fact.empties.clear();
+    });
+    expect_invalid(result, "t::main", "block ");
+}
+
+#[test]
+fn a_wrong_move_strategy_is_reported() {
+    let result = seeded(POINTER, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        let graph = fixture.graph("t::main");
+        let stores = sites(graph, |statement| matches!(statement, Statement::StorePointer { .. }));
+        let site = stores.first().expect("a pointer store").clone();
+        let fact = plan.bodies_mut()[index].moves_mut().get_mut(&site).expect("the pointer store move fact");
+        fact.strategy = MoveStrategy::Direct;
+    });
+    expect_invalid(result, "t::main", "block ");
+}
+
+#[test]
+fn a_missing_or_wrong_discard_form_is_reported() {
+    let missing = seeded(DISCARD, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        let graph = fixture.graph("t::main");
+        let site = sites(graph, |statement| matches!(statement, Statement::Discard { .. }))
+            .into_iter()
+            .next()
+            .expect("a discard");
+        assert_eq!(plan.bodies_mut()[index].forget_discard_form(&site), Some(DiscardForm::Value));
+    });
+    expect_invalid(missing, "t::main", "block ");
+    let wrong = seeded(DISCARD, |_| {}, move |fixture, plan| {
+        let index = fixture.index("t::main");
+        let graph = fixture.graph("t::main");
+        let site = sites(graph, |statement| matches!(statement, Statement::Discard { .. }))
+            .into_iter()
+            .next()
+            .expect("a discard");
+        plan.bodies_mut()[index].discards_mut().insert(site, DiscardForm::Destination);
+    });
+    expect_invalid(wrong, "t::main", "block ");
+}
+
+#[test]
+fn an_initializer_move_fact_removal_or_corruption_is_reported() {
+    let missing = seeded(INIT, |_| {}, |fixture, plan| {
+        let _ = fixture;
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "width").expect("width");
+        let fact = init.moves().next().expect("an initializer move fact");
+        let (occurrence, slot) = (fact.occurrence, fact.slot.clone());
+        assert!(init.forget_move(occurrence, slot.as_ref()).is_some());
+    });
+    expect_invalid(missing, "t::width", "initializer ");
+    let bad_source = seeded(INIT, |_| {}, |_fixture, plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "width").expect("width");
+        let (key, fact) = init.moves_mut().iter_mut().next().expect("an initializer move fact");
+        let _ = key;
+        fact.source = MoveSource::Pointee(OperandSite { block: 0, position: Position::Terminator, path: Vec::new() });
+    });
+    expect_invalid(bad_source, "t::width", "initializer ");
+    let bad_empties = seeded(INIT, |_| {}, |_fixture, plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "width").expect("width");
+        init.moves_mut().values_mut().next().expect("an initializer move fact").empties.clear();
+    });
+    expect_invalid(bad_empties, "t::width", "initializer ");
+    let bad_strategy = seeded(INIT, |_| {}, |_fixture, plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "width").expect("width");
+        init.moves_mut().values_mut().next().expect("an initializer move fact").strategy =
+            MoveStrategy::Conditional { form: crate::ir::actions::ConditionalForm::Branch };
+    });
+    expect_invalid(bad_strategy, "t::width", "initializer ");
+}

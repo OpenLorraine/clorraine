@@ -20,7 +20,7 @@ fn env_struct_name(site: usize, key: Option<&str>) -> String {
         None => format!("struct ClEnv_{site}"),
     }
 }
-use super::queries::releases_place;
+use super::super::plan::releases_place;
 use super::unread::{frame_bytes, unread_locals};
 impl<'a> Emitter<'a> {
     // -- function emission ---------------------------------------------------

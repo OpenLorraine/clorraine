@@ -736,7 +736,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         adopting: bool,
     ) {
         let arm = self.settle_branch_expression(arm, true, true);
-        if let Some(temp) = target_temp {
+        if adopting && target_temp.is_some_and(|temp| self.is_lent_snapshot_temp(temp)) {
+            self.emit(Statement::Adopt {
+                target: target.clone(),
+                value: arm,
+            });
+        } else if let Some(temp) = target_temp {
             let _ = self.settle_consumed_arm(arm, Some(temp));
         } else if adopting {
             self.emit(Statement::Adopt {

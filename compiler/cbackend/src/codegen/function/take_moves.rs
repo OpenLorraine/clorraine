@@ -7,7 +7,6 @@ use clc_front::backend::types::Ty;
 
 use super::super::types::declarator;
 use super::super::Emitter;
-use super::queries::{arm_has_storage_root, value_moves_pointee};
 impl<'a> Emitter<'a> {
     /// The rendered address of a consumed raw-deref value.
     ///
@@ -71,7 +70,7 @@ impl<'a> Emitter<'a> {
     /// A raw-deref take names its pointee through the pointer; a named-place
     /// take names the place itself. A fixed-array parameter already is the
     /// array's address, so it takes no address-of operator.
-    pub(in crate::codegen) fn take_alias_address(&self, value: &Value) -> Option<String> {
+    pub(in crate::codegen) fn take_capture_address(&self, value: &Value) -> Option<String> {
         match &value.kind {
             ValueKind::Place(place) => {
                 Some(self.array_source_address(value, &self.place(place)))
@@ -89,12 +88,12 @@ impl<'a> Emitter<'a> {
     /// capture's destination range through integer addresses, so a raw pointer
     /// cast that reaches a destination through a different nominal type is
     /// still recognized and an unrelated object simply compares unequal.
-    pub(in crate::codegen) fn emit_take_alias(&mut self, value: &Value, ty: &Ty) {
+    pub(in crate::codegen) fn emit_planned_take_capture(&mut self, value: &Value, ty: &Ty) {
         let captures = self.take_capture.clone();
         if captures.is_empty() {
             return;
         }
-        let Some(address) = self.take_alias_address(value) else {
+        let Some(address) = self.take_capture_address(value) else {
             return;
         };
         let source = format!("((unsigned long)({address}))");
@@ -180,8 +179,8 @@ impl<'a> Emitter<'a> {
         // A raw-deref source moves the pointee into the destination. Every
         // live conditional save whose storage contains that pointee is
         // consumed, even when the source move belongs to a nested store.
-        if value_moves_pointee(arm) {
-            self.emit_take_alias(arm, ty);
+        if self.move_moves_pointee(arm) {
+            self.emit_planned_take_capture(arm, ty);
         }
         let self_alias = target.zip(save).and_then(|(target, save)| {
             self.deref_value_address(arm)
@@ -231,7 +230,7 @@ impl<'a> Emitter<'a> {
             // caller owns; a field of a fresh call result has no caller
             // storage to empty.
             ValueKind::Member { .. } | ValueKind::Index { .. }
-                if arm_has_storage_root(arm) && planned_source =>
+                if self.move_has_storage_root(arm) && planned_source =>
             {
                 let source = self.value(arm);
                 self.emit_move_zero(&source, ty);
@@ -239,7 +238,7 @@ impl<'a> Emitter<'a> {
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {
                     let field_ty = self.substitute(&field.ty);
-                    if self.planned_or(self.part_owned(field), || self.init_carries_owner(field)) {
+                    if self.planned_only(self.part_owned(field)) {
                         self.emit_arm_source_moves(field, &field_ty);
                     }
                 }

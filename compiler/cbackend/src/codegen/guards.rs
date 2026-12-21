@@ -356,7 +356,7 @@ impl<'a> Emitter<'a> {
                     if !self.planned_only(self.fill_clears_place(fill, place)) {
                         continue;
                     }
-                    out.push(self.place_move_zero_expr(place));
+                    out.push(self.move_out_place_expr(place));
                 }
                 // A consumed value that names no place is emptied through its
                 // own address in the same comma sequence, after the call.
@@ -366,7 +366,7 @@ impl<'a> Emitter<'a> {
                     if !self.planned_only(planned) {
                         continue;
                     }
-                    if let Some(move_out) = self.storage_move_zero_expr(value, &ty) {
+                    if let Some(move_out) = self.move_out_value_expr(value, &ty) {
                         out.push(move_out);
                     }
                 }

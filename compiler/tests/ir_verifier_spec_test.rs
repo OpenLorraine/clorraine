@@ -70,7 +70,7 @@ use clc::types::{Ty, TyKind};
 // The verdict, copied out of the compiler thread.
 // ---------------------------------------------------------------------------
 
-/// The seven invariants the verifier names.
+/// The eight invariants the verifier names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     MissingDrop,
@@ -80,6 +80,7 @@ enum Kind {
     LiveOverwrite,
     InvalidCleanupContinuation,
     NestedEffect,
+    InvalidMove,
 }
 
 impl Kind {
@@ -93,11 +94,12 @@ impl Kind {
             Kind::LiveOverwrite => "live overwrite",
             Kind::InvalidCleanupContinuation => "invalid cleanup continuation",
             Kind::NestedEffect => "nested effect",
+            Kind::InvalidMove => "invalid move",
         }
     }
 
     /// Every invariant.
-    fn all() -> [Kind; 7] {
+    fn all() -> [Kind; 8] {
         [
             Kind::MissingDrop,
             Kind::ReadAfterMove,
@@ -106,6 +108,7 @@ impl Kind {
             Kind::LiveOverwrite,
             Kind::InvalidCleanupContinuation,
             Kind::NestedEffect,
+            Kind::InvalidMove,
         ]
     }
 }
@@ -143,7 +146,8 @@ fn copy_verdict(result: Result<(), Violation>) -> Verdict {
                 Invariant::LiveOverwrite => Kind::LiveOverwrite,
                 Invariant::InvalidCleanupContinuation => Kind::InvalidCleanupContinuation,
                 Invariant::NestedEffect => Kind::NestedEffect,
-                _ => panic!("the verifier reported an invariant outside the documented seven: {violation}"),
+                Invariant::InvalidMove => Kind::InvalidMove,
+                _ => panic!("the verifier reported an invariant outside the documented eight: {violation}"),
             };
             Verdict::Violation(Report {
                 kind,

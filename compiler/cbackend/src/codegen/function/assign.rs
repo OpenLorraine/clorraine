@@ -6,7 +6,6 @@ use clc_front::backend::types::Ty;
 
 use super::super::types::declarator;
 use super::super::Emitter;
-use super::queries::value_moves_pointee;
 impl<'a> Emitter<'a> {
     /// Drops the previous value of an assignment target before it is overwritten.
     ///
@@ -236,7 +235,7 @@ impl<'a> Emitter<'a> {
             {
                 let target_c = self.place(target);
                 if self.planned_only(planned_owned) {
-                    self.emit_conditional_move_assign(
+                    self.emit_planned_conditional_assign(
                         &target_c,
                         &ty,
                         condition,
@@ -276,7 +275,7 @@ impl<'a> Emitter<'a> {
         // value is emptied, so only the destination owns the moved value. A
         // projected member (`(*p).s`) moves the selected member, not the whole
         // pointee. A duplicable value copies and stays intact.
-        let moves_pointee = owned && value_moves_pointee(value);
+        let moves_pointee = owned && self.move_moves_pointee(value);
         // The plan keeps the old value in a save when the right-hand side may
         // read it, stages the new value when it may reach the old value through
         // other storage, and otherwise releases the old value first.
@@ -344,7 +343,7 @@ impl<'a> Emitter<'a> {
         // raw pointer is emptied here once the literal holds its value.
         if let ValueKind::StructLit { fields, .. } = &value.kind {
             for (index, (_, field)) in fields.iter().enumerate() {
-                if value_moves_pointee(field) {
+                if self.move_moves_pointee(field) {
                     let field_ty = self.resolved_value_ty(field);
                     let planned = ops.map(|ops| {
                         ops.iter().any(|op| {

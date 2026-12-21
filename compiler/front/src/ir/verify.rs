@@ -39,6 +39,7 @@ mod flow;
 mod init;
 mod indexes;
 mod init_exprs;
+mod moves;
 mod ops;
 mod reads;
 mod recipes;
@@ -60,6 +61,8 @@ mod seeds_init;
 mod seeds_records;
 #[cfg(test)]
 mod seeds_indexes;
+#[cfg(test)]
+mod seeds_moves;
 #[cfg(test)]
 mod seeds_staged;
 #[cfg(test)]
@@ -115,6 +118,9 @@ pub enum Invariant {
     /// An effect is nested in a value, a check has no planned decision, or a
     /// planned check condition is not pure.
     NestedEffect,
+    /// A move, alias or discard fact is missing or contradicts the planned
+    /// ownership work and the body graph.
+    InvalidMove,
 }
 
 impl Invariant {
@@ -128,6 +134,7 @@ impl Invariant {
             Invariant::LiveOverwrite => "live overwrite",
             Invariant::InvalidCleanupContinuation => "invalid cleanup continuation",
             Invariant::NestedEffect => "nested effect",
+            Invariant::InvalidMove => "invalid move",
         }
     }
 }
@@ -217,6 +224,7 @@ fn verify_in(
 ) -> Result<(), Violation> {
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     init::check(plan, types, &mut recipes)?;
+    moves::check_initializers(ownership, plan)?;
     let context = crate::ir::concrete::Context {
         types,
         lifted: ownership.monomorphization.lifted_specializations(),
@@ -398,9 +406,17 @@ fn verify_graph(
     if enforce_nested_effect {
         anf::check(label, graph, plan)?;
     }
-    let slots = body.slots(context, graph);
-    let checker = flow::Checker::new(label.to_owned(), graph, body, plan, slots, context.types).with_sema(sema);
+    let checker = flow::Checker::new(
+        label.to_owned(),
+        graph,
+        body,
+        plan,
+        body.slots(context, graph),
+        context.types,
+    )
+    .with_sema(sema);
     checker.run(recipes)?;
+    moves::check_body(label, graph, plan, &body.slots(context, graph))?;
     staged::check(label, graph, plan, &body.slots(context, graph), context.types)?;
     body_order::check(label, graph)?;
     // The flow check reads the indexed parts through bounds-checked lookups,

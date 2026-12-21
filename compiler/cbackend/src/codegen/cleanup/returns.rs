@@ -6,7 +6,6 @@ use clc_front::backend::ir::{self, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::control::FlowContext;
-use super::super::function::value_moves_pointee;
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -65,7 +64,7 @@ impl<'a> Emitter<'a> {
                         else_value,
                     } = &value.kind
                     {
-                        if self.emit_conditional_move_return(
+                        if self.emit_planned_conditional_return(
                             &ret_ty,
                             condition,
                             then_value,
@@ -199,7 +198,7 @@ impl<'a> Emitter<'a> {
     fn return_source_needs_emptying(&self, value: &ir::Value) -> bool {
         let emptied = self.part_plan(value).map(|ops| {
             ops.iter().any(|op| match op {
-                ir::Operation::Clear { target: ir::Target::Pointee(_) } => value_moves_pointee(value),
+                ir::Operation::Clear { target: ir::Target::Pointee(_) } => self.move_moves_pointee(value),
                 ir::Operation::Clear { target: ir::Target::Place(cleared) } => matches!(
                     &value.kind,
                     ir::ValueKind::Place(place) if place == cleared
@@ -218,7 +217,7 @@ impl<'a> Emitter<'a> {
     /// is returned. Without one the value is stored in a block-local, the
     /// statement releases run after it has been read, and the block returns the
     /// local; `true` means the whole return was emitted.
-    fn emit_conditional_move_return(
+    fn emit_planned_conditional_return(
         &mut self,
         ret_ty: &Ty,
         condition: &ir::Value,
@@ -230,7 +229,7 @@ impl<'a> Emitter<'a> {
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
             self.emit_superseded_result_release(&result);
-            self.emit_conditional_move_assign(
+            self.emit_planned_conditional_assign(
                 &result,
                 ret_ty,
                 condition,
@@ -246,7 +245,7 @@ impl<'a> Emitter<'a> {
             "        {decl} = {};",
             self.empty_state(ret_ty)
         ));
-        self.emit_conditional_move_assign(&local, ret_ty, condition, then_value, else_value);
+        self.emit_planned_conditional_assign(&local, ret_ty, condition, then_value, else_value);
         self.emit_temp_releases(releases);
         self.emit_deferred_return_cleanup(deferred, ctx);
         self.push(&format!("        return {local};"));
@@ -392,7 +391,7 @@ impl<'a> Emitter<'a> {
         let ops = self.return_site.as_ref().and_then(|site| self.planned(site));
         for release in releases {
             let place = release.place();
-            if let Some(recipe) = ops.and_then(|ops| super::super::plan::released_recipe(ops, |target| super::super::function::releases_place(target, &place))) {
+            if let Some(recipe) = ops.and_then(|ops| super::super::plan::released_recipe(ops, |target| super::super::plan::releases_place(target, &place))) {
                 self.emit_place_release(&place, recipe);
             }
         }

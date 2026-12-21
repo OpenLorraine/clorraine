@@ -231,7 +231,7 @@ impl<'a> Emitter<'a> {
                             false,
                         );
                     } else if self.planned_only(fill.map(|ops| ops.iter().any(|op| matches!(op, Operation::Store { transfer: true, .. })))) {
-                        self.emit_conditional_move_assign(
+                        self.emit_planned_conditional_assign(
                             &destination_c,
                             &ty,
                             condition,
@@ -368,7 +368,7 @@ impl<'a> Emitter<'a> {
                     // recording its alias here lets a skipped short-circuit
                     // right leave the store's save owned.
                     let value = Value::new(ty.clone(), ValueKind::Place(place.clone()));
-                    self.emit_take_alias(&value, &ty);
+                    self.emit_planned_take_capture(&value, &ty);
                     self.emit_move_zero_place(place, &source, &ty);
                 }
                 // A consumed value that names no place — a raw-deref take
@@ -382,7 +382,7 @@ impl<'a> Emitter<'a> {
                     if !self.planned_only(planned) {
                         continue;
                     }
-                    self.emit_take_alias(value, &ty);
+                    self.emit_planned_take_capture(value, &ty);
                     self.emit_arm_source_moves(value, &ty);
                 }
             }

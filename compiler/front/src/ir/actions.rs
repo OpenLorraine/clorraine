@@ -273,6 +273,15 @@ pub struct ResultContinuation {
 #[derive(Clone, Debug, Default)]
 pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
+    moves: BTreeMap<OperandSite, MovePlan>,
+    discards: BTreeMap<OperandSite, DiscardForm>,
+    deferred_fills: std::collections::BTreeSet<OperandSite>,
+    stable_storage: std::collections::BTreeSet<OperandSite>,
+    names_storage: std::collections::BTreeSet<OperandSite>,
+    stable_alias_sources: std::collections::BTreeSet<OperandSite>,
+    reads_target: std::collections::BTreeSet<OperandSite>,
+    self_reads_target: std::collections::BTreeSet<OperandSite>,
+    reads_base: std::collections::BTreeSet<OperandSite>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
     value_checks: BTreeMap<OperandSite, PlannedCheck>,
     len_forms: BTreeMap<OperandSite, crate::ir::LenForm>,
@@ -432,6 +441,79 @@ impl BodyPlan {
             };
             self.conditionals.get(&conditional)?.arms.iter().find(|arm| arm.arm == *site)
         })
+    }
+
+    /// The move fact at one operand site, or `None` when the site has no
+    /// move obligation.
+    pub fn move_plan(&self, site: &OperandSite) -> Option<&MovePlan> {
+        self.moves.get(site)
+    }
+
+    /// The discard form chosen for the discarded value at `site`, or `None`
+    /// when the site is not a discard.
+    pub fn discard_form(&self, site: &OperandSite) -> Option<DiscardForm> {
+        self.discards.get(site).copied()
+    }
+
+    /// Removes a move fact, for a test that corrupts the plan.
+    #[doc(hidden)]
+    pub fn forget_move(&mut self, site: &OperandSite) -> Option<MovePlan> {
+        self.moves.remove(site)
+    }
+
+    /// The move facts, for a test that changes one.
+    #[doc(hidden)]
+    pub fn moves_mut(&mut self) -> &mut BTreeMap<OperandSite, MovePlan> {
+        &mut self.moves
+    }
+
+    /// True when the value at `site` carries a deferred fill in its
+    /// projection chain or nested literal.
+    pub fn has_deferred_fill(&self, site: &OperandSite) -> bool {
+        self.deferred_fills.contains(site)
+    }
+
+    /// True when the value at `site` names stable storage that may be read
+    /// again without repeating an effect.
+    pub fn is_stable_storage(&self, site: &OperandSite) -> bool {
+        self.stable_storage.contains(site)
+    }
+
+    /// True when the value at `site` names existing storage.
+    pub fn names_storage(&self, site: &OperandSite) -> bool {
+        self.names_storage.contains(site)
+    }
+
+    /// True when the value at `site` is a stable alias source.
+    pub fn is_stable_alias_source(&self, site: &OperandSite) -> bool {
+        self.stable_alias_sources.contains(site)
+    }
+
+    /// True when the right side at `site` may read the store destination.
+    pub fn reads_target(&self, site: &OperandSite) -> bool {
+        self.reads_target.contains(site)
+    }
+
+    /// True when the right side at `site` names the destination storage.
+    pub fn self_reads_target(&self, site: &OperandSite) -> bool {
+        self.self_reads_target.contains(site)
+    }
+
+    /// True when the right side at `site` reads the destination base.
+    pub fn reads_base(&self, site: &OperandSite) -> bool {
+        self.reads_base.contains(site)
+    }
+
+    /// Removes a discard form, for a test that corrupts the plan.
+    #[doc(hidden)]
+    pub fn forget_discard_form(&mut self, site: &OperandSite) -> Option<DiscardForm> {
+        self.discards.remove(site)
+    }
+
+    /// The discard forms, for a test that changes one.
+    #[doc(hidden)]
+    pub fn discards_mut(&mut self) -> &mut BTreeMap<OperandSite, DiscardForm> {
+        &mut self.discards
     }
 
     /// The operations of each field of a literal the site stores field by
@@ -838,6 +920,7 @@ pub fn plan(
             slots: body.slots(&context, graph),
             label: body_label(body, graph),
             sites: BTreeMap::new(),
+            discards: BTreeMap::new(),
             checks: BTreeMap::new(),
             value_checks: BTreeMap::new(),
             results: BTreeMap::new(),
@@ -897,6 +980,7 @@ pub fn plan(
             slots: body.slots(&context, graph),
             label: format!("{}::__cl_init", module),
             sites: BTreeMap::new(),
+            discards: BTreeMap::new(),
             checks: BTreeMap::new(),
             value_checks: BTreeMap::new(),
             results: BTreeMap::new(),
@@ -1200,6 +1284,7 @@ struct Planner<'p, 'a, 'b> {
     slots: Slots<'a, 'b>,
     label: String,
     sites: BTreeMap<OperandSite, Vec<Operation>>,
+    discards: BTreeMap<OperandSite, DiscardForm>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
     value_checks: BTreeMap<OperandSite, PlannedCheck>,
     results: BTreeMap<OperandSite, ResultContinuation>,
@@ -1333,8 +1418,18 @@ impl Planner<'_, '_, '_> {
             return Err(error);
         }
         let cleanups = self.plan_cleanups();
+        let (moves, aux) = moves::fill(graph, &self.sites, &self.conditionals);
         Ok(BodyPlan {
             sites: self.sites,
+            moves,
+            discards: self.discards,
+            deferred_fills: aux.deferred_fills,
+            stable_storage: aux.stable_storage,
+            names_storage: aux.names_storage,
+            stable_alias_sources: aux.stable_alias_sources,
+            reads_target: aux.reads_target,
+            self_reads_target: aux.self_reads_target,
+            reads_base: aux.reads_base,
             checks: self.checks,
             value_checks: self.value_checks,
             len_forms: BTreeMap::new(),

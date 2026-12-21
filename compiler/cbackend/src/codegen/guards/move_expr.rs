@@ -3,7 +3,6 @@
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::super::function::arm_has_storage_root;
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -68,7 +67,7 @@ impl<'a> Emitter<'a> {
         // A place, temporary, materialized value, projection of storage, or
         // raw-deref read names caller storage the chosen arm moves: the copy
         // is emptied in the same expression, so only the destination owns it.
-        let storage = arm_has_storage_root(arm);
+        let storage = self.move_has_storage_root(arm);
         // Only an owning arm is emptied. A duplicable destination copies the
         // arm, so zeroing its source would corrupt a value the source still
         // owns.
@@ -79,7 +78,7 @@ impl<'a> Emitter<'a> {
             // consumed subrange against every live conditional save in the
             // same comma sequence.
             let move_out = self
-                .storage_move_zero_expr(arm, ty)
+                .move_out_value_expr(arm, ty)
                 .unwrap_or_else(|| self.move_zero_text_expr(&source, ty));
             format!("({target_c} = {value_text}, {move_out})")
         } else {
@@ -174,16 +173,10 @@ impl<'a> Emitter<'a> {
         ));
         // An owned row is a move only when the source really has storage; a
         // rendered expression is a fresh value the destination already took.
-        let storage = matches!(
-            &value.kind,
-            ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. }
-        ) || ((matches!(
-            &value.kind,
-            ValueKind::Member { .. } | ValueKind::Index { .. }
-        )) && arm_has_storage_root(value));
+        let storage = self.move_has_storage_root(value);
         if storage && self.planned_only(self.part_plan(value).map(super::super::plan::clears)) {
             let zero = self
-                .storage_move_zero_expr(value, row_ty)
+                .move_out_value_expr(value, row_ty)
                 .unwrap_or_else(|| {
                     self.move_zero_text_expr(&source, &self.substitute(&value.ty))
                 });
@@ -321,7 +314,7 @@ impl<'a> Emitter<'a> {
         let mut store = format!("{sub} = {lowered}");
         // An owned element source is a move: the store leaves the element
         // owning, so the source is emptied in the same comma expression.
-        if arm_has_storage_root(value) && self.planned_only(self.part_plan(value).map(super::super::plan::clears)) {
+        if self.move_has_storage_root(value) && self.planned_only(self.part_plan(value).map(super::super::plan::clears)) {
             let source = self.value(value);
             store = format!(
                 "({store}, {})",

@@ -5,12 +5,13 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
-| compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1463 | 2026-12-21 |
+| compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1498 | 2026-12-21 |
 | compiler/front/src/ir.rs | keep-whole | core graph schema and builder enforce one block/terminator contract; specialization records live in focused child modules | 1299 | 2026-12-21 |
-| compiler/front/src/ir/actions.rs | keep-whole | the planner's public operation, recipe, arm and field-range types plus the entry walk; each decision family already lives in ir/actions/ submodules | 1370 | 2026-12-17 |
-| compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 746 | 2026-12-21 |
-| compiler/front/src/ir/actions/initializers.rs | keep-whole | the initializer plan's public records and slot registry; the walk, literals and type arguments already live in child modules | 823 | 2026-12-16 |
-| compiler/front/src/ir/actions/initializers/walk.rs | keep-whole | one initializer evaluation walk in source order; literal and lowering helpers already live in walk/ children | 793 | 2026-12-16 |
+| compiler/front/src/ir/actions.rs | keep-whole | the planner's public operation, recipe, arm and field-range types plus the entry walk; each decision family already lives in ir/actions/ submodules | 1700 | 2026-12-21 |
+| compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 893 | 2026-12-21 |
+| compiler/front/src/ir/actions/initializers.rs | keep-whole | the initializer plan's public records and slot registry; the walk, literals and type arguments already live in child modules | 943 | 2026-12-21 |
+| compiler/front/src/ir/actions/initializers/walk.rs | keep-whole | one initializer evaluation walk in source order; literal and lowering helpers already live in walk/ children | 863 | 2026-12-21 |
+| compiler/front/src/ir/actions/moves.rs | keep-whole | one canonical move-fact schema and its per-body fill over the concrete graph and planned operations; splitting would duplicate the walk and fact tables | 824 | 2026-12-21 |
 | compiler/front/src/ir/verify/init_exprs.rs | keep-whole | the independent initializer obligation walk; settle and leak exemptions already live in init_exprs/ submodules | 729 | 2026-12-15 |
 | compiler/front/src/own/generics.rs | keep-whole | pre-existing legacy generic walker; G3 changes only the new Check/IsNaN arm; split follow-up is deferred per the recorded plan scope | 1666 | 2026-12-17 |
 | compiler/front/src/own/initializer_lowering.rs | keep-whole | one module-initializer lowering and view-retention walk over shared FunctionChecker state; splitting would export private fields and cross-file flows | 1399 | 2026-12-21 |
@@ -35,4 +36,5 @@
 | compiler/tests/initializer_actions_spec_test.rs | keep-whole | one independently written oracle for initializer plans with a shared runtime and plan harness | 1440 | 2026-12-14 |
 | compiler/tests/ir_verifier_impl_test.rs | keep-whole | determinism, bounded-work and entry-point controls sharing one program builder | 477 | 2026-12-17 |
 | compiler/tests/ir_verifier_spec_test.rs | keep-whole | one independently written verifier oracle sharing the seeded-plan harness and driver controls; splitting would export private harness state | 2067 | 2026-12-17 |
+| compiler/tests/move_authority_spec_test.rs | keep-whole | one specification suite for move authority sharing its plan, verifier-corruption and strict-C sanitizer runtime harness | 801 | 2026-12-21 |
 | tools/perf/tests/test_vbcc.py | keep-whole | One specification suite for the linked vbcc text guard; its builders and measure test serve that single requirement | 410 | 2026-12-13 |

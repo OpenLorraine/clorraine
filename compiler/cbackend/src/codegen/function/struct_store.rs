@@ -7,7 +7,6 @@ use clc_front::backend::types::{Ty, TyKind};
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{ArrayTarget};
-use super::queries::{arm_has_storage_root, has_deferred_fill, value_moves_pointee, value_reads_base};
 impl<'a> Emitter<'a> {
     /// True when a conditional of structs needs per-arm store forms.
     ///
@@ -210,9 +209,9 @@ impl<'a> Emitter<'a> {
             let field_ty = self.substitute(&field.ty);
             // The plan moves an owned conditional field through its arm plan
             // and empties the pointee of an owned raw-pointee field.
-            let storage_root = arm_has_storage_root(field);
+            let storage_root = self.move_has_storage_root(field);
             let shape = matches!(field.kind, ValueKind::Conditional { .. })
-                || value_moves_pointee(field)
+                || self.move_moves_pointee(field)
                 || storage_root;
             let planned = self.body_plan.map(|plan| {
                 if matches!(field.kind, ValueKind::Conditional { .. }) {
@@ -226,14 +225,14 @@ impl<'a> Emitter<'a> {
                 }
             });
             if field_ty.is_fixed_array()
-                || (shape && self.planned_or(planned, || self.init_carries_owner(field)))
+                || (shape && self.planned_only(planned))
             {
                 return true;
             }
             // A consumed projection or a nested literal that carries one has
             // its fill and move-out deferred, so the field must store through
             // statements to emit them at its turn.
-            if has_deferred_fill(field) {
+            if self.move_has_deferred_fill(field) {
                 return true;
             }
             if let ValueKind::StructLit { name, fields } = &field.kind {
@@ -278,7 +277,7 @@ impl<'a> Emitter<'a> {
             if super::super::plan::transfers(ops) {
                 matches!(ops.first(), Some(Operation::Stage { .. }))
             } else {
-                fields.iter().any(|(_, field)| value_reads_base(field, target))
+                self.statement_reads_base()
             }
         });
         let reads_target = self.planned_only(planned_reads);
@@ -306,7 +305,7 @@ impl<'a> Emitter<'a> {
     /// A fixed-array field goes through the fixed-array store core, because C
     /// cannot assign an array field. A nested literal that needs stores is
     /// stored field by field into the field lvalue. An owned conditional field
-    /// branches through [`Self::emit_conditional_move_assign`] so the chosen
+    /// branches through [`Self::emit_planned_conditional_assign`] so the chosen
     /// arm moves into the field; every other field is stored as a plain
     /// assignment, and a moved source is emptied.
     pub(in crate::codegen) fn emit_struct_literal_fields(&mut self, target_c: &str, ty: &Ty, fields: &[(String, Value)]) {
@@ -339,7 +338,7 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            let owned = self.planned_or(self.part_owned(field), || self.init_carries_owner(field));
+            let owned = self.planned_only(self.part_owned(field));
             // The per-arm copy form below owns nothing: a place arm would be
             // copied while its source still owns the value. An owning field
             // keeps the save/move branch further down.
@@ -369,7 +368,7 @@ impl<'a> Emitter<'a> {
                     else_value,
                 } = &field.kind
                 {
-                    self.emit_conditional_move_assign(
+                    self.emit_planned_conditional_assign(
                         &field_c,
                         &field_ty,
                         condition,

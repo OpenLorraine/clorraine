@@ -254,6 +254,18 @@ impl InitializerPlan {
         self.moves.values()
     }
 
+    /// Removes a move fact, for a test that corrupts the plan.
+    #[doc(hidden)]
+    pub fn forget_move(&mut self, occurrence: u32, slot: Option<&SlotId>) -> Option<InitMove> {
+        self.moves.remove(&(occurrence, slot.cloned()))
+    }
+
+    /// The move facts, for a test that changes one.
+    #[doc(hidden)]
+    pub fn moves_mut(&mut self) -> &mut BTreeMap<(u32, Option<SlotId>), InitMove> {
+        &mut self.moves
+    }
+
     /// The type arguments the call at `call` instantiates its generic callee
     /// with when it writes none; empty for any other call.
     pub fn call_type_args(&self, call: Span) -> &[Ty] {

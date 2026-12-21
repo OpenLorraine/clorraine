@@ -49,12 +49,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 return value;
             }
+            let value = self.wrap_mixed_lent_conditional(value);
             // A lent selection (`run ? a : b` of reads whose type may own,
             // passed to a lend) reads the selected place on the evaluated
             // path, exactly as a single lent read does, when no arm has a
             // run-time index or dereference a later operand could change.
             if self.pin_lends && self.is_lent_selection(&value) && selects_plain_places(&value) {
                 return self.pin_selection_condition(value);
+            }
+            if self.pin_lends && self.is_lent_selection(&value) {
+                // A lent selection whose arm indexes or dereferences storage
+                // cannot be re-read after a later operand; snapshot it into a
+                // non-owning temporary that copies the selected arm without
+                // moving either source.
+                return self.lent_snapshot(value);
             }
             // A pure scalar read keeps its position too: a later operand on
             // the same path may change what it reads (`c && i + i++ == 2`),
@@ -384,6 +392,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// branch, or filled on its path by a guarded materialization). Passed to a lend, its snapshot names the selected value and
     /// owns nothing.
     pub(super) fn is_lent_selection(&self, value: &Value) -> bool {
+        fn lent_read(checker: &FunctionChecker<'_, '_>, value: &Value) -> bool {
+            ((!checker.sema.table.duplicable(&value.ty) || checker.maybe_owns(&value.ty))
+                && matches!(
+                    value.kind,
+                    ValueKind::Place(_)
+                        | ValueKind::Member { .. }
+                        | ValueKind::Index { .. }
+                        | ValueKind::Unary {
+                            op: UnaryOp::Deref,
+                            ..
+                        }
+                ))
+                || checker.is_lent_read(value)
+        }
         fn arms_lent(checker: &FunctionChecker<'_, '_>, value: &Value) -> bool {
             match &value.kind {
                 ValueKind::Conditional {
@@ -399,12 +421,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     adopting: false,
                     ..
                 } => checker.has_pending_release(*temp, &value.ty),
-                _ => checker.is_lent_read(value),
+                _ => lent_read(checker, value),
             }
         }
         matches!(value.kind, ValueKind::Conditional { .. })
-            && self.maybe_owns(&value.ty)
+            && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
             && !value.ty.is_unknown()
+            && !value.ty.is_fixed_array()
             && arms_lent(self, value)
     }
 
@@ -461,6 +484,43 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         value
     }
 
+    /// Binds a guarded conditional lend's ownerless arms when another arm
+    /// reads existing storage, so the selection can take the non-owning
+    /// snapshot path without moving the caller's place.
+    fn wrap_mixed_lent_conditional(&mut self, value: Value) -> Value {
+        if self.pin_lends
+            && matches!(value.kind, ValueKind::Conditional { .. })
+            && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+            && !value.ty.is_unknown()
+            && !value.ty.is_fixed_array()
+            && ((self.conditional_borrows_place(&value) && self.conditional_needs_arm_fill(&value))
+                || self.conditional_has_ownerless_projection_arm(&value))
+        {
+            self.own_ownerless_conditional_arms(value)
+        } else {
+            value
+        }
+    }
+
+    /// Wraps a lent selection in a non-owning snapshot temporary that copies
+    /// the chosen arm without moving its source.
+    fn lent_snapshot(&mut self, value: Value) -> Value {
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        self.mark_lent_snapshot_temp(temp);
+        Value::new(
+            ty,
+            ValueKind::Materialize {
+                temp: Some(temp),
+                destination: None,
+                value: Box::new(value),
+                move_outs: Vec::new(),
+                value_move_outs: Vec::new(),
+                adopting: true,
+            },
+        )
+    }
+
     /// Defers a loop-condition operand to a per-iteration fill.
     ///
     /// A loop condition is re-evaluated every time the loop tests, so its pin
@@ -472,12 +532,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// constant, an already-filled temporary, and an ownership-carrying value
     /// keep their existing spelling.
     pub(in crate::own) fn materialize_loop_condition_operand(&mut self, value: Value) -> Value {
+        let value = self.wrap_mixed_lent_conditional(value);
         // A lent selection of plain place or member reads is read where the
         // condition stands on every test, as a single lent read is: no later
         // operand can redirect such a read, and a per-iteration carrier would
         // move the chosen arm into storage its consumer only lends.
         if self.pin_lends && self.is_lent_selection(&value) && selects_plain_places(&value) {
             return self.pin_selection_condition(value);
+        }
+        if self.pin_lends && self.is_lent_selection(&value) {
+            return self.lent_snapshot(value);
         }
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))

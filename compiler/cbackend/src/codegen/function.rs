@@ -28,7 +28,6 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::types::declarator;
 use super::Emitter;
-use queries::{pointer_root_place, value_is_stable_alias_source, value_names_storage, value_reads_alias, value_reads_base, value_reads_raw_deref};
 
 mod array_fill;
 mod array_target;
@@ -46,10 +45,7 @@ mod views;
 mod zero_fill;
 
 pub(in crate::codegen) use array_target::ArrayTarget;
-pub(in crate::codegen) use queries::{
-    arm_has_storage_root, arm_is_projected_place, releases_place, target_object_text,
-    value_moves_pointee,
-};
+pub(in crate::codegen) use queries::target_object_text;
 
 impl<'a> Emitter<'a> {
     /// Emits one IR statement whose site is already the current one.
@@ -72,19 +68,7 @@ Statement::StorePointer { pointer, value } => {
                 // The source literal may read the element array it overwrites
                 // through another projection. Compare its reads with the
                 // pointer's root storage before choosing the direct store.
-                let literal_self_read = match &pointer.kind {
-                    ValueKind::Unary {
-                        op: UnaryOp::AddressOf,
-                        operand,
-                    } => pointer_root_place(operand)
-                        .is_some_and(|base| value_reads_base(value, base)),
-                    // A raw pointer names its pointee storage; a literal that
-                    // reads through the same pointer root must use the
-                    // temporary, not the partly written destination.
-                    _ => pointer_root_place(pointer)
-                        .is_some_and(|base| value_reads_base(value, base)),
-                } || value_reads_alias(value)
-                    || value_reads_raw_deref(value);
+                let literal_self_read = self.move_self_reads_target(value);
                 if pointer_ty.is_fixed_array() {
                     // A fixed-array element is not assignable in C, so the
                     // store goes through the byte-copy/branch-store core
@@ -108,7 +92,7 @@ Statement::StorePointer { pointer, value } => {
                     // An arm may lend the addressed place writably while the
                     // save holds its old value.
                     let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
-                    if value_names_storage(value) && value_is_stable_alias_source(value) {
+                    if self.move_names_storage(value) && self.move_is_stable_alias_source(value) {
                         let value_c = self.value(value);
                         if target_object_text(&target_c) == target_object_text(&value_c) {
                             self.emit_guards(value);
@@ -203,7 +187,7 @@ Statement::StorePointer { pointer, value } => {
                         // are compared first and an identical pair is a
                         // self-copy.
                         let target_c = format!("*({pointer_c})");
-                        let aliasable = value_names_storage(value);
+                        let aliasable = self.move_names_storage(value);
                         let value_c = if aliasable {
                             Some(self.value(value))
                         } else {
@@ -439,7 +423,7 @@ Statement::StorePointer { pointer, value } => {
             declarator(ty, &save, self.types),
             target_c
         ));
-        self.emit_conditional_move_store(
+        self.emit_planned_conditional_store(
             target_c,
             ty,
             condition,

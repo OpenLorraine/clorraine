@@ -10,7 +10,7 @@
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::Ty;
 
-use super::function::{arm_has_storage_root, target_object_text, ArrayTarget};
+use super::function::{target_object_text, ArrayTarget};
 use super::types::declarator;
 use super::Emitter;
 
@@ -106,7 +106,7 @@ impl Emitter<'_> {
         // Every storage arm gets the runtime self-alias guard: an arm that
         // names the destination through another pointer or parameter spelling
         // restores the save instead of moving the bytes onto themselves.
-        if save.is_some() && arm_has_storage_root(arm) {
+        if save.is_some() && self.move_has_storage_root(arm) {
             // The arm may name the destination through another index spelling,
             // so the branch compares the storage addresses before copying.
             self.emit_guards(arm);
@@ -139,8 +139,10 @@ impl Emitter<'_> {
         }
         match &arm.kind {
             ValueKind::ArrayLit { elements, fill } => {
-                if literal_self_read {
-                    // Every element must read the old destination, so the
+                let refresh = self.refreshed_save(arm, &target.text, save).is_some();
+                if literal_self_read || refresh {
+                    // Every element must read the old destination, or an
+                    // element call may change it through a raw alias, so the
                     // literal is evaluated into a zeroed temporary before the
                     // bytes are copied in.
                     let rhs = self.unique_local("__cl_rhs");
@@ -243,10 +245,10 @@ impl Emitter<'_> {
     fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &str) {
         let source_ty = self.substitute(&arm.ty);
         let planned = self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations));
-        if !self.planned_or(planned, || self.init_moves_sources(arm)) {
+        if !self.planned_only(planned) {
             return;
         }
-        self.emit_take_alias(arm, &source_ty);
+        self.emit_planned_take_capture(arm, &source_ty);
         if let ValueKind::Place(place) = &arm.kind {
             self.emit_move_zero_place(place, arm_c, &source_ty);
         } else {

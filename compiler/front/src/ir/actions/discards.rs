@@ -76,7 +76,16 @@ impl Planner<'_, '_, '_> {
                 self.unwritten_fills.insert(Planner::operand(site, &path));
             }
         }
-        if !self.discard_has_destination(value, &ty) {
+        let destination = self.discard_has_destination(value, &ty);
+        let form = if !destination {
+            super::DiscardForm::Value
+        } else if ty.is_fixed_array() {
+            super::DiscardForm::FixedArrayDestination
+        } else {
+            super::DiscardForm::Destination
+        };
+        self.discards.insert(site.clone(), form);
+        if !destination {
             return Ok(Vec::new());
         }
         let recipe = self.decide(site, &value.ty, &ty, self.value_param_origin(value))?;
@@ -174,11 +183,9 @@ impl Planner<'_, '_, '_> {
     /// True when the discarded value is evaluated into a statement-local
     /// destination of concrete type `ty`.
     fn discard_has_destination(&self, value: &Value, ty: &crate::types::Ty) -> bool {
-        // The emitter routes a discarded call or conditional to its
-        // fixed-array destination by the value's declared type, before the
-        // instance substitutes it, so a generic `T` at a fixed-array instance
-        // is discarded as a plain value; the plan follows that test (#323).
-        let fixed_array = value.ty.is_fixed_array();
+        // The discard form follows the concrete instance type, so a generic
+        // `T` at a fixed-array instance uses the fixed-array destination.
+        let fixed_array = ty.is_fixed_array();
         match &value.kind {
             ValueKind::StructLit { fields, .. } => self.field_needs_stores(fields),
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => fixed_array,

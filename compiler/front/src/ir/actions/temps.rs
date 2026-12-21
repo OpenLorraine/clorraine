@@ -48,7 +48,23 @@ impl Planner<'_, '_, '_> {
         // a `?:` arm) is a comma sequence: it saves nothing.
         let expression = self.expression_fills.contains(site);
         let inner_ty = self.value_type(inner);
+        // An order-pin snapshot of a lent read copies the selected value
+        // without moving any arm's source: the source place keeps owning it.
+        let snapshot = *adopting
+            && destination.is_none()
+            && temp.is_some_and(|temp| {
+                crate::ir::origins::of(self.graph)
+                    .lent_snapshots
+                    .contains(&temp)
+            });
         let mut ops = Vec::new();
+        if snapshot {
+            ops.push(Operation::Store {
+                target,
+                transfer: false,
+            });
+            return Ok(ops);
+        }
         let recipe = self.decide(site, &inner.ty, &inner_ty, self.value_param_origin(inner))?;
         let owned = recipe.is_some();
         if let (Some(recipe), false) = (recipe, *adopting) {

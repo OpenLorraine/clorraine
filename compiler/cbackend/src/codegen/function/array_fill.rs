@@ -9,7 +9,6 @@ use super::super::render::element_type;
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{FILL_COMPACT_THRESHOLD, FILL_LOOP_THRESHOLD};
-use super::queries::stable_storage_value;
 use super::zero_fill::nested_zero_fill;
 use super::ArrayTarget;
 
@@ -67,8 +66,8 @@ impl<'a> Emitter<'a> {
     /// evaluate the call once per leaf. An owning row falls back to the core;
     /// its volatile-copy class is a separate limitation.
     pub(in crate::codegen) fn emit_prefix_row_assign_to(&mut self, target: &ArrayTarget, ty: &Ty, value: &Value) {
-        if target.is_volatile && !self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
-            if stable_storage_value(value) {
+        if target.is_volatile && !self.planned_only(self.store_owned()) {
+            if self.move_is_stable_storage(value) {
                 self.emit_guards(value);
                 let value_c = self.store_text(value, ty);
                 if value_c == target.text {
@@ -306,7 +305,7 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            let element_owned = self.planned_or(self.part_owned(value), || self.init_saves(value) || self.init_moves_sources(value));
+            let element_owned = self.planned_only(self.part_owned(value));
             // An owned conditional element moves the chosen arm into the
             // element per path; a plain copy would leave the chosen arm owning
             // the same storage, so the element and the arm would both release
@@ -319,7 +318,7 @@ impl<'a> Emitter<'a> {
             } = &value.kind
             {
                 if element_owned {
-                    self.emit_conditional_move_assign(
+                    self.emit_planned_conditional_assign(
                         &sub.text,
                         element,
                         condition,

@@ -12,7 +12,7 @@
 use clc_front::backend::ir::{Operation, Value, ValueKind};
 use clc_front::backend::types::Ty;
 
-use super::function::{arm_is_projected_place, target_object_text, ArrayTarget};
+use super::function::{target_object_text, ArrayTarget};
 use super::types::declarator;
 use super::Emitter;
 
@@ -71,7 +71,7 @@ impl Emitter<'_> {
             }
             return;
         }
-        if element_target && arm_is_projected_place(arm) {
+        if element_target && self.move_is_projected_place(arm) {
             let arm_c = self.value(arm);
             self.emit_guards(arm);
             self.push(&format!(
@@ -184,7 +184,7 @@ impl Emitter<'_> {
     /// save, when the arm stores into the statement's own destination and its
     /// plan saves that destination again, because its evaluation may change
     /// it (#324, #325).
-    fn refreshed_save<'s>(&self, arm: &Value, target_c: &str, save: Option<&'s str>) -> Option<&'s str> {
+    pub(super) fn refreshed_save<'s>(&self, arm: &Value, target_c: &str, save: Option<&'s str>) -> Option<&'s str> {
         let save = save?;
         let destination_c = self.move_destination.as_ref()?;
         let planned = self.arm_plan(arm).map(|plan| {

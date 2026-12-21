@@ -182,21 +182,6 @@ Examples include:
   text member or `c.v[1].assert(m)` reports `E10212`, and `x.panic()` at an
   instance with a `panic` field or a raw pointer reports `E10200`; call the
   field in a concrete helper or use the free form (issue #269).
-- An assignment that reaches the same storage through a raw pointer taken
-  before the statement, on either side (a right side writing the
-  destination through `r = &p`, or `*r = …` while the right side lends or
-  moves `p`), releases the replaced field twice; assign to `p` itself, pass
-  `&p` in the statement, or evaluate the call into a local first (issue
-  #325).
-- A literal arm whose field reads a member of a conditional with a fresh
-  call arm (`W { v: (c ? u : mkW(2)).v, … }`) leaks the fresh struct; with a
-  fixed-array field (`v: (c ? w : mkW(y)).v`) the C does not build. Bind the
-  conditional to a local first (issues #326, #327).
-- A module-level initializer whose struct literal argument has a fixed-array
-  field of struct literals, one of whose fields reads a field of a
-  conditional with fresh call arms (`ks: [K { p: (c ? mkQ() : mkQ()).p, … }]`),
-  releases the chosen arm's field twice; compute the value in a function
-  instead (issue #329).
 - A dot call to a generic function on a local inferred from an imported
   enum member (`q.id()`), such an array local passed whole to a generic
   parameter, or an array literal of members passed with an explicit type
@@ -216,22 +201,10 @@ Examples include:
   result, or a conditional of owning struct literals holding such a view is
   not traced. Store a view of a named `String`
   instead (issue #283).
-- Outside a generic body, a lent conditional with a nested fresh-call arm,
-  passed in a loop condition or on a guarded path before an update, can
-  free the caller's `String`; bind it to a local first (issue #320).
-- In a loop condition, a conditional argument followed by an update of what
-  its condition reads (`vs(k == 0 ? a : b, k++)`) is evaluated after the
-  update; bind the conditional to a local first (issue #315).
 - A template stored through a raw pointer that is not a frame local of the
   storing function (`put(p: raw str)` storing `*p = $"t{n}"`, a global raw
   pointer, or a call-result pointer) leaks its text; build it in a named
   `String` first (issue #289).
-- In a generic body, a lent `T` conditional with an indexed, dereferenced or
-  nested arm, passed on a guarded path (`&&`, `||`, `?:`) or in a loop
-  condition before an update (`view<T>(run ? xs[k] : b, k++)`), takes the
-  owning path at `T = String`: it can empty and leak the caller's element or
-  free the caller's value; a debug compiler stops with an internal verifier
-  error. Bind the conditional to a local first (issue #306).
 - A generic nested element loop instantiated at a type whose element is not
   an array (`T = String[2]`) stops with an internal compiler error instead of
   `E10043` (issue #308).

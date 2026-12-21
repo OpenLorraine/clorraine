@@ -8,7 +8,11 @@
 //! up how, or whether, a type is released: it spells only what the plan
 //! names.
 
-use super::{ActionPlan, BodyPlan, ClosurePlan, HelperFamily, HelperKey, HookPlan, InitializerPlan, ParameterForms, Recipe, RecipeId, RecipeKind, SlotId};
+use super::{
+    ActionPlan, BodyPlan, ClosurePlan, DiscardForm, HelperFamily, HelperKey, HookPlan, InitMove,
+    InitializerPlan, MovePlan, ParameterForms, Recipe, RecipeId, RecipeKind, SlotId,
+};
+use crate::ir::concrete::OperandSite;
 use crate::types::Ty;
 
 /// A program's plan as the backend reads it.
@@ -34,6 +38,31 @@ impl<'a> PlanView<'a> {
     /// The body plan of the IR-lowered initializer of `module`, when present.
     pub fn initializer_body(&self, module: &str) -> Option<&'a BodyPlan> {
         self.0.initializer_body(module)
+    }
+
+    /// The move fact at `site` of the prepared body with index `body`.
+    pub fn move_plan(&self, body: usize, site: &OperandSite) -> Option<&'a MovePlan> {
+        self.0.bodies().get(body)?.move_plan(site)
+    }
+
+    /// The discard form at `site` of the prepared body with index `body`.
+    pub fn discard_form(&self, body: usize, site: &OperandSite) -> Option<DiscardForm> {
+        self.0.bodies().get(body)?.discard_form(site)
+    }
+
+    /// The move fact recorded for an initializer occurrence or owner slot.
+    pub fn initializer_move(
+        &self,
+        module: &str,
+        global: &str,
+        occurrence: u32,
+        slot: Option<&SlotId>,
+    ) -> Option<&'a InitMove> {
+        self.0
+            .initializers()
+            .iter()
+            .find(|init| init.module == module && init.global == global)?
+            .move_at(occurrence, slot)
     }
 
     /// The owners the initialization of `module` releases when it ends.

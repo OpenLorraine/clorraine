@@ -8,7 +8,7 @@ use clc_front::backend::types::TyKind;
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{ArrayTarget};
-use super::queries::{releases_place, target_object_text, value_reads_alias, value_reads_base, value_reads_named_binding, value_reads_raw_deref};
+use super::queries::target_object_text;
 impl<'a> Emitter<'a> {
     // -- statements -----------------------------------------------------------
 
@@ -138,16 +138,11 @@ impl<'a> Emitter<'a> {
                         // A literal that reads the destination through a view or
                         // a loop alias keeps the old bytes alive until the fill
                         // has run; the shared fixed-array core saves them.
-                        let reads_target = value_reads_base(value, target)
-                            || value_reads_named_binding(value)
-                            || value_reads_alias(value)
-                            || value_reads_raw_deref(value);
+                        let reads_target = self.move_reads_target(value);
                         if reads_target {
                             let target_c = self.place(target);
                             let array_target = self.array_target(target, &target_c);
-                            let literal_self_read = value_reads_base(value, target)
-                                || value_reads_alias(value)
-                                || value_reads_raw_deref(value);
+                            let literal_self_read = self.move_self_reads_target(value);
                             self.emit_fixed_array_assign_to(
                                 &array_target,
                                 &ty,
@@ -284,7 +279,7 @@ impl<'a> Emitter<'a> {
                     .statement_plan()
                     .map(|ops| super::super::plan::clears(ops) || conditional.is_some());
                 if self.planned_only(planned) {
-                    self.emit_take_alias(value, &ty);
+                    self.emit_planned_take_capture(value, &ty);
                     self.emit_arm_source_moves(value, &ty);
                 }
             }
@@ -340,7 +335,7 @@ impl<'a> Emitter<'a> {
                 // through its hidden out-parameter, and a conditional per
                 // arm, because a `?:` cannot pass the hidden out-parameter a
                 // fixed-array call arm needs.
-                if value.ty.is_fixed_array() {
+                if self.discard_form() == Some(clc_front::backend::ir::DiscardForm::FixedArrayDestination) {
                     // A plain fixed-array call returns through a hidden
                     // trailing destination, so a discarded call needs a
                     // statement-local destination too. The `(void)` read keeps
@@ -485,7 +480,7 @@ impl<'a> Emitter<'a> {
             Statement::ReleaseTemp(release) => {
                 self.emit_line_directive(span);
                 let place = release.place();
-                if let Some(recipe) = self.statement_plan().and_then(|ops| super::super::plan::released_recipe(ops, |target| releases_place(target, &place))) {
+                if let Some(recipe) = self.statement_plan().and_then(|ops| super::super::plan::released_recipe(ops, |target| super::super::plan::releases_place(target, &place))) {
                     self.emit_place_release(&place, recipe);
                 }
             }

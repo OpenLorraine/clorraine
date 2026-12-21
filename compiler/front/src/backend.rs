@@ -386,6 +386,8 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::HookPlan;
     pub use crate::ir::actions::MoveStrategy;
     pub use crate::ir::actions::MoveSource;
+    pub use crate::ir::actions::MovePlan;
+    pub use crate::ir::actions::DiscardForm;
     pub use crate::ir::actions::InitMove;
     pub use crate::ir::actions::ConditionalForm;
     pub use crate::ir::actions::AliasCapture;

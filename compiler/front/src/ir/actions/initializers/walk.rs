@@ -775,6 +775,10 @@ impl Walker<'_> {
         }
         match &value.kind {
             K::Local(_) | K::Member { .. } | K::Index { .. } => {
+                if let Some(pushed) = self.projected_conditional(value) {
+                    self.consume_sources(&pushed, &[]);
+                    return;
+                }
                 if let Some((local, path)) = self.local_path(value) {
                     self.moved_out_of(local, path, Vec::new());
                 }
@@ -786,6 +790,7 @@ impl Walker<'_> {
                     }
                 }
             }
+            K::Cond { .. } => self.consume_sources(value, &[]),
             _ => {}
         }
     }

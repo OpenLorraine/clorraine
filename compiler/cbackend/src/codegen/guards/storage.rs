@@ -3,7 +3,6 @@
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::super::function::arm_has_storage_root;
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -37,7 +36,7 @@ impl<'a> Emitter<'a> {
         value: &Value,
         include_materialized: bool,
     ) -> bool {
-        if arm_has_storage_root(value) {
+        if self.move_has_storage_root(value) {
             let counts = include_materialized
                 || !matches!(
                     value.kind,
@@ -319,7 +318,7 @@ impl<'a> Emitter<'a> {
             let mut store = format!("{sub} = {lowered}");
             // An owned field source is a move: the store leaves the field
             // owning, so the source is emptied in the same comma expression.
-            if arm_has_storage_root(value) && self.planned_only(self.part_plan(value).map(super::super::plan::clears)) {
+            if self.move_has_storage_root(value) && self.planned_only(self.part_plan(value).map(super::super::plan::clears)) {
                 let source = self.value(value);
                 store = format!(
                     "({store}, {})",
@@ -358,12 +357,12 @@ impl<'a> Emitter<'a> {
     /// comma sequence, so a skipped short-circuit right leaves the store's
     /// save owned. The guard expression runs after the call, on the evaluated
     /// path only.
-    pub(super) fn storage_move_zero_expr(&self, value: &Value, ty: &Ty) -> Option<String> {
+    pub(super) fn move_out_value_expr(&self, value: &Value, ty: &Ty) -> Option<String> {
         // A named place has its own array-parameter-aware zero helper.
         if let ValueKind::Place(place) = &value.kind {
-            return Some(self.place_move_zero_expr(place));
+            return Some(self.move_out_place_expr(place));
         }
-        let address = self.take_alias_address(value)?;
+        let address = self.take_capture_address(value)?;
         let rendered = self.value(value);
         let move_out = self.move_zero_text_expr(&rendered, ty);
         if self.take_capture.is_empty() {
@@ -435,7 +434,7 @@ impl<'a> Emitter<'a> {
     /// path. Its capture flag and taken range are recorded in the same comma
     /// sequence as the move-out, so a skipped short-circuit right leaves the
     /// store's save owned.
-    pub(super) fn place_move_zero_expr(&self, place: &clc_front::backend::ir::Place) -> String {
+    pub(super) fn move_out_place_expr(&self, place: &clc_front::backend::ir::Place) -> String {
         let zero = self.move_zero_expr(place);
         if self.take_capture.is_empty() {
             return zero;

@@ -8,7 +8,6 @@ use clc_front::backend::types::Ty;
 use super::super::types::declarator;
 use super::super::{Emitter, TakeCapture};
 use super::ArrayTarget;
-use super::queries::{value_reads_alias, value_reads_base, value_reads_raw_deref};
 impl<'a> Emitter<'a> {
     /// Emits a whole-array copy for a fixed-array assignment.
     ///
@@ -28,9 +27,7 @@ impl<'a> Emitter<'a> {
         // actually reads the destination storage; a named source that names
         // another object does not. An element reached through a loop alias can
         // still name the target, so that case keeps the conservative flag.
-        let literal_self_read = value_reads_base(value, target)
-            || value_reads_alias(value)
-            || value_reads_raw_deref(value);
+        let literal_self_read = self.move_self_reads_target(value);
         // An arm may lend the destination writably while the save holds its
         // old value.
         let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
@@ -95,7 +92,7 @@ impl<'a> Emitter<'a> {
         if let ValueKind::ArrayLit { elements, fill } = &value.kind {
             // An array literal has one initializer per element, so it is
             // stored element by element; a `memcpy` cannot name its braces.
-            if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
+            if self.planned_only(self.store_owned()) {
                 if reads_target {
                     // The literal may read the destination, so its elements are
                     // evaluated into a zeroed temporary first: the reads see
@@ -207,7 +204,7 @@ impl<'a> Emitter<'a> {
                     &temp,
                 );
             self.push(&format!("        {call};"));
-            if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
+            if self.planned_only(self.store_owned()) {
                 self.emit_planned_release(&target.text, array_recipe, ty);
             }
             self.push(&format!(
@@ -235,7 +232,7 @@ impl<'a> Emitter<'a> {
             ));
             let call = self.closure_call_with_destination(value, callable, args, Some(&temp));
             self.push(&format!("        {call};"));
-            if self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
+            if self.planned_only(self.store_owned()) {
                 self.emit_planned_release(&target.text, array_recipe, ty);
             }
             self.push(&format!(
@@ -251,7 +248,7 @@ impl<'a> Emitter<'a> {
             self.emit_guards(value);
             return;
         }
-        if !self.planned_or(self.store_owned(), || self.init_carries_owner(value)) {
+        if !self.planned_only(self.store_owned()) {
             self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
@@ -349,7 +346,7 @@ impl<'a> Emitter<'a> {
         literal_self_read: bool,
         save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
-        if !self.planned_or(self.store_owned(), || self.init_carries_owner(then_value) || self.init_carries_owner(else_value)) {
+        if !self.planned_only(self.store_owned()) {
             self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("    if ({condition_c}) {{"));
@@ -392,21 +389,8 @@ impl<'a> Emitter<'a> {
         // same runtime alias capture the scalar conditional store uses records
         // whether that take ran and named this array, so the saved bytes are
         // zeroed before the release instead of being freed again.
-        let mut pointees = Vec::new();
-        self.consumed_pointees(condition, &mut pointees);
-        self.consumed_pointees(then_value, &mut pointees);
-        self.consumed_pointees(else_value, &mut pointees);
-        // A named-place take of the destination is a place move-out; it also
-        // needs the capture. `arm_consumes_target` compares by containment, so
-        // a subobject take creates the capture and the runtime range decides.
-        let place_consumed = self.arm_consumes_target(condition, &target.text)
-            || self.arm_consumes_target(then_value, &target.text)
-            || self.arm_consumes_target(else_value, &target.text);
         let planned_capture = self.conditional_of_arm(then_value).map(|plan| plan.consumed_range);
-        let capture = self.planned_or(planned_capture, || place_consumed
-            || pointees
-                .iter()
-                .any(|pointee| self.init_carries_owner(pointee)))
+        let capture = self.planned_only(planned_capture)
             .then(|| TakeCapture {
                 flag: self.unique_local("__cl_take_alias"),
                 address: target.address.clone(),

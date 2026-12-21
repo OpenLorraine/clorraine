@@ -28,13 +28,13 @@
 # count function ir 9
 # count raw order 3
 # count raw printer 49
-# count raw ir 100
+# count raw ir 102
 # count variant order 4
 # count variant printer 93
-# count variant ir 231
+# count variant ir 234
 # count member order 10
 # count member printer 200
-# count member ir 456
+# count member ir 486
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -491,6 +491,9 @@ variant ir backend::ir::MoveSource::Temp
 variant ir backend::ir::MoveSource::Projection
 variant ir backend::ir::MoveSource::Pointee
 variant ir backend::ir::MoveSource::Place
+variant ir backend::ir::DiscardForm::Value
+variant ir backend::ir::DiscardForm::Destination
+variant ir backend::ir::DiscardForm::FixedArrayDestination
 variant ir backend::ir::ConditionalForm::Expression
 variant ir backend::ir::ConditionalForm::CompareAddresses
 variant ir backend::ir::ConditionalForm::CallArm
@@ -917,6 +920,8 @@ raw ir backend::ir::InitializerPlan
 raw ir backend::ir::MoveStrategy
 
 raw ir backend::ir::MoveSource
+raw ir backend::ir::MovePlan
+raw ir backend::ir::DiscardForm
 
 raw ir backend::ir::InitMove
 
@@ -1157,6 +1162,19 @@ member ir backend::ir::BodyPlan::conditional
 member ir backend::ir::BodyPlan::conditional_sites
 
 member ir backend::ir::BodyPlan::drop_registration
+member ir backend::ir::BodyPlan::move_plan
+member ir backend::ir::BodyPlan::discard_form
+member ir backend::ir::BodyPlan::forget_move
+member ir backend::ir::BodyPlan::moves_mut
+member ir backend::ir::BodyPlan::forget_discard_form
+member ir backend::ir::BodyPlan::discards_mut
+member ir backend::ir::BodyPlan::has_deferred_fill
+member ir backend::ir::BodyPlan::is_stable_storage
+member ir backend::ir::BodyPlan::names_storage
+member ir backend::ir::BodyPlan::is_stable_alias_source
+member ir backend::ir::BodyPlan::reads_target
+member ir backend::ir::BodyPlan::self_reads_target
+member ir backend::ir::BodyPlan::reads_base
 
 member ir backend::ir::BodyPlan::field_ranges
 
@@ -1275,6 +1293,18 @@ member ir backend::ir::MoveStrategy::Conditional::form
 member ir backend::ir::MoveStrategy::ArmLocal::literal
 member ir backend::ir::MoveSource::Projection::steps
 member ir backend::ir::MoveSource::Projection::base
+member ir backend::ir::MoveSource::is_storage_at
+member ir backend::ir::MoveSource::moves_pointee_at
+member ir backend::ir::MoveSource::is_projected_place
+member ir backend::ir::MovePlan::source
+member ir backend::ir::MovePlan::empties
+member ir backend::ir::MovePlan::alias
+member ir backend::ir::MovePlan::strategy
+member ir backend::ir::MovePlan::has_storage_root
+member ir backend::ir::MovePlan::moves_pointee
+member ir backend::ir::MovePlan::is_projected_place
+member ir backend::ir::MovePlan::is_saved
+member ir backend::ir::MovePlan::conditional_form
 member ir backend::ir::InitMove::strategy
 member ir backend::ir::InitMove::source
 member ir backend::ir::InitMove::slot
@@ -1302,6 +1332,8 @@ member ir backend::ir::InitializerPlan::module
 member ir backend::ir::InitializerPlan::occurrence_number
 member ir backend::ir::InitializerPlan::moves
 member ir backend::ir::InitializerPlan::move_at
+member ir backend::ir::InitializerPlan::forget_move
+member ir backend::ir::InitializerPlan::moves_mut
 
 member ir backend::ir::InitializerPlan::occurrences
 
@@ -1423,6 +1455,9 @@ member ir backend::ir::CallbackPlan::arg
 member ir backend::ir::CallbackPlan::closure
 member ir backend::ir::CallbackPlan::hook_id
 member ir backend::ir::PlanView::closure
+member ir backend::ir::PlanView::move_plan
+member ir backend::ir::PlanView::discard_form
+member ir backend::ir::PlanView::initializer_move
 member ir backend::ir::ClosurePlan::id
 member ir backend::ir::ClosurePlan::params
 member ir backend::ir::ClosurePlan::returns
