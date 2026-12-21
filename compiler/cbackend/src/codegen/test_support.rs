@@ -5,7 +5,7 @@
 //! reach the emitter only through these functions, which take facade views
 //! and return plain data, so no emitter type or method crosses the crate.
 
-use clc_front::backend::ir::{ParameterForms, PlanView, RecipeId};
+use clc_front::backend::ir::{ParameterForms, PlanView, RecipeId, RecipeKind};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 use clc_front::backend::{Lowered, Reports, Types};
@@ -72,4 +72,89 @@ pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Rep
 /// The emitter writes no body, so it is given none.
 fn planned<'a>(program: Lowered<'a>, plan: PlanView<'a>, profile: Profile, reports: Reports<'a>) -> Emitter<'a> {
     Emitter::new(program, &[], &[], Some(plan), &NO_FORMS, profile, reports)
+}
+
+impl Emitter<'_> {
+    /// Renders the null-safe release `id` of a C lvalue as an expression.
+    ///
+    /// A release that must embed inside an expression — a conditional arm
+    /// evaluated on its selected path — cannot be a statement. A handle
+    /// becomes `(x ? (deleter(x), x = NULL) : 0)`; a fixed array joins its
+    /// element releases with commas; a struct joins its owned fields. Returns
+    /// `None` when the recipe has no expression form (a growable array's
+    /// element loop), so the caller leaves the value as it is.
+    fn release_expr_text(&self, c_name: &str, id: RecipeId) -> Option<String> {
+        let recipe = self.recipe(id);
+        if !recipe.expression() {
+            return None;
+        }
+        if let Some(call) = super::drop::helper_call(c_name, recipe) {
+            return Some(call);
+        }
+        match recipe.kind() {
+            RecipeKind::Handle { deleter } => {
+                let deleter = self.deleter_symbol(deleter);
+                let null = self.null_literal();
+                Some(format!(
+                    "({c_name} ? ({deleter}({c_name}), {c_name} = {null}) : 0)"
+                ))
+            }
+            RecipeKind::Box { .. } => {
+                let helper = super::drop::box_helper(recipe);
+                let null = self.null_literal();
+                Some(format!(
+                    "({c_name} ? ({helper}({c_name}), {c_name} = {null}) : 0)"
+                ))
+            }
+            RecipeKind::FixedArray { extents, element, .. } => {
+                self.fixed_array_release_expr(c_name, *element, extents)
+            }
+            RecipeKind::Growable { element: Some(_), .. } => None,
+            RecipeKind::Growable { element: None, buffer, .. } => {
+                let RecipeKind::Handle { deleter } = self.recipe(*buffer).kind() else {
+                    return None;
+                };
+                let data = format!("{c_name}.data");
+                let deleter = self.deleter_symbol(deleter);
+                let null = self.null_literal();
+                Some(format!(
+                    "({data} ? ({deleter}({data}), {data} = {null}, {c_name}.count = 0) : 0)"
+                ))
+            }
+            RecipeKind::Struct { fields, .. } => {
+                let mut parts = Vec::new();
+                for (field, recipe) in fields {
+                    let base = super::drop::suffix_base(c_name);
+                    parts.push(self.release_expr_text(
+                        &format!("{base}.{}", super::member_c_name(field)),
+                        *recipe,
+                    )?);
+                }
+                if parts.is_empty() {
+                    Some("0".to_owned())
+                } else {
+                    Some(parts.join(", "))
+                }
+            }
+        }
+    }
+
+    /// Renders the element releases of a fixed array as one comma expression.
+    fn fixed_array_release_expr(&self, c_name: &str, element: RecipeId, extents: &[usize]) -> Option<String> {
+        match extents.split_first() {
+            None => self.release_expr_text(c_name, element),
+            Some((head, tail)) => {
+                let mut parts = Vec::new();
+                for index in 0..*head {
+                    let base = super::drop::suffix_base(c_name);
+                    parts.push(self.fixed_array_release_expr(
+                        &format!("{base}[{index}]"),
+                        element,
+                        tail,
+                    )?);
+                }
+                Some(parts.join(", "))
+            }
+        }
+    }
 }

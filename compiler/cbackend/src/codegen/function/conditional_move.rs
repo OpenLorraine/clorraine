@@ -77,7 +77,6 @@ impl<'a> Emitter<'a> {
             live_captures.push(capture);
         }
         let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
         if has_capture {
             // The condition is evaluated once into a local so the alias range

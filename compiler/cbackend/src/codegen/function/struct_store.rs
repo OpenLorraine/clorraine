@@ -8,6 +8,27 @@ use super::super::types::declarator;
 use super::super::Emitter;
 use super::{ArrayTarget};
 impl<'a> Emitter<'a> {
+    /// True when a literal writes its fields in a non-declaration order.
+    ///
+    /// Only the written fields are compared: an omitted field has no
+    /// evaluation, so its position in the declaration does not matter.
+    fn struct_literal_order_differs(
+        &self,
+        name: &str,
+        fields: &[(String, Value)],
+    ) -> bool {
+        let Some(declared) = self.types.struct_fields(name) else {
+            return false;
+        };
+        let written: Vec<&str> = fields.iter().map(|(field, _)| field.as_str()).collect();
+        let declared_written: Vec<&str> = declared
+            .iter()
+            .map(|(field, _)| field.as_str())
+            .filter(|field| written.contains(field))
+            .collect();
+        written != declared_written
+    }
+
     /// True when a conditional of structs needs per-arm store forms.
     ///
     /// A C `?:` on two struct values copies bytes, which cannot initialize a
@@ -53,7 +74,6 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         // Each arm's work is recorded under its arm, at the conditional's own
@@ -70,10 +90,7 @@ impl<'a> Emitter<'a> {
     /// a field that reads the target still sees the old value. Every other arm
     /// is a plain struct assignment.
     pub(in crate::codegen) fn emit_struct_value_store_arm(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
-        let saved = self.eager_guards;
-        self.eager_guards = false;
         self.emit_struct_value_store_arm_inner(target_c, ty, arm);
-        self.eager_guards = saved;
     }
 
     /// One arm behind [`Self::emit_struct_value_store_arm`].
@@ -105,7 +122,6 @@ impl<'a> Emitter<'a> {
                 return;
             }
         }
-        self.emit_guards(arm);
         let arm_c = self.store_text(arm, ty);
         self.push(&format!("        {target_c} = {arm_c};"));
     }
@@ -227,12 +243,6 @@ impl<'a> Emitter<'a> {
             if field_ty.is_fixed_array()
                 || (shape && self.planned_only(planned))
             {
-                return true;
-            }
-            // A consumed projection or a nested literal that carries one has
-            // its fill and move-out deferred, so the field must store through
-            // statements to emit them at its turn.
-            if self.move_has_deferred_fill(field) {
                 return true;
             }
             if let ValueKind::StructLit { name, fields } = &field.kind {
@@ -378,7 +388,6 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            self.emit_guards(field);
             let lowered = self.store_text(field, &field_ty);
             self.push(&format!("    {field_c} = {lowered};"));
             if owned {

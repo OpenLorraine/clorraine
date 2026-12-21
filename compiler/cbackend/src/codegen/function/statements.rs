@@ -20,9 +20,7 @@ impl<'a> Emitter<'a> {
         let outer_ops = std::mem::replace(&mut self.store_ops, ops);
         // Planned checks are the only statement-level traps; eager statement
         // values already carry their checks from the front end.
-        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
         self.emit_statement_at(span, statement);
-        self.eager_guards = saved_eager;
         self.store_ops = outer_ops;
         self.stmt_site = outer;
     }
@@ -55,8 +53,8 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 // An adopted copy may carry an index, slice, division, or
-                // float-cast guard; every other store emits its guards first.
-                self.emit_guards(value);
+                // float-cast check; its planned checks already ran before the
+                // store.
                 let target_c = self.place(target);
                 let value_c = self.value(value);
                 // A fixed-array instance has no C assignment form, so the
@@ -85,7 +83,6 @@ impl<'a> Emitter<'a> {
                 // written once, through the unsigned form.
                 if let Some(update) = self.integer_update(value) {
                     self.emit_line_directive(span);
-                    self.emit_guards(update.place);
                     let target_c = self.place(target);
                     for statement in self.update_fill_statements(&target_c, &update) {
                         self.push(&format!("    {statement}"));
@@ -108,7 +105,7 @@ impl<'a> Emitter<'a> {
                         // keeps the stores. A `memcpy` of a known-size row into
                         // an element GCC can prove out of range makes
                         // `-Wstringop-overflow` reject the strict build before
-                        // the guard can trap; the store form builds clean and
+                        // the bounds check can trap; the store form builds clean and
                         // traps at the same point. A constant in-range element
                         // stays eligible.
                         let runtime_indexed = target.projections.iter().any(|projection| {
@@ -207,7 +204,6 @@ impl<'a> Emitter<'a> {
                         self.resolved_place_ty(source),
                         ValueKind::Place(source.clone()),
                     );
-                    self.emit_guards(&source_value);
                     let lowered = self.store_text(&source_value, &resolved_target);
                     self.push(&format!("    {target_c} = {lowered};"));
                     return;
@@ -302,12 +298,6 @@ impl<'a> Emitter<'a> {
             }
             Statement::Discard { value } => {
                 self.emit_line_directive(span);
-                // A guarded materialization fills its temporary through the
-                // guard walk and has no separate value to discard.
-                if matches!(value.kind, ValueKind::Materialize { .. }) {
-                    self.emit_guards(value);
-                    return;
-                }
                 // A discarded literal with a fixed-array field that only a
                 // store can fill has no C initializer form: the literal is
                 // built in a statement-local destination and released.
@@ -348,7 +338,6 @@ impl<'a> Emitter<'a> {
                         receiver,
                     } = &value.kind
                     {
-                        self.emit_guards(value);
                         let ty = self.substitute(&value.ty);
                         let dest = self.unique_local("__cl_discard");
                         self.push("    {");
@@ -373,7 +362,6 @@ impl<'a> Emitter<'a> {
                         return;
                     }
                     if let ValueKind::ClosureCall { callable, args } = &value.kind {
-                        self.emit_guards(value);
                         let ty = self.substitute(&value.ty);
                         let dest = self.unique_local("__cl_discard");
                         self.push("    {");
@@ -448,13 +436,10 @@ impl<'a> Emitter<'a> {
                             }
                             self.push("    }");
                         } else {
-                            self.emit_guards(condition);
                             let condition_c = self.value(condition);
                             self.push(&format!("    if ({condition_c}) {{"));
-                            self.emit_guards(then_value);
                             self.emit_place_use_marker(then_value);
                             self.push("    } else {");
-                            self.emit_guards(else_value);
                             self.emit_place_use_marker(else_value);
                             self.push("    }");
                         }
@@ -463,17 +448,15 @@ impl<'a> Emitter<'a> {
                 }
                 // A literal has no C expression form: its leaves materialize
                 // into statement temporaries the statement's release frees, so
-                // the guards that fill them run here and no value expression is
-                // emitted.
+                // only a place-use marker is emitted and no value expression is
+                // rendered.
                 if matches!(
                     value.kind,
                     ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. }
                 ) {
-                    self.emit_guards(value);
                     self.emit_place_use_marker_at(value, "    ");
                     return;
                 }
-                self.emit_guards(value);
                 let value_c = self.value(value);
                 self.push(&format!("    (void)({value_c});"));
             }

@@ -2072,6 +2072,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // Pin every member/element base and index before the value is
                 // lowered; the pointer itself is already materialized.
                 let projected = self.pin_store_target(projected);
+                let pointer = Value::new(
+                    element_ty.clone(),
+                    ValueKind::Unary {
+                        op: UnaryOp::AddressOf,
+                        operand: Box::new(projected.clone()),
+                    },
+                );
                 // A raw-deref target that names the same chain as its value is
                 // a self-copy. The pointer and every index still evaluate and
                 // guard; only the transfer is skipped.
@@ -2081,6 +2088,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // The no-op still reads the selected storage: its pointer
                     // and index expressions evaluate, the bounds guard runs,
                     // and a local pointer stays visibly used in the emitted C.
+                    self.emit_guard_checks(&pointer);
                     self.emit(Statement::Discard {
                         value: projected,
                     });
@@ -2088,20 +2096,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     return;
                 }
                 let frame_root = self.frame_local_root(self.place_target(pointer_expr));
-                let pointer = Value::new(
-                    element_ty.clone(),
-                    ValueKind::Unary {
-                        op: UnaryOp::AddressOf,
-                        operand: Box::new(projected.clone()),
-                    },
-                );
-                // The target's bounds check runs at the target's position when
-                // the right side emits statements of its own, as for a plain
-                // element store; a compound store's old-value read checks it
-                // there already.
-                if compound.is_none() && (pin || self.may_emit_statements(value)) {
-                    self.emit_guard_checks(&pointer);
-                }
+                // The target's bounds check belongs to the target's position,
+                // ahead of every effect the right-hand side evaluates.
+                self.emit_guard_checks(&pointer);
                 // The right side is read after the pointer and the target's
                 // indexes, with the move, initialization, loan, null and
                 // `unsafe` checks an ordinary store applies to its value.
@@ -4159,25 +4156,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         owners: &mut BTreeSet<usize>,
         temporary: &mut bool,
     ) {
-        match &value.kind {
-            ValueKind::Materialize {
-                destination,
-                value: inner,
+        if let Some(fill) = self.pending_fill_at(value) {
+            if let PendingTarget::Place(ir::Place {
+                base: ir::PlaceBase::Local(name),
                 ..
-            } => {
-                if let Some(ir::Place {
-                    base: ir::PlaceBase::Local(name),
-                    ..
-                }) = destination
-                {
-                    if let Some(owner) = self.bindings.iter().position(|binding| {
-                        binding.generated && binding.needs_drop && binding.ir_name == *name
-                    }) {
-                        owners.insert(owner);
-                    }
+            }) = &fill.target
+            {
+                if let Some(owner) = self.bindings.iter().position(|binding| {
+                    binding.generated && binding.needs_drop && binding.ir_name == *name
+                }) {
+                    owners.insert(owner);
                 }
-                self.collect_nested_view_backings(inner, owners, temporary);
             }
+            self.collect_nested_view_backings(&fill.value, owners, temporary);
+            return;
+        }
+        match &value.kind {
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     && self.owns_drop(&base.ty)
@@ -5265,15 +5259,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .is_some_and(|global| matches!(global.ty.kind, TyKind::Raw(_)))
     }
 
-    /// The guard statement a constant-index element store target needs.
+    /// The planned check a constant-index element store target needs.
     ///
     /// A store target never evaluates as a value, so its element bounds checks
-    /// cannot ride on the stored value; the statement carries the target's
-    /// index chain and the ordinary guard pass visits every level in
-    /// evaluation order. A target whose element selections all sit on fixed
-    /// arrays needs no runtime check — the semantic layer validated the
-    /// constant indices — so it builds no statement and its emission stays
-    /// unchanged.
+    /// cannot ride on the stored value; the lowering walks the target's index
+    /// chain and emits each level's check in evaluation order. A target whose
+    /// element selections all sit on fixed arrays needs no runtime check — the
+    /// semantic layer validated the constant indices — so it builds no
+    /// statement and its emission stays unchanged.
     fn emit_store_target_guard(&mut self, target: &'a Expr) {
         if !self.store_target_has_dynamic_element(target) {
             return;
@@ -5578,7 +5571,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// records it as an `ElementTemp` and the emitter renders the same index it
     /// guarded. The root is the place the target started from.
     pub(super) fn store_target_place(&self, value: &Value, ty: Ty) -> Place {
-        let mut place = store_target_place_parts(value)
+        let mut place = self
+            .store_target_place_parts(value)
             .expect("an indexed store target must root in a place");
         place.ty = ty;
         place
@@ -5781,15 +5775,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.emit_guard_checks(&pointer);
             return None;
         }
-        // The target's bounds check belongs to the target's position: when
-        // the right-hand side emits statements of its own while it is lowered
-        // (its order pins, an update), the check runs first, here. The store
-        // repeats it on the settled index, which reads only temporaries; a
-        // right-hand side with no statements keeps the single check at the
-        // store, which already precedes every effect of the value.
-        if pin || compound.is_some() || self.may_emit_statements(value) {
-            self.emit_guard_checks(&pointer);
-        }
+        // The target's bounds check belongs to the target's position, ahead
+        // of every effect the right-hand side evaluates. The base and index
+        // were pinned above, so the check reads only their settled values.
+        self.emit_guard_checks(&pointer);
         let mut prepared_view = None;
         let stored = match compound {
             Some(binary) => {
@@ -5999,30 +5988,43 @@ fn has_element_selection(value: &Value) -> bool {
 /// order, so the rendered place reaches the slot the value's guards checked. A
 /// run-time index keeps its temporary on an `ElementTemp` projection; the
 /// constant form stays on `Element`.
-fn store_target_place_parts(value: &Value) -> Option<Place> {
-    match &value.kind {
-        ValueKind::Place(place) => Some(place.clone()),
-        ValueKind::Member { base, name } => {
-            let mut place = store_target_place_parts(base)?;
-            place.projections.push(ir::Projection::Field(name.clone()));
-            Some(place)
-        }
-        ValueKind::Index { base, index } => {
-            let mut place = store_target_place_parts(base)?;
-            let projection = match &index.kind {
-                ValueKind::Int(value) => ir::Projection::Element(usize::try_from(*value).ok()),
-                ValueKind::Temp(temp) => ir::Projection::ElementTemp(*temp),
-                ValueKind::Materialize {
-                    destination: None,
-                    temp: Some(temp),
-                    ..
-                } => ir::Projection::ElementTemp(*temp),
-                _ => return None,
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// The place a pinned store-target value names, resolving deferred fills
+    /// in its element indices through their real temporary targets.
+    fn store_target_place_parts(&self, value: &Value) -> Option<Place> {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return match &fill.target {
+                PendingTarget::Place(place) => Some(place.clone()),
+                PendingTarget::Temp(_) => None,
             };
-            place.projections.push(projection);
-            Some(place)
         }
-        _ => None,
+        match &value.kind {
+            ValueKind::Place(place) => Some(place.clone()),
+            ValueKind::Member { base, name } => {
+                let mut place = self.store_target_place_parts(base)?;
+                place.projections.push(ir::Projection::Field(name.clone()));
+                Some(place)
+            }
+            ValueKind::Index { base, index } => {
+                let mut place = self.store_target_place_parts(base)?;
+                let projection = match &index.kind {
+                    ValueKind::Int(value) => {
+                        ir::Projection::Element(usize::try_from(*value).ok())
+                    }
+                    ValueKind::Temp(temp) => {
+                        if pending_marker_id(index).is_some() {
+                            ir::Projection::ElementTemp(self.pending_temp_target(index)?)
+                        } else {
+                            ir::Projection::ElementTemp(*temp)
+                        }
+                    }
+                    _ => return None,
+                };
+                place.projections.push(projection);
+                Some(place)
+            }
+            _ => None,
+        }
     }
 }
 

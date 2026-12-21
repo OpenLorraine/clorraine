@@ -38,17 +38,14 @@ mod control;
 pub mod origins;
 pub mod verify;
 mod global;
-mod guards;
 mod modifies;
 mod mono;
 mod place;
 
 pub use control::{BranchShape, LoopKind};
 pub use global::GlobalId;
-pub use guards::{value_has_materialize, value_needs_guards};
 pub use modifies::{arm_may_modify, stored_place, ModifyFacts};
 pub(crate) use modifies::{call_modes, writable_captures};
-pub(crate) use guards::guard_unwritten_fills;
 pub use mono::{
     CopyObligation, Instance, InstantiationTrip, LiftedSpecialization, Monomorphization, RequiresDuplicable,
     RequiresElementMove, RequiresIterable, RequiresNotLend, RequiresOpaqueStore,
@@ -499,57 +496,6 @@ pub enum ValueKind {
     Aggregate,
     /// A reference to a compiler-created temporary.
     Temp(TempId),
-    /// A value stored into a compiler temporary as a side effect of evaluating
-    /// it, yielding the temporary afterward.
-    ///
-    /// A guarded operand (an index, a divisor, or a float-to-integer operand)
-    /// must be evaluated once so the guard and the operation read the same
-    /// value. An operand that always evaluates is assigned by a statement
-    /// before the guarded construct. An operand that is evaluated only
-    /// sometimes (the right side of `&&`/`||`, or an arm of `?:`) is assigned
-    /// inside that conditional position instead, so the side effect does not
-    /// run on a path the program never takes. The assignment is emitted where
-    /// the guarded value's guards are emitted, and the value itself reads the
-    /// temporary.
-    ///
-    /// A call with `take` arguments inside such an operand cannot empty its
-    /// argument at lowering time, because that would run the move on a path
-    /// the program never takes. The move-out places travel here instead, and
-    /// the guard emitter empties them on the evaluated path, after the call.
-    Materialize {
-        /// The compiler temporary that receives the value, or `None` when a
-        /// named destination receives it.
-        temp: Option<TempId>,
-        /// A named destination that keeps its own cleanup instead of the
-        /// temporary.
-        ///
-        /// A carrier that must outlive its statement — a by-value argument
-        /// binding that a loop re-fills — fills a named binding in the
-        /// function's body scope. That scope releases the last value, and each
-        /// evaluated re-fill releases the previous one on the guarded path, so
-        /// the carrier has body-scope lifetime rather than statement-temporary
-        /// lifetime. When set, the temporary is unused and the fill targets
-        /// this place.
-        destination: Option<Place>,
-        /// The value assigned to the temporary.
-        value: Box<Value>,
-        /// The `take` argument places emptied after the call, on the
-        /// evaluated path only.
-        move_outs: Vec<Place>,
-        /// The consumed values that name no place, emptied after the call on
-        /// the evaluated path only.
-        ///
-        /// A `take` argument that reads through a raw pointer transfers its
-        /// pointee, so the caller's storage must be emptied once the callee
-        /// owns the value. The value travels here so the emptying runs where
-        /// the operand is evaluated, exactly as the pointer fill it reads does.
-        value_move_outs: Vec<Value>,
-        /// True when the consumer adopts the temporary's value and the
-        /// temporary is therefore non-releasing: the destination's own
-        /// cleanup is the sole owner, so a re-fill does not release the
-        /// previous value (a consume carrier the destination moved out).
-        adopting: bool,
-    },
 }
 
 /// One part of a planned template build.

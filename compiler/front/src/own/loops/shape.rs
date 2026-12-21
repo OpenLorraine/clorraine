@@ -1,7 +1,7 @@
 //! Loop-shape queries, loop exit states, and value materialization helpers.
 
 use super::super::*;
-use crate::ir::value_needs_guards;
+use super::super::lower::checks::value_has_runtime_check;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when a block already holds at least one statement.
@@ -58,8 +58,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// The structured shape of a loop, or `Plain` when C cannot print it.
     ///
-    /// A loop whose condition needs a runtime guard is still structured: the
-    /// emitter prints a `while (1)` header and moves the guard and the test
+    /// A loop whose condition has planned checks is still structured: the
+    /// emitter prints a `while (1)` header and moves the checks and the test
     /// into the body. Only a loop whose header block carries statements, which
     /// a C loop header cannot hold, keeps the flat label-and-`goto` form.
     pub(super) fn loop_shape(
@@ -83,21 +83,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// True when a materialized operand stores the value itself.
-    ///
-    /// The materialize's assignment copies the value into its temporary, so
-    /// the temporary owns that value's storage: descending into it would give
-    /// an owned call result a second temporary, and both owners would release
-    /// the same storage. A conditional supplies the stored value from the arm
-    /// it selects, so it is stored wholesale exactly when every arm is; a
-    /// projection is not stored wholesale — only the selected part is — so
-    /// its root still needs its own owner and the walk descends it.
     /// True when a three-clause `for` step can print in the C `for` header.
     ///
     /// The step is a comma-separated list of C expressions, so it can only
-    /// carry plain assignments whose right-hand side needs no runtime guard. A
+    /// carry plain assignments whose right-hand side needs no runtime check. A
     /// step that fails this test keeps the flat label-and-`goto` loop, where
-    /// its statements and guards print in their own block.
+    /// its statements and checks print in their own block.
     pub(super) fn for_step_is_structured(&self, step_block: BlockId) -> bool {
         self.builder.function().blocks[step_block]
             .statements
@@ -116,7 +107,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         && !self.maybe_owns(&target.ty)
                         && !target.ty.is_fixed_array()
                         && !self.literal_fields_need_stores(value)
-                        && !value_needs_guards(value)
+                        && !value_has_runtime_check(value)
                         && !matches!(value.kind, ValueKind::ArrayLit { .. })
                 }
                 Statement::Adopt { .. } => false,

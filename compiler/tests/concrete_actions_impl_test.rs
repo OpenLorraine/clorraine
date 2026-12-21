@@ -521,10 +521,10 @@ impl Planned {
     }
 }
 
-/// A discarded fresh fixed-array conditional of owned elements is evaluated
-/// into a statement-local destination that the discard releases; the same
-/// discard of duplicable elements releases nothing, and a struct conditional
-/// with an owning place arm stays a read.
+/// A discarded fresh fixed-array conditional lowers each arm to its own
+/// statement-local destination that the discard releases; the same discard of
+/// duplicable elements releases nothing, and a struct conditional with an
+/// owning place arm binds only the fresh arm's result.
 #[test]
 fn should_release_the_destination_of_a_discarded_fresh_conditional() {
     let program = plan(
@@ -548,20 +548,34 @@ func main(): i32 {
     );
     let main = program.body("main");
     let discards = main.discards();
-    assert_eq!(discards.len(), 3, "three discarded conditionals: {discards:?}");
-    assert!(
-        matches!(discards[0].as_slice(), [actions::Operation::Release { target: actions::Target::Pointee(_), .. }]),
-        "the owned fixed-array discard releases its destination: {:?}",
-        discards[0]
+    assert_eq!(
+        discards.len(),
+        4,
+        "each fixed-array conditional arm keeps its own discard: {discards:?}"
     );
-    assert_eq!(discards[1], vec![actions::Operation::NoWork], "duplicable elements release nothing");
-    assert_eq!(discards[2], vec![actions::Operation::NoWork], "an owning place arm stays a read");
+    for owned in &discards[..2] {
+        assert!(
+            matches!(owned.as_slice(), [actions::Operation::Release { target: actions::Target::Pointee(_), .. }]),
+            "the owned fixed-array discard releases its destination: {owned:?}"
+        );
+    }
+    for plain in &discards[2..] {
+        assert_eq!(plain, &vec![actions::Operation::NoWork], "duplicable elements release nothing");
+    }
+    let temp_releases = main
+        .graph
+        .blocks
+        .iter()
+        .flat_map(|block| &block.statements)
+        .filter(|instr| matches!(instr.statement, Statement::ReleaseTemp(_)))
+        .count();
+    assert_eq!(temp_releases, 1, "only the fresh struct arm binds a released statement temporary");
 }
 
-/// A discarded fixed-array conditional that owns nothing still says where its
-/// value goes: each fresh arm is copied into the statement-local destination
-/// without a transfer. A discarded scalar or struct conditional whose arms call
-/// lowers to explicit branch blocks instead of a discard statement.
+/// A discarded fixed-array conditional that owns nothing still gives each arm
+/// its own discard destination with no release. A discarded struct conditional
+/// whose arms call lowers to explicit branch blocks instead of a discard
+/// statement.
 #[test]
 fn should_plan_the_copy_of_a_discarded_conditional_that_owns_nothing() {
     let bodies = plan_mutated(
@@ -598,20 +612,27 @@ func main(): i32 {
     }
     assert_eq!(
         discards.len(),
-        1,
-        "only the fixed-array conditional keeps a discard; the effectful struct conditional lowers to branch blocks"
+        2,
+        "both fixed-array arms keep their own discard; the effectful struct conditional lowers to branch blocks"
     );
-    let arrays = main.plan.conditional(&below(&discards[0], &[0])).expect("the fixed-array discard plans its arms");
-    assert_eq!(arrays.arms.len(), 2, "both leaf arms: {arrays:?}");
-    for arm in &arrays.arms {
-        assert!(
-            matches!(arm.operations.as_slice(), [actions::Operation::Store { target: actions::Target::Pointee(_), transfer: false }]),
-            "a fresh arm is copied into the destination: {:?}",
-            arm.operations
+    for site in &discards {
+        assert_eq!(
+            main.plan.operations(site),
+            Some(&[actions::Operation::NoWork][..]),
+            "a duplicable fixed-array discard releases nothing"
         );
-        assert_eq!(main.plan.arm(&arm.arm), Some(arm), "the arm is found by its own site");
+        assert!(
+            main.plan.conditional(site).is_none(),
+            "the arm is planned as its own discard, not a deferred conditional"
+        );
     }
-    assert_eq!(main.plan.operations(&discards[0]), Some(&[actions::Operation::NoWork][..]), "nothing is released");
+    let struct_branches = main
+        .graph
+        .blocks
+        .iter()
+        .filter(|block| matches!(block.terminator, clc::ir::Terminator::Branch { .. }))
+        .count();
+    assert!(struct_branches >= 2, "the effectful conditionals lower to explicit branches");
 }
 
 /// A literal stored field by field and an array literal stored element by

@@ -237,14 +237,16 @@ pub(super) fn arm_reads_run_time_index(value: &Value) -> bool {
 /// operator over pure operands. A discarded expression statement with a pure
 /// value has nothing to run and lowers to nothing.
 pub(in crate::own) fn is_pure_value(value: &Value) -> bool {
+    if pending_marker_id(value).is_some() {
+        return false;
+    }
     match &value.kind {
         ValueKind::Call { .. }
         | ValueKind::Len { .. }
         | ValueKind::RawView { .. }
         | ValueKind::SliceView { .. }
         | ValueKind::TemplateBuild(_)
-        | ValueKind::ClosureCall { .. }
-        | ValueKind::Materialize { .. } => false,
+        | ValueKind::ClosureCall { .. } => false,
         ValueKind::Closure { captures, .. } => captures.iter().all(is_pure_value),
         ValueKind::Unary { op, operand } => !op.is_update() && is_pure_value(operand),
         ValueKind::Binary { left, right, .. } => is_pure_value(left) && is_pure_value(right),

@@ -134,15 +134,6 @@ fn source_of(value: &Value, site: &OperandSite) -> MoveSource {
         match &value.kind {
             ValueKind::Place(place) => MoveSource::Place(place.clone()),
             ValueKind::Temp(temp) => MoveSource::Temp(*temp),
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                ..
-            } => MoveSource::Temp(*temp),
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => MoveSource::Place(place.clone()),
             ValueKind::Unary {
                 op: UnaryOp::Deref,
                 ..
@@ -723,24 +714,12 @@ pub(super) fn fill(
 /// deferred fill, can be re-rendered safely, names storage, or is a stable
 /// alias source.
 pub(super) struct AuxFacts {
-    pub(super) deferred_fills: BTreeSet<OperandSite>,
     pub(super) stable_storage: BTreeSet<OperandSite>,
     pub(super) names_storage: BTreeSet<OperandSite>,
     pub(super) stable_alias_sources: BTreeSet<OperandSite>,
     pub(super) reads_target: BTreeSet<OperandSite>,
     pub(super) self_reads_target: BTreeSet<OperandSite>,
     pub(super) reads_base: BTreeSet<OperandSite>,
-}
-
-fn has_deferred_fill(value: &Value) -> bool {
-    match &value.kind {
-        ValueKind::Materialize { .. } => true,
-        ValueKind::Member { base, .. } => has_deferred_fill(base),
-        ValueKind::Index { base, index } => has_deferred_fill(base) || has_deferred_fill(index),
-        ValueKind::Unary { operand, .. } => has_deferred_fill(operand),
-        ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| has_deferred_fill(field)),
-        _ => false,
-    }
 }
 
 fn stable_storage(value: &Value) -> bool {
@@ -753,7 +732,6 @@ fn stable_storage(value: &Value) -> bool {
         | ValueKind::Null
         | ValueKind::Str(_)
         | ValueKind::Path(_) => true,
-        ValueKind::Materialize { temp, destination, .. } => temp.is_some() || destination.is_some(),
         ValueKind::Member { base, .. } => stable_storage(base),
         ValueKind::Index { base, index } => stable_storage(base) && stable_storage(index),
         ValueKind::Unary { op, operand } => !op.is_update() && stable_storage(operand),
@@ -794,14 +772,10 @@ fn stable_alias_source(value: &Value) -> bool {
 }
 
 fn aux_facts(graph: &Function) -> AuxFacts {
-    let mut deferred_fills = BTreeSet::new();
     let mut stable_storage_set = BTreeSet::new();
     let mut names_storage_set = BTreeSet::new();
     let mut stable_alias_sources = BTreeSet::new();
     for_each_operand(graph, |site, value| {
-        if has_deferred_fill(value) {
-            deferred_fills.insert(site.clone());
-        }
         if stable_storage(value) {
             stable_storage_set.insert(site.clone());
         }
@@ -813,7 +787,6 @@ fn aux_facts(graph: &Function) -> AuxFacts {
         }
     });
     AuxFacts {
-        deferred_fills,
         stable_storage: stable_storage_set,
         names_storage: names_storage_set,
         stable_alias_sources,

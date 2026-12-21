@@ -456,6 +456,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// as a whole, matching how a view-returning call borrows its argument.
     /// Returns `false` when a source shape cannot be traced statically.
     fn retain_view_source_backings(&self, value: &Value, moves: &mut Vec<Place>) -> bool {
+        if let Some(inner) = self.pending_fill_at(value).map(|fill| fill.value.clone()) {
+            return self.retain_view_source_backings(&inner, moves);
+        }
         if let Some(place) = self.typed_place(value) {
             for backing in self.resolve_view_backing_aliases(&place) {
                 if (self.owns_drop(&backing.ty) || self.maybe_owns(&backing.ty))
@@ -528,8 +531,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 resolved
             }
-            ValueKind::Materialize { value: inner, .. }
-            | ValueKind::Cast { value: inner, .. }
+            ValueKind::Cast { value: inner, .. }
             | ValueKind::Text { value: inner, .. }
             | ValueKind::Len { value: inner, .. }
             | ValueKind::Unary { operand: inner, .. } => {
@@ -780,10 +782,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ),
             ValueKind::Index { base, index } => {
                 let base = self.materialize_view_projection_indices(*base);
-                let index = if matches!(
-                    index.kind,
-                    ValueKind::Int(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. }
-                ) {
+                let index = if matches!(index.kind, ValueKind::Int(_) | ValueKind::Temp(_)) {
                     index
                 } else {
                     Box::new(self.materialize_value(*index))
@@ -803,23 +802,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Records the place a value names, resolving each projection's checked
     /// type instead of the expression's widened spelling.
     pub(in crate::own) fn typed_place(&self, value: &Value) -> Option<Place> {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return match &fill.target {
+                PendingTarget::Place(place) => Some(place.clone()),
+                PendingTarget::Temp(id) => {
+                    let ty = self.temps.get(*id as usize).cloned()?;
+                    Some(Place {
+                        base: ir::PlaceBase::Temp(*id),
+                        projections: Vec::new(),
+                        ty,
+                    })
+                }
+            };
+        }
         match &value.kind {
             ValueKind::Place(place) => Some(place.clone()),
             ValueKind::Temp(id) => {
-                let ty = self.temps.get(*id as usize).cloned()?;
-                Some(Place {
-                    base: ir::PlaceBase::Temp(*id),
-                    projections: Vec::new(),
-                    ty,
-                })
-            }
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => Some(place.clone()),
-            ValueKind::Materialize {
-                temp: Some(id), ..
-            } => {
                 let ty = self.temps.get(*id as usize).cloned()?;
                 Some(Place {
                     base: ir::PlaceBase::Temp(*id),
@@ -842,10 +840,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ValueKind::Int(value) => {
                         ir::Projection::Element(usize::try_from(*value).ok())
                     }
-                    ValueKind::Temp(id) => ir::Projection::ElementTemp(*id),
-                    ValueKind::Materialize {
-                        temp: Some(id), ..
-                    } => ir::Projection::ElementTemp(*id),
+                    ValueKind::Temp(id) => {
+                        if pending_marker_id(&index).is_some() {
+                            ir::Projection::ElementTemp(self.pending_temp_target(&index)?)
+                        } else {
+                            ir::Projection::ElementTemp(*id)
+                        }
+                    }
                     _ => return None,
                 };
                 place.projections.push(projection);

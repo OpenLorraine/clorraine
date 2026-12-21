@@ -66,8 +66,7 @@ fn has_effect(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }
         | ValueKind::ClosureCall { .. }
-        | ValueKind::Text { .. }
-        | ValueKind::Materialize { .. } => true,
+        | ValueKind::Text { .. } => true,
         ValueKind::Binary { left, right, .. } => has_effect(left) || has_effect(right),
         ValueKind::Index { base, index } => has_effect(base) || has_effect(index),
         ValueKind::Cast { value, .. }
@@ -142,8 +141,8 @@ fn should_plan_pure_conditions_for_eager_checks() {
 }
 
 
-/// Deferred short-circuit, conditional and loop guard operands get planned
-/// concrete conditions without backend formula classification.
+/// Checks inside short-circuit, conditional and loop operands lower to
+/// planned check statements with pure concrete conditions.
 #[test]
 fn should_plan_deferred_value_checks_for_conditional_and_loop_guards() {
     let source = r#"module impl.anfdeferred;
@@ -173,26 +172,24 @@ func main(): i32 {
         let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
         let loaded = analysis.loaded.as_ref().expect("a loaded program");
         let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
-        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
         let mut planned: Vec<PlannedCheck> = Vec::new();
-        for (concrete_body, body) in program.bodies().iter().zip(plan.bodies()) {
-            let graph = &ownership.functions[concrete_body.function()];
-            clc::ir::concrete::for_each_operand(graph, |site, _| {
-                if let Some(check) = body.value_check(site) {
-                    planned.push(check.clone());
-                }
-            });
+        for body in plan.bodies_mut() {
+            for check in body.checks_mut().values() {
+                planned.push(check.clone());
+            }
         }
         assert!(
             planned.len() >= 3,
-            "the deferred index and division guards are planned, got {}",
+            "the branch index and division checks are planned, got {}",
             planned.len()
         );
         for check in &planned {
-            assert!(
-                check.condition.is_some(),
-                "the deferred guarded operation keeps a concrete condition: {check:?}"
-            );
+            let condition = check
+                .condition
+                .as_ref()
+                .expect("the branch check keeps a concrete condition");
+            assert!(!has_effect(condition), "check condition must be pure: {condition:?}");
         }
     });
 }

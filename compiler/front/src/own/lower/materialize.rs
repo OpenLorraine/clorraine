@@ -4,6 +4,124 @@ use super::*;
 use super::stability::{is_pure_value, mentions_type_param};
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Records a deferred fill and returns the marker value the consumer uses
+    /// until settlement.
+    pub(in crate::own) fn defer_materialize(
+        &mut self,
+        ty: Ty,
+        target: PendingTarget,
+        value: Value,
+        move_outs: Vec<Place>,
+        value_move_outs: Vec<Value>,
+        adopting: bool,
+    ) -> Value {
+        let marker = PENDING_TEMP_TAG | self.next_pending_fill;
+        self.next_pending_fill += 1;
+        self.pending_fills.insert(
+            marker,
+            PendingFill {
+                target,
+                value,
+                move_outs,
+                value_move_outs,
+                adopting,
+                settled: false,
+            },
+        );
+        Value::new(ty, ValueKind::Temp(marker))
+    }
+
+    /// Records a deferred fill into a real compiler temporary.
+    pub(in crate::own) fn defer_temp_fill(
+        &mut self,
+        ty: Ty,
+        temp: ir::TempId,
+        value: Value,
+        move_outs: Vec<Place>,
+        value_move_outs: Vec<Value>,
+        adopting: bool,
+    ) -> Value {
+        self.defer_materialize(
+            ty,
+            PendingTarget::Temp(temp),
+            value,
+            move_outs,
+            value_move_outs,
+            adopting,
+        )
+    }
+
+    /// Records a deferred fill into a named destination place.
+    pub(in crate::own) fn defer_place_fill(
+        &mut self,
+        ty: Ty,
+        place: Place,
+        value: Value,
+        move_outs: Vec<Place>,
+        value_move_outs: Vec<Value>,
+        adopting: bool,
+    ) -> Value {
+        self.defer_materialize(
+            ty,
+            PendingTarget::Place(place),
+            value,
+            move_outs,
+            value_move_outs,
+            adopting,
+        )
+    }
+
+    /// The pending fill carried by `value`, when it is a marker.
+    pub(in crate::own) fn pending_fill_at(&self, value: &Value) -> Option<&PendingFill> {
+        let marker = pending_marker_id(value)?;
+        self.pending_fills.get(&marker)
+    }
+
+    /// The real temporary a pending fill lands in, when it targets one.
+    pub(in crate::own) fn pending_temp_target(&self, value: &Value) -> Option<ir::TempId> {
+        match self.pending_fill_at(value)?.target {
+            PendingTarget::Temp(temp) => Some(temp),
+            PendingTarget::Place(_) => None,
+        }
+    }
+
+    /// Marks the pending fill carried by `value` settled and returns its
+    /// record the first time. Later reads of a cloned marker return `None` so
+    /// the fill is emitted only once.
+    pub(in crate::own) fn take_pending_fill(&mut self, value: &Value) -> Option<PendingFill> {
+        let marker = pending_marker_id(value)?;
+        let entry = self.pending_fills.get_mut(&marker)?;
+        if entry.settled {
+            return None;
+        }
+        entry.settled = true;
+        Some(entry.clone())
+    }
+
+    /// The value a settled pending fill produces without emitting it again.
+    pub(in crate::own) fn pending_result_value(&self, value: &Value) -> Option<Value> {
+        let fill = self.pending_fill_at(value)?;
+        Some(match &fill.target {
+            PendingTarget::Temp(temp) => {
+                Value::new(value.ty.clone(), ValueKind::Temp(*temp))
+            }
+            PendingTarget::Place(place) => {
+                Value::new(value.ty.clone(), ValueKind::Place(place.clone()))
+            }
+        })
+    }
+
+    /// The place a deferred fill's result names before settlement.
+    pub(in crate::own) fn pending_target_place(&self, fill: &PendingFill, ty: &Ty) -> Place {
+        match &fill.target {
+            PendingTarget::Temp(temp) => Place {
+                base: ir::PlaceBase::Temp(*temp),
+                projections: Vec::new(),
+                ty: ty.clone(),
+            },
+            PendingTarget::Place(place) => place.clone(),
+        }
+    }
     /// The declared type of a materialized temporary.
     ///
     /// A call expression's recorded type may still name the callee's type
@@ -63,16 +181,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Defers a side-effecting guarded operand into a temporary, evaluated once.
     ///
-    /// A runtime guard and the operation it protects both read the operand. An
-    /// operand with no side effect is safe to render twice, so it is returned
-    /// unchanged. A side-effecting one (a call such as `a[next()]` or
-    /// `10/d()`) is wrapped in a [`ValueKind::Materialize`] so both reads see
-    /// the same value and the call runs once. The assignment that fills the
-    /// temporary is emitted by the guard, which keeps it on the path where the
+    /// A runtime check and the operation it protects both read the operand.
+    /// An operand with no side effect is safe to render twice, so it is
+    /// returned unchanged. A side-effecting one (a call such as `a[next()]` or
+    /// `10/d()`) records a deferred fill so both reads see the same value and
+    /// the call runs once. Settlement emits the fill on the path where the
     /// operand is actually evaluated. A fixed array is left alone unless the
     /// operand is a call: C cannot assign a place read to a temporary, but a
     /// by-value fixed-array call is written through its hidden trailing
-    /// out-parameter, which the materialize guard arms emit.
+    /// out-parameter, which the deferred fill emits.
     pub(in crate::own) fn materialize_guard_operand(&mut self, value: Value) -> Value {
         if is_pure_value(&value) || value.ty.is_closure() {
             return value;
@@ -108,17 +225,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let temp = self.new_temp(ty.clone());
         self.mark_destination_temp(temp);
         self.register_pending_release(temp, &ty);
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: false,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), false)
     }
 
     /// Materializes a conditionally evaluated literal whose fields only a
@@ -134,17 +241,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let temp = self.new_temp(ty.clone());
         self.mark_destination_temp(temp);
         self.register_pending_release(temp, &ty);
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: false,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), false)
     }
 
     /// Routes a deferred carrier's conditional arms through the literal store.
@@ -234,26 +331,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// path that evaluates the operand, so a short-circuited index never runs.
     /// A constant or an index that already names storage is returned unchanged.
     pub(super) fn materialize_index(&mut self, index: Value) -> Value {
-        if matches!(
-            index.kind,
-            ValueKind::Int(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. }
-        ) {
+        if matches!(index.kind, ValueKind::Int(_) | ValueKind::Temp(_)) {
             return index;
         }
         if self.defer_move_outs > 0 {
             let ty = self.materialized_ty(&index);
             let temp = self.new_temp(ty.clone());
-            Value::new(
-                ty,
-                ValueKind::Materialize {
-                    temp: Some(temp),
-                    destination: None,
-                    value: Box::new(index),
-                    move_outs: Vec::new(),
-                    value_move_outs: Vec::new(),
-                    adopting: false,
-                },
-            )
+            self.defer_temp_fill(ty, temp, index, Vec::new(), Vec::new(), false)
         } else {
             self.materialize_value(index)
         }
@@ -291,17 +375,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             };
         if deferred {
             let temp = self.new_temp(ty.clone());
-            return Value::new(
-                ty,
-                ValueKind::Materialize {
-                    temp: Some(temp),
-                    destination: None,
-                    value: Box::new(value),
-                    move_outs: Vec::new(),
-                    value_move_outs: Vec::new(),
-                    adopting: false,
-                },
-            );
+            return self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), false);
         }
         self.materialize_value(value)
     }
@@ -453,17 +527,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn materialize_forced(&mut self, value: Value, adopting: bool) -> Value {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), adopting)
     }
 
     /// Builds the internal text-conversion call a template copy uses.

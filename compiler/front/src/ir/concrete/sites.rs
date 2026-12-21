@@ -101,11 +101,6 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
         ValueKind::ClosureCall { callable, args } => {
             std::iter::once(&**callable).chain(args.iter()).collect()
         }
-        ValueKind::Materialize {
-            value,
-            value_move_outs,
-            ..
-        } => std::iter::once(&**value).chain(value_move_outs.iter()).collect(),
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
         | ValueKind::Place(_)

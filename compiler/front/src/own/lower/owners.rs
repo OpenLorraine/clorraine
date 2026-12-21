@@ -5,19 +5,14 @@ use super::stability::mentions_type_param;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(in crate::own) fn lowered_view_provenance(&self, value: &Value) -> Provenance {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return match fill.target {
+                PendingTarget::Place(_) => Provenance::None,
+                PendingTarget::Temp(temp) => Provenance::Temp(temp),
+            };
+        }
         match &value.kind {
-            // A named destination is a generated binding whose own scope owns
-            // the value; a view never projects out of a carrier, so the view
-            // provenance of this form names no temporary.
-            ValueKind::Materialize {
-                destination: Some(_),
-                ..
-            } => Provenance::None,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                ..
-            }
-            | ValueKind::Temp(temp) => Provenance::Temp(*temp),
+            ValueKind::Temp(temp) => Provenance::Temp(*temp),
             ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => {
                 self.lowered_view_provenance(base)
             }
@@ -53,31 +48,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Collects the statement temporaries a lowered value reads through.
     pub(super) fn collect_lowered_temp_owners(&self, value: &Value, owners: &mut BTreeSet<ir::TempId>) {
-        match &value.kind {
-            ValueKind::Materialize {
-                temp,
-                destination,
-                value: inner,
-                move_outs: _,
-                value_move_outs: _,
-                adopting: _,
-            } => {
-                // A view-typed temporary owns no storage and is never released,
-                // so only an owning temporary is a loan owner; a type that may
-                // own once substituted is one too, because an owning instance
-                // releases the temporary and every view derived from it must
-                // not outlive that release. A named destination is owned by
-                // its binding, whose own scope carries the loan, so it names
-                // no temporary owner. The wrapped value may itself read
-                // through a temporary (a slice of an element of a call result),
-                // so the walk continues into it.
-                if destination.is_none() {
-                    if let Some(temp) = temp {
-                        owners.insert(*temp);
-                    }
-                }
-                self.collect_lowered_temp_owners(inner, owners);
+        if let Some(fill) = self.pending_fill_at(value) {
+            if let PendingTarget::Temp(temp) = fill.target {
+                owners.insert(temp);
             }
+            self.collect_lowered_temp_owners(&fill.value, owners);
+            return;
+        }
+        match &value.kind {
             ValueKind::Temp(temp) => {
                 // A transfer temporary's value travels to a binding that owns
                 // it, so only a destination temporary is a loan owner.
@@ -172,6 +150,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         view_position: bool,
         owners: &mut BTreeSet<LoanOwner>,
     ) {
+        if let Some(fill) = self.pending_fill_at(value) {
+            if view_position {
+                if let PendingTarget::Temp(temp) = fill.target {
+                    if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
+                        owners.insert(LoanOwner::Temp(temp));
+                    }
+                    if let Some(carried) = self.temp_carried_owners.get(&temp) {
+                        owners.extend(carried.iter().cloned());
+                    }
+                }
+            }
+            self.collect_carried_view_owners(&fill.value, view_position, owners);
+            return;
+        }
         match &value.kind {
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.collect_carried_view_owners(base, view_position, owners);
@@ -212,23 +204,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         self.collect_carried_view_owners(fill, true, owners);
                     }
                 }
-            }
-            ValueKind::Materialize {
-                temp,
-                value: inner,
-                ..
-            } => {
-                if view_position {
-                    if let Some(temp) = temp {
-                        if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
-                            owners.insert(LoanOwner::Temp(*temp));
-                        }
-                        if let Some(carried) = self.temp_carried_owners.get(temp) {
-                            owners.extend(carried.iter().cloned());
-                        }
-                    }
-                }
-                self.collect_carried_view_owners(inner, view_position, owners);
             }
             ValueKind::Temp(temp) => {
                 if view_position {

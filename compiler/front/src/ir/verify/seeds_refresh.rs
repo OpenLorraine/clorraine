@@ -87,13 +87,6 @@ fn arm_refresh_is_required(statement: &str) {
     assert_eq!(caught(result, "t::f"), Invariant::DoubleRelease);
 }
 
-/// A literal arm moving a field of the destination out through a
-/// conditional of the destination itself.
-#[test]
-fn an_arm_moving_out_through_a_materialized_conditional_must_take_the_save_anew() {
-    arm_refresh_is_required(r#"p = ok ? Pair { a: (c ? p : mkP()).a, b: stringOf("y") } : Pair { a: stringOf("x"), b: stringOf("z") };"#);
-}
-
 /// A literal arm lending the destination to a `borrow` callee.
 #[test]
 fn a_literal_arm_lending_the_destination_writably_must_take_the_save_anew() {
@@ -128,14 +121,6 @@ fn a_call_arm_lending_an_element_of_the_destination_array_must_take_the_save_ane
         ops.remove(saves[1]);
     });
     assert_eq!(caught(result, "t::f"), Invariant::DoubleRelease);
-}
-
-/// A literal arm passing a literal that moves a field of the destination to
-/// a `const` call: the verifier derives the move itself, so the arm must
-/// take the save anew whatever the planner's own trigger decides.
-#[test]
-fn an_arm_moving_into_a_call_argument_literal_must_take_the_save_anew() {
-    arm_refresh_is_required(r#"p = ok ? Pair { a: look(Pair { a: p.b, b: stringOf("x") }), b: stringOf("y") } : mkP();"#);
 }
 
 /// A call arm through a func-typed local lending the destination: the

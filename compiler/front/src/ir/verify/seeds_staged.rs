@@ -115,19 +115,9 @@ fn a_staged_literal_without_its_field_work_is_reported() {
             .find(|(name, _)| name == "v")
             .expect("the fixed-array field")
             .1;
+        let _ = (temp, place.clone());
         let ty = field.ty.clone();
-        let read = Value::new(ty.clone(), ValueKind::Place(place.clone()));
-        *field = Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(read),
-                move_outs: vec![place],
-                value_move_outs: Vec::new(),
-                adopting: true,
-            },
-        );
+        *field = Value::new(ty.clone(), ValueKind::Place(place));
     }, |fixture, plan| {
         let found = sites(fixture.graph("t::f"), |statement| {
             matches!(statement, Statement::Assign { target, .. } if target.projections.is_empty() && target.base == PlaceBase::Local("w".to_owned()))

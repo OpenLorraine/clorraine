@@ -1456,7 +1456,7 @@ fn should_split_a_draining_flat_loop_condition_before_the_callable_designator() 
     assert_contains(
         tag,
         body,
-        "    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0 : a).call)(5);\n    __cl_tmp1 = (__cl_tmp4 > 0);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp5 = __cl_tmp1;\n    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    if (!(__cl_tmp5)) break;",
+        "    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0 : a).call)(5);\n    __cl_tmp1 = (__cl_tmp4 > 0);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp5 = __cl_tmp1;\n    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    if (!(__cl_tmp5)) break;",
     );
     assert_absent(tag, body, "(__cl_tmp0 = ");
 }
@@ -2170,12 +2170,13 @@ fn should_check_a_field_inside_its_branch_when_an_initializer_arm_stores_a_liter
         &body,
         &format!("    if (__cl_tmp0) {{\n{check}\n    __cl_tmp1.b = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];\n    __cl_tmp1.a = 1;"),
     );
-    // A conditional array field checks its element on the chosen branch,
-    // after the earlier element's call.
+    // A conditional array field checks its element on the chosen branch
+    // after the earlier element's call, before either element is stored; the
+    // second store branch reuses the condition temporary.
     assert_contains(
         tag,
         &body,
-        &format!("    __cl_tmp2 = cl_spec_eotimpl_initarms_flag;\n    if (__cl_tmp2) {{\n    __cl_tmp3 = cl_spec_eotimpl_initarms_say(1);\n    }} else {{\n    }}\n    if (__cl_tmp2) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = __cl_tmp3;\n{check}\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+        &format!("    __cl_tmp2 = cl_spec_eotimpl_initarms_flag;\n    if (__cl_tmp2) {{\n    __cl_tmp3 = cl_spec_eotimpl_initarms_say(1);\n{check}\n    }} else {{\n    }}\n    if (__cl_tmp2) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = __cl_tmp3;\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
     );
     assert_eq!(body.matches("cl_trap(\"E11211\"").count(), 2, "{tag}: check count:\n{body}");
 }

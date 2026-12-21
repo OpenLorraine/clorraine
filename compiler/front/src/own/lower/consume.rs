@@ -15,9 +15,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// value consumed inside an aggregate literal or stored into an element.
     ///
     /// The preparation stays deferred so the fill runs where the value is
-    /// consumed: a fresh call root is bound through the guard-emitter
-    /// materialization, a run-time index is pinned, and the field or element
-    /// projection then moves out of the bound temporary. The consuming
+    /// consumed: a fresh call root is bound through a pending deferred fill,
+    /// a run-time index is pinned, and the field or element projection then
+    /// moves out of the bound temporary. The consuming
     /// destination adopts the value and empties the temporary; without that,
     /// a loop's reassigned-temp drop would free what the destination owns.
     /// A value that already names no storage is returned unchanged.
@@ -54,17 +54,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             Some(temp) => temp,
             None => self.new_temp(ty.clone()),
         };
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: vec![source],
-                value_move_outs: Vec::new(),
-                adopting: true,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, vec![source], Vec::new(), true)
     }
 
     /// Lowers a consumed projection of a conditional per arm.
@@ -106,11 +96,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Lowers a guarded projection of a conditional into a deferred carrier.
     ///
-    /// The operand runs only on the path its guard reaches, so the per-arm
-    /// move-out cannot be eager branch statements. Each arm binds its
+    /// The operand runs only on the path its conditional reaches, so the
+    /// per-arm move-out cannot be eager branch statements. Each arm binds its
     /// ownerless root through the deferred fill, the projection chain is
-    /// rebuilt on the arm, and the chosen member moves into one carrier the
-    /// guard emitter fills where the operand is evaluated. A fresh arm's root
+    /// rebuilt on the arm, and the chosen member moves into one carrier that
+    /// settlement fills where the operand is evaluated. A fresh arm's root
     /// releases only its un-moved fields, and a place-rooted arm stays a place
     /// the carrier copies and empties.
     ///
@@ -161,16 +151,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else_value: Box::new(else_value),
             },
         );
-        Value::new(
+        self.defer_temp_fill(
             result_ty,
-            ValueKind::Materialize {
-                temp: Some(carrier),
-                destination: None,
-                value: Box::new(conditional),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting,
-            },
+            carrier,
+            conditional,
+            Vec::new(),
+            Vec::new(),
+            adopting,
         )
     }
 
@@ -383,50 +370,53 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// one, such a value keeps its existing form.
     pub(super) fn settle_consumed_arm(&mut self, value: Value, carrier: Option<ir::TempId>) -> Value {
         let value = self.consume_place_into(value, carrier);
-        let kind = value.kind;
-        let ValueKind::Materialize {
-            temp,
-            destination,
-            value: inner,
-            move_outs,
-            ..
-        } = kind
-        else {
-            let value = Value::new(value.ty, kind);
-            let Some(carrier) = carrier else {
-                return value;
-            };
-            let ty = value.ty.clone();
-            let place = Place {
-                base: ir::PlaceBase::Temp(carrier),
-                projections: Vec::new(),
-                ty: ty.clone(),
-            };
-            self.emit_assigned_into_target(&place, value);
-            return Value::new(ty, ValueKind::Temp(carrier));
-        };
-        let inner = self.settle_projection_base(*inner);
-        let ty = inner.ty.clone();
-        let (place, result) = match destination {
-            Some(place) => {
-                let result = Value::new(place.ty.clone(), ValueKind::Place(place.clone()));
-                (place, result)
+        if self
+            .pending_fill_at(&value)
+            .is_some_and(|fill| fill.settled)
+        {
+            if let Some(result) = self.pending_result_value(&value) {
+                return result;
             }
-            None => {
-                let temp =
-                    temp.expect("a materialization names a temporary or a destination");
-                let place = Place {
-                    base: ir::PlaceBase::Temp(temp),
-                    projections: Vec::new(),
-                    ty: ty.clone(),
-                };
-                (place.clone(), Value::new(ty, ValueKind::Temp(temp)))
-            }
-        };
-        self.emit_assigned_into_target(&place, inner);
-        for source in move_outs {
-            self.emit(Statement::MoveOut { place: source });
         }
-        result
+        if let Some(fill) = self.take_pending_fill(&value) {
+            let PendingFill {
+                target,
+                value: inner,
+                move_outs,
+                ..
+            } = fill;
+            let inner = self.settle_projection_base(inner);
+            let ty = inner.ty.clone();
+            let (place, result) = match target {
+                PendingTarget::Place(place) => {
+                    let result = Value::new(place.ty.clone(), ValueKind::Place(place.clone()));
+                    (place, result)
+                }
+                PendingTarget::Temp(temp) => {
+                    let place = Place {
+                        base: ir::PlaceBase::Temp(temp),
+                        projections: Vec::new(),
+                        ty: ty.clone(),
+                    };
+                    (place, Value::new(ty, ValueKind::Temp(temp)))
+                }
+            };
+            self.emit_assigned_into_target(&place, inner);
+            for source in move_outs {
+                self.emit(Statement::MoveOut { place: source });
+            }
+            return result;
+        }
+        let Some(carrier) = carrier else {
+            return value;
+        };
+        let ty = value.ty.clone();
+        let place = Place {
+            base: ir::PlaceBase::Temp(carrier),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit_assigned_into_target(&place, value);
+        Value::new(ty, ValueKind::Temp(carrier))
     }
 }

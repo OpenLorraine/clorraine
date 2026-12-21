@@ -191,9 +191,6 @@ fn replace_temp(value: &mut crate::ir::Value, temp: crate::ir::TempId, replaceme
                 + replace_temp(lo, temp, replacement)
                 + replace_temp(hi, temp, replacement);
         }
-        ValueKind::Materialize { value: inner, .. } => {
-            found += replace_temp(inner, temp, replacement);
-        }
         _ => {}
     }
     found

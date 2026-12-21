@@ -399,7 +399,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 self.materialize_check_result(value)
             };
-            let pin = pin || (!messages.is_empty() && crate::ir::value_needs_guards(&value));
+            let pin = pin || (!messages.is_empty() && super::lower::checks::value_has_runtime_check(&value));
             if pin {
                 self.pin_update_value(value)
             } else {

@@ -316,6 +316,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.literal_settle_scope = true;
         let saved_registration = self.next_registration;
         let saved_owned_temp = self.next_owned_temp;
+        let saved_pending_fills = self.pending_fills.clone();
+        let saved_next_pending_fill = self.next_pending_fill;
         let saved_parked = std::mem::take(&mut self.rolled_back_generated);
         let saved_escape_owners = std::mem::take(&mut self.reported_escape_owners);
         let saved_returns = self.returns.clone();
@@ -510,6 +512,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.literal_settle_scope = saved_literal_settle_scope;
         self.next_registration = saved_registration;
         self.next_owned_temp = saved_owned_temp;
+        self.pending_fills = saved_pending_fills;
+        self.next_pending_fill = saved_next_pending_fill;
         self.rolled_back_generated = saved_parked;
         self.reported_escape_owners = saved_escape_owners;
         self.returns = saved_returns;

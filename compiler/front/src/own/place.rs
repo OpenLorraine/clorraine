@@ -2725,6 +2725,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// storage — names no binding here. A view array contributes one root per
     /// element and fill value.
     fn lowered_root_bindings(&self, value: &Value, roots: &mut BTreeSet<usize>) {
+        if let Some(fill) = self.pending_fill_at(value) {
+            match &fill.target {
+                PendingTarget::Place(place) => self.note_lowered_place_root(place, roots),
+                PendingTarget::Temp(_) => self.lowered_root_bindings(&fill.value, roots),
+            }
+            return;
+        }
         match &value.kind {
             ValueKind::Place(place) => self.note_lowered_place_root(place, roots),
             ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => {
@@ -2763,16 +2770,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } => {
                 self.lowered_root_bindings(then_value, roots);
                 self.lowered_root_bindings(else_value, roots);
-            }
-            // A materialized owner fills a named destination; that binding is
-            // the storage the view reads. A temporary materialization keeps
-            // the value chain below it.
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => self.note_lowered_place_root(place, roots),
-            ValueKind::Materialize { value: inner, .. } => {
-                self.lowered_root_bindings(inner, roots);
             }
             _ => {}
         }

@@ -23,12 +23,6 @@ impl<'a> Emitter<'a> {
         self.planned(self.stmt_site.as_ref()?)
     }
 
-    /// The planned operations at the site of `value`, an operand of the body
-    /// being written.
-    pub(super) fn value_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a [Operation]> {
-        self.planned(self.sites.site(value)?)
-    }
-
     /// Whether the store being written transfers ownership.
     pub(super) fn store_owned(&self) -> Option<bool> {
         self.store_ops.map(transfers)
@@ -91,14 +85,6 @@ impl<'a> Emitter<'a> {
         self.body_plan
             .zip(self.stmt_site.as_ref())
             .is_some_and(|(plan, site)| plan.reads_base(site))
-    }
-
-    /// True when `value` carries a deferred fill.
-    pub(super) fn move_has_deferred_fill(&self, value: &Value) -> bool {
-        self.sites
-            .site(value)
-            .zip(self.body_plan)
-            .is_some_and(|(site, plan)| plan.has_deferred_fill(site))
     }
 
     /// True when `value` names stable storage.
@@ -172,10 +158,6 @@ impl<'a> Emitter<'a> {
         self.body_plan?.conditional(&site)
     }
 
-    /// The per-arm plan of the owned conditional `value`.
-    pub(super) fn conditional_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::ConditionalPlan> {
-        self.body_plan?.conditional(self.sites.site(value)?)
-    }
 }
 
 /// True when the operations transfer ownership: they release, save, stage,

@@ -1,4 +1,4 @@
-//! Constant evaluation for guards, fills, and literal zero values.
+//! Constant evaluation for fills, placeholders, and literal zero values.
 
 use clc_front::backend::ast::BinaryOp;
 use clc_front::backend::ir::{Value, ValueKind};
@@ -6,29 +6,7 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::scalar_of;
 
-/// Renders the move-out zero of a fixed-array parameter as comma operands.
-///
-/// The parameter is C-adjusted to a pointer, so `cl_zero` cannot take its
-/// `sizeof`; each deepest element is zeroed instead, which empties every
-/// handle the deferred `take` move-out transferred.
-pub(in crate::codegen) fn array_param_zero_expr(c_name: &str, element: &Ty, extents: &[usize]) -> Vec<String> {
-    match extents.split_first() {
-        None => vec![format!("(cl_zero(&{c_name}))")],
-        Some((head, tail)) => {
-            let mut parts = Vec::new();
-            for index in 0..*head {
-                parts.extend(array_param_zero_expr(
-                    &format!("{c_name}[{index}]"),
-                    element,
-                    tail,
-                ));
-            }
-            parts
-        }
-    }
-}
-
-/// True when a value is a constant shape the guard may evaluate.
+/// True when a value is a constant shape the emitter may fold.
 ///
 /// The shape admits literals, casts, unary forms, binary expressions, and
 /// materialized constants. `constant_integer` evaluates integer operations
@@ -59,12 +37,11 @@ pub(in crate::codegen) fn guard_constant_shape(value: &Value) -> bool {
                 && guard_constant_shape(then_value)
                 && guard_constant_shape(else_value)
         }
-        ValueKind::Materialize { value, .. } => guard_constant_shape(value),
         _ => false,
     }
 }
 
-/// The constant value a guard may use.
+/// The constant integer value of a foldable shape.
 fn constant_guard_integer(value: &Value) -> Option<i128> {
     if guard_constant_shape(value) {
         constant_integer(value)
@@ -87,7 +64,6 @@ pub(in crate::codegen) fn constant_fill_integer(value: &Value) -> Option<i128> {
                 matches!(op, clc_front::backend::ast::UnaryOp::Neg | clc_front::backend::ast::UnaryOp::BitNot)
                     && fill_constant_shape(operand)
             }
-            ValueKind::Materialize { value, .. } => fill_constant_shape(value),
             _ => false,
         }
     }
@@ -98,11 +74,11 @@ pub(in crate::codegen) fn constant_fill_integer(value: &Value) -> Option<i128> {
     }
 }
 
-/// True when a divisor is a constant zero the renderer must trap.
+/// True when a divisor is a constant zero the renderer must spell as a placeholder.
 ///
 /// A finite float expression cast to an integer (`i32(0.5)`, `i32(0.0)`,
 /// `i32(f32(0.0))`) is zero when its C truncation is zero. An out-of-range or
-/// non-finite cast also selects the placeholder: the E11212 float guard runs
+/// non-finite cast also selects the placeholder: the E11212 float check runs
 /// first, so the E11210 placeholder is dead and the reported fault stays
 /// E11212.
 pub(in crate::codegen) fn constant_zero_value(value: &Value) -> bool {
@@ -120,13 +96,10 @@ pub(in crate::codegen) fn constant_zero_value(value: &Value) -> bool {
                 }
             }
         }
-        ValueKind::Materialize { value: inner, .. } => {
-            return constant_zero_value(inner);
-        }
         _ => {}
     }
     // A nested out-of-range float cast makes the whole always-evaluated
-    // integer expression a dead placeholder: the E11212 guard runs first.
+    // integer expression a dead placeholder: the E11212 check runs first.
     contains_dead_float_cast(value)
 }
 
@@ -188,7 +161,6 @@ pub(in crate::codegen) fn contains_dead_float_cast(value: &Value) -> bool {
                 contains_dead_float_cast(condition)
             }
         }
-        ValueKind::Materialize { value: inner, .. } => contains_dead_float_cast(inner),
         _ => false,
     }
 }
@@ -219,7 +191,7 @@ pub(in crate::codegen) fn float_cast_is_out_of_range(ty: &Ty, number: f64) -> bo
 /// True when an integer cast of a float expression truncates to zero.
 ///
 /// An out-of-range or non-finite cast is treated as zero here: the E11212
-/// float guard runs first, so the E11210 placeholder is dead and the reported
+/// float check runs first, so the E11210 placeholder is dead and the reported
 /// fault stays E11212.
 pub(in crate::codegen) fn float_cast_zero(value: &Value, inner: &Value) -> Option<bool> {
     let clc_front::backend::types::TyKind::Scalar(scalar) = value.ty.kind else {
@@ -314,7 +286,6 @@ pub(in crate::codegen) fn float_constant(value: &Value) -> Option<f64> {
                 _ => Some(result),
             }
         }
-        ValueKind::Materialize { value: inner, .. } => float_constant(inner),
         _ => None,
     }
 }
@@ -322,7 +293,7 @@ pub(in crate::codegen) fn float_constant(value: &Value) -> Option<f64> {
 
 /// Evaluates an integer constant with the C wrap and shift-mask rules.
 ///
-/// The guard, fill, and renderer decisions must recognize the value the C
+/// The check, fill, and renderer decisions must recognize the value the C
 /// compiler sees: casts truncate, unary negation and bitwise not wrap at their
 /// type, binary arithmetic wraps at its result type, and a shift count masks
 /// at the left operand's width. A non-constant value returns `None`.

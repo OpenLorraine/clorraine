@@ -1032,7 +1032,6 @@ fn value_mentions_type_param(value: &Value) -> bool {
         ValueKind::ClosureCall { callable, args } => {
             value_mentions_type_param(callable) || args.iter().any(value_mentions_type_param)
         }
-        ValueKind::Materialize { value, .. } => value_mentions_type_param(value),
         _ => false,
     }
 }
@@ -1333,17 +1332,6 @@ fn resolved_ir_value_ty(
         // that fills it resolves it, exactly as the emitter resolves the
         // temporary it declares.
         ValueKind::Temp(id) => resolved_ir_temp_ty(*id, bindings, function, program, sema),
-        // A materialized operand carries the value it holds, so an opaque
-        // carrier resolves through that value — a guarded conditional take's
-        // selected member, for example.
-        ValueKind::Materialize { value: inner, .. } => {
-            let resolved = resolved_ir_value_ty(inner, bindings, function, program, sema);
-            if resolved.is_unknown() {
-                ty
-            } else {
-                resolved
-            }
-        }
         _ => ty,
     }
 }
@@ -1572,7 +1560,6 @@ fn walk_value(
             walk_value(hi, bindings, function, program, sema, mono, enclosing);
         }
         ValueKind::IsNaN(inner) => walk_value(inner, bindings, function, program, sema, mono, enclosing),
-        ValueKind::Materialize { value, .. } => walk_value(value, bindings, function, program, sema, mono, enclosing),
         ValueKind::Closure { captures, .. } => {
             for capture in captures {
                 walk_value(capture, bindings, function, program, sema, mono, enclosing);

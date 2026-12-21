@@ -187,7 +187,6 @@ fn moves_in(value: &Value, moving: bool, destination: &Place, facts: &ModifyFact
             then_value,
             else_value,
         } => within(condition, false) || within(then_value, moving) || within(else_value, moving),
-        ValueKind::Materialize { value: inner, .. } => within(inner, moving),
         ValueKind::Call { args, receiver, .. } => {
             receiver.as_deref().is_some_and(|receiver| within(receiver, false)) || arguments(value, args)
         }
@@ -196,14 +195,7 @@ fn moves_in(value: &Value, moving: bool, destination: &Place, facts: &ModifyFact
         ValueKind::Closure { .. } => false,
         _ => match named_place(value) {
             Some(place) => moving && overlaps(&place, destination) && (facts.owns)(value),
-            // A field or element of a materialized value moves the whole
-            // materialized value out of its sources first.
-            None => match projection_root(value) {
-                Some(root) if matches!(root.kind, ValueKind::Materialize { .. }) => {
-                    within(root, moving) || children(value).into_iter().skip(1).any(|child| within(child, false))
-                }
-                _ => children(value).into_iter().any(|child| within(child, false)),
-            },
+            None => children(value).into_iter().any(|child| within(child, false)),
         },
     }
 }
@@ -273,7 +265,6 @@ fn children(value: &Value) -> Vec<&Value> {
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
-        ValueKind::Materialize { value: inner, .. } => vec![inner],
         _ => Vec::new(),
     }
 }
@@ -296,16 +287,6 @@ fn named_place(value: &Value) -> Option<Place> {
             };
             place.projections.push(Projection::Element(constant));
             Some(place)
-        }
-        _ => None,
-    }
-}
-
-/// The value a chain of field and element selections starts from.
-fn projection_root(value: &Value) -> Option<&Value> {
-    match &value.kind {
-        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
-            projection_root(base).or(Some(base.as_ref()))
         }
         _ => None,
     }

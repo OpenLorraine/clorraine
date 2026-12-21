@@ -254,7 +254,6 @@ fn fact_key(place: &Place) -> String {
 fn written(statement: Option<&Statement>, roots: &[&Value]) -> Vec<Place> {
     fn visit(value: &Value, out: &mut Vec<Place>) {
         match &value.kind {
-            ValueKind::Materialize { .. } => out.extend(projected_place(value)),
             ValueKind::Unary { op, operand }
                 if matches!(
                     op,

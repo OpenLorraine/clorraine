@@ -49,7 +49,6 @@ impl Checker<'_> {
                     || self.changes_in(then_value, moving, destination)
                     || self.changes_in(else_value, moving, destination)
             }
-            ValueKind::Materialize { value: inner, .. } => self.changes_in(inner, moving, destination),
             ValueKind::Call { args, receiver, callee, .. } => {
                 let modes = match receiver.as_deref() {
                     Some(callable) => function_modes(callable),
@@ -165,7 +164,6 @@ fn function_modes(callable: &Value) -> Vec<Mode> {
 /// True when a value is a fill, or a selection from one.
 fn filled(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Materialize { .. } => true,
         ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => filled(base),
         _ => false,
     }

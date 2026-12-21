@@ -244,7 +244,6 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
             note_value(hi, read, null_shape);
         }
         ValueKind::IsNaN(inner) => note_value(inner, read, null_shape),
-        ValueKind::Materialize { value: inner, .. } => note_value(inner, read, null_shape),
         ValueKind::Closure { captures, .. } => {
             for capture in captures {
                 note_value(capture, read, null_shape);

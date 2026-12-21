@@ -3,7 +3,7 @@
 //! An A-normal-form body keeps every effect at statement level. A call may
 //! appear only as the whole right-hand side of an assignment, adoption,
 //! pointer store or discard, or as a call statement; templates, closures,
-//! closure calls, intrinsics, guarded materializations, effects attached to a
+//! closure calls, intrinsics, expression-level fills, effects attached to a
 //! conditional value, and update operators are retired effect forms. Check
 //! statements carry pure operands, every check site has a planned decision,
 //! and a planned condition is itself pure. Terminator values and move-out
@@ -135,7 +135,6 @@ fn effect_form(kind: &ValueKind) -> bool {
         kind,
         ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
             | ValueKind::Closure { .. }
-            | ValueKind::Materialize { .. }
     )
 }
 
@@ -156,7 +155,6 @@ fn check_rhs(
             Ok(())
         }
         ValueKind::Text { value, .. } => check_no_effects(function, at, value, &ctx.child(0)),
-        ValueKind::Materialize { .. } => check_materialize(function, at, value, ctx),
         ValueKind::Closure { captures, .. } => {
             for (position, capture) in captures.iter().enumerate() {
                 check_no_effects(function, at, capture, &ctx.child(position as u32))?;
@@ -206,12 +204,6 @@ fn check_no_effects(
             return Ok(());
         }
     }
-    // A materialization is a deferred carrier: its fill runs only on the
-    // evaluated path, so its value is validated like a statement right-hand
-    // side instead of as an eager nested effect.
-    if matches!(value.kind, ValueKind::Materialize { .. }) {
-        return check_materialize(function, at, value, ctx);
-    }
     if effect_form(&value.kind)
         || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
     {
@@ -245,31 +237,6 @@ fn check_discard(
         return check_planned_arm(function, at, else_value, &ctx.child(2));
     }
     check_rhs(function, at, value, ctx)
-}
-
-/// Checks a materialization planned at this operand site.
-fn check_materialize(
-    function: &str,
-    at: &dyn Fn() -> String,
-    value: &Value,
-    ctx: &Ctx<'_>,
-) -> Result<(), Violation> {
-    if ctx.plan.operations(&ctx.site).is_none() {
-        return Err(nested(function, at));
-    }
-    let ValueKind::Materialize {
-        value: inner,
-        value_move_outs,
-        ..
-    } = &value.kind
-    else {
-        unreachable!("the caller matched a materialization");
-    };
-    check_rhs(function, at, inner, &ctx.child(0))?;
-    for (position, moved) in value_move_outs.iter().enumerate() {
-        check_no_effects(function, at, moved, &ctx.child(1 + position as u32))?;
-    }
-    Ok(())
 }
 
 /// Checks an arm of a planned owned conditional: calls are evaluated on the
@@ -406,8 +373,7 @@ fn check_pure(
         }
         ValueKind::Index { .. }
         | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-        | ValueKind::Closure { .. }
-        | ValueKind::Materialize { .. } => Err(nested(function, at)),
+        | ValueKind::Closure { .. } => Err(nested(function, at)),
     }
 }
 

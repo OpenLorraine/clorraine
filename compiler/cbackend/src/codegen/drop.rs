@@ -215,85 +215,6 @@ impl<'a> Emitter<'a> {
         self.push("    }");
     }
 
-    /// Renders the null-safe release `id` of a C lvalue as an expression.
-    ///
-    /// A release that must embed inside an expression — a guarded operand
-    /// re-materialized on a conditional path — cannot be a statement. A handle
-    /// becomes `(x ? (deleter(x), x = NULL) : 0)`; a fixed array joins its
-    /// element releases with commas; a struct joins its owned fields. Returns
-    /// `None` when the recipe has no expression form (a growable array's
-    /// element loop), so the caller leaves the value as it is.
-    pub(super) fn release_expr_text(&self, c_name: &str, id: RecipeId) -> Option<String> {
-        let recipe = self.recipe(id);
-        if !recipe.expression() {
-            return None;
-        }
-        if let Some(call) = helper_call(c_name, recipe) {
-            return Some(call);
-        }
-        match recipe.kind() {
-            RecipeKind::Handle { deleter } => {
-                let deleter = self.deleter_symbol(deleter);
-                let null = self.null_literal();
-                Some(format!(
-                    "({c_name} ? ({deleter}({c_name}), {c_name} = {null}) : 0)"
-                ))
-            }
-            // A box releases its pointee through the generated helper, then
-            // frees the block and empties the place.
-            RecipeKind::Box { .. } => {
-                let helper = box_helper(recipe);
-                let null = self.null_literal();
-                Some(format!(
-                    "({c_name} ? ({helper}({c_name}), {c_name} = {null}) : 0)"
-                ))
-            }
-            RecipeKind::FixedArray { extents, element, .. } => self.fixed_array_release_expr(c_name, *element, extents),
-            // A growable container whose elements need no release frees its
-            // buffer and resets the count as one expression; the element loop
-            // has no expression form.
-            RecipeKind::Growable { element: Some(_), .. } => None,
-            RecipeKind::Growable { element: None, buffer, .. } => {
-                let RecipeKind::Handle { deleter } = self.recipe(*buffer).kind() else {
-                    return None;
-                };
-                let data = format!("{c_name}.data");
-                let deleter = self.deleter_symbol(deleter);
-                let null = self.null_literal();
-                Some(format!(
-                    "({data} ? ({deleter}({data}), {data} = {null}, {c_name}.count = 0) : 0)"
-                ))
-            }
-            RecipeKind::Struct { fields, .. } => {
-                let mut parts = Vec::new();
-                for (field, recipe) in fields {
-                    let base = suffix_base(c_name);
-                    parts.push(self.release_expr_text(&format!("{base}.{}", super::member_c_name(field)), *recipe)?);
-                }
-                if parts.is_empty() {
-                    Some("0".to_owned())
-                } else {
-                    Some(parts.join(", "))
-                }
-            }
-        }
-    }
-
-    /// Renders the element releases of a fixed array as one comma expression.
-    fn fixed_array_release_expr(&self, c_name: &str, element: RecipeId, extents: &[usize]) -> Option<String> {
-        match extents.split_first() {
-            None => self.release_expr_text(c_name, element),
-            Some((head, tail)) => {
-                let mut parts = Vec::new();
-                for index in 0..*head {
-                    let base = suffix_base(c_name);
-                    parts.push(self.fixed_array_release_expr(&format!("{base}[{index}]"), element, tail)?);
-                }
-                Some(parts.join(", "))
-            }
-        }
-    }
-
     /// The struct and fixed-array types the plan releases through a helper,
     /// each with its type key and the recipe its helper body spells.
     pub(super) fn planned_drop_helpers(&self) -> (Vec<(String, RecipeId)>, Vec<(String, RecipeId)>) {
@@ -338,7 +259,7 @@ impl<'a> Emitter<'a> {
     /// The identity was resolved once in the handle's declaring module, so an
     /// ordinary function mangles its own module and an `ffi` function keeps
     /// its C name. A dotted written name is never passed to either spelling.
-    fn deleter_symbol(&self, deleter: &Deleter) -> String {
+    pub(super) fn deleter_symbol(&self, deleter: &Deleter) -> String {
         match deleter {
             Deleter::Builtin(name) | Deleter::Ffi { name } => name.clone(),
             Deleter::Native { module, name } => self.function_symbol(module, name),
@@ -354,7 +275,7 @@ impl<'a> Emitter<'a> {
 /// whether it is an array object or an array parameter the C declaration has
 /// already turned into a pointer. Every helper returns 0, so the call is also
 /// a complete operand of a comma expression.
-fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String> {
+pub(super) fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String> {
     let helper = recipe.helper()?;
     Some(match helper.family() {
         HelperFamily::Array => format!("cl_drop_arr__{}({c_name})", helper.key()),
@@ -363,7 +284,7 @@ fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String> {
 }
 
 /// The box helper that releases a box recipe's pointee.
-fn box_helper(recipe: RecipeView<'_>) -> String {
+pub(super) fn box_helper(recipe: RecipeView<'_>) -> String {
     match &recipe.ty().kind {
         TyKind::Box(inner) => format!("cl_box_drop__{}", type_key(inner)),
         _ => format!("cl_box_drop__{}", type_key(recipe.ty())),
@@ -379,7 +300,7 @@ fn box_helper(recipe: RecipeView<'_>) -> String {
 /// strict C build rejects. Identifier, member, index, and already
 /// parenthesized bases keep their existing spelling, so every other emitted
 /// release stays byte-identical.
-fn suffix_base(c_name: &str) -> String {
+pub(super) fn suffix_base(c_name: &str) -> String {
     if c_name.starts_with('*') || c_name.starts_with('&') {
         format!("({c_name})")
     } else {

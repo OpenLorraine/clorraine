@@ -166,6 +166,53 @@ pub(in crate::own) use global_uses::{
     collect_global_value_uses, function_identity, take_path_is_view, TakeCallArgument, TakeViewRequirement,
 };
 
+/// High bit set on a temporary id that stands for a deferred fill rather
+/// than a real compiler temporary.
+///
+/// A deferred fill is stored in the checker's pending table while lowering;
+/// its value is an ordinary `Temp` carrying this tag so the graph never needs
+/// a materialization value kind. Settlement replaces the marker with the real
+/// temporary or destination place before the function graph leaves the
+/// ownership stage.
+const PENDING_TEMP_TAG: ir::TempId = 1 << 31;
+
+/// The marker id of a deferred fill carried by `value`, when it is one.
+pub(super) fn pending_marker_id(value: &Value) -> Option<ir::TempId> {
+    match &value.kind {
+        ValueKind::Temp(id) if id & PENDING_TEMP_TAG != 0 => Some(*id),
+        _ => None,
+    }
+}
+
+/// Where one deferred fill lands on its evaluated path.
+#[derive(Clone, Debug)]
+enum PendingTarget {
+    /// A real compiler temporary.
+    Temp(ir::TempId),
+    /// A named destination place (a generated owner local).
+    Place(Place),
+}
+
+/// One fill deferred until the path that evaluates its value is known.
+#[derive(Clone, Debug)]
+struct PendingFill {
+    /// The destination the fill stores into.
+    target: PendingTarget,
+    /// The value evaluated and stored by the fill.
+    value: Value,
+    /// Source places emptied after the fill on the evaluated path.
+    move_outs: Vec<Place>,
+    /// Values emptied through their own storage after the fill.
+    value_move_outs: Vec<Value>,
+    /// True when the consumer adopts the value and the destination release is
+    /// suppressed on re-fill.
+    adopting: bool,
+    /// True once the fill has been emitted into statements. The record stays
+    /// available so diagnostics that inspect a cloned pre-settlement value can
+    /// still see the destination and backing it names.
+    settled: bool,
+}
+
 /// Checks one function body and lowers it to the typed control-flow IR.
 struct FunctionChecker<'a, 'd> {
     /// Program-wide ownership facts.
@@ -305,6 +352,10 @@ struct FunctionChecker<'a, 'd> {
     builder: Builder,
     /// Type of each compiler-created temporary, by creation order.
     temps: Vec<Ty>,
+    /// Deferred materialization fills keyed by their marker temporary id.
+    pending_fills: BTreeMap<ir::TempId, PendingFill>,
+    /// Next marker suffix for a deferred fill.
+    next_pending_fill: u32,
     /// Source span of the construct currently being walked; attached to the IR
     /// statements and terminators it emits.
     current_span: Span,

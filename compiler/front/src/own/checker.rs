@@ -81,6 +81,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             discard_conditional_depth: 0,
             builder: Builder::new(&decl.name, params, returns),
             temps: Vec::new(),
+            pending_fills: BTreeMap::new(),
+            next_pending_fill: 0,
             current_span: Span::default(),
             exits: Vec::new(),
             defer_entries: Vec::new(),

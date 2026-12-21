@@ -10,8 +10,112 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// The current span is attached so the emitter can place a `#line`
     /// directive before the statement.
     pub(super) fn emit(&mut self, statement: Statement) {
+        let statement = self.settle_statement_materialize(statement);
+        self.emit_raw(statement);
+    }
+
+    /// Emits one statement without settling deferred materializations.
+    fn emit_raw(&mut self, statement: Statement) {
         self.builder.set_span(self.current_span);
         self.builder.emit(statement);
+    }
+
+    /// Settles every deferred materialization in a statement's values.
+    fn settle_statement_materialize(&mut self, statement: Statement) -> Statement {
+        match statement {
+            Statement::Assign { target, value } => Statement::Assign {
+                target,
+                value: self.settle_materialize_value(value),
+            },
+            Statement::Adopt { target, value } => Statement::Adopt {
+                target,
+                value: self.settle_materialize_value(value),
+            },
+            Statement::StorePointer { pointer, value } => {
+                let pointer = self.settle_materialize_value(pointer);
+                let value = self.settle_materialize_value(value);
+                Statement::StorePointer { pointer, value }
+            }
+            Statement::MoveOutValue { value } => Statement::MoveOutValue {
+                value: self.settle_materialize_value(value),
+            },
+            Statement::Call {
+                callee,
+                type_args,
+                args,
+                receiver,
+                result,
+            } => {
+                let receiver = receiver
+                    .map(|receiver| Box::new(self.settle_materialize_value(*receiver)));
+                let args = args
+                    .into_iter()
+                    .map(|arg| self.settle_materialize_value(arg))
+                    .collect();
+                Statement::Call {
+                    callee,
+                    type_args,
+                    args,
+                    receiver,
+                    result,
+                }
+            }
+            Statement::Discard { value } => Statement::Discard {
+                value: self.settle_materialize_value(value),
+            },
+            Statement::Check { code, mut operands } => {
+                for value in operands.values_mut() {
+                    let settled = self.settle_materialize_value(value.clone());
+                    *value = settled;
+                }
+                Statement::Check { code, operands }
+            }
+            other => other,
+        }
+    }
+
+    /// Settles every deferred materialization in a terminator's values.
+    fn settle_terminator_materialize(&mut self, terminator: Terminator) -> Terminator {
+        match terminator {
+            Terminator::Branch {
+                condition,
+                on_true,
+                on_false,
+                shape,
+            } => {
+                let condition = self.settle_materialize_value(condition);
+                let condition = self.ensure_pure_operand(condition);
+                Terminator::Branch {
+                    condition,
+                    on_true,
+                    on_false,
+                    shape,
+                }
+            }
+            Terminator::Switch {
+                value,
+                arms,
+                default,
+                join,
+            } => {
+                let value = self.settle_materialize_value(value);
+                let arms = arms
+                    .into_iter()
+                    .map(|(label, target)| (self.settle_materialize_value(label), target))
+                    .collect();
+                Terminator::Switch {
+                    value,
+                    arms,
+                    default,
+                    join,
+                }
+            }
+            Terminator::Return { value, releases } => Terminator::Return {
+                value: value.map(|value| self.settle_materialize_value(value)),
+                releases,
+            },
+            other => other,
+        }
     }
 
     /// Starts a fresh IR block.
@@ -313,6 +417,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Ends the current block with a terminator, carrying the current span.
     pub(super) fn terminate(&mut self, terminator: Terminator) {
+        let terminator = self.settle_terminator_materialize(terminator);
         if let Terminator::Return { releases, .. } = &terminator {
             self.record_drain(ir::origins::DrainKind::Edge, 0, releases.clone());
         }

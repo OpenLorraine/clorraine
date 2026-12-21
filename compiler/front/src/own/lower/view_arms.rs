@@ -252,6 +252,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// keeps the view past the statement, so the root binds to a scope owner
     /// instead and the statement temporary's release stays a no-op.
     pub(super) fn own_view_arm(&mut self, value: Value) -> Value {
+        if let Some(inner) = self.pending_fill_at(&value).map(|fill| fill.value.clone()) {
+            return self.own_view_arm(inner);
+        }
         match value.kind {
             ValueKind::Member { base, name } => {
                 let base = self.own_view_arm(*base);
@@ -310,12 +313,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     value
                 }
             }
-            // The deferred fill bound this position's root to a statement
-            // temporary; a destination that keeps the view needs the backing
-            // past the statement, so the root binds to a scope owner here
-            // instead. The statement temporary stays empty, and its release
-            // frees nothing.
-            ValueKind::Materialize { value: inner, .. } => self.own_view_arm(*inner),
+
             // A literal arm carries its view positions as fields or elements: a
             // position that reads a fresh result binds that root for the
             // destination's frame, exactly as a direct view projection does,
@@ -405,10 +403,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// that roots at a place or a scope owner already names storage the frame
     /// holds.
     pub(super) fn view_position_ownerless(&self, value: &Value) -> bool {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return self.view_position_ownerless(&fill.value);
+        }
         match &value.kind {
-            ValueKind::Materialize { value: inner, .. } => self.view_position_ownerless(inner),
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
-                if matches!(base.kind, ValueKind::Materialize { .. }) {
+                if pending_marker_id(base).is_some() {
                     return self.view_position_ownerless(base);
                 }
                 if self.projects_from_place(value) {

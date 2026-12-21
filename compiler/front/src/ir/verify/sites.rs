@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 
 use super::flow::Checker;
 use super::ops::{saved, Fill, Step};
-use super::recipes::{owns, Coverage};
+use super::recipes::Coverage;
 use super::state::{Key, Places, LIVE, MOVED};
 use super::{Invariant, Violation};
 use crate::ast::BinaryOp;
 use crate::ir::actions::{ArmEntry, ArmPlan, Operation, Target};
-use crate::ir::concrete::{OperandSite, Position};
-use crate::ir::{Value, ValueKind};
+use crate::ir::concrete::OperandSite;
+use crate::ir::ValueKind;
 use crate::types::Ty;
 
 /// The planned work of one statement or terminator.
@@ -156,7 +156,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     pub(super) fn site(&self, path: &[u32], places: Places, recipes: &mut Coverage<'_>) -> Result<Places, Violation> {
         let site = OperandSite { block: self.root.block, position: self.root.position, path: path.to_vec() };
         let ops = self.checker.plan.operations(&site).unwrap_or_default();
-        let unwritten = self.unwritten(path);
         let conditionals = self.conditionals_of(path);
         let arm_paths: Vec<Vec<u32>> = conditionals
             .iter()
@@ -173,11 +172,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             .collect();
         for child in children {
             places = self.maybe(path, &child.path, places, recipes)?;
-        }
-        // The emitter writes nothing for this fill, whatever the plan says;
-        // the work nested in it is still checked on its own.
-        if unwritten {
-            return Ok(places);
         }
         self.mark_transfers(path, &mut places);
         // Each conditional's arms run where the site stores the value they
@@ -243,114 +237,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             }
         }
         Ok(joined)
-    }
-
-    /// True when the fill at `path` is never written: a fill inside an arm of
-    /// a discarded struct conditional that cannot store its arms in the
-    /// discard's destination (an arm is an already filled temporary or reads
-    /// an owning place), where the emitter evaluates each arm's guards only,
-    /// or inside a discarded literal with no destination of its own, whose
-    /// guards only run, and that the guard walk does not reach
-    /// (`guard_unwritten_fills`: a fill outside any filled value, in a `?:`
-    /// arm or the right side of a `&&` or `||`). This is derived from the
-    /// graph alone, never from the plan's choice; every other fill is
-    /// written and must plan its store.
-    fn unwritten(&self, path: &[u32]) -> bool {
-        let Position::Statement(index) = self.root.position else {
-            return false;
-        };
-        let crate::ir::Statement::Discard { value } = &self.checker.graph.blocks[self.root.block].statements[index].statement else {
-            return false;
-        };
-        let guards_only = match &value.kind {
-            ValueKind::StructLit { fields, .. } => !self.literal_has_destination(fields),
-            ValueKind::ArrayLit { .. } => true,
-            _ => false,
-        };
-        if guards_only {
-            return match path {
-                [0, relative @ ..] => {
-                    crate::ir::guard_unwritten_fills(value).iter().any(|skipped| skipped.as_slice() == relative)
-                }
-                _ => false,
-            };
-        }
-        let ValueKind::Conditional { then_value, else_value, .. } = &value.kind else {
-            return false;
-        };
-        let (arm, relative) = match path {
-            [0, arm @ (1 | 2), relative @ ..] => (*arm, relative),
-            _ => return false,
-        };
-        let value_arm = if arm == 1 { then_value } else { else_value };
-        matches!(self.checker.slots.value_type(value).kind, crate::types::TyKind::Struct(..))
-            && !(self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value))
-            && crate::ir::guard_unwritten_fills(value_arm).iter().any(|skipped| skipped.as_slice() == relative)
-    }
-
-    /// True when a discarded literal is built in a destination of its own: a
-    /// field is a fixed array filled by a call or a conditional, or a nested
-    /// literal or array element has one.
-    fn literal_has_destination(&self, fields: &[(String, Value)]) -> bool {
-        fields.iter().any(|(_, field)| {
-            if self.checker.slots.value_type(field).is_fixed_array()
-                && matches!(field.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Conditional { .. })
-            {
-                return true;
-            }
-            match &field.kind {
-                ValueKind::StructLit { fields, .. } => self.literal_has_destination(fields),
-                ValueKind::ArrayLit { elements, fill } => {
-                    elements.iter().chain(fill.as_deref()).any(|element| self.element_has_destination(element))
-                }
-                _ => false,
-            }
-        })
-    }
-
-    /// True when an array-literal element, or an arm of a conditional one,
-    /// is a literal that [`Self::literal_has_destination`].
-    fn element_has_destination(&self, element: &Value) -> bool {
-        match &element.kind {
-            ValueKind::StructLit { fields, .. } => self.literal_has_destination(fields),
-            ValueKind::Conditional { then_value, else_value, .. } => {
-                self.element_has_destination(then_value) || self.element_has_destination(else_value)
-            }
-            _ => false,
-        }
-    }
-
-    /// True when a discarded struct conditional's arm can be stored in the
-    /// discard's destination: it is fresh, not a filled temporary, and reads
-    /// no owning place.
-    fn discard_arm_safe(&self, arm: &Value) -> bool {
-        match &arm.kind {
-            ValueKind::Conditional { then_value, else_value, .. } => {
-                self.discard_arm_safe(then_value) && self.discard_arm_safe(else_value)
-            }
-            ValueKind::Materialize { .. } | ValueKind::Temp(_) => false,
-            _ => !self.roots_at_owning_place(arm),
-        }
-    }
-
-    /// True when a value reads an owning place, directly, through a
-    /// projection or a dereference, or as a literal leaf.
-    fn roots_at_owning_place(&self, value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::Place(_) => owns(self.checker.types, &self.checker.slots.value_type(value)),
-            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => self.roots_at_owning_place(base),
-            ValueKind::Unary { op: crate::ast::UnaryOp::Deref, operand } => self.roots_at_owning_place(operand),
-            ValueKind::Conditional { then_value, else_value, .. } => {
-                self.roots_at_owning_place(then_value) || self.roots_at_owning_place(else_value)
-            }
-            ValueKind::ArrayLit { elements, fill } => {
-                elements.iter().any(|element| self.roots_at_owning_place(element))
-                    || fill.as_deref().is_some_and(|fill| self.roots_at_owning_place(fill))
-            }
-            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| self.roots_at_owning_place(field)),
-            ValueKind::Cast { value, .. } => self.roots_at_owning_place(value),
-            _ => false,
-        }
     }
 
     /// Where each conditional's arms run among `ops`: at the store of what

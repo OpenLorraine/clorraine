@@ -65,9 +65,6 @@ fn read_places(value: &Value, out: &mut Vec<Place>) {
     if let Some(place) = projected_place(value) {
         out.push(place);
     }
-    if let ValueKind::Materialize { move_outs, .. } = &value.kind {
-        out.extend(move_outs.iter().cloned());
-    }
     for child in value_children(value) {
         read_places(child, out);
     }
@@ -139,13 +136,8 @@ impl SiteRun<'_, '_> {
                 Position::Terminator => (false, None, None),
             }
         } else {
-            match checker.value_at(self.root.block, self.root.position, path) {
-                Some(materialized) => match &materialized.kind {
-                    ValueKind::Materialize { adopting, value, .. } => (*adopting, projected_place(materialized), Some(&**value)),
-                    _ => (false, None, None),
-                },
-                None => (false, None, None),
-            }
+            let _ = path;
+            (false, None, None)
         };
         let snapshot = target.is_some_and(|target| {
             target.projections.is_empty()
@@ -221,7 +213,7 @@ impl SiteRun<'_, '_> {
                 }
             }
             // A filled temporary moves like the place it fills.
-            ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Temp(_) | ValueKind::Materialize { .. } => {
+            ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Temp(_) => {
                 out.extend(projected_place(value))
             }
             _ => {}
@@ -248,10 +240,7 @@ impl SiteRun<'_, '_> {
                 _ => None,
             }
         } else {
-            match checker.value_at(self.root.block, self.root.position, path) {
-                Some(value) if matches!(value.kind, ValueKind::Materialize { .. }) => projected_place(value),
-                _ => None,
-            }
+            None
         }?;
         match checker.place_key(&place) {
             Some((key, false)) => Some(key),
@@ -265,11 +254,7 @@ impl SiteRun<'_, '_> {
         if path.is_empty() {
             return None;
         }
-        match &self.checker.value_at(self.root.block, self.root.position, path)?.kind {
-            ValueKind::Materialize { destination: Some(place), .. } => Some(Target::Place(place.clone())),
-            ValueKind::Materialize { temp: Some(temp), .. } => Some(Target::Temp(*temp)),
-            _ => None,
-        }
+        None
     }
 
     /// Marks the sources the graph says the site transfers: a move's source,
@@ -407,10 +392,6 @@ impl SiteRun<'_, '_> {
                     }
                 }
             }
-        } else if let Some(ValueKind::Materialize { move_outs, .. }) =
-            checker.value_at(self.root.block, self.root.position, path).map(|value| &value.kind)
-        {
-            sources.extend(move_outs.iter().cloned());
         }
         sources
     }

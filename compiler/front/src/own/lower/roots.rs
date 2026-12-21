@@ -372,10 +372,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// An operand inside `&&`/`||`/`?:` runs only on the path that reaches it, so
     /// the ownerless call root cannot be bound to an eagerly assigned scope
     /// local: the binding would run the root call even when the operand is
-    /// skipped. The root is wrapped in the deferred [`ValueKind::Materialize`]
-    /// shape the guard emitter fills on the evaluated path, and the temporary's
-    /// registered release frees every field the take does not move out. The
-    /// recursion and the ownership rules match
+    /// skipped. The root records a deferred fill that settlement emits on the
+    /// evaluated path, and the temporary's registered release frees every
+    /// field the take does not move out. The recursion and the ownership rules
+    /// match
     /// [`Self::bind_ownerless_projection_root`]; a chain that already roots in
     /// storage, or a root that owns nothing, is returned unchanged.
     pub(in crate::own) fn bind_guarded_projection_root(&mut self, value: Value) -> Value {
@@ -440,9 +440,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.own_ownerless_conditional_arms(value)
             }
             // A conditional whose arms own their values is bound as one value
-            // through the deferred materialization: the guard emitter fills it
-            // with the chosen arm on the evaluated path only, and its release
-            // drops that arm's storage. An arm that projects out of an
+            // through the deferred fill: settlement emits the chosen arm on the
+            // evaluated path only, and its release drops that arm's storage. An
+            // arm that projects out of an
             // ownerless root, a place-rooted arm, and a view-typed result all
             // keep the conditional inline and bind each ownerless arm's root
             // through the deferred fill instead: the projected root's other

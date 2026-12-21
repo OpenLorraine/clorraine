@@ -1,14 +1,14 @@
 //! Operators, literals, null tests, and move-out spellings.
 
 use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
-use clc_front::backend::ir::{Place, Value, ValueKind};
+use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
 use super::super::render::{binary_token, unsigned_c, unsigned_scalar};
 use super::super::types::{c_type, is_struct_view, scalar_of, zero_view_helper};
 use super::super::Emitter;
 
-use super::constants::{array_param_zero_expr, constant_zero_value};
+use super::constants::constant_zero_value;
 
 impl<'a> Emitter<'a> {
     /// Renders an integer literal with a suffix when it does not fit `int`.
@@ -330,9 +330,6 @@ impl<'a> Emitter<'a> {
     /// spells the widening, because one C `?:` must carry one type in both
     /// arms.
     pub(in crate::codegen) fn conditional_arm(&self, value: &Value, result: &Ty) -> String {
-        if self.is_prefilled_materialization(value) {
-            return self.value(value);
-        }
         // A null-shaped arm carries no computed value: the arm takes the
         // result's own empty value exactly as the null literal does.
         if matches!(value.kind, ValueKind::Null) || self.carries_null_shape(value) {
@@ -355,24 +352,23 @@ impl<'a> Emitter<'a> {
             };
             return format!(
                 "({} ? {} : {})",
-                self.guarded_value(condition),
+                self.conditional_value(condition),
                 self.conditional_arm(then_value, &nested),
                 self.conditional_arm(else_value, &nested)
             );
         }
         // A nullable owned arm keeps its nullness through the widening: the
-        // guard reads the arm's place twice and selects the result's empty
+        // null test reads the arm's place twice and selects the result's empty
         // view for a null handle. A fresh arm binds to a temporary before the
         // conditional's store instead, so only a place-rooted arm spells it.
-        // The arm has no statement position for its operand guards, so they
-        // ride inline, once, ahead of the test. The arm's type resolves
-        // through the instance substitution, so a generic member read reaches
-        // the nullness decision and the widening with its concrete type.
+        // The arm's type resolves through the instance substitution, so a
+        // generic member read reaches the nullness decision and the widening
+        // with its concrete type.
         let value_ty = self.resolved_value_ty(value);
-        if let Some(guarded) = self.guarded_view_widening_inline(value, &value_ty, result) {
+        if let Some(guarded) = self.guarded_view_widening(value, &value_ty, result) {
             return guarded;
         }
-        let text = self.guarded_value(value);
+        let text = self.conditional_value(value);
         let text = self.widen_text_view(text, &value_ty, result);
         // A text view's pointer member arm at a raw result spells the
         // sanctioned cast, exactly as a store does.
@@ -543,45 +539,5 @@ impl<'a> Emitter<'a> {
             }
         }
         format!("({left_c} {} {right_c})", binary_token(op))
-    }
-
-    /// The move-out of a place as a comma-expression operand.
-    ///
-    /// A deferred `take` move-out must run inside the expression that
-    /// evaluates a guarded operand, so the place is emptied with the same
-    /// spelling `Statement::MoveOut` uses: a handle becomes `(place = NULL)`,
-    /// every other type `(cl_zero(&place), 0)`. A fixed-array parameter walks
-    /// its deepest elements, because `cl_zero` would take `sizeof` of the
-    /// adjusted pointer.
-    pub(in crate::codegen) fn move_zero_expr(&self, place: &Place) -> String {
-        let c_name = self.place(place);
-        // A place recorded in a generic body can carry the opaque type — a
-        // deferred take's carrier, for example — so the emptying resolves it
-        // through the place's own base and projections.
-        let ty = self.resolved_place_ty(place);
-        if self.is_array_param_place(place) {
-            if let TyKind::Array { element, extents } = &ty.kind {
-                let dims: Vec<usize> = extents.iter().filter_map(|extent| *extent).collect();
-                let parts = array_param_zero_expr(&c_name, element, &dims);
-                return format!("({})", parts.join(", "));
-            }
-        }
-        self.move_zero_text_expr(&c_name, &ty)
-    }
-
-    /// The move-out of an already-rendered C lvalue as a comma operand.
-    ///
-    /// A deferred conditional store empties its chosen arm inside the store
-    /// expression, where the source is already rendered and cannot be turned
-    /// back into a place. The spelling matches [`Self::move_zero_expr`].
-    pub(in crate::codegen) fn move_zero_text_expr(&self, c_name: &str, ty: &Ty) -> String {
-        match &ty.kind {
-            TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString => {
-                format!("({c_name} = {})", self.null_literal())
-            }
-            // A call operand has a side effect, so a plain comma operand
-            // carries it without an unused-value warning for either side.
-            _ => format!("(cl_zero(&{c_name}))"),
-        }
     }
 }

@@ -22,10 +22,10 @@ impl<'a> Emitter<'a> {
 
     /// True when re-reading a value reads storage that already exists.
     ///
-    /// A place, a statement temporary, and a deferred materialization all name
-    /// storage the program already holds, and a field or element of one reads
-    /// that storage again. A field or element of a fresh call or closure
-    /// result re-runs the call on every read, so a guard that reads it twice
+    /// A place and a statement temporary name storage the program already
+    /// holds, and a field or element of one reads that storage again. A field
+    /// or element of a fresh call or closure result re-runs the call on every
+    /// read, so a null test that reads it twice
     /// would evaluate the call twice and keep the first result; a conditional
     /// re-reads the arm it selected, so it is stable exactly when every
     /// reachable arm is.
@@ -34,7 +34,7 @@ impl<'a> Emitter<'a> {
             // The null literal re-reads nothing, so testing it twice costs
             // nothing and cannot change its value.
             ValueKind::Null => true,
-            ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. } => true,
+            ValueKind::Place(_) | ValueKind::Temp(_) => true,
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.reads_stable_storage(base)
             }
@@ -57,58 +57,25 @@ impl<'a> Emitter<'a> {
     /// the source twice, so only a stable source spells it; a source that
     /// reads a fresh value — a call, or a field of one — binds to a temporary
     /// before the store instead. Every other source keeps the plain widening.
-    /// A flat store already emitted the source's operand guards as statements,
-    /// so the test reads the plain place; a caller with no statement position
-    /// for them calls [`Self::guarded_view_widening_inline`] instead.
+    /// Renders the null-safe view widening.
+    ///
+    /// `value_ty` is the source type after the active instance substitution:
+    /// a generic body records the member read as opaque, so the caller
+    /// resolves it before the nullness decision.
     pub(in crate::codegen) fn guarded_view_widening(
         &self,
         value: &Value,
         value_ty: &Ty,
         target: &Ty,
     ) -> Option<String> {
-        self.widening_with_guards(value, value_ty, target, false)
-    }
-
-    /// Renders the same guard with the source's operand guards inline.
-    ///
-    /// A conditional arm and a call argument are evaluated inside an
-    /// expression, so they have no statement position for the source's
-    /// materialize fill or traps: the guard carries them once, ahead of the
-    /// test. A flat store's caller already emitted them as statements.
-    pub(in crate::codegen) fn guarded_view_widening_inline(
-        &self,
-        value: &Value,
-        value_ty: &Ty,
-        target: &Ty,
-    ) -> Option<String> {
-        self.widening_with_guards(value, value_ty, target, true)
-    }
-
-    /// Renders the guarded view widening, optionally with the guards inline.
-    ///
-    /// `value_ty` is the source type after the active instance substitution:
-    /// a generic body records the member read as opaque, so the caller
-    /// resolves it before the nullness decision.
-    pub(in crate::codegen) fn widening_with_guards(
-        &self,
-        value: &Value,
-        value_ty: &Ty,
-        target: &Ty,
-        inline_guards: bool,
-    ) -> Option<String> {
         if !self.reads_stable_storage(value) || !self.needs_view_guard(value_ty, target) {
             return None;
         }
-        let (text, guards) = self.guarded_parts(value);
-        let guarded = format!(
+        let text = self.value(value);
+        Some(format!(
             "({text} ? cl_string_view({text}) : {})",
             self.null_value(target)
-        );
-        Some(if inline_guards && !guards.is_empty() {
-            format!("(({}), {guarded})", guards.join(", "))
-        } else {
-            guarded
-        })
+        ))
     }
 
     /// Renders a value for a store into a target of type `ty`.

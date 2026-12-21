@@ -1,7 +1,7 @@
 //! Seeded defects of the fourth review: a path past the partition bound
-//! that must still be walked, the fills of a filled `?:` inside an arm
-//! the emitter only guards, and the work inside a nested conditional's arm
-//! that runs with that arm.
+//! that must still be walked, the fills of a filled `?:` inside a
+//! conditionally evaluated arm, and the work inside a nested conditional's
+//! arm that runs with that arm.
 
 use super::seeds::{caught, clean, ops, sites};
 use super::tests::seeded;
@@ -76,7 +76,7 @@ func g(ok: bool, c: bool): i32 {
 func main(): i32 { return g(true, true) + g(true, false) + g(false, true); }
 "#;
 
-/// In an arm the emitter only guards, a `?:` that a fill forms is written
+/// In a conditionally evaluated arm, a `?:` that a fill forms is written
 /// through the fill's branch store: its arms' fills are written, and
 /// planning either as no work loses its value.
 #[test]

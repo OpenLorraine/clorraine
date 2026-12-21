@@ -113,8 +113,8 @@ fn the_written_fill_of_a_nested_literal_field_planned_as_no_work_is_reported() {
     assert_eq!(no_work_at(statement), Invariant::MissingDrop);
 }
 
-/// The fill sits in a `?:` arm inside a filled value: the guard walk writes
-/// the whole filled value, its arms included.
+/// The fill sits in a `?:` arm inside a filled value: the written value
+/// plans its arms and their fills.
 #[test]
 fn a_fill_under_a_written_arm_planned_as_no_work_is_reported() {
     let statement = r#"K { p: mkP("a"), n: c ? cntP(mkP("b")) : cntP(mkP("x")) + cntP(mkP("z")) };"#;

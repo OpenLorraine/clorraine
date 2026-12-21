@@ -56,10 +56,9 @@ impl<'a> Emitter<'a> {
         match statement {
 Statement::StorePointer { pointer, value } => {
                 self.emit_line_directive(span);
-                // The pointer expression carries the element's run-time index,
-                // so its guards (including the bounds check) must run first;
-                // the target index is not a separately lowered check statement.
-                self.emit_deferred_guards(pointer);
+                // The pointer expression carries the element's run-time index;
+                // its bounds check was emitted as a planned statement before
+                // this store and runs before the pointer is read.
                 let pointer_c = self.value(pointer);
                 // The pointer records the pointee type; a target recorded in a
                 // generic body resolves it through the address operand, so the
@@ -74,9 +73,9 @@ Statement::StorePointer { pointer, value } => {
                     // store goes through the byte-copy/branch-store core
                     // against the dereferenced pointer. The pointer may alias
                     // the value, so the old bytes are always saved. An
-                    // identical source and target is a self-copy: the value's
-                    // guards still run, but the aliasing copy and the clear
-                    // are skipped.
+                    // identical source and target is a self-copy: the
+                    // target's checks still run, but the aliasing copy and
+                    // the clear are skipped.
                     let target_c = format!("(*({pointer_c}))");
                     // A run-time element target arrives as an address-of
                     // expression, not a `Place`; derive its storage qualifier
@@ -95,14 +94,12 @@ Statement::StorePointer { pointer, value } => {
                     if self.move_names_storage(value) && self.move_is_stable_alias_source(value) {
                         let value_c = self.value(value);
                         if target_object_text(&target_c) == target_object_text(&value_c) {
-                            self.emit_guards(value);
                         } else {
                             // The source and target may name the same array
                             // through different pointer expressions. Compare
-                            // the addresses first; a stable source has no
-                            // guard to run twice, so the inner assignment can
-                            // keep its own value handling.
-                            self.emit_guards(value);
+                            // the addresses first; a stable source needs no
+                            // check rerun, so the inner assignment can keep its
+                            // own value handling.
                             self.push(&format!(
                                 "    if (((void *)&({target_c})) != ((void *)&({value_c}))) {{"
                             ));
@@ -201,7 +198,6 @@ Statement::StorePointer { pointer, value } => {
                             if let Some(value_c) = &value_c {
                                 // The address comparison reads the source index,
                                 // so its bounds check runs first.
-                                self.emit_guards(value);
                                 self.push(&format!(
                                     "    if (&({target_c}) != &({value_c})) {{"
                                 ));
@@ -213,7 +209,6 @@ Statement::StorePointer { pointer, value } => {
                                 declarator(&pointer_ty, &save, self.types)
                             ));
                             if !aliasable {
-                                self.emit_guards(value);
                             }
                             let lowered = self.store_text(value, &pointer_ty);
                             self.emit_saved_store(&target_c, &pointer_ty, &lowered, &save);
@@ -233,13 +228,11 @@ Statement::StorePointer { pointer, value } => {
                         // one. The value's own source is emptied once the
                         // element holds it.
                         self.emit_planned_release(&format!("*({pointer_c})"), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
-                        self.emit_guards(value);
                         let lowered = self.store_text(value, &pointer_ty);
                         self.push(&format!("    *({pointer_c}) = {lowered};"));
                         self.emit_arm_source_moves(value, &pointer_ty);
                     }
                 } else {
-                    self.emit_guards(value);
                     let value_c = self.store_text(value, &pointer_ty);
                     self.push(&format!("    *({pointer_c}) = {value_c};"));
                 }
@@ -259,14 +252,6 @@ Statement::StorePointer { pointer, value } => {
         result: Option<&Place>,
     ) {
         self.emit_line_directive(span);
-        // A callable field's receiver may carry a runtime index, so its
-        // guards run before the call exactly like an argument's.
-        if let Some(receiver) = receiver {
-            self.emit_guards(receiver);
-        }
-        for arg in args {
-            self.emit_guards(arg);
-        }
         // A generic panic message keeps one operand until the concrete
         // instance chooses the text representation.
         if callee == "panic" && receiver.is_none() && args.len() == 1 {

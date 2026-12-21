@@ -39,43 +39,6 @@ impl Planner<'_, '_, '_> {
     /// destination, or no work.
     pub(super) fn plan_discard(&mut self, site: &OperandSite, value: &Value) -> Result<Vec<Operation>, PlanningError> {
         let ty = self.value_type(value);
-        // A discarded struct conditional with an arm that reads an owning
-        // place runs only each arm's guards: a fill the guard walk does not
-        // reach is never written.
-        if let ValueKind::Conditional {
-            then_value, else_value, ..
-        } = &value.kind
-        {
-            if matches!(ty.kind, TyKind::Struct(..))
-                && !(self.struct_arm_discard_safe(then_value) && self.struct_arm_discard_safe(else_value))
-            {
-                let value_site = Planner::operand(site, &[0]);
-                for (arm, value) in [(1u32, then_value), (2, else_value)] {
-                    for relative in crate::ir::guard_unwritten_fills(value) {
-                        let mut path = value_site.path.clone();
-                        path.push(arm);
-                        path.extend(relative);
-                        self.unwritten_fills.insert(Planner::operand(site, &path));
-                    }
-                }
-            }
-        }
-        // A discarded literal with no statement-local destination runs only
-        // its guards, so a fill the guard walk does not reach (inside a
-        // field's conditional arm, for one) is never written either (#312).
-        let guards_only = match &value.kind {
-            ValueKind::StructLit { fields, .. } => !self.field_needs_stores(fields),
-            ValueKind::ArrayLit { .. } => true,
-            _ => false,
-        };
-        if guards_only {
-            let value_site = Planner::operand(site, &[0]);
-            for relative in crate::ir::guard_unwritten_fills(value) {
-                let mut path = value_site.path.clone();
-                path.extend(relative);
-                self.unwritten_fills.insert(Planner::operand(site, &path));
-            }
-        }
         let destination = self.discard_has_destination(value, &ty);
         let form = if !destination {
             super::DiscardForm::Value
@@ -267,7 +230,7 @@ impl Planner<'_, '_, '_> {
                 else_value,
                 ..
             } => self.struct_arm_discard_safe(then_value) && self.struct_arm_discard_safe(else_value),
-            ValueKind::Materialize { .. } | ValueKind::Temp(_) => false,
+            ValueKind::Temp(_) => false,
             _ => !self.roots_at_owning_place(arm),
         }
     }

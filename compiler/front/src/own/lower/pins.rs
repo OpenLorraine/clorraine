@@ -26,7 +26,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // the filled temporary instead of an unsequenced update. A scalar
             // that already fills its own temporary there (an integer update)
             // is settled at that position, so a second copy adds nothing.
-            if matches!(value.kind, ValueKind::Materialize { .. })
+            if self.pending_fill_at(&value).is_some()
                 && self.sema.table.duplicable(&value.ty)
             {
                 return value;
@@ -93,18 +93,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // side-effecting index or divisor) would otherwise be filled by the
         // consuming statement's guards, after every later operand's pin; it is
         // settled here instead, at its own position.
-        if let ValueKind::Materialize {
-            temp: Some(_),
-            destination: None,
-            move_outs,
-            value_move_outs,
-            ..
-        } = &value.kind
-        {
-            if move_outs.is_empty()
-                && value_move_outs.is_empty()
-                && self.sema.table.duplicable(&value.ty)
-            {
+        if let Some((is_temp, empty_moves)) = self.pending_fill_at(&value).map(|fill| {
+            (
+                matches!(fill.target, PendingTarget::Temp(_)),
+                fill.move_outs.is_empty() && fill.value_move_outs.is_empty(),
+            )
+        }) {
+            if is_temp && empty_moves && self.sema.table.duplicable(&value.ty) {
                 return self.settle_projection_base(value);
             }
             return value;
@@ -119,6 +114,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         };
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))
+            || pending_marker_id(&value).is_some()
             || matches!(
                 value.kind,
                 ValueKind::Int(_)
@@ -129,7 +125,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     | ValueKind::Null
                     | ValueKind::Aggregate
                     | ValueKind::Temp(_)
-                    | ValueKind::Materialize { .. }
             )
         {
             return value;
@@ -413,14 +408,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     else_value,
                     ..
                 } => arms_lent(checker, then_value) && arms_lent(checker, else_value),
+                ValueKind::Temp(_) if pending_marker_id(value).is_some() => {
+                    checker.pending_fill_at(value).is_some_and(|fill| {
+                        !fill.adopting
+                            && matches!(
+                                fill.target,
+                                PendingTarget::Temp(temp)
+                                    if checker.has_pending_release(temp, &value.ty)
+                            )
+                    })
+                }
                 ValueKind::Temp(_) => true,
-                // A fresh arm filled on its own path into a temporary that the
-                // statement's cleanup releases.
-                ValueKind::Materialize {
-                    temp: Some(temp),
-                    adopting: false,
-                    ..
-                } => checker.has_pending_release(*temp, &value.ty),
                 _ => lent_read(checker, value),
             }
         }
@@ -508,17 +506,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
         self.mark_lent_snapshot_temp(temp);
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: true,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), true)
     }
 
     /// Defers a loop-condition operand to a per-iteration fill.
@@ -545,6 +533,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if !(self.sema.table.duplicable(&value.ty)
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update()))
+            || pending_marker_id(&value).is_some()
             || matches!(
                 value.kind,
                 ValueKind::Int(_)
@@ -555,7 +544,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     | ValueKind::Null
                     | ValueKind::Aggregate
                     | ValueKind::Temp(_)
-                    | ValueKind::Materialize { .. }
             )
         {
             return value;
@@ -572,16 +560,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.mark_destination_temp(temp);
             self.register_pending_release(temp, &ty);
         }
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: lent_read,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), lent_read)
     }
 }

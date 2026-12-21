@@ -1788,9 +1788,6 @@ fn check_value_fills(
         ValueKind::IsNaN(inner) => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
         }
-        ValueKind::Materialize { value, .. } => {
-            check_value_fills(value, params, args, sema, span, diagnostics);
-        }
         ValueKind::Closure { captures, .. } => {
             for capture in captures {
                 check_value_fills(capture, params, args, sema, span, diagnostics);
@@ -3135,7 +3132,7 @@ fn resolve_raw_cast_operand_at(
 /// instance supplies the row type: a constant index past the substituted
 /// extent reports the frozen range error once — the first offending instance —
 /// at the read's span, exactly as the concrete spelling does. A run-time
-/// index carries no constant, so its bounds judgment is the emitter's guard on
+/// index carries no constant, so its bounds judgment is the planned check on
 /// the substituted row.
 fn check_opaque_indexes(
     program: &ProgramInfo,

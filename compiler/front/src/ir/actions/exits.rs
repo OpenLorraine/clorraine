@@ -283,7 +283,7 @@ impl Planner<'_, '_, '_> {
             }),
             // A temporary needs emptying only when the body releases it later;
             // one nothing releases simply hands its value over.
-            ValueKind::Temp(temp) | ValueKind::Materialize { temp: Some(temp), .. } => {
+            ValueKind::Temp(temp) => {
                 if self.clear_temps || self.temp_is_released(*temp) {
                     ops.push(Operation::Clear {
                         target: Target::Temp(*temp),
@@ -421,8 +421,7 @@ impl Planner<'_, '_, '_> {
             ValueKind::Place(_)
             | ValueKind::Member { .. }
             | ValueKind::Index { .. }
-            | ValueKind::Temp(_)
-            | ValueKind::Materialize { .. } => {
+            | ValueKind::Temp(_) => {
                 if let Some(recipe) = recipe {
                     ops.push(Operation::Release { target: result.clone(), recipe });
                 }
@@ -464,20 +463,11 @@ impl Planner<'_, '_, '_> {
 pub(super) fn projected_place(value: &Value) -> Option<Place> {
     match &value.kind {
         ValueKind::Place(place) => Some(place.clone()),
-        ValueKind::Temp(temp)
-        | ValueKind::Materialize {
-            temp: Some(temp),
-            destination: None,
-            ..
-        } => Some(Place {
+        ValueKind::Temp(temp) => Some(Place {
             base: crate::ir::PlaceBase::Temp(*temp),
             projections: Vec::new(),
             ty: value.ty.clone(),
         }),
-        ValueKind::Materialize {
-            destination: Some(place),
-            ..
-        } => Some(place.clone()),
         ValueKind::Member { base, name } => {
             let mut place = projected_place(base)?;
             place.projections.push(crate::ir::Projection::Field(name.clone()));

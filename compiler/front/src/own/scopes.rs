@@ -259,6 +259,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_temps = self.temps.len();
         let saved_releases = self.pending_releases.len();
         let saved_owners = self.created_owners.len();
+        let saved_pending_fills = self.pending_fills.clone();
+        let saved_next_pending_fill = self.next_pending_fill;
         let saved_anchor = self.defer_anchor;
         if self.defer_anchor.is_none() {
             self.defer_anchor = Some(anchor);
@@ -301,6 +303,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.temp_carried_owners.retain(|temp, _| (*temp as usize) < saved_temps);
         self.pending_releases.truncate(saved_releases);
         self.created_owners.truncate(saved_owners);
+        self.pending_fills = saved_pending_fills;
+        self.next_pending_fill = saved_next_pending_fill;
         // A temporary the deferred block materialized is no longer a binding,
         // so its state must not be inherited by a later local that reuses the
         // id.
@@ -347,6 +351,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_releases = self.pending_releases.clone();
         let saved_created_owners = self.created_owners.clone();
         let saved_owned_temp = self.next_owned_temp;
+        let saved_pending_fills = self.pending_fills.clone();
+        let saved_next_pending_fill = self.next_pending_fill;
         let saved_next_registration = self.next_registration;
         let saved_rolled_back_generated = self.rolled_back_generated.clone();
         let saved_loan_ids = self.loan_ids.clone();
@@ -375,6 +381,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.created_owners = saved_created_owners.clone();
                 self.next_registration = saved_next_registration;
                 self.next_owned_temp = saved_owned_temp;
+                self.pending_fills = saved_pending_fills.clone();
+                self.next_pending_fill = saved_next_pending_fill;
                 self.rolled_back_generated = saved_rolled_back_generated.clone();
                 self.loan_ids = saved_loan_ids.clone();
                 run_body(self);
@@ -417,6 +425,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // A speculative body may bind view owners; the real pass declares them
         // again, so the numbering restarts and the emitted names stay stable.
         self.next_owned_temp = saved_owned_temp;
+        self.pending_fills = saved_pending_fills;
+        self.next_pending_fill = saved_next_pending_fill;
         self.report_diagnostics = saved_report;
         self.speculative_lowering = saved_speculative;
         let mut entry = entry;

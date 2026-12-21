@@ -26,7 +26,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// other root needs a fill exactly when it owns storage to release — a
     /// duplicable root (such as a struct of scalars) owns nothing.
     pub(super) fn arm_needs_fill(&self, value: &Value) -> bool {
-        if self.projects_from_place(value) {
+        if self.projects_from_place(value) || pending_marker_id(value).is_some() {
             return false;
         }
         match &value.kind {
@@ -34,7 +34,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.arm_needs_fill(base)
             }
             ValueKind::Conditional { .. } => self.conditional_needs_arm_fill(value),
-            ValueKind::Temp(_) | ValueKind::Materialize { .. } => false,
+            ValueKind::Temp(_) => false,
             _ => !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty),
         }
     }
@@ -222,7 +222,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// A view-array field fills element-wise exactly when one of its elements
     /// needs the binding store — an element that widens an owned handle, a
     /// member read that is not already a view, or an owned source. A field
-    /// whose elements are complete views keeps the guard machinery's element
+    /// whose elements are complete views keeps the element-wise deferred
     /// route, because the view binder owns its element roots.
     pub(super) fn literal_field_needs_stores(&self, field: &Value) -> bool {
         if field.ty.is_fixed_array() {
@@ -251,6 +251,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// The dereference may be wrapped in a member or element projection; only
     /// the root read matters, because the store moves the selected subobject.
     pub(super) fn value_reads_raw_deref(&self, value: &Value) -> bool {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return self.value_reads_raw_deref(&fill.value);
+        }
         match &value.kind {
             ValueKind::Unary {
                 op: crate::ast::UnaryOp::Deref,
@@ -260,7 +263,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.value_reads_raw_deref(base)
             }
             ValueKind::Cast { value, .. } => self.value_reads_raw_deref(value),
-            ValueKind::Materialize { value, .. } => self.value_reads_raw_deref(value),
             _ => false,
         }
     }

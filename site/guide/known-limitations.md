@@ -313,10 +313,6 @@ If you hit one, a minimal reproduction in an issue is valuable.
 
 - AddressSanitizer child programs in the SDK image may need a non-PIE link.
   `make asan` handles this automatically.
-- A known false `-Werror=sequence-point` warning from host GCC 15 and the SDK's
-  m68k GCC 16.2 can appear for some `for`, `do-while`, `||`, or `if`
-  conditions whose operands are calls. The emitted C remains valid C99 and
-  host GCC 12 accepts it.
 - Benchmark instruction counts are guest CPU instructions, not cycle counts.
   They are useful for deterministic comparisons, not for claiming hardware
   performance.

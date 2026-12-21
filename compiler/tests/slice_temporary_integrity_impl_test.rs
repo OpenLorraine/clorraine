@@ -422,7 +422,6 @@ func main(): i32 {
         &emitted,
         "__cl_tmp2 = __cl_tmp0[__cl_tmp1];\n    __cl_tmp0[__cl_tmp1] = NULL;",
     );
-    assert_contains("sti-impl5", &emitted, "__cl_tmp3 = __cl_tmp2;");
     assert_contains(
         "sti-impl5",
         &emitted,
@@ -431,7 +430,7 @@ func main(): i32 {
     assert_contains(
         "sti-impl5",
         &emitted,
-        "__cl_return_1.v = __cl_tmp3;\n    __cl_tmp3 = NULL;",
+        "__cl_return_1.v = __cl_tmp2;\n    __cl_tmp2 = NULL;",
     );
     let output = run_host("sti-impl5-run", source);
     assert_exit("sti-impl5-run", &output, 3);
@@ -589,7 +588,7 @@ func main(): i32 {
     assert_contains(
         "sti-impl8",
         &emitted,
-        "ClBox__i32 __cl_return_1 = (ClBox__i32){ __cl_tmp0, __cl_tmp4 };",
+        "ClBox__i32 __cl_return_1 = (ClBox__i32){ __cl_tmp0, __cl_tmp3 };",
     );
     assert_contains("sti-impl8", &emitted, "__cl_tmp3 = __cl_tmp1[__cl_tmp2];");
     // A duplicable element copies: the source slot keeps its value.

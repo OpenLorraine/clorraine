@@ -172,7 +172,7 @@ impl Planner<'_, '_, '_> {
             && (built
                 || matches!(
                     arm.kind,
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Materialize { .. }
+                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
                 )
                 || (destination.fixed_array && matches!(arm.kind, ValueKind::ArrayLit { .. })))
             && destination.refresh.is_some_and(|place| self.arm_may_modify(arm, place));
@@ -309,17 +309,6 @@ impl Planner<'_, '_, '_> {
     /// read through a raw pointer of an owned value.
     fn consumes_saved(&self, value: &Value, saved: Option<&Place>, materialized: bool) -> bool {
         match &value.kind {
-            ValueKind::Materialize {
-                value: inner,
-                move_outs,
-                value_move_outs,
-                ..
-            } => {
-                if !move_outs.is_empty() || !value_move_outs.is_empty() {
-                    return true;
-                }
-                self.consumes_saved(inner, saved, true)
-            }
             ValueKind::Conditional {
                 condition,
                 then_value,
@@ -405,9 +394,6 @@ impl Planner<'_, '_, '_> {
                         || value_moves_pointee(field)
                         || super::analysis::arm_has_storage_root(field)))
             {
-                return true;
-            }
-            if has_deferred_fill(field) {
                 return true;
             }
             match &field.kind {
@@ -752,7 +738,7 @@ fn arm_is_addressable_projection(value: &Value) -> bool {
 /// call result is an rvalue.
 fn is_addressable(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. } | ValueKind::Aggregate => true,
+        ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Aggregate => true,
         ValueKind::Unary {
             op: crate::ast::UnaryOp::Deref,
             ..
@@ -764,19 +750,6 @@ fn is_addressable(value: &Value) -> bool {
         _ => false,
     }
 }
-
-/// True when a value carries a fill or move-out deferred to its own turn.
-fn has_deferred_fill(value: &Value) -> bool {
-    match &value.kind {
-        ValueKind::Materialize { .. } => true,
-        ValueKind::Member { base, .. } => has_deferred_fill(base),
-        ValueKind::Index { base, index } => has_deferred_fill(base) || has_deferred_fill(index),
-        ValueKind::Unary { operand, .. } => has_deferred_fill(operand),
-        ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| has_deferred_fill(field)),
-        _ => false,
-    }
-}
-
 
 /// True when two places name the same storage path (their types may be
 /// unresolved at this stage).

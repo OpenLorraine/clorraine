@@ -354,9 +354,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // move the chosen arm out of the place it borrows, while the
                 // call only reads the callable field.
                 let settled = match &base.kind {
-                    ValueKind::Place(_)
-                    | ValueKind::Temp(_)
-                    | ValueKind::Materialize { .. } => true,
+                    ValueKind::Place(_) | ValueKind::Temp(_) => true,
                     ValueKind::Member { .. } | ValueKind::Index { .. } => {
                         self.projects_from_place(&base)
                     }
@@ -752,24 +750,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .find(|callback| callback.arg == position)
             }) {
                 let closure_ty = value.ty.clone();
-                // A guarded operand (a short-circuit right side or a `?:` arm)
-                // evaluates only on its own path, so the environment fill is
-                // deferred to the guard emitter; an eager context fills it at
+                // A conditionally evaluated operand (a short-circuit right
+                // side or a `?:` arm) evaluates only on its own path, so the
+                // environment fill is deferred; an eager context fills it at
                 // this statement position.
                 let temp_value = if self.defer_move_outs > 0 {
                     let temp = self.new_temp(closure_ty.clone());
                     self.mark_destination_temp(temp);
                     self.register_pending_release(temp, &closure_ty);
-                    Value::new(
+                    self.defer_temp_fill(
                         closure_ty.clone(),
-                        ValueKind::Materialize {
-                            temp: Some(temp),
-                            destination: None,
-                            value: Box::new(value),
-                            move_outs: Vec::new(),
-                            value_move_outs: Vec::new(),
-                            adopting: false,
-                        },
+                        temp,
+                        value,
+                        Vec::new(),
+                        Vec::new(),
+                        false,
                     )
                 } else {
                     self.materialize_value_type(value, closure_ty.clone())
@@ -982,8 +977,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let wrapper_name = format!("cl_hookwrap_{}", hook.callbacks[0].closure.id);
         for callback in &hook.callbacks {
             // The environment value carries the deferred fill when the hook
-            // sits in a guarded operand, so the guard emitter sees the
-            // `Materialize` node and fills it on the evaluated path only.
+            // sits in a conditionally evaluated operand, so settlement fills
+            // it on the evaluated path only.
             call.args.push(callback.environment.clone());
         }
         call.name = wrapper_name.clone();
@@ -1942,17 +1937,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// in caller storage (`p.v`, `xs[0]`) counts too, while a projection over
     /// a fresh call result has no caller storage.
     fn argument_place(&self, arg: &Value) -> Option<Place> {
+        if let Some(fill) = self.pending_fill_at(arg) {
+            return Some(self.pending_target_place(fill, &arg.ty));
+        }
         match &arg.kind {
-            ValueKind::Place(place)
-            | ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => Some(place.clone()),
-            ValueKind::Temp(temp)
-            | ValueKind::Materialize {
-                temp: Some(temp),
-                ..
-            } => Some(Place {
+            ValueKind::Place(place) => Some(place.clone()),
+            ValueKind::Temp(temp) => Some(Place {
                 base: ir::PlaceBase::Temp(*temp),
                 projections: Vec::new(),
                 ty: arg.ty.clone(),
@@ -2020,10 +2010,10 @@ pub(super) struct LoweredHookCallback {
     pub closure: crate::types::ClosureTy,
     /// The materialized closure value.
     ///
-    /// An eager context holds a plain temporary; a guarded operand holds a
-    /// deferred `Materialize` the guard emitter fills on the evaluated path.
-    /// The value itself is appended as the wrapper's environment argument, so
-    /// dropping it would leave the temporary unfilled.
+    /// An eager context holds a plain temporary; a conditionally evaluated
+    /// operand holds a deferred fill that settlement emits on the evaluated
+    /// path. The value itself is appended as the wrapper's environment
+    /// argument, so dropping it would leave the temporary unfilled.
     pub environment: Value,
 }
 

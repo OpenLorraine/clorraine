@@ -22,9 +22,9 @@ func dis(ok: bool, d: bool): i32 {
 func main(): i32 { return dis(true, false); }
 "#;
 
-/// In the arm the emitter only guards, the fills inside its nested `?:` are
-/// never written, but the arm's own fills are: planning those as no work
-/// loses their values.
+/// In an arm the enclosing conditional only evaluates when chosen, the fills
+/// inside its nested `?:` are never written, but the arm's own fills are:
+/// planning those as no work loses their values.
 #[test]
 fn the_guarded_arms_own_fills_planned_as_no_work_are_reported() {
     clean(DISCARDED);

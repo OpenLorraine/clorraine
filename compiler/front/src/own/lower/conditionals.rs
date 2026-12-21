@@ -330,6 +330,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// lowers its pins as head statements and settles here as an eager
     /// context does.
     pub(in crate::own) fn settle_projection_base(&mut self, value: Value) -> Value {
+        if let Some(is_temp) = self
+            .pending_fill_at(&value)
+            .map(|fill| matches!(fill.target, PendingTarget::Temp(_)))
+        {
+            if is_temp
+                && self.defer_move_outs == 0
+                && !(self.in_loop_condition && !self.loop_condition_statements)
+            {
+                return self.settle_deferred_value(value);
+            }
+            return value;
+        }
         match value.kind {
             ValueKind::Member { base, name } => {
                 let base = self.settle_projection_base(*base);
@@ -350,15 +362,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         index,
                     },
                 )
-            }
-            ValueKind::Materialize {
-                temp: Some(_),
-                destination: None,
-                ..
-            } if self.defer_move_outs == 0
-                && !(self.in_loop_condition && !self.loop_condition_statements) =>
-            {
-                self.settle_deferred_value(value)
             }
             other => Value::new(value.ty, other),
         }
@@ -496,6 +499,38 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// expression stays inline, where that base runs first.
     pub(super) fn settle_arm_chain(&mut self, value: Value) -> Value {
         let ty = value.ty.clone();
+        if let Some(fill) = self.pending_fill_at(&value) {
+            if fill.settled {
+                if let Some(result) = self.pending_result_value(&value) {
+                    return result;
+                }
+            }
+            let direct = !fill.adopting
+                && matches!(fill.target, PendingTarget::Temp(_))
+                && (!fill.move_outs.is_empty() || !fill.value_move_outs.is_empty());
+            if direct {
+                let fill = self.take_pending_fill(&value).expect("a pending fill");
+                let temp = match fill.target {
+                    PendingTarget::Temp(temp) => temp,
+                    PendingTarget::Place(_) => unreachable!("the guard matched a temporary"),
+                };
+                let place = Place {
+                    base: ir::PlaceBase::Temp(temp),
+                    projections: Vec::new(),
+                    ty: fill.value.ty.clone(),
+                };
+                self.emit_value_into_target(place, fill.value, false);
+                for place in fill.move_outs {
+                    self.emit(Statement::MoveOut { place });
+                }
+                for value in fill.value_move_outs {
+                    let value = self.settle_deferred_value(value);
+                    self.emit(Statement::MoveOutValue { value });
+                }
+                return Value::new(ty, ValueKind::Temp(temp));
+            }
+            return self.settle_projection_base(value);
+        }
         match value.kind {
             ValueKind::Index { base, index } => {
                 let base = self.settle_arm_chain(*base);
@@ -532,30 +567,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // A deferred call that consumes `take` arguments fills its
             // temporary and empties what it consumed right after, as the
             // same call evaluated eagerly does.
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: inner,
-                move_outs,
-                value_move_outs,
-                adopting: false,
-            } if !move_outs.is_empty() || !value_move_outs.is_empty() => {
-                let place = Place {
-                    base: ir::PlaceBase::Temp(temp),
-                    projections: Vec::new(),
-                    ty: inner.ty.clone(),
-                };
-                self.emit_value_into_target(place, *inner, false);
-                for place in move_outs {
-                    self.emit(Statement::MoveOut { place });
-                }
-                for value in value_move_outs {
-                    let value = self.settle_deferred_value(value);
-                    self.emit(Statement::MoveOutValue { value });
-                }
-                Value::new(ty, ValueKind::Temp(temp))
-            }
-            ValueKind::Materialize { .. } => self.settle_projection_base(Value::new(ty, value.kind)),
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
             other => Value::new(ty, other),
         }

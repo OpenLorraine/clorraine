@@ -1,7 +1,7 @@
 # A-normal-form lowering and runtime checks (G3, RD-03)
 
 > **Feature**: Make the IR the sole authority for effects, runtime checks and moves before C emission
-> **Status**: Executing — 35/38 tasks verified; blocked on residual #345 (remaining `Materialize`/closure carriers and backend guard traversal); `make verify` passed at `7174df8f` (2026-12-21)
+> **Status**: Executing — 36/38 tasks verified; #345 Slice 1 complete (retired `ValueKind::Materialize` and backend guard traversal; 5.2.1 done), leaving closure/closure-call/template/text/panic carriers for 5.2.2/6.3.1; covering gate legs passed (`make check`, `make ubsan`, `make asan`, `make corpus-amiga`, `make differential`); `make verify` passed at `7174df8f` (2026-12-21)
 > **Created**: 2026-12-17
 > **Implements**: RD-03, gh:337
 > **Tracking issue**: gh:147

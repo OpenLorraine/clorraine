@@ -68,7 +68,6 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_prefix_row_assign_to(&mut self, target: &ArrayTarget, ty: &Ty, value: &Value) {
         if target.is_volatile && !self.planned_only(self.store_owned()) {
             if self.move_is_stable_storage(value) {
-                self.emit_guards(value);
                 let value_c = self.store_text(value, ty);
                 if value_c == target.text {
                     return;
@@ -206,7 +205,6 @@ impl<'a> Emitter<'a> {
                 op: UnaryOp::AddressOf,
                 operand,
             } => self.value_storage_volatile(operand),
-            ValueKind::Materialize { value, .. } => self.value_storage_volatile(value),
             _ => false,
         }
     }
@@ -343,9 +341,8 @@ impl<'a> Emitter<'a> {
                 }
             }
             // The module-initializer walk already emitted this operand's
-            // guards where it evaluated the operand; the store core must not
-            // emit the same division or bounds check a second time.
-            self.emit_guards(value);
+            // planned checks where it evaluated the operand; the store core
+            // must not emit the same division or bounds check a second time.
             let lowered = self.store_text(value, element);
             self.push(&format!("    {} = {lowered};", sub.text));
             if element_owned {
@@ -496,11 +493,8 @@ impl<'a> Emitter<'a> {
         }
         // A pure fill has no effect to repeat, so its expression keeps the
         // direct per-element spelling and the existing emission pins. Its
-        // operand guards still run once, before the first store: the pure
-        // branch used to return before the guard step and dropped bounds,
-        // division, and float-to-integer checks.
+        // planned checks already ran once before the store.
         if super::super::program::init_operand_is_pure(fill) {
-            self.emit_guards(fill);
             let lowered = self.store_text(fill, element);
             let constant = super::super::expr::constant_fill_integer(fill);
             if compact && self.should_compact_fill(element, extent.saturating_sub(prefix), constant) {
@@ -516,8 +510,7 @@ impl<'a> Emitter<'a> {
         // copied to each covered element. Rendering the expression per element
         // would re-run a call or conditional; the literal check already rejects
         // a non-duplicable fill value, so the copy is safe. The preparation
-        // may have guarded this operand already on the module path.
-        self.emit_guards(fill);
+        // may have emitted this operand's checks already on the module path.
         let local = self.unique_local("__cl_fill");
         self.push(&format!(
             "    {} = {};",
@@ -647,7 +640,6 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn array_alias_address(&self, value: &Value) -> Option<String> {
         match &value.kind {
             ValueKind::Place(_) => Some(self.array_source_address(value, &self.value(value))),
-            ValueKind::Materialize { value: inner, .. } => self.array_alias_address(inner),
             _ => None,
         }
     }

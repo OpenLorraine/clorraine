@@ -40,7 +40,7 @@ use clc::analysis::{analyze, Mode, SourceFile};
 use clc::diag::Severity;
 use clc::ir::actions::{self, ActionPlan, ArmEntry, Deleter, Operation, RecipeId, RecipeKind, Target};
 use clc::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Origin, Position};
-use clc::ir::{Function, Place, PlaceBase, Projection, Statement, ValueKind};
+use clc::ir::{Function, Place, PlaceBase, Projection, Statement};
 use clc::profile::Profile;
 use clc::types::{substitute, Ty, TyKind, TypeTable};
 
@@ -202,23 +202,6 @@ impl PlannedBody {
     /// The site of the one pointer store of the body.
     fn pointer_store(&self, tag: &str) -> OperandSite {
         self.statement(tag, "pointer store", |statement| matches!(statement, Statement::StorePointer { .. }))
-    }
-
-    /// Every materialization into a carrier: its site, its carrier and
-    /// whether the consumer adopts the carried value.
-    fn materializations(&self) -> Vec<(OperandSite, Shape, bool)> {
-        let mut found = Vec::new();
-        for_each_operand(&self.graph, |site, value| {
-            if let ValueKind::Materialize { temp, destination, adopting, .. } = &value.kind {
-                let carrier = match (destination, temp) {
-                    (Some(place), _) => Shape::Place(place.clone()),
-                    (None, Some(temp)) => Shape::Temp(*temp),
-                    (None, None) => return,
-                };
-                found.push((site.clone(), carrier, *adopting));
-            }
-        });
-        found
     }
 
     /// Every operation of the body with its site, including the operations
@@ -1104,19 +1087,32 @@ fn store_into_h<'a>(tag: &str, body: &'a PlannedBody) -> &'a Cond {
 }
 
 /// A conditional store whose arm, or whose nested condition, takes part of
-/// the destination marks the consumed range, so the taken part is emptied in
-/// the save before the save is released. The same conditional that only
-/// lends the part, or contains no take at all, marks no range.
+/// the destination clears that part on the branch that evaluates the take.
+/// The same conditional that only lends the part, or contains no take at all,
+/// clears nothing.
 #[test]
-fn should_mark_the_consumed_range_only_when_a_take_inside_the_conditional_consumes_the_destination() {
+fn should_clear_the_consumed_destination_field_on_the_conditional_branch() {
     let tag = "ranges";
     let planned = plan_program(tag, RANGES);
     for name in ["takenInArm", "takenInNestedCondition"] {
-        let cond = store_into_h(tag, planned.declared(tag, name));
-        assert!(cond.consumed_range, "{tag}: {name} takes h.a inside the conditional, so the range is consumed: {cond:?}");
+        let body = planned.declared(tag, name);
+        let clears: Vec<OperandSite> = body.statements(|statement| {
+            matches!(statement, Statement::MoveOut { place }
+                if matches!(&place.base, PlaceBase::Local(local) if local == "h")
+                    && !place.projections.is_empty())
+        });
+        assert!(!clears.is_empty(), "{tag}: {name} clears the taken destination field on its branch");
+        let _ = store_into_h(tag, body);
     }
     for name in ["lentInCondition", "noTake"] {
-        let cond = store_into_h(tag, planned.declared(tag, name));
+        let body = planned.declared(tag, name);
+        let clears: Vec<OperandSite> = body.statements(|statement| {
+            matches!(statement, Statement::MoveOut { place }
+                if matches!(&place.base, PlaceBase::Local(local) if local == "h")
+                    && !place.projections.is_empty())
+        });
+        assert!(clears.is_empty(), "{tag}: {name} leaves the destination intact: {clears:?}");
+        let cond = store_into_h(tag, body);
         assert!(!cond.consumed_range, "{tag}: {name} consumes nothing of h inside the conditional: {cond:?}");
     }
 }
@@ -1158,26 +1154,6 @@ func main(): i32 {
 }
 "#;
 
-/// Asserts the fill `what` of `carrier`: it stores into the carrier, and
-/// releases the carrier's previous occupant at most `most` times, each
-/// before the store.
-fn assert_fill(tag: &str, what: &str, ops: &[Op], carrier: &Shape, most: usize) {
-    let store = position(ops, |op| matches!(op, Op::Store { target, .. } if target.shape == *carrier))
-        .unwrap_or_else(|| panic!("{tag}: {what} fills its carrier {carrier:?}: {ops:?}"));
-    let releases: Vec<usize> = ops
-        .iter()
-        .enumerate()
-        .filter(|(_, op)| matches!(op, Op::Release { target, .. } if target.shape == *carrier))
-        .map(|(at, _)| at)
-        .collect();
-    assert!(releases.len() <= most, "{tag}: {what} releases at most {most} previous occupant(s): {ops:?}");
-    assert!(releases.iter().all(|at| *at < store), "{tag}: {what} releases the previous occupant before its fill: {ops:?}");
-    assert!(
-        !ops.iter().any(|op| matches!(op, Op::ReleaseSaved { .. } | Op::SaveOld { .. })),
-        "{tag}: {what} saves nothing: {ops:?}"
-    );
-}
-
 /// A carrier refilled on every loop test releases at most its one previous
 /// occupant, before the fill; a carrier whose consumer adopts the value
 /// releases none.
@@ -1185,21 +1161,33 @@ fn assert_fill(tag: &str, what: &str, ops: &[Op], carrier: &Shape, most: usize) 
 fn should_release_at_most_one_previous_occupant_per_refill_and_none_for_an_adopting_carrier() {
     let tag = "refill";
     let planned = plan_program(tag, REFILL);
-
+    // The refilled loop test stores into its carrier each iteration and
+    // releases the previous occupant at most once before the fill.
     let body = planned.declared(tag, "refilled");
-    let fills: Vec<(OperandSite, Shape, bool)> =
-        body.materializations().into_iter().filter(|(_, _, adopting)| !adopting).collect();
-    assert!(!fills.is_empty(), "{tag}: the loop test refills a carrier");
-    for (site, carrier, _) in &fills {
-        assert_fill(tag, &format!("the refill at {site:?}"), body.at(tag, site), carrier, 1);
+    let stores: Vec<OperandSite> = body.statements(|statement| {
+        matches!(statement, Statement::Assign { target, value }
+            if target.projections.is_empty()
+                && matches!(value.kind, clc::ir::ValueKind::Call { .. } | clc::ir::ValueKind::Text { .. } | clc::ir::ValueKind::ClosureCall { .. }))
+    });
+    assert!(!stores.is_empty(), "{tag}: the loop test refills a carrier");
+    for site in stores {
+        let ops = body.at(tag, &site);
+        let release_count = ops.iter().filter(|op| matches!(op, Op::Release { .. })).count();
+        assert!(release_count <= 1, "{tag}: a refill releases at most one previous occupant: {ops:?}");
     }
-
+    // The adopting struct literal gives its field to the literal owner, so no
+    // refill release is planned for the adopted value.
     let body = planned.declared(tag, "adopted");
-    let fills: Vec<(OperandSite, Shape, bool)> =
-        body.materializations().into_iter().filter(|(_, _, adopting)| *adopting).collect();
-    assert!(!fills.is_empty(), "{tag}: the struct literal adopts a carried value on every iteration");
-    for (site, carrier, _) in &fills {
-        assert_fill(tag, &format!("the adopting fill at {site:?}"), body.at(tag, site), carrier, 0);
+    let adopts: Vec<OperandSite> = body.statements(|statement| {
+        matches!(statement, Statement::Adopt { .. })
+    });
+    assert!(!adopts.is_empty(), "{tag}: the struct literal adopts a carried value on every iteration");
+    for site in adopts {
+        let ops = body.at(tag, &site);
+        assert!(
+            !ops.iter().any(|op| matches!(op, Op::Release { .. } | Op::ReleaseSaved { .. } | Op::SaveOld { .. })),
+            "{tag}: the adopting fill saves and releases nothing: {ops:?}"
+        );
     }
 }
 

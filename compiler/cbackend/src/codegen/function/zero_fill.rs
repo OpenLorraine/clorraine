@@ -11,11 +11,10 @@ use super::FILL_LOOP_THRESHOLD;
 /// The chain is an `ArrayLit` with no explicit elements at every nested level
 /// and a leaf whose width-correct constant value is zero. A top-level prefix
 /// before the fill is outside this predicate; the caller passes the fill value
-/// itself. `Materialize` wrappers are followed at every level. An explicit
-/// element list rejects the chain because the row is not uniform.
+/// itself. An explicit element list rejects the chain because the row is not
+/// uniform.
 pub(super) fn uniform_zero_fill(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Materialize { value, .. } => uniform_zero_fill(value),
         ValueKind::ArrayLit { elements, fill } if elements.is_empty() => {
             fill.as_deref().is_some_and(|inner| {
                 uniform_zero_fill(inner) || zero_fill_leaf(inner)
@@ -27,13 +26,9 @@ pub(super) fn uniform_zero_fill(value: &Value) -> bool {
 
 /// True when a leaf fill value is the width-correct constant zero.
 ///
-/// A `Materialize` wrapper is followed before the constant test; the constant
-/// helper itself does not unwrap one at the leaf.
+/// The leaf is tested directly as a constant zero.
 pub(super) fn zero_fill_leaf(value: &Value) -> bool {
-    match &value.kind {
-        ValueKind::Materialize { value, .. } => zero_fill_leaf(value),
-        _ => super::super::expr::constant_fill_integer(value) == Some(0),
-    }
+    super::super::expr::constant_fill_integer(value) == Some(0)
 }
 
 /// True when the leaf type can be zeroed byte-wise.
@@ -128,21 +123,6 @@ mod tests {
         array_fill(Some(int(0)))
     }
 
-    /// A materialized wrapper around a value.
-    fn materialize(value: Value) -> Value {
-        Value::new(
-            value.ty.clone(),
-            ValueKind::Materialize {
-                temp: None,
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: true,
-            },
-        )
-    }
-
     #[test]
     fn uniform_zero_accepts_zero_forms() {
         assert!(uniform_zero_fill(&array_fill(Some(int(0)))));
@@ -199,12 +179,6 @@ mod tests {
         );
         assert!(!uniform_zero_fill(&explicit));
         assert!(!uniform_zero_fill(&int(0)));
-    }
-
-    #[test]
-    fn uniform_zero_follows_materialize_at_every_level() {
-        assert!(uniform_zero_fill(&array_fill(Some(materialize(int(0))))));
-        assert!(uniform_zero_fill(&materialize(row_zero())));
     }
 
     #[test]

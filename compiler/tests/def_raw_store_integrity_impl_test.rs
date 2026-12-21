@@ -319,8 +319,9 @@ func main(): i32 {
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
-/// The containment test compares integer addresses in both directions and
-/// clears only the taken part of the saved value.
+/// A conditional store whose take consumes the raw destination clears the
+/// consumed field before the old value is saved, for both a super-object and
+/// a member take.
 #[test]
 fn should_emit_both_containment_directions() {
     let super_object = r#"module spec.rawstore.containsuper;
@@ -390,13 +391,19 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_containmember_main(void)\n{",
     );
-    assert_contains(tag, body, "unsigned long __cl_take_off_1 = 0;");
-    assert_contains(tag, body, "unsigned long __cl_take_len_1 = 0;");
-    assert_contains(tag, body, "memset((char *)(&(__cl_save_1))");
-    assert!(
-        body.matches("((unsigned long)(").count() > 2,
-        "{tag}: the containment test must use integer addresses; body:\n{body}"
+    assert_contains(tag, body, "__cl_tmp7 = g;");
+    assert_contains(
+        tag,
+        body,
+        "__cl_tmp6 = cl_spec_rawstore_containmember_eat((*(p)).first);",
     );
+    assert_contains(tag, body, "(*(p)).first = NULL;");
+    assert_contains(tag, body, "__cl_tmp8 = (__cl_tmp6 == 1);");
+    assert_contains(tag, body, "ClPair __cl_save_1 = pair;");
+    assert_contains(tag, body, "pair = x;");
+    assert_contains(tag, body, "cl_zero(&x);");
+    assert_contains(tag, body, "pair = y;");
+    assert_contains(tag, body, "cl_zero(&y);");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 

@@ -50,7 +50,7 @@ impl<'a> Emitter<'a> {
     /// literal stores element by element, a conditional branches per arm, and
     /// a by-value call writes into a temporary first, because the callee may
     /// read the target. A right-hand side that renders to the target itself
-    /// (`a = a;`) already holds the value, so only its guards can have an
+    /// (`a = a;`) already holds the value, so only its checks can have an
     /// effect. When the target owns elements and the value may read it
     /// (`reads_target`), the old bytes are saved into a zeroed local first and
     /// released once after the copy; otherwise the old value is released
@@ -182,12 +182,6 @@ impl<'a> Emitter<'a> {
             // so it needs storage before the target is released. The call runs
             // into a fresh temporary first, because the callee may read the
             // target.
-            if let Some(receiver) = receiver.as_deref() {
-                self.emit_guards(receiver);
-            }
-            for arg in args {
-                self.emit_guards(arg);
-            }
             let temp = self.unique_local("__cl_call");
             self.push("    {");
             self.push(&format!(
@@ -219,10 +213,6 @@ impl<'a> Emitter<'a> {
             // A lifted closure with a by-value fixed-array return uses the same
             // hidden out-parameter ABI, with the destination after the
             // environment and the lambda's own arguments.
-            self.emit_guards(callable);
-            for arg in args {
-                self.emit_guards(arg);
-            }
             let temp = self.unique_local("__cl_call");
             self.push("    {");
             self.push(&format!(
@@ -245,11 +235,9 @@ impl<'a> Emitter<'a> {
         }
         let value_c = self.value(value);
         if value_c == target.text {
-            self.emit_guards(value);
             return;
         }
         if !self.planned_only(self.store_owned()) {
-            self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
             self.push(&format!(
@@ -262,7 +250,6 @@ impl<'a> Emitter<'a> {
             // The value does not read the target, so the old value is released
             // before the value is evaluated.
             self.emit_planned_release(&target.text, array_recipe, ty);
-            self.emit_guards(value);
             let value_c = self.store_text(value, ty);
             let source = self.array_source_address(value, &value_c);
             self.push(&format!(
@@ -286,7 +273,6 @@ impl<'a> Emitter<'a> {
             "        memcpy(&({save}), {}, {});",
             target.address, target.bytes
         ));
-        self.emit_guards(value);
         // The original source of a transfer materialization is the place it
         // copied; that place's adjusted address is the one the caller passed.
         // A source with no place address is compared through the stable
@@ -331,7 +317,7 @@ impl<'a> Emitter<'a> {
     /// Emits a fixed-array conditional into a rendered target.
     ///
     /// The condition is evaluated once and each arm runs inside its own
-    /// branch, so an arm's guards and calls execute only when the arm is
+    /// branch, so an arm's checks and calls execute only when the arm is
     /// chosen. A duplicable destination takes a byte copy per arm. An owned
     /// destination saves its old value first: it stays alive while the chosen
     /// arm is stored, an arm that names the target copies the saved value
@@ -347,7 +333,6 @@ impl<'a> Emitter<'a> {
         save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         if !self.planned_only(self.store_owned()) {
-            self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("    if ({condition_c}) {{"));
             self.emit_fixed_array_assign_arm(
@@ -411,7 +396,6 @@ impl<'a> Emitter<'a> {
             live_captures.push(capture);
         }
         let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
         if has_capture {
             // Settle the take range before either arm runs, exactly as the
@@ -496,7 +480,6 @@ impl<'a> Emitter<'a> {
             ));
             target = Some(ArrayTarget::object(&dest));
         }
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         self.emit_fixed_array_discard_arm(ty, then_value, target.as_ref());
@@ -520,10 +503,7 @@ impl<'a> Emitter<'a> {
         arm: &Value,
         target: Option<&ArrayTarget>,
     ) {
-        let saved = self.eager_guards;
-        self.eager_guards = false;
         self.emit_fixed_array_discard_arm_inner(ty, arm, target);
-        self.eager_guards = saved;
     }
 
     /// One arm behind [`Self::emit_fixed_array_discard_arm`].
@@ -539,7 +519,6 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &arm.kind
         {
-            self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
             self.emit_fixed_array_discard_arm(ty, then_value, target);
@@ -550,10 +529,9 @@ impl<'a> Emitter<'a> {
         }
         let read = self.arm_plan(arm).map(|plan| !plan.operations.iter().any(|op| matches!(op, Operation::Store { .. })));
         if self.planned_only(read) {
-            // The selector and any index guards still run; the bytes stay with
+            // The selector and any index checks still run; the bytes stay with
             // the caller. The `sizeof` marker keeps the C build warning-free
             // when the arm's only source use is the skipped read.
-            self.emit_guards(arm);
             self.emit_place_use_marker(arm);
             return;
         }
@@ -568,7 +546,7 @@ impl<'a> Emitter<'a> {
     /// The discard never evaluates the place, so without a marker the C
     /// compiler can report the source binding as set but never used. A
     /// `sizeof` marker names the storage without reading it or running an
-    /// index expression; the guards already ran separately. A fixed-array
+    /// index expression; the checks already ran separately. A fixed-array
     /// parameter is a pointer in C, where `sizeof` on it fails
     /// `-Wsizeof-array-argument`, so it is marked through its address, as the
     /// parameter markers are.

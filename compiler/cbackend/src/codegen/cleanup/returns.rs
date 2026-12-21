@@ -102,7 +102,6 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 if !value_stored {
-                    self.emit_guards(value);
                     // A returned `String` widens to the `str` view the return
                     // type declares, exactly as a store into a `str` place does.
                     let lowered = self.store_text(value, &ret_ty);
@@ -385,7 +384,7 @@ impl<'a> Emitter<'a> {
     /// and its plan releases, in list order.
     ///
     /// The checker records the releases newest first, and each drop is
-    /// null-safe and empties its place, so an unevaluated guarded path
+    /// null-safe and empties its place, so an unevaluated conditional path
     /// releases nothing and a second drop would be a no-op.
     fn emit_temp_releases(&mut self, releases: &[ir::Release]) {
         let ops = self.return_site.as_ref().and_then(|site| self.planned(site));
@@ -419,15 +418,11 @@ impl<'a> Emitter<'a> {
                 then_value,
                 else_value,
             } => {
-                self.emit_guards(condition);
                 let condition_c = self.value(condition);
                 self.push(&format!("    if ({condition_c}) {{"));
-                let saved = self.eager_guards;
-                self.eager_guards = false;
                 self.emit_fixed_array_return_arm(then_value);
                 self.push("    } else {");
                 self.emit_fixed_array_return_arm(else_value);
-                self.eager_guards = saved;
                 self.push("    }");
             }
             ValueKind::ArrayLit { elements, fill } => {
@@ -440,8 +435,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Place(_)
             | ValueKind::Member { .. }
             | ValueKind::Index { .. }
-            | ValueKind::Temp(_)
-            | ValueKind::Materialize { .. } => {
+            | ValueKind::Temp(_) => {
                 // The statement store core already copies every extent by
                 // bytes, releases the (empty) destination first when the type
                 // owns elements, and empties the source once. A projected row
@@ -469,14 +463,8 @@ impl<'a> Emitter<'a> {
             } => {
                 // A returned fixed-array call writes straight into the same
                 // destination the enclosing function returns through. The
-                // callable field's receiver is guarded exactly as an argument
+                // callable field's receiver is checked exactly as an argument
                 // is, so a runtime receiver index traps before the call.
-                if let Some(receiver) = receiver.as_deref() {
-                    self.emit_guards(receiver);
-                }
-                for arg in args {
-                    self.emit_guards(arg);
-                }
                 let call = self.call_with_destination_form(self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
@@ -490,10 +478,6 @@ impl<'a> Emitter<'a> {
                 // A returned fixed-array closure call writes straight into the
                 // caller's out-parameter, after the environment and the
                 // lambda's own arguments.
-                self.emit_guards(callable);
-                for arg in args {
-                    self.emit_guards(arg);
-                }
                 let call = self.closure_call_with_destination(value, callable, args, Some("__cl_ret"));
                 self.push(&format!("    {call};"));
             }
@@ -502,7 +486,6 @@ impl<'a> Emitter<'a> {
                 // to copy. Keep the generic store, so an unsupported form fails
                 // the C compiler loudly rather than silently leaving the
                 // caller's destination untouched.
-                self.emit_guards(value);
                 let lowered = self.value(value);
                 self.push(&format!("    __cl_ret = {lowered};"));
             }

@@ -22,9 +22,9 @@ impl<'a> Emitter<'a> {
                 operand,
             } => Some(self.value(operand)),
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
-                // A projection rooted in a call result has no storage the
-                // guard could name: `&(<call>().field)` is not an lvalue, and
-                // re-rendering the call in a guard would repeat its effects.
+                // A projection rooted in a call result has no storage an
+                // address check could name: `&(<call>().field)` is not an
+                // lvalue, and re-rendering the call would repeat its effects.
                 if Self::value_is_addressable(value) {
                     Some(format!("&({})", self.value(value)))
                 } else {
@@ -39,13 +39,12 @@ impl<'a> Emitter<'a> {
     ///
     /// A call result and a conditional whose arms are not both places are
     /// rvalues: `&(<fresh>.field)` is not a C lvalue, and re-rendering the
-    /// expression in a guard would repeat its call effects. A place, a
-    /// dereference, and a conditional of two places are addressable.
+    /// expression in an address comparison would repeat its call effects. A
+    /// place, a dereference, and a conditional of two places are addressable.
     pub(in crate::codegen) fn value_is_addressable(value: &Value) -> bool {
         match &value.kind {
             ValueKind::Place(_)
             | ValueKind::Temp(_)
-            | ValueKind::Materialize { .. }
             | ValueKind::Aggregate => true,
             ValueKind::Unary {
                 op: UnaryOp::Deref,
@@ -212,7 +211,7 @@ impl<'a> Emitter<'a> {
                 let source = self.value(arm);
                 self.emit_move_zero_place(place, &source, ty);
             }
-            ValueKind::Temp(_) | ValueKind::Materialize { .. } => {
+            ValueKind::Temp(_) => {
                 let source = self.value(arm);
                 self.emit_move_zero(&source, ty);
             }
@@ -270,17 +269,6 @@ impl<'a> Emitter<'a> {
         receiver: Option<&ir::Value>,
     ) {
         self.emit_line_directive(span);
-        // An argument's guards (bounds, division, float, slice) run before the
-        // call, exactly as they do on the ordinary call path; the call may only
-        // execute once its arguments are known to be valid. A callable field's
-        // receiver is guarded the same way, so a runtime receiver index traps
-        // before the call.
-        if let Some(receiver) = receiver {
-            self.emit_guards(receiver);
-        }
-        for arg in args {
-            self.emit_guards(arg);
-        }
         let fresh_temp = matches!(target.base, ir::PlaceBase::Temp(_)) && target.projections.is_empty();
         if fresh_temp {
             self.emit_reassigned_target_drop(target);

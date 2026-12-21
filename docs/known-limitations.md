@@ -13,19 +13,7 @@ A direct AddressSanitizer build of a compiler-generated program outside `make as
 `-no-pie` if it hits the startup failure. This is a build-environment requirement, not a language
 or code-generation defect.
 
-## 2. The GCC 15 loop-condition split covers only top-level `&&` loop conditions
-
-Host GCC 15.2 and the SDK image's m68k GCC 16.2 can report a false `-Werror=sequence-point`
-diagnostic for a loop condition whose place-borrowing receiver is a call or a conditional. The
-compiler splits a top-level `&&` loop condition whose right side fills a temporary: the left side
-is stored and tested first, and the right side's fills run as statements before the callable
-designator. Every `while` is split this way, and so is a `do-while` or `for` whose condition
-releases a temporary after each evaluation. The split does not cover other `do-while` and `for`
-conditions, `||`, nested `&&`, a fill on the left side, or an `if` condition; those can still show
-the base-identical warning. Host GCC 12.2 accepts the same C. This is a build-quality limitation,
-not a semantic difference: the emitted C remains valid C99 and the program's behavior is unchanged.
-
-## 3. Exec worker tasks have no DOS process context
+## 2. Exec worker tasks have no DOS process context
 
 A task created by `std.amiga.exec.createTask` is a plain Kickstart 1.3 Exec
 task, not a DOS process. Its entry must use only arithmetic, module-level
@@ -35,7 +23,7 @@ for work that needs those services; the language has no process wrapper in v1.
 The compiler cannot enforce this convention, so it is audited and documented in
 `spec/appendix-stdlib.md` §13.1.
 
-## 4. Advanced Workbench services use licensed media
+## 3. Advanced Workbench services use licensed media
 
 The advanced and optional-tier gates install the licensed Amiga Forever
 Workbench media from the local `~/amiga` tree. No media or decrypted ROM is
@@ -53,7 +41,7 @@ The Bundle 9 services are runtime-proven at these baselines:
 | Serial/parallel/printer | A600/KS2.05 | Typed open and close; data paths are impl-tested |
 | Nonvolatile | A600/KS3.1 | 23-byte store/get/delete round-trip; a 23-byte store of a 30-byte array reads back zero padding |
 
-## 5. Optional-service limits
+## 4. Optional-service limits
 
 These are deliberate boundaries, not hidden gaps:
 
@@ -144,7 +132,7 @@ These are deliberate boundaries, not hidden gaps:
   shim is reviewed statically, with host record models and m68k runtime gates;
   `make asan` does not instrument the new m68k-only code.
 
-## 6. RTG is Picasso96 on UAEGFX and emulated Picasso IV
+## 5. RTG is Picasso96 on UAEGFX and emulated Picasso IV
 
 `std.amiga.picasso96` is a 24- or 32-bit truecolor PC-RTG surface for
 Picasso96 2.0. Two gates prove it: A1200/KS3.1 with FS-UAE’s `uaegfx` card
@@ -163,7 +151,7 @@ The bitmap fill uses a bounded pixel loop because `p96RectFill` did not
 round-trip pure blue on a user-private bitmap in the spike; screen fills still
 use `p96RectFill`.
 
-## 7. C names: source names, runtime symbols, and generated helpers
+## 6. C names: source names, runtime symbols, and generated helpers
 
 ### Source names: locals, parameters, fields, and captures
 
@@ -359,7 +347,7 @@ host, where an unresolved source falls back to the spelling given.
 | A missing or unresolvable source | Passed as given, so the read error names the spelling you wrote | Fix the path |
 | Debug builds record the C compiler's folder | A `-g` object still holds the absolute folder the C compiler ran in (DWARF `DW_AT_comp_dir`), even though every `#line` is relative | Strip debug information before you share a debug build |
 
-## 8. Compiler edge cases outside the robustness closeout
+## 7. Compiler edge cases outside the robustness closeout
 
 The robustness closeout fixed the six recorded latent defects and the enum
 conversion path. The following accepted-source edge cases remain. They are
@@ -472,14 +460,14 @@ The enum member policy uses the target ABI layout for `sizeof`, so an enum
 member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads
 `sizeof` still stays a runtime place; only a constant context folds it.
 
-## 9. CI is host-only
+## 8. CI is host-only
 
 The GitHub Actions workflow runs `./spec/check.sh` and `cargo test --workspace` on an Ubuntu
 runner. Tests that need `m68k-amigaos-gcc`, `vamos`, FS-UAE, an X display, or Kickstart ROMs skip
 themselves when the toolchain is absent. `make verify` remains the local acceptance gate that
 exercises the Amiga and freestanding legs.
 
-## 10. Benchmark instruction counts are guest CPU counts, not cycle counts
+## 9. Benchmark instruction counts are guest CPU counts, not cycle counts
 
 `make bench` measures the m68k dynamic instruction count with a streamed
 `vamos --instr-trace` run and subtracts a calibration program's fixed startup
@@ -490,7 +478,7 @@ the gate. Host wall time is recorded and displayed but is advisory: its
 run-to-run spread is often tens of percent, while the instruction and
 section-size metrics are deterministic.
 
-## 11. v1.1 surface limits
+## 10. v1.1 surface limits
 
 These limits belong to the v1.1 `Box<T>`, ordinary `freedBy` deleter, and
 C-hook trampoline surfaces.
@@ -517,7 +505,7 @@ C-hook trampoline surfaces.
 | Box in a C-facing struct | `E10105` rejects a Box at the top of an FFI type (and inside raw/array/function types), but a non-generic struct with a Box field crosses by value; the C side then owns a Box it cannot release. | Keep Box fields out of structs that cross the FFI boundary. |
 | `boxWith` capture-lend | The callable-bound `boxWith` path shares the pre-existing borrow-checker hole where a callback borrows a box and mutates it through another capture during the call; the read can use freed storage. This is the same pre-existing capture-lend defect recorded in the v1.1 findings ledger, not a new Box rule. | Do not mutate a box through one capture while another capture reads it during the same callback. |
 
-## 12. DX tooling limits
+## 11. DX tooling limits
 
 | Area | Limitation | Workaround |
 |---|---|---|
@@ -529,7 +517,7 @@ C-hook trampoline surfaces.
 | VS Code tests | The extension tests need Node.js 22+ on the host and are not part of `make check` or the host CI job. | Run `make vscode-check`. |
 | `--doc` | It documents top-level declarations only; struct fields, enum members, and nested items have no separate entries. Related links resolve a type through the referring module’s imports, then the first input module that declares it; an aliased or qualified reference to a same-named type in another module can point to the wrong page. | Read the source for member-level detail; use unambiguous type names across input modules. |
 
-## 13. Constant-array data templates
+## 12. Constant-array data templates
 
 | Area | Limitation | Workaround |
 |---|---|---|
@@ -539,7 +527,7 @@ C-hook trampoline surfaces.
 | Freestanding | The freestanding runtime `memcpy` is a byte loop; multi-byte module-level and function-local tables keep the stores there. | The optimization applies to `host`, `hosted-amiga`, and `hosted-amiga-13`. |
 | 2–5 KB 4-byte tables | The template is a code-size-only change in this band: at `i32[1024]` it is +63 instructions (+1.18% in an init-dominated run) and +41 instructions (+0.4% in a scan workload) for -6,148/-6,044 `.text`; at `i32[1280]` it wins both. The 1% guard applies to scored benchmarks. | Use the scored `lookup` scale for a both-metric win, or accept the code-size trade. |
 
-## 14. Release build symbols
+## 13. Release build symbols
 
 | Area | Limitation | Workaround |
 |---|---|---|
@@ -548,10 +536,10 @@ C-hook trampoline surfaces.
 | Link-time collection | `--gc-sections` removes unreachable runtime/shim sections, including the unused libnix `__amigapath`/`environ` constructor objects and their init entries. No current standard-library API observes that state. | If a future API needs environment or path state, add a targeted keep and re-run the flag audit. |
 | Host attribution | The host release-binary reduction includes symbol removal; scored host `.text` falls 19.7–59.9% (calibration falls 80.2%), while the file size falls 20.6–36.5%. | Compare `.text` for code size and the stripped file for the shipped artifact. |
 
-## 15. Linux installer (developer preview)
+## 14. Linux installer (developer preview)
 
 v1.5.0 is a developer preview, published as a GitHub prerelease for Linux
-x86_64 and Windows 11 x64 (section 17). One command installs the CLI, the rc24 toolchain, the VS Code extension,
+x86_64 and Windows 11 x64 (section 16). One command installs the CLI, the rc24 toolchain, the VS Code extension,
 and a starter project; see [Linux CLI](linux-cli.md).
 
 - **Host floor.** Linux x86_64 with glibc 2.38 or newer. Ubuntu 24.04 is the
@@ -585,10 +573,10 @@ and a starter project; see [Linux CLI](linux-cli.md).
   listing is not planned. An
   extension installed by the v1.2.0 installer is pinned and never updates on its
   own; rerunning the installer reinstalls it from the Marketplace.
-- **Platforms.** Windows is covered in section 17; macOS is on the way; WSL,
+- **Platforms.** Windows is covered in section 16; macOS is on the way; WSL,
   Remote-WSL, and ARM hosts are not claimed.
 
-## 16. Hosted-Amiga exit cleanup and Ctrl-C limits
+## 15. Hosted-Amiga exit cleanup and Ctrl-C limits
 
 On `hosted-amiga` and `hosted-amiga-13`, the runtime releases every OS resource it handed to the
 program on every exit: a normal return, a runtime fault, a panic, a worker fault, or Ctrl-C.
@@ -664,7 +652,7 @@ Drops are still skipped on a fault, panic, or break. The limits are:
   and the runtime finishes the remaining releases. This relies on libnix `exit`; the vbcc leg is
   build-only and makes no runtime claim.
 
-## 17. Windows installer (developer preview)
+## 16. Windows installer (developer preview)
 
 Windows support starts with v1.3.0. One PowerShell
 script installs the CLI for the current user and, with approval, the rc24
@@ -694,7 +682,7 @@ toolchain, FS-UAE, the VS Code extension, and a starter project; see
 - **Signing.** The binaries and scripts are not code-signed; SmartScreen or
   Defender may ask before the first run.
 
-## 18. Screen text clipping
+## 17. Screen text clipping
 
 `drawText` draws on a screen's own RastPort, which has no layer to clip it, so
 the runtime measures every character from the font and clips at the screen's
@@ -718,7 +706,7 @@ is rendered into a small chip-memory raster and copied for the visible part.
   kern tables; right-to-left and kerned disk fonts use the same bound but
   have no target run.
 
-## 19. Interrupt servers never claim an interrupt
+## 18. Interrupt servers never claim an interrupt
 
 `addHandler` and `addPortHandler` install servers that always leave the
 interrupt unclaimed, so the system's servers after them on the same chain
@@ -729,7 +717,7 @@ must be short. The A500/Kickstart 1.3 and A1200/Kickstart 3.1 gates run a
 test-only fixture whose servers sit below the program's and count every pass
 that reaches them.
 
-## 20. Graphics: blitter waits, captures, and sprites
+## 19. Graphics: blitter waits, captures, and sprites
 
 - **Unclipped fills and lines.** `fill` and `draw` draw on the screen's own
   RastPort, which has no layer to clip them, so coordinates outside the
@@ -767,7 +755,7 @@ that reaches them.
   tests, and the A500 walker and `sprite-close` probe are regression guards
   (they passed before the fix too).
 
-## 21. Classic menus
+## 20. Classic menus
 
 Menus built with `addMenu`, `addMenuItem`, and `addMenuItemKey` are laid out
 from the screen's font: headers side by side, items one line apart with one
@@ -817,7 +805,7 @@ the cause lies in the emulated system or the harness, not in Clorraine; it is
 not known yet. The gate retries a run that does not finish once, in a fresh
 emulator, and keeps the first attempt's diagnostics.
 
-## 22. The Kickstart 1.3 build compiles against 3.2 headers
+## 21. The Kickstart 1.3 build compiles against 3.2 headers
 
 The SDK image's `ndk13-include` tree, which `hosted-amiga-13` builds use, carries
 NDK 3.2 headers; 1.3-era (V34) headers are licensed NDK content the image does
@@ -835,7 +823,7 @@ the shim's areas use.
 Spellings that 2.0 only renamed (`IDCMP_*`, `WFLG_*`, `MEMF_ANY`) keep their 1.3
 values and are allowed.
 
-## 23. Front-end nesting limits
+## 22. Front-end nesting limits
 
 The parser bounds source nesting, so the compiler and the language server
 cannot overflow their stack on deeply nested source. The two nesting limits
@@ -851,7 +839,7 @@ after the recursive stages change. The other rows cite their issues.
 | Deeply nested emitted C on vbcc (issue #50) | vbcc rejects emitted C nested deeper than 128 blocks (C99 guarantees 127), for example a 200-arm `else if` chain; m68k GCC and host GCC accept it. | Build such programs with m68k GCC, or flatten the chain into a `switch` or smaller functions. |
 | Deeply nested emitted C on clang (issue #50) | Clang's default bracket depth is 256 (`-fbracket-depth`), so an expression nested deeper than that within the 1,024-level limit can fail a clang build. This is clang's documented default; it is not run in the gates. | Pass `-fbracket-depth=1024` to clang, or use GCC. |
 
-## 24. Instantiation limits
+## 23. Instantiation limits
 
 Generic code is instantiated once per distinct set of type arguments. These
 bounds keep that finite; they are design limits with no issue.
@@ -865,7 +853,7 @@ bounds keep that finite; they are design limits with no issue.
 | A generic value nested close to the 96-level instance limit (`W^95<String>` built by inference and passed to a generic function) | Compiling it takes about 6 s of CPU on a debug build: the ownership checks grow faster than the depth. | Keep generic values well below the instance limit; name an intermediate struct. |
 | A generic chain more than about 95 levels deep that branches at every level behind `raw` or `Box` pointers (`S_k<T> { a: raw S_{k-1}<A<T>>; b: raw S_{k-1}<B<T>>; }`), with a boxed `volatile` overlay at its bottom | Before its `E10305`, the `Box` rule's search visits 4,096 instances whose type arguments are about 95 levels deep: about 8 s and 300 MB on a debug build, once per type. | Do not branch a generic chain at every level; name the instances you need. |
 
-## 25. Data inclusion (`embed`) is staged
+## 24. Data inclusion (`embed`) is staged
 
 Chapter 13 of the specification describes `embed`, but the compiler does not
 implement it yet (issue #158).

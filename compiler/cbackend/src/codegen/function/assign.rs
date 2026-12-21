@@ -1,7 +1,7 @@
 //! Assignment, reassigned-target drops and raw-alias moves.
 
 
-use clc_front::backend::ir::{self, Operation, Place, Target, PlaceBase, Value, ValueKind, TemplatePart};
+use clc_front::backend::ir::{self, Operation, Place, Target, Value, ValueKind, TemplatePart};
 use clc_front::backend::types::Ty;
 
 use super::super::types::declarator;
@@ -85,9 +85,6 @@ impl<'a> Emitter<'a> {
                 TemplatePart::Literal(_) => false,
                 TemplatePart::Placeholder { value: inner, .. } => self.needs_statement_discard(inner),
             }),
-            ValueKind::Materialize { value: inner, .. } => {
-                self.needs_statement_discard(inner)
-            }
             _ => false,
         }
     }
@@ -95,7 +92,7 @@ impl<'a> Emitter<'a> {
     /// Emits a scalar conditional store with per-arm statement effects.
     ///
     /// A scalar destination needs no save/drop dance, but a deferred `len`
-    /// effect still has to run inside its selected arm. Each arm's guards and
+    /// effect still has to run inside its selected arm. Each arm's checks and
     /// discard effects are emitted in the branch, then the arm's value is
     /// copied to the destination.
     pub(in crate::codegen) fn emit_scalar_conditional_assign(
@@ -106,7 +103,6 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         self.emit_scalar_conditional_arm(target_c, ty, then_value);
@@ -117,10 +113,7 @@ impl<'a> Emitter<'a> {
 
     /// Emits one scalar arm, recursing through a nested conditional.
     pub(in crate::codegen) fn emit_scalar_conditional_arm(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
-        let saved = self.eager_guards;
-        self.eager_guards = false;
         self.emit_scalar_conditional_arm_inner(target_c, ty, arm);
-        self.eager_guards = saved;
     }
 
     /// One scalar arm behind [`Self::emit_scalar_conditional_arm`].
@@ -131,7 +124,6 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &arm.kind
         {
-            self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
             self.emit_scalar_conditional_arm(target_c, ty, then_value);
@@ -140,7 +132,6 @@ impl<'a> Emitter<'a> {
             self.push("        }");
             return;
         }
-        self.emit_guards(arm);
         let lowered = self.store_text(arm, ty);
         self.push(&format!("        {target_c} = {lowered};"));
     }
@@ -251,15 +242,6 @@ impl<'a> Emitter<'a> {
             }
         }
         if !self.planned_only(planned_owned) {
-            if matches!(target.base, PlaceBase::Temp(temp) if Some(temp) == self.split_condition_temp)
-                && target.projections.is_empty()
-            {
-                let target_c = self.place(target);
-                if self.emit_split_condition_store(&target_c, value) {
-                    return;
-                }
-            }
-            self.emit_guards(value);
             let target_c = self.place(target);
             let lowered = self.store_text(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
@@ -283,7 +265,6 @@ impl<'a> Emitter<'a> {
             // reads may run after the release (`f = OpenFile()` closes the old
             // file first).
             self.emit_planned_place_release(target);
-            self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
         } else if !reads_target {
@@ -293,7 +274,6 @@ impl<'a> Emitter<'a> {
             // the old value is released, and the scratch value is stored.
             let fresh = self.unique_local("__cl_new");
             self.push("    {");
-            self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
             self.push(&format!(
                 "        {} = {lowered};",
@@ -314,7 +294,6 @@ impl<'a> Emitter<'a> {
                 declarator(&ty, &save, self.types),
                 target_c
             ));
-            self.emit_guards(value);
             let lowered = self.store_text(value, &ty);
             self.emit_saved_store(&target_c, &ty, &lowered, &save);
             if moves_pointee {

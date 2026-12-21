@@ -8,7 +8,7 @@
 //! and flags produce byte-identical C.
 //!
 //! The module is a thin driver over focused submodules: [`types`] owns the C
-//! type surface and naming, [`expr`] owns expressions and runtime guards, and
+//! type surface and naming, [`expr`] owns expressions and runtime checks, and
 //! [`function`] owns statements, the cleanup ladder, and function bodies.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,7 +32,6 @@ mod control;
 mod drop;
 mod expr;
 mod function;
-mod guards;
 mod helpers;
 mod init;
 mod names;
@@ -202,11 +201,6 @@ pub(super) struct Emitter<'a> {
     /// The site of the statement or terminator being written, whose planned
     /// operations decide its ownership work.
     pub(super) stmt_site: Option<clc_front::backend::ir::OperandSite>,
-    /// True while emitting a statement or terminator value whose eager checks
-    /// the front end already lowered to `Statement::Check`. The guard walk
-    /// then keeps only the checks in conditionally evaluated arms, whose
-    /// lowering stays deferred until the branch lowering handles them.
-    pub(super) eager_guards: bool,
     /// The planned operations of the store being written: the statement's,
     /// or a fill's while its value is stored. A nested field, element or arm
     /// store has its own and clears this one.
@@ -229,29 +223,6 @@ pub(super) struct Emitter<'a> {
     /// and continues across user function bodies, so each emitted name is
     /// distinct within its function.
     pub(super) init_templates: usize,
-    /// Materializations whose fill was already emitted as a statement.
-    ///
-    /// A loop condition whose right `&&` operand carries a conditional
-    /// receiver fills the receiver's temporary before the test. The renderer
-    /// then reads the temporary instead of embedding the fill a second time.
-    pub(super) prefilled_materializations: BTreeSet<ir::TempId>,
-    /// Values rendered through a bound local instead of their own expression.
-    ///
-    /// The loop split freezes a conditional's condition into a boolean local
-    /// before filling an arm. The final test reads the same local, so a fill
-    /// that changes the condition cannot select the other, unfilled arm.
-    pub(super) value_aliases: BTreeMap<usize, String>,
-    /// Nesting depth of the conditional arms being prefilled in a loop test.
-    ///
-    /// A conditional nested inside an outer arm cannot freeze its condition
-    /// at the outer scope: the declaration would live in the branch but the
-    /// test reads it outside. Such a nested conditional keeps its inline
-    /// guarded spelling.
-    pub(super) prefill_branch_depth: usize,
-    /// The temporary a flat loop's branch tests, while its header block is
-    /// emitted: the condition stored into it splits like a structured loop
-    /// header's (see `emit_split_condition_store`).
-    pub(super) split_condition_temp: Option<clc_front::backend::ir::TempId>,
     /// Parameters rendered as a pointer because they are a writable lend of a
     /// non-duplicable struct; a member access on one dereferences first.
     pub(super) pointer_params: BTreeSet<String>,

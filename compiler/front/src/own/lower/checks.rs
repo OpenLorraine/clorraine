@@ -81,7 +81,6 @@ pub(crate) fn is_constant_zero_divisor(value: &Value) -> bool {
             }
             is_constant_zero_divisor(inner)
         }
-        ValueKind::Materialize { value: inner, .. } => is_constant_zero_divisor(inner),
         _ => false,
     }
 }
@@ -175,7 +174,6 @@ pub(crate) fn float_constant(value: &Value) -> Option<f64> {
                 _ => Some(result),
             }
         }
-        ValueKind::Materialize { value: inner, .. } => float_constant(inner),
         _ => None,
     }
 }
@@ -275,7 +273,6 @@ fn contains_dead_float_cast(value: &Value) -> bool {
                 contains_dead_float_cast(condition)
             }
         }
-        ValueKind::Materialize { value: inner, .. } => contains_dead_float_cast(inner),
         _ => false,
     }
 }
@@ -462,7 +459,6 @@ pub(super) fn constant_integer(value: &Value) -> Option<i128> {
             };
             Some(cast_integer(result, &value.ty))
         }
-        ValueKind::Materialize { value: inner, .. } => constant_integer(inner),
         _ => None,
     }
 }
@@ -516,7 +512,6 @@ pub(crate) fn division_condition(
                 matches!(scalar_of(&value.ty), Some(ScalarType::Bool))
                     || boolean_valued(value)
             }
-            ValueKind::Materialize { value, .. } => boolean_valued(value),
             _ => false,
         }
     }
@@ -669,5 +664,94 @@ pub(crate) fn check_condition(
             slice_condition(source, lo, hi)
         }
         _ => None,
+    }
+}
+
+/// True when evaluating `value` can still need a runtime guard.
+///
+/// A division, a dynamic index, a float-to-integer conversion or a slice
+/// range check needs a guard when its operands are not statically safe. This
+/// predicate mirrors the front-end lowering's placement decisions: it is true
+/// whenever a check is still owed for the value itself or one of its
+/// subvalues.
+pub(crate) fn value_has_runtime_check(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Binary { op, left, right } => {
+            let division = matches!(op, BinaryOp::Div | BinaryOp::Rem) && left.ty.is_integer();
+            division || value_has_runtime_check(left) || value_has_runtime_check(right)
+        }
+        ValueKind::Index { base, index } => {
+            let bounds = matches!(
+                base.ty.kind,
+                TyKind::Array { .. } | TyKind::Str | TyKind::StaticStr
+            );
+            bounds || value_has_runtime_check(base) || value_has_runtime_check(index)
+        }
+        ValueKind::Cast { value: inner, .. } => {
+            let range = cast_may_need_float_check(&value.ty, &inner.ty);
+            range || value_has_runtime_check(inner)
+        }
+        ValueKind::Unary { operand, .. } => value_has_runtime_check(operand),
+        ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            value_has_runtime_check(condition)
+                || value_has_runtime_check(then_value)
+                || value_has_runtime_check(else_value)
+        }
+        ValueKind::Member { base, .. } => value_has_runtime_check(base),
+        ValueKind::Call {
+            args, receiver, ..
+        } => {
+            receiver
+                .as_deref()
+                .is_some_and(value_has_runtime_check)
+                || args.iter().any(value_has_runtime_check)
+        }
+        ValueKind::Len { value, .. } | ValueKind::Text { value, .. } => {
+            value_has_runtime_check(value)
+        }
+        ValueKind::RawView { pointer, length, .. } => {
+            value_has_runtime_check(pointer) || value_has_runtime_check(length)
+        }
+        ValueKind::SliceView { source, lo, hi, .. } => {
+            let range = !(constant_integer(lo) == Some(0) && constant_integer(hi) == Some(0));
+            range
+                || value_has_runtime_check(source)
+                || value_has_runtime_check(lo)
+                || value_has_runtime_check(hi)
+        }
+        ValueKind::IsNaN(inner) => value_has_runtime_check(inner),
+        ValueKind::StructLit { fields, .. } => {
+            fields.iter().any(|(_, field)| value_has_runtime_check(field))
+        }
+        ValueKind::ArrayLit { elements, fill } => {
+            elements.iter().any(value_has_runtime_check)
+                || fill.as_deref().is_some_and(value_has_runtime_check)
+        }
+        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+            crate::ir::TemplatePart::Literal(_) => false,
+            crate::ir::TemplatePart::Placeholder { value: inner, .. } => {
+                value_has_runtime_check(inner)
+            }
+        }),
+        ValueKind::Closure { captures, .. } => captures.iter().any(value_has_runtime_check),
+        ValueKind::ClosureCall { callable, args } => {
+            value_has_runtime_check(callable) || args.iter().any(value_has_runtime_check)
+        }
+        ValueKind::SizeOf(_)
+        | ValueKind::OffsetOf { .. }
+        | ValueKind::Place(_)
+        | ValueKind::Int(_)
+        | ValueKind::Float(_)
+        | ValueKind::Char(_)
+        | ValueKind::Bool(_)
+        | ValueKind::Null
+        | ValueKind::Str(_)
+        | ValueKind::Path(_)
+        | ValueKind::Aggregate
+        | ValueKind::Temp(_) => false,
     }
 }

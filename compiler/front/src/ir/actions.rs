@@ -30,7 +30,6 @@ mod moves;
 mod pointer_stores;
 mod recipes;
 mod stores;
-mod temps;
 mod view;
 
 use std::collections::BTreeMap;
@@ -275,7 +274,6 @@ pub struct BodyPlan {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     moves: BTreeMap<OperandSite, MovePlan>,
     discards: BTreeMap<OperandSite, DiscardForm>,
-    deferred_fills: std::collections::BTreeSet<OperandSite>,
     stable_storage: std::collections::BTreeSet<OperandSite>,
     names_storage: std::collections::BTreeSet<OperandSite>,
     stable_alias_sources: std::collections::BTreeSet<OperandSite>,
@@ -283,7 +281,6 @@ pub struct BodyPlan {
     self_reads_target: std::collections::BTreeSet<OperandSite>,
     reads_base: std::collections::BTreeSet<OperandSite>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
-    value_checks: BTreeMap<OperandSite, PlannedCheck>,
     len_forms: BTreeMap<OperandSite, crate::ir::LenForm>,
     slice_forms: BTreeMap<OperandSite, crate::ir::SliceForm>,
     text_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
@@ -296,7 +293,6 @@ pub struct BodyPlan {
     drops: std::collections::BTreeSet<OperandSite>,
     registrations: BTreeMap<OperandSite, OperandSite>,
     unreached: std::collections::BTreeSet<crate::ir::BlockId>,
-    hoisted: std::collections::BTreeSet<OperandSite>,
     cleanups: Vec<ExitCleanup>,
     parameters: Vec<ParameterForm>,
     hidden_result: bool,
@@ -467,12 +463,6 @@ impl BodyPlan {
         &mut self.moves
     }
 
-    /// True when the value at `site` carries a deferred fill in its
-    /// projection chain or nested literal.
-    pub fn has_deferred_fill(&self, site: &OperandSite) -> bool {
-        self.deferred_fills.contains(site)
-    }
-
     /// True when the value at `site` names stable storage that may be read
     /// again without repeating an effect.
     pub fn is_stable_storage(&self, site: &OperandSite) -> bool {
@@ -579,13 +569,6 @@ impl BodyPlan {
         self.unreached.contains(&block)
     }
 
-    /// True when the fill at `site` sits inside an expression and releases
-    /// the old value by a statement written before the whole expression,
-    /// outer fills first.
-    pub fn hoisted_release(&self, site: &OperandSite) -> bool {
-        self.hoisted.contains(site)
-    }
-
     /// Every planned site, in site order.
     pub fn sites(&self) -> Vec<&OperandSite> {
         self.sites.keys().collect()
@@ -612,11 +595,6 @@ impl BodyPlan {
     #[doc(hidden)]
     pub fn checks_mut(&mut self) -> &mut BTreeMap<OperandSite, PlannedCheck> {
         &mut self.checks
-    }
-
-    /// The concrete check decision of one value operand site.
-    pub fn value_check(&self, site: &OperandSite) -> Option<&PlannedCheck> {
-        self.value_checks.get(site)
     }
 
     /// The concrete form of a `len` value at `site`, when the shared graph
@@ -922,17 +900,13 @@ pub fn plan(
             sites: BTreeMap::new(),
             discards: BTreeMap::new(),
             checks: BTreeMap::new(),
-            value_checks: BTreeMap::new(),
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
             registrations: BTreeMap::new(),
             address_taken: concrete::address_taken_roots(graph),
             clear_temps: true,
-            expression_fills: std::collections::BTreeSet::new(),
             deferred_error: None,
-            hoisted: std::collections::BTreeSet::new(),
-            unwritten_fills: std::collections::BTreeSet::new(),
             field_ranges: Some(Vec::new()),
             site_field_ranges: BTreeMap::new(),
             parts: Vec::new(),
@@ -982,17 +956,13 @@ pub fn plan(
             sites: BTreeMap::new(),
             discards: BTreeMap::new(),
             checks: BTreeMap::new(),
-            value_checks: BTreeMap::new(),
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
             registrations: BTreeMap::new(),
             address_taken: concrete::address_taken_roots(graph),
             clear_temps: true,
-            expression_fills: std::collections::BTreeSet::new(),
             deferred_error: None,
-            hoisted: std::collections::BTreeSet::new(),
-            unwritten_fills: std::collections::BTreeSet::new(),
             field_ranges: Some(Vec::new()),
             site_field_ranges: BTreeMap::new(),
             parts: Vec::new(),
@@ -1286,7 +1256,6 @@ struct Planner<'p, 'a, 'b> {
     sites: BTreeMap<OperandSite, Vec<Operation>>,
     discards: BTreeMap<OperandSite, DiscardForm>,
     checks: BTreeMap<OperandSite, PlannedCheck>,
-    value_checks: BTreeMap<OperandSite, PlannedCheck>,
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
@@ -1298,19 +1267,10 @@ struct Planner<'p, 'a, 'b> {
     /// a result variable, which hands a temporary nothing releases straight
     /// to the caller.
     clear_temps: bool,
-    /// The materializations the emitter fills inside an expression, whose
-    /// nested work runs before their own release and which save nothing.
-    expression_fills: std::collections::BTreeSet<OperandSite>,
     /// The first decision that could not be made where no error can be
     /// returned (a conditional arm's literal fields); reported when the body
     /// is planned.
     deferred_error: Option<PlanningError>,
-    /// The expression fills whose release of the old value is written as a
-    /// statement before the expression.
-    hoisted: std::collections::BTreeSet<OperandSite>,
-    /// The fills the emitter never writes: inside an expression of an arm
-    /// of a discarded conditional that only runs its arms' guards.
-    unwritten_fills: std::collections::BTreeSet<OperandSite>,
     /// The operations of each field of a literal stored field by field,
     /// recorded against the operations being planned: a site's, or a built
     /// literal arm's; `None` inside an arm that is not built.
@@ -1331,14 +1291,6 @@ impl Planner<'_, '_, '_> {
     /// Plans every site of the body.
     fn plan(mut self) -> Result<BodyPlan, PlanningError> {
         let graph = self.graph;
-        self.expression_fills = self.expression_fills();
-        let mut value_checks: Vec<(OperandSite, PlannedCheck)> = Vec::new();
-        crate::ir::concrete::for_each_operand(graph, |site, value| {
-            if let Some(check) = checks::plan_value(site, value, &self.slots, self.types) {
-                value_checks.push((site.clone(), check));
-            }
-        });
-        self.value_checks.extend(value_checks);
         let defers = exits::DeferRanges::of(graph);
         let mut first_drops: BTreeMap<(usize, u32), OperandSite> = BTreeMap::new();
         for (block_id, block) in graph.blocks.iter().enumerate() {
@@ -1393,20 +1345,6 @@ impl Planner<'_, '_, '_> {
                 self.entry(site, ops);
             }
         }
-        let mut materializations = Vec::new();
-        concrete::for_each_operand(graph, |site, value| {
-            if matches!(value.kind, ValueKind::Materialize { .. }) {
-                materializations.push((site.clone(), value));
-            }
-        });
-        for (site, value) in materializations {
-            if self.unwritten_fills.contains(&site) {
-                self.entry(site, Vec::new());
-                continue;
-            }
-            let ops = self.plan_materialize(&site, value)?;
-            self.entry(site, ops);
-        }
         let parameters = graph
             .params
             .iter()
@@ -1422,7 +1360,6 @@ impl Planner<'_, '_, '_> {
             sites: self.sites,
             moves,
             discards: self.discards,
-            deferred_fills: aux.deferred_fills,
             stable_storage: aux.stable_storage,
             names_storage: aux.names_storage,
             stable_alias_sources: aux.stable_alias_sources,
@@ -1430,7 +1367,6 @@ impl Planner<'_, '_, '_> {
             self_reads_target: aux.self_reads_target,
             reads_base: aux.reads_base,
             checks: self.checks,
-            value_checks: self.value_checks,
             len_forms: BTreeMap::new(),
             slice_forms: BTreeMap::new(),
             text_forms: BTreeMap::new(),
@@ -1443,7 +1379,6 @@ impl Planner<'_, '_, '_> {
             drops: self.drops,
             registrations: self.registrations,
             unreached: unreached_blocks(graph),
-            hoisted: self.hoisted,
             cleanups,
             parameters,
             hidden_result,
@@ -1652,8 +1587,7 @@ impl Planner<'_, '_, '_> {
                 types::contains_param(&base.ty) || self.value_param_origin(base)
             }
             ValueKind::Unary { operand, .. } => types::contains_param(&operand.ty) || self.value_param_origin(operand),
-            ValueKind::Materialize { value: inner, .. }
-            | ValueKind::Cast { value: inner, .. } => self.value_param_origin(inner),
+            ValueKind::Cast { value: inner, .. } => self.value_param_origin(inner),
             ValueKind::Conditional {
                 then_value,
                 else_value,

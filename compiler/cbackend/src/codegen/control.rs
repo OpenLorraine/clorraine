@@ -25,7 +25,7 @@
 use std::collections::BTreeSet;
 
 use clc_front::backend::ir::{
-    self, BlockId, BranchShape, LoopKind, Statement, Terminator, Value, ValueKind,
+    self, BlockId, BranchShape, LoopKind, Statement, Terminator, Value,
 };
 
 use super::Emitter;
@@ -82,8 +82,6 @@ impl<'a> Emitter<'a> {
         has_cleanup: bool,
     ) {
         self.prepare_regions(function);
-        self.prefilled_materializations.clear();
-        self.value_aliases.clear();
         self.pending_labels.clear();
         self.suppress_output = true;
         self.reset_statement_lines();
@@ -133,83 +131,11 @@ impl<'a> Emitter<'a> {
 
     /// Emits a `while` header and its per-iteration test.
     ///
-    /// A condition whose right `&&` operand contains a materialization cannot
-    /// ride one C test: the fill is a statement, and the deferred comma form
-    /// triggers GCC's sequence-point warning on a callable receiver. The two
-    /// operands become two tests in the unconditional loop body, which keeps
-    /// the left-to-right short-circuit order and gives the right side a
-    /// statement position before its own test.
+    /// The condition was settled by the front end; any check statements live
+    /// in the loop body's test position, so the header prints one pure test.
     fn emit_while_header(&mut self, condition: &Value) {
-        self.prefilled_materializations.clear();
-        self.value_aliases.clear();
-        self.prefill_branch_depth = 0;
-        if let ValueKind::Binary {
-            op: clc_front::backend::ast::BinaryOp::LogicalAnd,
-            left,
-            right,
-        } = &condition.kind
-        {
-            if ir::value_has_materialize(right) {
-                self.push("    while (1) {");
-                self.emit_guards(left);
-                let left_c = self.value(left);
-                self.push(&format!("    if (!({left_c})) break;"));
-                self.prefill_loop_condition_materializations(right);
-                self.emit_guards(right);
-                let right_c = self.value(right);
-                self.push(&format!("    if (!({right_c})) break;"));
-                return;
-            }
-        }
-        if ir::value_needs_guards(condition) {
-            // The guard has to run before every test, so the test moves into
-            // the body and the header becomes unconditional.
-            self.push("    while (1) {");
-            self.emit_guards(condition);
-            let condition_c = self.value(condition);
-            self.push(&format!("    if (!({condition_c})) break;"));
-        } else {
-            self.emit_guards(condition);
-            let condition_c = self.value(condition);
-            self.push(&format!("    while ({condition_c}) {{"));
-        }
-    }
-
-    /// Stores a flat loop header's `left && right` condition into `target`
-    /// in two steps when the right side fills a temporary.
-    ///
-    /// This is the structured `while` header's split: the left operand is
-    /// stored and tested first, and only on the path that evaluates the right
-    /// side are its fills run as statements, so no fill nests inside a
-    /// callable designator (GCC 15 reports that as a sequence-point
-    /// violation). Returns false when the value does not have that shape.
-    pub(super) fn emit_split_condition_store(&mut self, target: &str, value: &Value) -> bool {
-        let ValueKind::Binary {
-            op: clc_front::backend::ast::BinaryOp::LogicalAnd,
-            left,
-            right,
-        } = &value.kind
-        else {
-            return false;
-        };
-        if !ir::value_has_materialize(right) {
-            return false;
-        }
-        self.prefilled_materializations.clear();
-        self.value_aliases.clear();
-        self.prefill_branch_depth = 0;
-        self.emit_guards(left);
-        let left_c = self.value(left);
-        self.push(&format!("    {target} = {left_c};"));
-        self.push(&format!("    if ({target}) {{"));
-        self.prefill_loop_condition_materializations(right);
-        self.emit_guards(right);
-        let right_c = self.value(right);
-        self.push(&format!("    {target} = {right_c};"));
-        self.push("    }");
-        self.prefilled_materializations.clear();
-        self.value_aliases.clear();
-        true
+        let condition_c = self.value(condition);
+        self.push(&format!("    while ({condition_c}) {{"));
     }
 
     /// Emits the reachable body and then the cleanup ladder.
@@ -296,22 +222,7 @@ impl<'a> Emitter<'a> {
                 ),
                 _ => false,
             };
-            // A flat branch on a temporary is a loop header whose condition
-            // was stored so its temporaries can be released before the test.
-            let enclosing_split = self.split_condition_temp;
-            self.split_condition_temp = match &function.blocks[current].terminator {
-                Terminator::Branch {
-                    condition,
-                    shape: BranchShape::Plain,
-                    ..
-                } => match &condition.kind {
-                    ValueKind::Temp(temp) => Some(*temp),
-                    _ => None,
-                },
-                _ => None,
-            };
             let (jump, deferred_inline) = self.emit_block_body(function, current, jump_out, ctx);
-            self.split_condition_temp = enclosing_split;
             let (terminator, span) = {
                 let block = &function.blocks[current];
                 (&block.terminator, block.terminator_span)
@@ -367,7 +278,6 @@ impl<'a> Emitter<'a> {
                         path: Vec::new(),
                     };
                     let outer = self.return_site.replace(site);
-                    let saved_eager = std::mem::replace(&mut self.eager_guards, true);
                     self.emit_return(
                         span,
                         value.as_ref(),
@@ -376,7 +286,6 @@ impl<'a> Emitter<'a> {
                         &deferred_inline,
                         ctx,
                     );
-                    self.eager_guards = saved_eager;
                     self.return_site = outer;
                     return;
                 }
@@ -460,10 +369,7 @@ impl<'a> Emitter<'a> {
         on_false: BlockId,
     ) {
         self.emit_line_directive(span);
-        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
-        self.eager_guards = saved_eager;
         self.pending_labels
             .insert((on_true, self.label_namespace(on_true)));
         self.pending_labels
@@ -489,10 +395,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_line_directive(span);
-        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
-        self.emit_guards(condition);
         let condition_c = self.value(condition);
-        self.eager_guards = saved_eager;
         self.push(&format!("    if ({condition_c}) {{"));
         let mut inner = stop.clone();
         inner.insert(join);
@@ -533,7 +436,6 @@ impl<'a> Emitter<'a> {
         // The branch block is the printed loop header, so it is never printed
         // as a separate labelled block.
         self.emitted.insert(branch);
-        let saved_eager = std::mem::replace(&mut self.eager_guards, false);
         let mut body_stop = BTreeSet::new();
         body_stop.insert(exit);
         match kind {
@@ -555,7 +457,6 @@ impl<'a> Emitter<'a> {
                         self.emit_flow(function, header, &cond_stop, inner);
                     }
                     let _ = self.emit_block_body(function, branch, false, ctx);
-                    self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));
                     self.emit_flow(function, body, &body_stop, inner);
@@ -579,13 +480,13 @@ impl<'a> Emitter<'a> {
                 inner_stop.insert(branch);
                 let head_statements = !function.blocks[branch].statements.is_empty();
                 let multi_block = header != branch;
-                if ir::value_needs_guards(condition) || head_statements || multi_block {
-                    // The guards and check-test statements must run before every
-                    // test. A `do`/`while` test would sit after a `continue`
-                    // and read stale temporaries, so the loop is flag-first:
-                    // the first iteration skips the guards and the test, and
-                    // every later iteration reaches them at the top of the
-                    // loop, where the fall-through and every `continue` land.
+                if head_statements || multi_block {
+                    // The check-test statements must run before every test. A
+                    // `do`/`while` test would sit after a `continue` and read
+                    // stale temporaries, so the loop is flag-first: the first
+                    // iteration skips the test, and every later iteration
+                    // reaches it at the top of the loop, where the fall-through
+                    // and every `continue` land.
                     let first = self.unique_local("__cl_first");
                     self.push("    {");
                     self.push(&format!("        i32 {first} = 0;"));
@@ -599,7 +500,6 @@ impl<'a> Emitter<'a> {
                     if head_statements || multi_block {
                         let _ = self.emit_block_body(function, branch, false, ctx);
                     }
-                    self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("                if (!({condition_c})) break;"));
                     self.push("            }");
@@ -610,7 +510,6 @@ impl<'a> Emitter<'a> {
                 } else {
                     self.push("    do {");
                     self.emit_flow(function, body, &inner_stop, inner);
-                    self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    }} while ({condition_c});"));
                 }
@@ -625,10 +524,10 @@ impl<'a> Emitter<'a> {
                 let multi_block = header != branch;
                 let continue_target = step.unwrap_or(header);
                 let inner = ctx.in_loop(continue_target, exit);
-                if ir::value_needs_guards(condition) || head_statements || multi_block {
-                    // As with `while`, a guarded or check-test condition moves
-                    // into the body; the step still runs before each test in
-                    // the C `for` header.
+                if head_statements || multi_block {
+                    // As with `while`, a check-test condition moves into the
+                    // body; the step still runs before each test in the C `for`
+                    // header.
                     self.push(&format!("    for (; ; {step_c}) {{"));
                     if multi_block {
                         let mut cond_stop = BTreeSet::new();
@@ -638,11 +537,9 @@ impl<'a> Emitter<'a> {
                     if head_statements || multi_block {
                         let _ = self.emit_block_body(function, branch, false, ctx);
                     }
-                    self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));
                 } else {
-                    self.emit_guards(condition);
                     let condition_c = self.value(condition);
                     self.push(&format!("    for (; {condition_c}; {step_c}) {{"));
                 }
@@ -653,7 +550,6 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        self.eager_guards = saved_eager;
         exit
     }
 
@@ -687,10 +583,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_line_directive(span);
-        let saved_eager = std::mem::replace(&mut self.eager_guards, true);
-        self.emit_guards(value);
         let value_c = self.value(value);
-        self.eager_guards = saved_eager;
         self.push(&format!("    switch ({value_c})"));
         self.push("    {");
         let mut clauses: Vec<(Option<&Value>, BlockId)> =

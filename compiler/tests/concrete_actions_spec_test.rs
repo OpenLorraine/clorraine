@@ -56,8 +56,8 @@ use std::time::{Duration, Instant};
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::diag::Severity;
 use clc::ir::actions::{self, ActionPlan, Deleter, HelperFamily, Operation, RecipeId, RecipeKind, Target};
-use clc::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Origin, Position};
-use clc::ir::{Builder, Function, Place, PlaceBase, Projection, Release, ReleaseTarget, Statement, Terminator, ValueKind};
+use clc::ir::concrete::{self, ConcreteBody, OperandSite, Origin, Position};
+use clc::ir::{Builder, Function, Place, PlaceBase, Projection, Release, ReleaseTarget, Statement, Terminator};
 use clc::own::OwnershipOutput;
 use clc::profile::Profile;
 use clc::span::Span;
@@ -224,18 +224,6 @@ impl PlannedBody {
         self.statement(tag, &format!("drop of {name}"), |statement| {
             matches!(statement, Statement::Drop { place, .. } if is_named(place, name))
         })
-    }
-
-    /// The nested sites of every materialization into a temporary, with the
-    /// temporary.
-    fn materializations(&self) -> Vec<(OperandSite, u32)> {
-        let mut found = Vec::new();
-        for_each_operand(&self.graph, |site, value| {
-            if let ValueKind::Materialize { temp: Some(temp), .. } = &value.kind {
-                found.push((site.clone(), *temp));
-            }
-        });
-        found
     }
 
     /// Every operation of the body with its site.
@@ -483,11 +471,6 @@ fn candidate_sites(graph: &Function) -> BTreeSet<OperandSite> {
         }
         sites.insert(root(block, Position::Terminator));
     }
-    for_each_operand(graph, |site, value| {
-        if matches!(value.kind, ValueKind::Materialize { .. }) {
-            sites.insert(site.clone());
-        }
-    });
     sites
 }
 
@@ -799,18 +782,13 @@ fn mentions_param(ty: &Ty) -> bool {
 /// The sites of the shared graph whose stored, transferred, emptied or
 /// dropped storage has a type that depends on `T`.
 fn dependent_sites(body: &PlannedBody) -> Vec<OperandSite> {
-    let mut sites = body.statements(|statement| match statement {
+    let sites = body.statements(|statement| match statement {
         Statement::Assign { target, .. } | Statement::Adopt { target, .. } => mentions_param(&target.ty),
         Statement::Move { target, source } => mentions_param(&target.ty) || mentions_param(&source.ty),
         Statement::MoveOut { place } | Statement::Drop { place, .. } => mentions_param(&place.ty),
         Statement::ReleaseTemp(release) => mentions_param(&release.ty),
         _ => false,
     });
-    for (site, temp) in body.materializations() {
-        if body.graph.temps.get(temp as usize).is_some_and(mentions_param) {
-            sites.push(site);
-        }
-    }
     sites
 }
 
@@ -1343,42 +1321,20 @@ fn should_release_only_the_chosen_arm_of_a_guarded_discard() {
     let tag = "replace-discard";
     let planned = plan_program(tag, REPLACE);
     let body = planned.declared(tag, "discard");
-    let arms = body.materializations();
-    assert_eq!(arms.len(), 2, "{tag}: one materialization per arm: {arms:?}");
-    let temps: Vec<u32> = arms.iter().map(|(_, temp)| *temp).collect();
-    for (site, temp) in &arms {
-        let ops = body.at(tag, site);
-        for op in ops {
-            for target in targets(op) {
-                if let Shape::Temp(other) = target.shape {
-                    assert_eq!(other, *temp, "{tag}: the arm at {site:?} touches only its own temporary: {ops:?}");
-                }
-            }
-        }
-        let releases: Vec<usize> = ops
-            .iter()
-            .enumerate()
-            .filter(|(_, op)| matches!(op, Op::Release { target, .. } if target.shape == Shape::Temp(*temp)))
-            .map(|(at, _)| at)
-            .collect();
-        assert!(releases.len() <= 1, "{tag}: a refill releases at most one occupant: {ops:?}");
-        if let Some(store) = position(ops, |op| matches!(op, Op::Store { target, .. } if target.shape == Shape::Temp(*temp))) {
-            assert!(releases.iter().all(|at| *at < store), "{tag}: the occupant is released before the fill: {ops:?}");
-        }
-        assert!(!ops.iter().any(|op| matches!(op, Op::Clear { .. })), "{tag}: a fresh arm has no source: {ops:?}");
-    }
-    for temp in temps {
-        let after: Vec<OperandSite> = body.statements(|statement| {
-            matches!(statement, Statement::ReleaseTemp(Release { target: ReleaseTarget::Temp(released), .. }) if *released == temp)
-        });
-        assert_eq!(after.len(), 1, "{tag}: one statement release of temporary {temp}");
-        let ops = body.at(tag, &after[0]);
-        let releases: Vec<&Op> = ops.iter().filter(|op| op.releases()).collect();
-        assert_eq!(releases.len(), 1, "{tag}: temporary {temp} is released once after the statement: {ops:?}");
-        let Op::Release { target, recipe } = releases[0] else {
-            panic!("{tag}: the statement release is a release of the temporary: {ops:?}")
+    // The guarded discard lowers to branch blocks: each arm evaluates its own
+    // fresh call into a temporary that the statement releases once.
+    let releases: Vec<OperandSite> = body.statements(|statement| {
+        matches!(statement, Statement::ReleaseTemp(Release { target: ReleaseTarget::Temp(_), .. }))
+    });
+    assert_eq!(releases.len(), 2, "{tag}: both guarded arms release their fresh temporary: {releases:?}");
+    for site in releases {
+        let ops = body.at(tag, &site);
+        let found: Vec<&Op> = ops.iter().filter(|op| op.releases()).collect();
+        assert_eq!(found.len(), 1, "{tag}: each statement release plans one release: {ops:?}");
+        let Op::Release { target, recipe } = found[0] else {
+            panic!("{tag}: the statement release is a release: {ops:?}")
         };
-        assert_eq!(target.shape, Shape::Temp(temp), "{tag}: the release addresses temporary {temp}");
+        assert!(matches!(target.shape, Shape::Temp(_)), "{tag}: the release addresses a temporary: {ops:?}");
         assert!(is_builtin_string(recipe), "{tag}: the temporary is a String: {recipe:?}");
     }
 }

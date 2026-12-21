@@ -4,6 +4,12 @@
 
 ### Changed
 
+- The IR and C backend no longer carry deferred `Materialize` value fills or the
+  backend guard traversal: conditional, short-circuit and store-target checks
+  lower to explicit planned statements and branch blocks before C emission.
+  Loop conditions likewise keep their checks and effects in explicit statements,
+  so the compiler no longer needs the GCC 15 loop-condition sequence-point split
+  workaround (#345).
 - Evaluation order, runtime checks and owned-value placement now follow source
   order in the IR for the G3 issue batch (#128, #130, #132, #133, #134):
   effectful operands are sequenced into statements in source order, lazy paths

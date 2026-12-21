@@ -168,10 +168,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // C expression form in a planned condition until its own
             // check has run).
             let mut check_base = if fixed_array_base {
-                if matches!(
-                    base.kind,
-                    ValueKind::Materialize { .. }
-                ) {
+                if pending_marker_id(&base).is_some() {
                     let settled = self.settle_deferred_value(base.clone());
                     if Self::is_check_pure_value(&settled) {
                         base = settled;
@@ -409,15 +406,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     };
                     let value_move_outs: Vec<Value> = value_move_outs
                         .into_iter()
-                        .map(materialized_move_out_reference)
+                        .map(|value| self.materialized_move_out_reference(value))
                         .collect();
                     if move_outs.is_empty() && value_move_outs.is_empty() {
                         kind
                     } else if self.defer_move_outs > 0 {
-                        // The operand is evaluated only on its guard's path,
-                        // so the consumed places must not be emptied now: the
-                        // move-outs travel on the materialized value and the
-                        // guard emitter runs them after the call, on the
+                        // The operand is evaluated only on its conditional
+                        // path, so the consumed places must not be emptied
+                        // now: the move-outs travel on the deferred fill and
+                        // settlement runs them after the call, on the
                         // evaluated path only. The temporary joins the
                         // statement's release set, so a path that discards the
                         // value releases it exactly once; an adopting
@@ -426,16 +423,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         let temp = self.new_temp(ty.clone());
                         self.register_pending_release(temp, &ty);
                         let value = Value::new(ty.clone(), kind);
-                        return Value::new(
+                        return self.defer_temp_fill(
                             ty,
-                            ValueKind::Materialize {
-                                temp: Some(temp),
-                                destination: None,
-                                value: Box::new(value),
-                                move_outs,
-                                value_move_outs,
-                                adopting: false,
-                            },
+                            temp,
+                            value,
+                            move_outs,
+                            value_move_outs,
+                            false,
                         );
                     } else {
                         // The call consumes a `take` argument before the
@@ -722,7 +716,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // A compact pure conditional still carries the deferred
                     // effect materialization check below.
                     if self.materialize_owned_temporaries
-                        && Self::contains_discard_then(&value)
+                        && self.contains_discard_then(&value)
                         && self.sema.table.duplicable(&value.ty)
                         && !self.maybe_owns(&value.ty)
                         && !is_view_like(&value.ty)
@@ -733,7 +727,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 if self.materialize_owned_temporaries
                     && !self.speculative_lowering
-                    && Self::contains_discard_then(&value)
+                    && self.contains_discard_then(&value)
                     && self.sema.table.duplicable(&value.ty)
                     && !self.maybe_owns(&value.ty)
                     && !is_view_like(&value.ty)
@@ -923,8 +917,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 );
                 // A conditionally evaluated literal whose field only a store
-                // can fill materializes into a destination the guard emitter
-                // fills where the operand is actually evaluated: the C
+                // can fill materializes into a destination whose deferred fill
+                // settles where the operand is actually evaluated: the C
                 // compound literal has no form for such a field, and the
                 // fill's release frees the fresh roots the fields bound.
                 if deferred
@@ -1112,10 +1106,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // updating fill, or a view element that reads fresh
                         // storage whose root would otherwise be re-created for
                         // every element — pins at its own position: the
-                        // element stores then read one temporary. Under a
-                        // deferred guard the pin settles into the
-                        // per-evaluation fill, so it never becomes a statement
-                        // on a path the guard skips.
+                        // element stores then read one temporary. In a
+                        // conditionally evaluated operand the pin settles into
+                        // the per-evaluation fill, so it never becomes a
+                        // statement on a path that skips the operand.
                         let needs_pin = contains_update(fill)
                             || (is_view_like(&ty) && self.view_element_needs_binding(&lowered))
                             || (leaf_pin && self.literal_operand_pinnable(&lowered));
@@ -1656,42 +1650,44 @@ fn projection_roots_at_call(value: &Value) -> bool {
     }
 }
 
-/// Replaces a deferred materialization inside a move-out value with a read of
-/// the temporary the call argument fills, so the post-call move-out reuses the
-/// evaluated pointer or place instead of evaluating it a second time.
-fn materialized_move_out_reference(value: Value) -> Value {
-    let ty = value.ty.clone();
-    match value.kind {
-        ValueKind::Materialize {
-            temp: Some(temp),
-            destination: None,
-            ..
-        } => Value::new(ty, ValueKind::Temp(temp)),
-        ValueKind::Materialize {
-            destination: Some(place),
-            ..
-        } => Value::new(ty, ValueKind::Place(place)),
-        ValueKind::Unary { op, operand } => Value::new(
-            ty,
-            ValueKind::Unary {
-                op,
-                operand: Box::new(materialized_move_out_reference(*operand)),
-            },
-        ),
-        ValueKind::Member { base, name } => Value::new(
-            ty,
-            ValueKind::Member {
-                base: Box::new(materialized_move_out_reference(*base)),
-                name,
-            },
-        ),
-        ValueKind::Index { base, index } => Value::new(
-            ty,
-            ValueKind::Index {
-                base: Box::new(materialized_move_out_reference(*base)),
-                index,
-            },
-        ),
-        other => Value::new(ty, other),
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// Replaces a deferred fill inside a move-out value with a read of the
+    /// temporary or place the call argument fills, so the post-call move-out
+    /// reuses the evaluated pointer or place instead of evaluating it again.
+    fn materialized_move_out_reference(&self, value: Value) -> Value {
+        if let Some(fill) = self.pending_fill_at(&value) {
+            let ty = value.ty;
+            return match &fill.target {
+                PendingTarget::Temp(temp) => Value::new(ty, ValueKind::Temp(*temp)),
+                PendingTarget::Place(place) => {
+                    Value::new(ty, ValueKind::Place(place.clone()))
+                }
+            };
+        }
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Unary { op, operand } => Value::new(
+                ty,
+                ValueKind::Unary {
+                    op,
+                    operand: Box::new(self.materialized_move_out_reference(*operand)),
+                },
+            ),
+            ValueKind::Member { base, name } => Value::new(
+                ty,
+                ValueKind::Member {
+                    base: Box::new(self.materialized_move_out_reference(*base)),
+                    name,
+                },
+            ),
+            ValueKind::Index { base, index } => Value::new(
+                ty,
+                ValueKind::Index {
+                    base: Box::new(self.materialized_move_out_reference(*base)),
+                    index,
+                },
+            ),
+            other => Value::new(ty, other),
+        }
     }
 }

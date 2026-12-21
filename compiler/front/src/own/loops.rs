@@ -218,7 +218,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition = saved_loop_condition;
         self.loop_condition_statements = saved_statements;
         self.materialize_owned_calls(&mut lowered);
-        if Self::contains_discard_then(&lowered) {
+        if self.contains_discard_then(&lowered) {
             lowered = self.materialize_loop_condition_operand(lowered);
         }
         self.loop_check_test_statements = self.settle_loop_condition_checks(&mut lowered);
@@ -545,6 +545,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// materialized operand is left alone; wrapping it again would store it
     /// twice and register two releases.
     pub(super) fn materialize_owned_calls(&mut self, value: &mut Value) {
+        if let Some(marker) = pending_marker_id(value) {
+            let Some(mut inner) = self.pending_fills.get(&marker).map(|fill| fill.value.clone()) else {
+                return;
+            };
+            if !Self::materialize_stores_wholesale(&inner) {
+                self.materialize_owned_calls(&mut inner);
+            }
+            if let Some(fill) = self.pending_fills.get_mut(&marker) {
+                fill.value = inner;
+            }
+            return;
+        }
         if matches!(
             value.kind,
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
@@ -622,16 +634,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if let TemplatePart::Placeholder { value: inner, .. } = piece {
                         self.materialize_owned_calls(inner);
                     }
-                }
-            }
-            ValueKind::Materialize { value: inner, .. } => {
-                // The direct stored value already runs once through the
-                // materialize guard — a call, a literal, or an array whose
-                // storage the temporary itself holds — so it needs no second
-                // owner; a call nested deeper still needs its own temporary
-                // and release.
-                if !Self::materialize_stores_wholesale(inner) {
-                    self.materialize_owned_calls(inner);
                 }
             }
             ValueKind::Closure { captures, .. } => {

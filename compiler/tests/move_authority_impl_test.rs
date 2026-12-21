@@ -130,6 +130,7 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
             "HookWrapper",
             "hook_wrappers",
             "pin_positions",
+            "ValueKind::Materialize",
             "ValueKind::Intrinsic",
             "ValueKind::DiscardThen",
             "Statement::Guards",
@@ -148,13 +149,13 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         "# count method printer 12",
         "# count method ir 11",
         "# count function printer 18",
-        "# count function ir 5",
+        "# count function ir 3",
         "# count raw printer 49",
         "# count raw ir 102",
         "# count variant printer 93",
-        "# count variant ir 231",
+        "# count variant ir 230",
         "# count member printer 200",
-        "# count member ir 480",
+        "# count member ir 471",
     ] {
         assert!(record.lines().any(|line| line == count), "missing facade count `{count}`");
     }
@@ -176,7 +177,7 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         assert!(record.lines().any(|line| line == row), "the record lists {row}");
     }
     let ir = read("compiler/front/src/ir.rs");
-    for retired in ["Statement::Guards", "ValueKind::Intrinsic", "ValueKind::DiscardThen"] {
+    for retired in ["Statement::Guards", "ValueKind::Materialize", "ValueKind::Intrinsic", "ValueKind::DiscardThen"] {
         assert!(!ir.contains(retired), "the IR still names the retired form {retired}");
     }
     let facade = read("compiler/front/src/backend.rs");
@@ -212,6 +213,11 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         "fn emit_conditional_move_return",
         "fn take_alias_address",
         "fn emit_take_alias",
+        "fn emit_guards",
+        "fn emit_deferred_guards",
+        "fn guarded_value",
+        "fn value_plan",
+        "fn conditional_plan",
     ];
     let mut sources = Vec::new();
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -235,7 +241,10 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
             );
         }
     }
+    assert!(!root().join("compiler/cbackend/src/codegen/guards.rs").exists());
     assert!(!root().join("compiler/cbackend/src/codegen/guards/checks.rs").exists());
+    assert!(!root().join("compiler/front/src/ir/guards.rs").exists());
+    assert!(!root().join("compiler/front/src/ir/actions/temps.rs").exists());
     assert!(!root().join("compiler/cbackend/src/codegen/program/global_lower.rs").exists());
     assert!(!root().join("compiler/cbackend/src/codegen/program/init_materialize.rs").exists());
 }

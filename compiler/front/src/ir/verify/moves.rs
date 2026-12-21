@@ -66,15 +66,6 @@ fn expected_source(value: &Value, site: &OperandSite) -> MoveSource {
         match &value.kind {
             ValueKind::Place(place) => MoveSource::Place(place.clone()),
             ValueKind::Temp(temp) => MoveSource::Temp(*temp),
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                ..
-            } => MoveSource::Temp(*temp),
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => MoveSource::Place(place.clone()),
             ValueKind::Unary {
                 op: crate::ast::UnaryOp::Deref,
                 ..

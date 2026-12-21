@@ -4,8 +4,8 @@
 //! value (postfix) or computes the successor (prefix), stores the wrapped
 //! result back, and yields a temporary. The concrete width is chosen by the
 //! ordinary binary emitter per instance, exactly as for compound assignment.
-//! A deferred operand keeps its guarded form until the enclosing branch/loop
-//! lowering places it on its evaluated path.
+//! A deferred operand keeps its deferred form until the enclosing branch or
+//! loop lowering places it on its evaluated path.
 
 use super::*;
 
@@ -16,7 +16,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// statements and yields the old or new temporary. A conditionally
     /// evaluated update (a short-circuit right operand, a `?:` arm or a loop
     /// condition without head statements) keeps the deferred update form for
-    /// the guard path to fill.
+    /// settlement to fill.
     pub(super) fn lower_update_value(&mut self, op: UnaryOp, operand: &'a Expr, ty: Ty) -> Value {
         let place = self.lower_value(operand);
         let deferred = self.defer_move_outs > 0
@@ -80,10 +80,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// the frame, exactly as a direct return of the call does.
     pub(in crate::own) fn materialize_return_effect(&mut self, value: Value) -> Value {
         let value = self.settle_return_literal(value);
-        if matches!(
-            value.kind,
-            ValueKind::Materialize { .. }
-        ) {
+        if pending_marker_id(&value).is_some() {
             let settled = self.settle_deferred_value(value);
             return self.purify_return_value(settled);
         }
@@ -102,12 +99,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when a switch scrutinee carries an effect or trapping operation
     /// that the terminator cannot hold directly.
     pub(crate) fn switch_scrutinee_needs_settle(value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return true;
+        }
         match &value.kind {
             ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
-            | ValueKind::Closure { .. }
-            | ValueKind::Materialize { .. } => true,
+            | ValueKind::Closure { .. } => true,
             ValueKind::Unary { op, operand } => {
                 op.is_update() || Self::switch_scrutinee_needs_settle(operand)
             }
@@ -395,13 +394,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// effects even though the extent folds, while a pure conditional fold
     /// and an unresolved FFI operand stay unevaluated.
     pub(super) fn len_folded_operand_has_effect(value: &Value) -> bool {
-        matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Materialize { .. }
-        ) || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
+        pending_marker_id(value).is_some()
+            || matches!(
+                value.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+            )
+            || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
     }
 
     /// True when a folded `len` operand needs its effects settled at the
@@ -432,11 +432,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         top_level: bool,
         emit_checks: bool,
     ) -> Value {
+        if pending_marker_id(&value).is_some() {
+            return self.settle_deferred_value(value);
+        }
         let ty = value.ty.clone();
         match value.kind {
-            ValueKind::Materialize { .. } => {
-                self.settle_deferred_value(Value::new(ty, value.kind))
-            }
             ValueKind::Conditional {
                 condition,
                 then_value,
@@ -920,16 +920,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // value read by the branch must be stored once and the returned
         // conditional must read that same temporary. Only a compiler
         // temporary or a literal is stable enough to reuse directly.
-        let cond_value = if matches!(
-            condition.kind,
-            ValueKind::Temp(_)
-                | ValueKind::Int(_)
-                | ValueKind::Float(_)
-                | ValueKind::Char(_)
-                | ValueKind::Bool(_)
-                | ValueKind::Str(_)
-                | ValueKind::Null
-        ) {
+        let cond_value = if pending_marker_id(&condition).is_none()
+            && matches!(
+                condition.kind,
+                ValueKind::Temp(_)
+                    | ValueKind::Int(_)
+                    | ValueKind::Float(_)
+                    | ValueKind::Char(_)
+                    | ValueKind::Bool(_)
+                    | ValueKind::Str(_)
+                    | ValueKind::Null
+            )
+        {
             condition
         } else {
             let cond_id = self.new_temp(cond_ty.clone());
@@ -957,16 +959,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         });
         self.switch_to(then_block);
         // Conditional arms are lowered in deferred mode, so their runtime
-        // checks were never emitted; settle each non-fixed-array arm with
-        // checks enabled on the branch that evaluates it. A fixed-array arm
-        // keeps the backend's per-arm guard emission, which already renders
-        // the planned value check.
-        let then_checks = !then_value.ty.is_fixed_array();
-        let then_arm = self.settle_conditional_read_arm(then_value, then_checks);
+        // checks were never emitted; settle each arm with checks enabled on
+        // the branch that evaluates it.
+        let then_arm = self.settle_conditional_read_arm(then_value, true);
         self.terminate(Terminator::Goto(join));
         self.switch_to(else_block);
-        let else_checks = !else_value.ty.is_fixed_array();
-        let else_arm = self.settle_conditional_read_arm(else_value, else_checks);
+        let else_arm = self.settle_conditional_read_arm(else_value, true);
         self.terminate(Terminator::Goto(join));
         self.switch_to(join);
         Value::new(
@@ -982,14 +980,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Settles one arm of a conditional read at its branch position.
     fn settle_conditional_read_arm(&mut self, arm: Value, emit_checks: bool) -> Value {
         let arm = self.settle_branch_expression(arm, true, emit_checks);
-        if matches!(
-            arm.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Closure { .. }
-                | ValueKind::Materialize { .. }
-        ) || matches!(&arm.kind, ValueKind::Unary { op, .. } if op.is_update())
+        if pending_marker_id(&arm).is_some()
+            || matches!(
+                arm.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+                    | ValueKind::Closure { .. }
+            )
+            || matches!(&arm.kind, ValueKind::Unary { op, .. } if op.is_update())
         {
             return self.materialize_check_result(arm);
         }
@@ -1008,9 +1007,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         emit_checks: bool,
         consume_owned: bool,
     ) -> Value {
-        if self.preserves_loop_adoption(&value) {
-            return value;
-        }
         let value = self.settle_branch_expression(value, false, emit_checks);
         let consume = consume_owned
             && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
@@ -1020,9 +1016,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             );
         let value = if consume {
             let consumed = self.consume_place(value);
-            if self.preserves_loop_adoption(&consumed) {
-                return consumed;
-            }
             self.settle_deferred_value(consumed)
         } else {
             value
@@ -1167,16 +1160,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if value.ty.is_fixed_array()
             || self.owns_drop(&value.ty)
             || self.maybe_owns(&value.ty)
-            || matches!(
-                value.kind,
-                ValueKind::Int(_)
-                    | ValueKind::Float(_)
-                    | ValueKind::Char(_)
-                    | ValueKind::Bool(_)
-                    | ValueKind::Null
-                    | ValueKind::Str(_)
-                    | ValueKind::Temp(_)
-            )
+            || (pending_marker_id(&value).is_none()
+                && matches!(
+                    value.kind,
+                    ValueKind::Int(_)
+                        | ValueKind::Float(_)
+                        | ValueKind::Char(_)
+                        | ValueKind::Bool(_)
+                        | ValueKind::Null
+                        | ValueKind::Str(_)
+                        | ValueKind::Temp(_)
+                ))
         {
             return value;
         }
@@ -1186,14 +1180,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Materializes a value that is an effect form in a position that must
     /// carry only pure operands.
     fn materialize_effect_operand(&mut self, value: Value) -> Value {
-        if matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Closure { .. }
-                | ValueKind::Materialize { .. }
-        ) || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
+        if pending_marker_id(&value).is_some()
+            || matches!(
+                value.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+                    | ValueKind::Closure { .. }
+            )
+            || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
         {
             if value.ty.is_fixed_array()
                 && matches!(
@@ -1213,11 +1208,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         value
     }
 
+    /// Settles any deferred materialization in `value` into explicit
+    /// statements in the current block.
+    pub(in crate::own) fn settle_materialize_value(&mut self, value: Value) -> Value {
+        if !Self::value_contains_materialize(&value) {
+            return value;
+        }
+        self.settle_deferred_value(value)
+    }
+
     /// Emits the ordinary store of an already settled value into `target`.
     ///
     /// A moving value naming storage transfers through [`Statement::Move`],
     /// which copies and clears owned sources; every other value assigns.
     pub(in crate::own) fn emit_assigned_into_target(&mut self, target: &Place, value: Value) {
+        let value = self.settle_materialize_value(value);
         self.record_view_backing_aliases(target, &value);
         if !is_view(&target.ty)
             && (self.owns_drop(&target.ty)
@@ -1248,34 +1253,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when a value contains an effect form that must be settled into
     /// statements before it is snapshotted or stored.
     pub(super) fn value_has_effect_form(value: &Value) -> bool {
-        matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Closure { .. }
-                | ValueKind::Materialize { .. }
-        ) || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
+        pending_marker_id(value).is_some()
+            || matches!(
+                value.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+                    | ValueKind::Closure { .. }
+            )
+            || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
             || crate::ir::concrete::value_children(value)
                 .into_iter()
                 .any(Self::value_has_effect_form)
     }
 
-    /// True when lowering inside a loop body keeps an adopting literal
-    /// materialization for the planner's loop refill plan instead of settling
-    /// it to an explicit statement.
-    fn preserves_loop_adoption(&self, value: &Value) -> bool {
-        self.scopes.iter().any(|scope| scope.in_loop)
-            && matches!(
-                &value.kind,
-                ValueKind::Materialize { adopting: true, move_outs, .. }
-                    if !move_outs.is_empty()
-            )
-    }
-
-    /// True when a value contains a guarded materialization anywhere.
-    fn value_contains_materialize(value: &Value) -> bool {
-        matches!(value.kind, ValueKind::Materialize { .. })
+    /// True when a value contains a deferred fill anywhere.
+    pub(in crate::own) fn value_contains_materialize(value: &Value) -> bool {
+        pending_marker_id(value).is_some()
             || crate::ir::concrete::value_children(value)
                 .into_iter()
                 .any(Self::value_contains_materialize)
@@ -1284,12 +1278,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when a value carries an effect form or update that cannot stay
     /// nested in a statement value.
     pub(super) fn value_needs_effect_split(value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return true;
+        }
         match &value.kind {
             ValueKind::Call { .. } => true,
             ValueKind::ClosureCall { .. }
             | ValueKind::Closure { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::Materialize { .. } => true,
+            | ValueKind::Text { .. } => true,
             ValueKind::Unary { op, operand } => {
                 op.is_update() || Self::value_needs_effect_split(operand)
             }
@@ -1397,10 +1393,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return value;
         }
         let ty = value.ty.clone();
-        if matches!(
-            value.kind,
-            ValueKind::Materialize { .. }
-        ) {
+        if pending_marker_id(&value).is_some() {
             let settled = self.settle_deferred_value(value);
             return self.purify_return_value(settled);
         }
@@ -1616,14 +1609,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// True when a division operand contains an operation that cannot stay
     /// nested in a check operand, such as an index read or nested division.
     pub(super) fn division_operand_needs_temp(value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return true;
+        }
         match &value.kind {
             ValueKind::Index { .. }
             | ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
             | ValueKind::TemplateBuild(_)
-            | ValueKind::Closure { .. }
-            | ValueKind::Materialize { .. } => true,
+            | ValueKind::Closure { .. } => true,
             ValueKind::Binary { op, left, right } => {
                 matches!(op, BinaryOp::Div | BinaryOp::Rem)
                     || Self::division_operand_needs_temp(left)
@@ -1709,6 +1704,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.loop_condition_drain && Self::value_contains_materialize(&value) {
             return value;
         }
+        if pending_marker_id(&value).is_some() {
+            let settled = self.settle_deferred_value(value);
+            if Self::is_settled_pure(&settled) {
+                return settled;
+            }
+            if self.can_split_type(&settled.ty) {
+                return self.materialize_pure_operand(settled);
+            }
+            return settled;
+        }
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Binary {
@@ -1725,16 +1730,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_pure_operand(Value::new(ty, value.kind))
                 } else {
                     Value::new(ty, value.kind)
-                }
-            }
-            ValueKind::Materialize { .. } => {
-                let settled = self.settle_deferred_value(Value::new(ty, value.kind));
-                if Self::is_settled_pure(&settled) {
-                    settled
-                } else if self.can_split_type(&settled.ty) {
-                    self.materialize_pure_operand(settled)
-                } else {
-                    settled
                 }
             }
             ValueKind::Binary {
@@ -1911,12 +1906,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if Self::is_settled_pure(&value) || !Self::division_operand_needs_temp(&value) {
             return value;
         }
-        let ty = value.ty.clone();
-        if matches!(
-            value.kind,
-            ValueKind::Materialize { .. }
-        ) {
-            let settled = self.settle_deferred_value(Value::new(ty, value.kind));
+        if pending_marker_id(&value).is_some() {
+            let settled = self.settle_deferred_value(value);
             if Self::is_settled_pure(&settled) {
                 return settled;
             }
@@ -1927,6 +1918,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// True when `value` satisfies the verifier's pure-value grammar.
     pub(in crate::own) fn is_check_pure_value(value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return false;
+        }
         match &value.kind {
             ValueKind::SizeOf(_)
             | ValueKind::OffsetOf { .. }
@@ -1989,8 +1983,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
-            | ValueKind::Closure { .. }
-            | ValueKind::Materialize { .. } => false,
+            | ValueKind::Closure { .. } => false,
         }
     }
 
@@ -1999,10 +1992,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if Self::is_check_pure_value(&value) {
             return value;
         }
-        if matches!(
-            value.kind,
-            ValueKind::Materialize { .. }
-        ) {
+        if pending_marker_id(&value).is_some() {
             let settled = self.settle_deferred_value(value);
             if Self::is_check_pure_value(&settled) {
                 return settled;
@@ -2018,7 +2008,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// while a view or scalar operand becomes a plain temporary.
     fn settle_len_effect(&mut self, value: Value) -> Value {
         let value = self.settle_branch_expression(value, false, true);
-        if matches!(value.kind, ValueKind::Materialize { .. }) {
+        if pending_marker_id(&value).is_some() {
             let settled = self.settle_deferred_value(value);
             if Self::is_check_pure_value(&settled) {
                 return settled;
@@ -2038,13 +2028,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && !value.ty.is_fixed_array()
         {
             self.store_return_snapshot(value)
-        } else if matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Materialize { .. }
-        ) {
+        } else if pending_marker_id(&value).is_some()
+            || matches!(
+                value.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+            )
+        {
             self.settle_len_effect(value)
         } else {
             self.purify_return_value(value)
@@ -2088,29 +2079,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if value.ty.is_fixed_array() {
             return value;
         }
-        if !matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Closure { .. }
-                | ValueKind::Materialize { .. }
-        ) {
-            return value;
-        }
-        if !mentions_type_param(&value.ty)
-            && matches!(
-                &value.kind,
-                ValueKind::Materialize { value: inner, .. }
-                    if matches!(
-                        inner.kind,
-                        ValueKind::Place(_)
-                            | ValueKind::Temp(_)
-                            | ValueKind::Path(_)
-                            | ValueKind::Member { .. }
-                    )
+        if !pending_marker_id(&value).is_some()
+            && !matches!(
+                value.kind,
+                ValueKind::Call { .. }
+                    | ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+                    | ValueKind::Closure { .. }
             )
         {
+            return value;
+        }
+        if pending_marker_id(&value).is_some() {
             return self.settle_deferred_value(value);
         }
         if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
@@ -2135,13 +2115,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             return value;
         }
-        if self.preserves_loop_adoption(&value) {
-            return value;
-        }
-        if matches!(
-            value.kind,
-            ValueKind::Materialize { .. }
-        ) {
+        if pending_marker_id(&value).is_some() {
             return self.settle_deferred_value(value);
         }
         if value.ty.is_fixed_array() {
@@ -2322,13 +2296,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                     ir::LenForm::Zero => inner,
                     _ => {
-                        let settled = if matches!(
-                            inner.kind,
-                            ValueKind::Call { .. }
-                                | ValueKind::ClosureCall { .. }
-                                | ValueKind::Text { .. }
-                                | ValueKind::Materialize { .. }
-                                        ) {
+                        let settled = if pending_marker_id(&inner).is_some()
+                            || matches!(
+                                inner.kind,
+                                ValueKind::Call { .. }
+                                    | ValueKind::ClosureCall { .. }
+                                    | ValueKind::Text { .. }
+                            )
+                        {
                             self.settle_len_effect(*inner)
                         } else {
                             self.settle_scalar_effects(*inner)

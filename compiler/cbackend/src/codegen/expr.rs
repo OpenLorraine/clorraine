@@ -1,12 +1,11 @@
-//! Expression emission and the runtime guards.
+//! Expression emission.
 //!
-//! The emitter translates an [`ir::Value`] to a C expression and, separately,
-//! emits the runtime guards a statement needs before it runs: the division
-//! guard, the bounds check, and the float-to-integer range check. Guards are
-//! emitted before the guarded statement and abort without running the cleanup
-//! ladder, so a fault never reaches generated cleanup. Because the values come
-//! from the typed IR, every type is read from the value rather than inferred
-//! again from the source tree.
+//! The emitter translates an [`ir::Value`] to a C expression. Runtime checks
+//! are separate planned `Statement::Check` statements emitted before the
+//! statements that need them, and abort without running the cleanup ladder, so
+//! a fault never reaches generated cleanup. Because the values come from the
+//! typed IR, every type is read from the value rather than inferred again
+//! from the source tree.
 
 use clc_front::backend::ast::{BinaryOp, UnaryOp};
 use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, TextForm, Value, ValueKind};
@@ -25,11 +24,50 @@ pub(in crate::codegen) use constants::{constant_fill_integer, constant_integer};
 impl<'a> Emitter<'a> {
     // -- values --------------------------------------------------------------
 
+    /// Renders a value whose evaluation is conditional.
+    ///
+    /// The right operand of `&&`/`||` and the arms of `?:` are evaluated only
+    /// when the controlling test selects them, so the conditional spelling
+    /// keeps that ordering explicit in the emitted expression.
+    pub(in crate::codegen) fn conditional_value(&self, value: &Value) -> String {
+        match &value.kind {
+            ValueKind::Binary {
+                op: BinaryOp::LogicalAnd,
+                left,
+                right,
+            } => format!(
+                "({} ? {} : 0)",
+                self.conditional_value(left),
+                self.conditional_value(right)
+            ),
+            ValueKind::Binary {
+                op: BinaryOp::LogicalOr,
+                left,
+                right,
+            } => format!(
+                "({} ? 1 : {})",
+                self.conditional_value(left),
+                self.conditional_value(right)
+            ),
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let result = self.substitute(&value.ty);
+                format!(
+                    "({} ? {} : {})",
+                    self.conditional_value(condition),
+                    self.conditional_arm(then_value, &result),
+                    self.conditional_arm(else_value, &result)
+                )
+            }
+            _ => self.value(value),
+        }
+    }
+
     /// Renders a typed IR value as a C expression.
     pub(super) fn value(&self, value: &Value) -> String {
-        if let Some(alias) = self.value_aliases.get(&(value as *const Value as usize)) {
-            return alias.clone();
-        }
         match &value.kind {
             ValueKind::Place(place) => self.place(place),
             ValueKind::Int(number) => {
@@ -76,18 +114,18 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::Unary { op, operand } => self.unary(*op, operand, value),
             // A short-circuit operator evaluates its right operand only when
-            // the left decides to, so the right operand carries its guards
-            // inline rather than as statements before the whole expression.
+            // the left decides to, so the right operand uses the conditional
+            // spelling.
             ValueKind::Binary {
                 op: BinaryOp::LogicalAnd,
                 left,
                 right,
-            } => format!("({} && {})", self.value(left), self.guarded_value(right)),
+            } => format!("({} && {})", self.value(left), self.conditional_value(right)),
             ValueKind::Binary {
                 op: BinaryOp::LogicalOr,
                 left,
                 right,
-            } => format!("({} || {})", self.value(left), self.guarded_value(right)),
+            } => format!("({} || {})", self.value(left), self.conditional_value(right)),
             ValueKind::Binary { op, left, right } => self.binary(*op, left, right, value),
             ValueKind::Cast { value: inner, .. } => {
                 let target = self.substitute(&value.ty);
@@ -210,21 +248,6 @@ impl<'a> Emitter<'a> {
             // keeps the renderer total.
             ValueKind::Aggregate => "0".to_owned(),
             ValueKind::Temp(id) => format!("__cl_tmp{id}"),
-            // The temporary is written where the value's guards are emitted;
-            // reading it here reuses the single evaluation. A named
-            // destination is read through its own place, whose scope owns the
-            // value.
-            ValueKind::Materialize {
-                temp,
-                destination,
-                ..
-            } => match (temp, destination) {
-                (_, Some(place)) => self.place(place),
-                (Some(temp), None) => format!("__cl_tmp{temp}"),
-                (None, None) => {
-                    unreachable!("a materialization names a temporary or a destination")
-                }
-            },
         }
     }
 
@@ -599,7 +622,7 @@ impl<'a> Emitter<'a> {
                 operand,
             } => self.resolved_value_ty(operand),
             // A raw-deref read names its pointee, so a chain such as
-            // `(*h.p).n` resolves the field type the division and index guards
+            // `(*h.p).n` resolves the field type the division and index checks
             // need. A non-raw deref keeps the opaque type.
             ValueKind::Unary {
                 op: UnaryOp::Deref,
@@ -689,14 +712,6 @@ impl<'a> Emitter<'a> {
             // resolves it, exactly as the place resolver resolves a projected
             // place.
             ValueKind::Temp(id) => self.temp_type(*id, &ty),
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => self.substitute(&place.ty),
-            ValueKind::Materialize {
-                temp: Some(temp),
-                ..
-            } => self.temp_type(*temp, &ty),
             _ => ty,
         }
     }

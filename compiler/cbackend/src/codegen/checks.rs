@@ -2,21 +2,13 @@
 //!
 //! A check carries no formula decision in the backend: the concrete planner
 //! stores a pure condition (or an explicit omission) in the body plan, and
-//! this module renders that condition for a standalone check statement or for
-//! a guard embedded in a conditionally evaluated expression.
+//! this module renders that condition for a planned check statement.
 
 use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{CheckCode, PlannedCheck, Value, ValueKind};
+use clc_front::backend::ir::{CheckCode, Value, ValueKind};
 use clc_front::backend::span::Span;
 
 impl<'a> super::Emitter<'a> {
-    /// The planned check decision of one checkable value operand.
-    pub(in crate::codegen) fn planned_value_check(&self, value: &Value) -> Option<&PlannedCheck> {
-        let plan = self.body_plan?;
-        let site = self.sites.site(value)?;
-        plan.value_check(site)
-    }
-
     /// Renders a pure planned fault condition.
     ///
     /// Logical operators are printed directly so a condition never re-enters
@@ -102,36 +94,8 @@ impl<'a> super::Emitter<'a> {
         }
     }
 
-    /// Emits the deferred fills of every materialized operand in a planned
-    /// condition, including operands on the right of a logical operator.
-    fn emit_condition_fills(&mut self, condition: &Value) {
-        match &condition.kind {
-            ValueKind::Materialize { .. } => self.emit_guards(condition),
-            ValueKind::Binary { left, right, .. } => {
-                self.emit_condition_fills(left);
-                self.emit_condition_fills(right);
-            }
-            ValueKind::Unary { operand, .. }
-            | ValueKind::Cast { value: operand, .. }
-            | ValueKind::Member { base: operand, .. }
-            | ValueKind::IsNaN(operand) => self.emit_condition_fills(operand),
-            ValueKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                self.emit_condition_fills(condition);
-                self.emit_condition_fills(then_value);
-                self.emit_condition_fills(else_value);
-            }
-            _ => {}
-        }
-    }
-
     /// Emits one planned runtime check at its statement's source line.
     pub(in crate::codegen) fn emit_check(&mut self, span: Span, code: CheckCode, condition: &Value) {
-        self.emit_condition_fills(condition);
-        self.emit_guards(condition);
         self.emit_line_directive(span);
         let condition_c = self.condition_text(condition);
         self.push(&format!(
@@ -139,35 +103,5 @@ impl<'a> super::Emitter<'a> {
             code.diagnostic(),
             code.message()
         ));
-    }
-
-    /// Emits the planned statement guard of one checkable value operand.
-    pub(in crate::codegen) fn emit_planned_value_guard(&mut self, value: &Value) {
-        let Some(planned) = self.planned_value_check(value) else {
-            return;
-        };
-        let code = planned.code;
-        let Some(condition) = planned.condition.as_ref() else {
-            return;
-        };
-        let condition_c = self.condition_text(condition);
-        self.push(&format!(
-            "    if ({condition_c}) cl_trap(\"{}\", \"{}\");",
-            code.diagnostic(),
-            code.message()
-        ));
-    }
-
-    /// The inline trap expression of one checkable value operand, when the
-    /// concrete plan keeps a nonzero fault condition.
-    pub(in crate::codegen) fn planned_trap_expression(&self, value: &Value) -> Option<String> {
-        let planned = self.planned_value_check(value)?;
-        let condition = planned.condition.as_ref()?;
-        let condition_c = self.condition_text(condition);
-        Some(format!(
-            "(({condition_c}) ? (cl_trap(\"{}\", \"{}\"), 0) : 1)",
-            planned.code.diagnostic(),
-            planned.code.message()
-        ))
     }
 }

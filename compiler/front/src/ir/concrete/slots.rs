@@ -155,20 +155,6 @@ impl Slots<'_, '_> {
 
     /// Resolves the temporaries a deferred materialization fills.
     fn collect_materialized(&mut self, value: &Value) {
-        if let ValueKind::Materialize {
-            temp: Some(temp),
-            destination: None,
-            value: inner,
-            ..
-        } = &value.kind
-        {
-            if self.substitute(&inner.ty).is_unknown() {
-                let resolved = self.value_type(inner);
-                if !resolved.is_unknown() {
-                    self.temps.entry(*temp).or_insert(resolved);
-                }
-            }
-        }
         match &value.kind {
             ValueKind::Member { base, .. } => self.collect_materialized(base),
             ValueKind::Index { base, index } => {
@@ -240,7 +226,6 @@ impl Slots<'_, '_> {
                 self.collect_materialized(hi);
             }
             ValueKind::IsNaN(inner) => self.collect_materialized(inner),
-            ValueKind::Materialize { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::SizeOf(_)
             | ValueKind::OffsetOf { .. }
             | ValueKind::Place(_)
@@ -365,13 +350,6 @@ impl Slots<'_, '_> {
             ValueKind::Call { callee, type_args, args, .. } => {
                 known(self.call_return_type(callee, type_args, args))
             }
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => self.substitute(&place.ty),
-            ValueKind::Materialize {
-                temp: Some(temp), ..
-            } => self.temp_type(*temp),
             _ => ty,
         }
     }

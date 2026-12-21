@@ -4,13 +4,13 @@ use clc_front::backend::ast::{ScalarType, UnaryOp};
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
-/// True when a value is a guard-free, effect-free constant shape.
+/// True when a value is a check-free, effect-free constant shape.
 ///
 /// The constant evaluator alone also folds division/remainder (including the
 /// `MIN / -1` trap), float-to-integer casts, conditionals, materialized
 /// temporaries, and short-circuit operands whose current emission carries a
-/// guard or an evaluated side effect. The data-template path removes the
-/// per-element statements, so it accepts only a literal, a non-float
+/// runtime check or an evaluated side effect. The data-template path removes
+/// the per-element statements, so it accepts only a literal, a non-float
 /// scalar-to-scalar cast, and `Neg`/`BitNot`/`Not` over another accepted
 /// value.
 pub(super) fn guard_free_constant(value: &Value) -> bool {
@@ -49,8 +49,7 @@ pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
         | ValueKind::RawView { .. }
         | ValueKind::SliceView { .. }
         | ValueKind::TemplateBuild(_)
-        | ValueKind::ClosureCall { .. }
-        | ValueKind::Materialize { .. } => false,
+        | ValueKind::ClosureCall { .. } => false,
         ValueKind::Closure { captures, .. } => captures.iter().all(init_operand_is_pure),
         ValueKind::Unary { op, operand } => !op.is_update() && init_operand_is_pure(operand),
         ValueKind::Binary { left, right, .. } => {

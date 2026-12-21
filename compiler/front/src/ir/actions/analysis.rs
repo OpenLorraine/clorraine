@@ -27,7 +27,7 @@ pub(super) fn value_moves_pointee(value: &Value) -> bool {
 /// fresh call result owns no caller storage.
 pub(super) fn arm_has_storage_root(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. } => true,
+        ValueKind::Place(_) | ValueKind::Temp(_) => true,
         ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => arm_has_storage_root(base),
         ValueKind::Unary {
             op: UnaryOp::Deref,
@@ -83,7 +83,6 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
             TemplatePart::Literal(_) => false,
             TemplatePart::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),
         }),
-        ValueKind::Materialize { value, .. } => value_reads_raw_deref(value),
         ValueKind::ClosureCall { callable, args } => {
             value_reads_raw_deref(callable) || args.iter().any(value_reads_raw_deref)
         }
@@ -261,7 +260,6 @@ pub(super) fn value_reads_with(
                 || value_reads_with(hi, matches, temps)
         }
         ValueKind::IsNaN(inner) => value_reads_with(inner, matches, temps),
-        ValueKind::Materialize { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::Closure { captures, .. } => captures.iter().any(|capture| value_reads_with(capture, matches, temps)),
         ValueKind::ClosureCall { callable, args } => {
             value_reads_with(callable, matches, temps) || args.iter().any(|arg| value_reads_with(arg, matches, temps))

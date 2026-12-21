@@ -3038,27 +3038,11 @@ fn should_fill_a_discarded_fixed_array_conditional_per_arm() {
         &emitted,
         "cl_spec_cprimpl_fixedarmdiscard_use(bool c)\n{",
     );
-    assert_contains(tag, body, "u8 __cl_discard_1[2] = {0};");
     assert_contains(tag, body, "if (c) {");
-    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmdiscard_a(__cl_arm_2);");
-    assert_contains(
-        tag,
-        body,
-        "memcpy(&(__cl_discard_1), &(__cl_arm_2), sizeof(__cl_discard_1));",
-    );
-    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmdiscard_b(__cl_arm_3);");
-    assert_contains(
-        tag,
-        body,
-        "memcpy(&(__cl_discard_1), &(__cl_arm_3), sizeof(__cl_discard_1));",
-    );
-    let fills = body
-        .matches("memcpy(&(__cl_discard_1), &(__cl_arm_")
-        .count();
-    assert_eq!(
-        fills, 2,
-        "{tag}: each arm must fill the destination exactly once; body:\n{body}"
-    );
+    assert_contains(tag, body, "u8 __cl_discard_2[2] = {0};");
+    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmdiscard_a(__cl_discard_2);");
+    assert_contains(tag, body, "u8 __cl_discard_3[2] = {0};");
+    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmdiscard_b(__cl_discard_3);");
     assert_absent(tag, body, "(void)((c ?");
 }
 
@@ -3076,30 +3060,34 @@ fn should_release_a_discarded_fixed_array_conditional_destination() {
         &emitted,
         "cl_spec_cprimpl_fixedarmowned_use(bool c)\n{",
     );
-    assert_contains(tag, body, "ClString __cl_discard_1[2] = {0};");
-    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmowned_a(__cl_arm_2);");
-    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmowned_b(__cl_arm_3);");
-    assert_contains(
+    assert_contains(tag, body, "if (c) {");
+    assert_contains(tag, body, "ClString __cl_discard_2[2] = {0};");
+    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmowned_a(__cl_discard_2);");
+    assert_contains(tag, body, "ClString __cl_discard_3[2] = {0};");
+    assert_contains(tag, body, "cl_spec_cprimpl_fixedarmowned_b(__cl_discard_3);");
+    assert_release_after(
         tag,
         body,
-        "memcpy(&(__cl_discard_1), &(__cl_arm_2), sizeof(__cl_discard_1));",
-    );
-    assert_contains(
-        tag,
-        body,
-        "memcpy(&(__cl_discard_1), &(__cl_arm_3), sizeof(__cl_discard_1));",
+        "cl_spec_cprimpl_fixedarmowned_a(__cl_discard_2);",
+        "if (__cl_discard_2[0]) { FreeString(__cl_discard_2[0]); }",
     );
     assert_release_after(
         tag,
         body,
-        "memcpy(&(__cl_discard_1), &(__cl_arm_3)",
-        "if (__cl_discard_1[0]) { FreeString(__cl_discard_1[0]); }",
+        "cl_spec_cprimpl_fixedarmowned_a(__cl_discard_2);",
+        "if (__cl_discard_2[1]) { FreeString(__cl_discard_2[1]); }",
     );
     assert_release_after(
         tag,
         body,
-        "memcpy(&(__cl_discard_1), &(__cl_arm_3)",
-        "if (__cl_discard_1[1]) { FreeString(__cl_discard_1[1]); }",
+        "cl_spec_cprimpl_fixedarmowned_b(__cl_discard_3);",
+        "if (__cl_discard_3[0]) { FreeString(__cl_discard_3[0]); }",
+    );
+    assert_release_after(
+        tag,
+        body,
+        "cl_spec_cprimpl_fixedarmowned_b(__cl_discard_3);",
+        "if (__cl_discard_3[1]) { FreeString(__cl_discard_3[1]); }",
     );
     assert_absent(tag, body, "(void)((c ?");
 }

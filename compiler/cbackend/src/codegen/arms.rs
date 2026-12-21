@@ -34,10 +34,7 @@ impl Emitter<'_> {
         save: Option<&str>,
         element_target: bool,
     ) {
-        let saved = self.eager_guards;
-        self.eager_guards = false;
         self.emit_conditional_move_arm_inner(target_c, ty, arm, save, element_target);
-        self.eager_guards = saved;
     }
 
     /// The arm store behind [`Self::emit_conditional_move_arm`].
@@ -55,7 +52,6 @@ impl Emitter<'_> {
             else_value,
         } = &arm.kind
         {
-            self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("            if ({condition_c}) {{"));
             self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
@@ -73,7 +69,6 @@ impl Emitter<'_> {
         }
         if element_target && self.move_is_projected_place(arm) {
             let arm_c = self.value(arm);
-            self.emit_guards(arm);
             self.push(&format!(
                 "            if ((&({arm_c})) == (&({target_c}))) {{"
             ));
@@ -114,7 +109,6 @@ impl Emitter<'_> {
         }
         match &arm.kind {
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
-                self.emit_guards(arm);
                 let call = self.value(arm);
                 // A call that may change the destination runs before the
                 // save is taken anew, then its result is stored.
@@ -132,17 +126,7 @@ impl Emitter<'_> {
                     self.push(&format!("            {target_c} = {call};"));
                 }
             }
-            ValueKind::Materialize { .. } => {
-                self.emit_guards(arm);
-                let temp = self.value(arm);
-                if let Some(save) = self.refreshed_save(arm, target_c, save) {
-                    self.push(&format!("            {save} = {target_c};"));
-                }
-                self.push(&format!("            {target_c} = {temp};"));
-                self.emit_move_zero(&temp, ty);
-            }
             _ => {
-                self.emit_guards(arm);
                 let arm_c = self.store_text(arm, ty);
                 self.push(&format!("            {target_c} = {arm_c};"));
                 self.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);

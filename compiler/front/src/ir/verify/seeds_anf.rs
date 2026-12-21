@@ -345,15 +345,6 @@ fn a_retired_closure_value_is_nested() {
 }
 
 
-const GUARDED_INDEX: &str = r#"module t;
-func pick(): i32 { return 0; }
-func main(): i32 {
-    let xs: i32[2] = [1, 2];
-    let y: i32 = xs[pick()];
-    return y;
-}
-"#;
-
 #[test]
 fn a_retired_closure_call_value_is_nested() {
     let result = seeded_anf(
@@ -379,45 +370,4 @@ fn a_retired_closure_call_value_is_nested() {
         |_, _| {},
     );
     expect_nested(result, "t::clean");
-}
-
-#[test]
-fn an_unplanned_materialize_value_is_nested() {
-    let result = seeded_anf(
-        GUARDED_INDEX,
-        |ownership| {
-            let graph = named_function_mut(ownership, "main");
-            let placeholder = Value::new(Ty::unknown(), ValueKind::Aggregate);
-            let old = std::mem::replace(named_assign_value_mut(graph, "y"), placeholder);
-            let ty = old.ty.clone();
-            *named_assign_value_mut(graph, "y") = Value::new(
-                ty,
-                ValueKind::Materialize {
-                    temp: Some(0),
-                    destination: None,
-                    value: Box::new(old),
-                    move_outs: Vec::new(),
-                    value_move_outs: Vec::new(),
-                    adopting: false,
-                },
-            );
-        },
-        |fixture, plan| {
-            let body = &mut plan.bodies_mut()[fixture.index("t::main")];
-            let sites: Vec<OperandSite> = body
-                .sites_mut()
-                .keys()
-                .filter(|site| site.path.first() == Some(&0))
-                .cloned()
-                .collect();
-            let mut removed = 0;
-            for site in sites {
-                if body.sites_mut().remove(&site).is_some() {
-                    removed += 1;
-                }
-            }
-            assert!(removed > 0, "the materialize is planned");
-        },
-    );
-    expect_nested(result, "t::main");
 }

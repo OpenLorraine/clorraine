@@ -96,10 +96,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // The base expression evaluates before the index (`m()[i]` runs
             // `m()` first and it may change the index), so an eager base is
             // filled before the index is pinned. A guarded operand keeps its
-            // deferred form and pins the index inside the guard instead. A
-            // guarded call root is bound to the deferred guard temporary, which
-            // keeps the call on the evaluated path while the take's move-out
-            // still empties the selected member.
+            // deferred form and pins the index inside the fill instead. A
+            // conditionally evaluated call root is bound to a deferred fill
+            // temporary, which keeps the call on the evaluated path while the
+            // take's move-out still empties the selected member.
             let value = if self.defer_move_outs == 0 {
                 self.bind_ownerless_projection_root(value)
             } else {
@@ -183,14 +183,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         // An order-pin snapshot of a lent read names a value its place still
         // owns, so a non-owning position passes it as it stands.
-        if matches!(
-            value.kind,
-            ValueKind::Temp(temp)
-                | ValueKind::Materialize {
-                    temp: Some(temp),
-                    ..
-                } if self.is_lent_snapshot_temp(temp)
-        ) {
+        if let ValueKind::Temp(temp) = &value.kind {
+            if pending_marker_id(&value).is_none() && self.is_lent_snapshot_temp(*temp) {
+                return value;
+            }
+        }
+        if self
+            .pending_fill_at(&value)
+            .and_then(|fill| match fill.target {
+                PendingTarget::Temp(temp) => Some(temp),
+                PendingTarget::Place(_) => None,
+            })
+            .is_some_and(|temp| self.is_lent_snapshot_temp(temp))
+        {
             return value;
         }
         // A conditional lend argument may mix a place-rooted arm with an
@@ -285,17 +290,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let temp = self.new_temp(ty.clone());
             self.mark_destination_temp(temp);
             self.register_pending_release(temp, &ty);
-            return Value::new(
-                ty,
-                ValueKind::Materialize {
-                    temp: Some(temp),
-                    destination: None,
-                    value: Box::new(value),
-                    move_outs: Vec::new(),
-                    value_move_outs: Vec::new(),
-                    adopting: false,
-                },
-            );
+            return self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), false);
         }
         // An argument inside a conditionally evaluated operand fills its
         // carrier only on the path that evaluates the call: an eager binding
@@ -303,8 +298,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // short-circuits. The carrier stays the named binding a re-executed
         // guard re-fills — its scope releases the last value and each
         // evaluated fill releases the previous one — while the fill itself
-        // travels on the deferred materialization the guard emitter runs where
-        // the operand stands.
+        // travels on the deferred fill that settlement emits where the operand
+        // stands.
         if self.defer_move_outs > 0 {
             let value = self.materialize_deferred_conditional_arms(value);
             let ty = self.materialized_ty(&value);
@@ -321,17 +316,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             );
             self.bindings[id].used = true;
             let place = self.binding_place(id);
-            return Value::new(
-                ty,
-                ValueKind::Materialize {
-                    temp: None,
-                    destination: Some(place),
-                    value: Box::new(value),
-                    move_outs: Vec::new(),
-                    value_move_outs: Vec::new(),
-                    adopting: false,
-                },
-            );
+            return self.defer_place_fill(ty, place, value, Vec::new(), Vec::new(), false);
         }
         // A plain owned argument temporary needs to live only until the call
         // returns, so it is released when the enclosing statement ends rather
@@ -458,17 +443,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         );
         self.bindings[id].used = true;
         let place = self.binding_place(id);
-        Value::new(
-            decl_ty,
-            ValueKind::Materialize {
-                temp: None,
-                destination: Some(place),
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: false,
-            },
-        )
+        self.defer_place_fill(decl_ty, place, value, Vec::new(), Vec::new(), false)
     }
 
     /// Moves a just-declared generated local into the function body scope.

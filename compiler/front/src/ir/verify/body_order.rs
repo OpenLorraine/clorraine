@@ -90,7 +90,7 @@ fn writes(value: &Value) -> bool {
 /// statement.
 fn reads_global_inline(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Materialize { .. } => false,
+        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => false,
         ValueKind::Place(place) => matches!(place.base, PlaceBase::Global(_)),
         _ => children(value).into_iter().any(reads_global_inline),
     }
@@ -120,7 +120,6 @@ fn children(value: &Value) -> Vec<&Value> {
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
-        ValueKind::Materialize { value: inner, .. } => vec![inner],
         _ => Vec::new(),
     }
 }

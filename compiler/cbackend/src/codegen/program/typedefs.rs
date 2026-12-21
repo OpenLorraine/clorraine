@@ -337,7 +337,7 @@ impl<'a> Emitter<'a> {
     /// Records the slice element types a body's written type arguments need.
     ///
     /// The walk visits every value position a block can hold — statement
-    /// operands, guard checks, call arguments and receivers, and the values a
+    /// operands, planned check operands, call arguments and receivers, and the values a
     /// terminator reads — so an argument's typedef exists wherever the value
     /// lands. `subst` carries an instance's substitutions for a generic body
     /// and is empty for a plain one.
@@ -355,7 +355,7 @@ impl<'a> Emitter<'a> {
                     | Statement::Discard { value } => {
                         self.collect_value_slice_types(value, subst, found);
                     }
-                    // A run-time store index (and its guards) lives in the
+                    // A run-time store index (and its check operands) lives in the
                     // pointer operand, so a written type argument there needs
                     // its typedef exactly like the stored value's would.
                     Statement::StorePointer { pointer, value } => {
@@ -522,9 +522,6 @@ impl<'a> Emitter<'a> {
                 for capture in captures {
                     self.collect_value_slice_types(capture, subst, found);
                 }
-            }
-            ValueKind::Materialize { value, .. } => {
-                self.collect_value_slice_types(value, subst, found);
             }
             _ => {}
         }

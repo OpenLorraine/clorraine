@@ -237,16 +237,7 @@ impl<'c> Checker<'c> {
     /// Records every nested fill of an owned value and every fill that
     /// moves owned sources, with whether it moves any.
     fn derive_fills(&mut self) {
-        let mut fills: BTreeMap<(BlockId, Position), Vec<(OperandSite, bool)>> = BTreeMap::new();
-        crate::ir::concrete::for_each_operand(self.graph, |site, value| {
-            if let ValueKind::Materialize { move_outs, .. } = &value.kind {
-                let moves = move_outs.iter().any(|place| owns(self.types, &self.slots.place_type(place)));
-                if moves || owns(self.types, &self.slots.value_type(value)) {
-                    fills.entry((site.block, site.position)).or_default().push((site.clone(), moves));
-                }
-            }
-        });
-        self.fills = fills;
+        self.fills = BTreeMap::new();
     }
 
     /// Requires the plan to decide every owned fill nested in a statement:
@@ -645,13 +636,7 @@ impl<'c> Checker<'c> {
 pub(super) fn projected_place(value: &Value) -> Option<Place> {
     match &value.kind {
         ValueKind::Place(place) => Some(place.clone()),
-        ValueKind::Temp(temp)
-        | ValueKind::Materialize {
-            temp: Some(temp),
-            destination: None,
-            ..
-        } => Some(Place { base: PlaceBase::Temp(*temp), projections: Vec::new(), ty: value.ty.clone() }),
-        ValueKind::Materialize { destination: Some(place), .. } => Some(place.clone()),
+        ValueKind::Temp(temp) => Some(Place { base: PlaceBase::Temp(*temp), projections: Vec::new(), ty: value.ty.clone() }),
         ValueKind::Member { base, name } => {
             let mut place = projected_place(base)?;
             place.projections.push(Projection::Field(name.clone()));

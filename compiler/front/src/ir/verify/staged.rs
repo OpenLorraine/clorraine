@@ -69,7 +69,7 @@ fn fields_empty_their_sources(fields: &[(String, Value)], operations: &[Operatio
             return true;
         }
         let source = match &field.kind {
-            ValueKind::Temp(temp) | ValueKind::Materialize { temp: Some(temp), .. } => Target::Temp(*temp),
+            ValueKind::Temp(temp) => Target::Temp(*temp),
             ValueKind::Place(place) => Target::Place(place.clone()),
             _ => return true,
         };

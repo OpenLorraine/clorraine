@@ -24,13 +24,13 @@
 # count method printer 12
 # count method ir 11
 # count function printer 18
-# count function ir 5
+# count function ir 3
 # count raw printer 49
 # count raw ir 102
 # count variant printer 93
-# count variant ir 231
+# count variant ir 230
 # count member printer 200
-# count member ir 480
+# count member ir 471
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -439,8 +439,6 @@ function printer backend::init_graph::module_dependencies
 function ir backend::ir::len_form
 function ir backend::ir::slice_form
 function ir backend::ir::text_form
-function ir backend::ir::value_has_materialize
-function ir backend::ir::value_needs_guards
 raw ir backend::ir::BasicBlock
 raw ir backend::ir::BlockId
 raw ir backend::ir::BranchShape
@@ -571,7 +569,6 @@ variant ir backend::ir::ValueKind::Index
 variant ir backend::ir::ValueKind::Int
 variant ir backend::ir::ValueKind::IsNaN
 variant ir backend::ir::ValueKind::Len
-variant ir backend::ir::ValueKind::Materialize
 variant ir backend::ir::ValueKind::Member
 variant ir backend::ir::ValueKind::Null
 variant ir backend::ir::ValueKind::OffsetOf
@@ -726,12 +723,6 @@ member ir backend::ir::TextForm::for_type
 member ir backend::ir::SliceForm::for_type
 member ir backend::ir::ValueKind::Len::form
 member ir backend::ir::ValueKind::Len::value
-member ir backend::ir::ValueKind::Materialize::adopting
-member ir backend::ir::ValueKind::Materialize::destination
-member ir backend::ir::ValueKind::Materialize::move_outs
-member ir backend::ir::ValueKind::Materialize::temp
-member ir backend::ir::ValueKind::Materialize::value
-member ir backend::ir::ValueKind::Materialize::value_move_outs
 member ir backend::ir::ValueKind::Member::base
 member ir backend::ir::ValueKind::Member::name
 member ir backend::ir::ValueKind::OffsetOf::field
@@ -1133,7 +1124,6 @@ member ir backend::ir::BodyPlan::forget_move
 member ir backend::ir::BodyPlan::moves_mut
 member ir backend::ir::BodyPlan::forget_discard_form
 member ir backend::ir::BodyPlan::discards_mut
-member ir backend::ir::BodyPlan::has_deferred_fill
 member ir backend::ir::BodyPlan::is_stable_storage
 member ir backend::ir::BodyPlan::names_storage
 member ir backend::ir::BodyPlan::is_stable_alias_source
@@ -1162,7 +1152,6 @@ member ir backend::ir::BodyPlan::part
 member ir backend::ir::BodyPlan::result_continuation
 
 member ir backend::ir::BodyPlan::sites
-member ir backend::ir::BodyPlan::hoisted_release
 
 member ir backend::ir::CleanupStep::Defer::block
 
@@ -1442,7 +1431,6 @@ member ir backend::ir::SiteIndex::statement
 member ir backend::ir::BodyPlan::box_alloc_callee
 member ir backend::ir::BodyPlan::check
 member ir backend::ir::BodyPlan::checks_mut
-member ir backend::ir::BodyPlan::value_check
 member ir backend::ir::BodyPlan::forget_check
 member ir backend::ir::CheckCode::diagnostic
 member ir backend::ir::CheckCode::message

@@ -11,24 +11,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// moved. The field projection is appended so the resolved place matches the
     /// ownership walk's `place_target`.
     pub(in crate::own) fn value_place(&self, value: &Value) -> Option<Place> {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return Some(self.pending_target_place(fill, &value.ty));
+        }
         match &value.kind {
             ValueKind::Place(place) => Some(place.clone()),
             // A compiler temporary is storage the current statement owns, so a
             // projected read of it names the same object a move-out empties.
             ValueKind::Temp(id) => Some(Place {
                 base: ir::PlaceBase::Temp(*id),
-                projections: Vec::new(),
-                ty: value.ty.clone(),
-            }),
-            ValueKind::Materialize {
-                destination: Some(place),
-                ..
-            } => Some(place.clone()),
-            ValueKind::Materialize {
-                temp: Some(temp),
-                ..
-            } => Some(Place {
-                base: ir::PlaceBase::Temp(*temp),
                 projections: Vec::new(),
                 ty: value.ty.clone(),
             }),
@@ -52,11 +43,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                     // A materialized run-time index survives on the place, so a
                     // move-out through it empties the slot the read selected.
-                    ValueKind::Temp(id) => ir::Projection::ElementTemp(*id),
-                    ValueKind::Materialize {
-                        temp: Some(temp),
-                        ..
-                    } => ir::Projection::ElementTemp(*temp),
+                    ValueKind::Temp(id) => {
+                        if pending_marker_id(&index).is_some() {
+                            self.pending_temp_target(&index)
+                                .map(ir::Projection::ElementTemp)
+                                .unwrap_or(ir::Projection::Element(None))
+                        } else {
+                            ir::Projection::ElementTemp(*id)
+                        }
+                    }
                     _ => ir::Projection::Element(None),
                 };
                 place.projections.push(projection);
@@ -78,8 +73,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// names storage — a place, a compiler temporary, or a deferred
     /// materialization — needs nothing.
     pub(super) fn value_needs_place(&self, value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return false;
+        }
         match &value.kind {
-            ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. } => false,
+            ValueKind::Place(_) | ValueKind::Temp(_) => false,
             ValueKind::ArrayLit { .. }
             | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => value.ty.is_fixed_array(),
             // A fixed-array conditional has no C value form. A struct
@@ -113,8 +111,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// chain that roots at a caller place is not covered — the caller's
     /// container keeps ownership and the store stays a copy.
     pub(in crate::own) fn projection_roots_at_temp(&self, value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return true;
+        }
         match &value.kind {
-            ValueKind::Temp(_) | ValueKind::Materialize { .. } => true,
+            ValueKind::Temp(_) => true,
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.projection_roots_at_temp(base)
             }
@@ -164,9 +165,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// transfer temporary) is not covered: its value travels to a binding that
     /// owns it, so a projection still needs that binding.
     pub(in crate::own) fn projects_from_place(&self, value: &Value) -> bool {
+        if pending_marker_id(value).is_some() {
+            return true;
+        }
         match &value.kind {
             ValueKind::Place(_) => true,
-            ValueKind::Materialize { .. } => true,
             ValueKind::Temp(id) => self.is_destination_temp(*id),
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.projects_from_place(base)
@@ -230,24 +233,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             value = self.bind_fixed_array_root(value);
         }
         // An array literal inside a conditionally evaluated operand must not be
-        // filled while the enclosing expression is lowered: the guard emitter
-        // stores it where the operand is actually evaluated, so a short circuit
-        // leaves its elements unread and unevaluated.
+        // filled while the enclosing expression is lowered: the deferred fill
+        // is settled where the operand is actually evaluated, so a short
+        // circuit leaves its elements unread and unevaluated.
         if self.defer_move_outs > 0 && matches!(value.kind, ValueKind::ArrayLit { .. }) {
             let temp = self.new_temp(ty.clone());
             self.mark_destination_temp(temp);
             self.register_pending_release(temp, &ty);
-            return Value::new(
-                ty,
-                ValueKind::Materialize {
-                    temp: Some(temp),
-                    destination: None,
-                    value: Box::new(value),
-                    move_outs: Vec::new(),
-                    value_move_outs: Vec::new(),
-                    adopting: false,
-                },
-            );
+            return self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), false);
         }
         // The eager store fills the temporary through a statement, but an owned
         // call trapped inside the stored value still needs its own temporary:
@@ -606,16 +599,6 @@ pub(super) fn pointer_capture_needed(&self, value: &Value) -> bool {
         }
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
-        Value::new(
-            ty,
-            ValueKind::Materialize {
-                temp: Some(temp),
-                destination: None,
-                value: Box::new(value),
-                move_outs: Vec::new(),
-                value_move_outs: Vec::new(),
-                adopting: false,
-            },
-        )
+        self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), false)
     }
 }
