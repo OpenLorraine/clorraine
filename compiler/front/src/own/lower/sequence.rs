@@ -703,14 +703,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::Member { base, name } => {
-                let base = self.settle_projection_operand(*base, emit_checks);
-                Value::new(
-                    ty,
+                let full = Value::new(
+                    ty.clone(),
                     ValueKind::Member {
-                        base: Box::new(base),
-                        name,
+                        base: base.clone(),
+                        name: name.clone(),
                     },
-                )
+                );
+                let rebound = self.bind_residual_projection_root(full.clone());
+                if let ValueKind::Member { base, name } = rebound.kind {
+                    let base = self.settle_projection_operand(*base, emit_checks);
+                    Value::new(
+                        ty,
+                        ValueKind::Member {
+                            base: Box::new(base),
+                            name,
+                        },
+                    )
+                } else {
+                    unreachable!("the projection shape is preserved")
+                }
             }
             ValueKind::IsNaN(inner) => {
                 let inner = self.settle_branch_expression(*inner, false, emit_checks);
@@ -1016,6 +1028,109 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             value
         };
         self.materialize_effect_operand(value)
+    }
+
+    /// Binds a fresh owning projection root whose container has owning fields
+    /// outside the selected path, so the root's un-moved fields release after
+    /// the projection runs.
+    fn bind_residual_projection_root(&mut self, value: Value) -> Value {
+        if self.defer_move_outs > 0 || self.speculative_lowering || self.retain_view_backings {
+            return value;
+        }
+        if !self.projection_leaves_residual_owner(&value) {
+            return value;
+        }
+        let Some(root) = Self::projection_chain_root(&value) else {
+            return value;
+        };
+        let root = root.clone();
+        if !matches!(
+            root.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::StructLit { .. }
+        ) || is_view_like(&root.ty)
+            || !(self.owns_drop(&root.ty) || self.maybe_owns(&root.ty))
+        {
+            return value;
+        }
+        let bound = self.materialize_owned_argument(root, false);
+        Self::replace_projection_root(value, bound)
+    }
+
+    /// True when the projection chain selects a field whose owning container
+    /// still owns another field after the selection.
+    fn projection_leaves_residual_owner(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Member { base, name } => {
+                if self.type_has_other_owning_field(&base.ty, name) {
+                    return true;
+                }
+                self.projection_leaves_residual_owner(base)
+            }
+            ValueKind::Index { base, .. } => self.projection_leaves_residual_owner(base),
+            _ => false,
+        }
+    }
+
+    /// True when the struct instance `ty` owns a field other than `selected`.
+    fn type_has_other_owning_field(&self, ty: &Ty, selected: &str) -> bool {
+        let TyKind::Struct(struct_name, args) = &ty.kind else {
+            return false;
+        };
+        let Some(fields) = self.sema.table.struct_fields(struct_name) else {
+            return false;
+        };
+        let params = self
+            .sema
+            .table
+            .struct_type_params(struct_name)
+            .unwrap_or(&[]);
+        fields.iter().any(|(field_name, field_ty)| {
+            field_name != selected
+                && !self.sema.table.duplicable(&crate::types::substitute_instance(
+                    field_ty, params, args,
+                ))
+        })
+    }
+
+    /// The root value at the bottom of a member/element projection chain.
+    fn projection_chain_root(value: &Value) -> Option<&Value> {
+        match &value.kind {
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                Self::projection_chain_root(base)
+            }
+            _ => Some(value),
+        }
+    }
+
+    /// Rebuilds a projection chain with a new root value.
+    fn replace_projection_root(value: Value, new_root: Value) -> Value {
+        let ty = value.ty;
+        match value.kind {
+            ValueKind::Member { base, name } => {
+                let base = Self::replace_projection_root(*base, new_root);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::Index { base, index } => {
+                let base = Self::replace_projection_root(*base, new_root);
+                Value::new(
+                    ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index,
+                    },
+                )
+            }
+            _ => new_root,
+        }
     }
 
     /// Settles the base of a projection at its evaluated position.

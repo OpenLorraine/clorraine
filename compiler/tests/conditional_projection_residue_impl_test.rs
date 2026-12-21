@@ -14712,3 +14712,46 @@ func main(): i32 {
     assert_contains(tag, &emitted, "*(__cl_tmp2) = NULL;");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the call must run");
 }
+
+// ---------------------------------------------------------------------------
+// nestedresid: a loop-condition projection root keeps and releases its
+// residual fields on every evaluation.
+// ---------------------------------------------------------------------------
+
+/// A fresh root with an owning field the projection does not select releases
+/// that field on each loop test, and the chosen view's backing stays alive.
+#[test]
+fn should_release_residual_fields_of_nested_projection_roots_in_loop_conditions() {
+    let tag = "nestedresid";
+    let (scratch, emitted) = emit_host(
+        tag,
+        r#"module spec.cprimpl.nestedresid;
+
+import { String, stringOf } from std.text;
+
+struct Inner { s: String; other: String; }
+struct Outer { a: Inner; }
+
+func sOf(s: str): String { return stringOf(s); }
+func mk1(i: i32): Outer {
+    return Outer { a: Inner { s: sOf("a"), other: stringOf("b") } };
+}
+func n(s: str): i32 { return i32(len(s)); }
+
+func main(): i32 {
+    let i: i32 = 0;
+    while (n(sOf(mk1(i).a.s)) > 0) {
+        i = i + 1;
+        if (i > 1) { break; }
+    }
+    return i;
+}
+"#,
+    );
+    let body = function_body(tag, &emitted, "cl_spec_cprimpl_nestedresid_main(void)\n{");
+    assert_contains(tag, body, "ClOuter __cl_owned1 = {0};");
+    assert_contains(tag, body, "__cl_owned1 = cl_spec_cprimpl_nestedresid_mk1(i);");
+    assert_follows(tag, body, "__cl_owned0 = __cl_owned1.a.s;", "__cl_owned1.a.s = NULL;");
+    assert_contains(tag, body, "if (__cl_owned1.a.other) { FreeString(__cl_owned1.a.other); }");
+    assert_eq!(run_host_c(tag, &scratch, &emitted), 2, "{tag}: the loop must finish");
+}

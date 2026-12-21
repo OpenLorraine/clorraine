@@ -15,6 +15,9 @@
 
 ### Fixed
 
+- A fresh owning aggregate whose field is projected through a nested chain
+  (`mk1(i).a.s`) releases the owning fields the projection does not select,
+  including when the projection is a loop condition (#117).
 - A fresh owning struct read on the right side of a short-circuit condition
   is released once on the evaluating path (#115).
 - A template bound to a local view (`let v: str = $"t {n}";`) or stored
