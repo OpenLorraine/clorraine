@@ -385,6 +385,9 @@ impl<'a> Emitter<'a> {
             }
         }
         let callable_c = self.value(callable);
+        if matches!(self.substitute(&callable.ty).kind, TyKind::Func(_)) {
+            return format!("({callable_c})({argument_list})");
+        }
         if argument_list.is_empty() {
             format!("(({callable_c}).fn(({callable_c}).env))")
         } else {

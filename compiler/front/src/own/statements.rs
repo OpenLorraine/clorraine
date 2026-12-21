@@ -293,6 +293,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .or_else(|| self.lower_intrinsic_call(callee, type_args, args))
                 {
                     let value = Value::new(ty, kind);
+                    let value = self.settle_branch_expression(value, true, true);
                     if !super::lower::is_pure_value(&value) {
                         self.emit(Statement::Discard { value });
                     }
@@ -342,6 +343,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.emit(Statement::MoveOut { place });
                 }
                 for value in value_move_outs {
+                    let value = self.settle_deferred_value(value);
                     self.emit(Statement::MoveOutValue { value });
                 }
             }
@@ -388,6 +390,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// the backend renders an ordinary call instead of a special intrinsic.
     fn emit_assert(&mut self, condition: Option<Value>, pin: bool, messages: &[&'a Expr]) {
         let condition = condition.map(|value| {
+            // The condition is evaluated before any message and must be a
+            // pure value for the failure branch, so settle its effects and
+            // runtime checks into statements at this position first.
+            let value = self.settle_branch_expression(value, true, true);
+            let value = if Self::is_check_pure_value(&value) {
+                value
+            } else {
+                self.materialize_check_result(value)
+            };
             let pin = pin || (!messages.is_empty() && crate::ir::value_needs_guards(&value));
             if pin {
                 self.pin_update_value(value)
@@ -856,7 +867,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
             let place = self.binding_place(id);
+            let saved_declaration = self.in_declaration_initializer;
+            self.in_declaration_initializer = true;
             self.emit_prepared_store(place, prepared);
+            self.in_declaration_initializer = saved_declaration;
         } else {
             self.emit(Statement::Nop);
         }
@@ -961,7 +975,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if view_elements {
             self.view_array_literal_depth += 1;
         }
+        let saved_guarded_view = self.guarded_view_destination;
+        self.guarded_view_destination = is_view_like(ty);
         let lowered = self.lower_value(value);
+        self.guarded_view_destination = saved_guarded_view;
         if view_elements {
             self.view_array_literal_depth -= 1;
         }
@@ -1138,9 +1155,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn emit_prepared_store(&mut self, target: Place, prepared: PreparedStore) {
         match prepared {
             PreparedStore::Move { source } => self.emit(Statement::Move { target, source }),
-            PreparedStore::Assign { value } => self.emit(Statement::Assign { target, value }),
+            PreparedStore::Assign { value } => {
+                self.emit_value_into_target(target, value, false);
+            }
             PreparedStore::AssignThenMoveOut { value, source } => {
-                self.emit(Statement::Assign { target, value });
+                self.emit_value_into_target(target, value, false);
                 self.emit(Statement::MoveOut { place: source });
             }
         }
@@ -1305,7 +1324,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             );
         }
         let place = self.binding_place(id);
+        let saved_declaration = self.in_declaration_initializer;
+        self.in_declaration_initializer = true;
         self.emit_prepared_store(place, prepared);
+        self.in_declaration_initializer = saved_declaration;
     }
 
     /// Reports W10000 for every declared local that was never used.

@@ -265,10 +265,10 @@ fn assert_rejected_with(tag: &str, source: &str, code: &str, fragments: &[&str])
 
 /// A guarded member take binds the call root inside its guard.
 ///
-/// The root call runs only on the evaluated guard path, so the bind must sit
-/// inside the `&&` right operand: the temporary receives the call result, the
-/// callee reads the selected member, and the member is emptied on that path.
-/// No eagerly assigned owned local may appear.
+/// The root call runs only on the evaluated guard path, so the bind sits in
+/// the guarded branch: the temporary receives the call result, the callee
+/// reads the selected member, and the member is emptied on that path. No
+/// eagerly assigned owned local may appear.
 #[test]
 fn should_bind_the_root_call_when_a_guarded_member_take_selects_it() {
     let source = r#"module impl.closeout.guardt;
@@ -298,19 +298,19 @@ func main(): i32 {
     assert_before(
         "guard-bind",
         &emitted,
-        "(flag && (",
-        "__cl_tmp0 = cl_impl_closeout_guardt_mkv()",
+        "if (__cl_tmp2) {",
+        "__cl_tmp0 = cl_impl_closeout_guardt_mkv();",
     );
     assert_before(
         "guard-bind",
         &emitted,
-        "__cl_tmp0 = cl_impl_closeout_guardt_mkv()",
+        "__cl_tmp0 = cl_impl_closeout_guardt_mkv();",
         "_sink(__cl_tmp0.a)",
     );
     assert_contains(
         "guard-bind",
         &emitted,
-        "_sink(__cl_tmp0.a)), (__cl_tmp0.a = NULL)",
+        "__cl_tmp1 = cl_impl_closeout_guardt_sink(__cl_tmp0.a);\n    __cl_tmp0.a = NULL;",
     );
     assert_absent("guard-bind", &emitted, "__cl_owned0 = ");
 }
@@ -427,22 +427,23 @@ func main(): i32 {
 "#;
     let emitted = emit_host("slice-store", source);
     assert_absent("slice-store", &emitted, "Unknown");
-    // The element read is built in a scratch local before `s`'s old value is
-    // released; the store still happens before the slot is emptied.
-    let store = "ClString __cl_new_1 = (__cl_tmp1).ptr[__cl_tmp2];\n    \
-                 if (s) { FreeString(s); }\n    \
-                 s = NULL;\n        \
-                 s = __cl_new_1;";
-    assert_before(
-        "slice-store",
-        &emitted,
-        store,
-        "(__cl_tmp1).ptr[__cl_tmp2] = NULL;",
-    );
+    // The element moves into `s` before the selected slot is emptied, and
+    // the row releases run after both.
     assert_contains(
         "slice-store",
         &emitted,
-        "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
+        "if (&(s) != &((__cl_tmp1).ptr[__cl_tmp3])) {\n    if (s) { FreeString(s); }\n    s = NULL;\n    s = (__cl_tmp1).ptr[__cl_tmp3];\n    (__cl_tmp1).ptr[__cl_tmp3] = NULL;\n    }",
+    );
+    let body = &emitted[emitted.find("make(__cl_call_1);").expect("slice-store: the source call")..];
+    let moved = body
+        .find("(__cl_tmp1).ptr[__cl_tmp3] = NULL;")
+        .expect("slice-store: the selected slot is emptied");
+    let released = body
+        .find("if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }")
+        .expect("slice-store: the row releases run");
+    assert!(
+        moved < released,
+        "slice-store: the element move and slot emptying run before the row release"
     );
 }
 
@@ -475,7 +476,7 @@ func main(): i32 {
     assert_contains(
         "slice-offset",
         &emitted,
-        "(__cl_tmp1).ptr[__cl_tmp2] = NULL;",
+        "(__cl_tmp1).ptr[__cl_tmp3] = NULL;",
     );
     assert_contains("slice-offset", &emitted, "__cl_tmp0[0] = NULL;");
 }
@@ -1364,7 +1365,7 @@ func main(): i32 {
     assert_contains(
         "defer-release",
         &cleaned,
-        "    __cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 2));\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;",
+        "__cl_tmp2 = (__cl_tmp0.count > 0);\n    if (__cl_tmp2) {\n    __cl_tmp1 = (i < 2);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp3 = __cl_tmp1;\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n                if (!(__cl_tmp3)) break;",
     );
     assert_contains(
         "defer-release",
@@ -1435,7 +1436,12 @@ func main(): i32 {
     assert_contains(
         "defer-outside",
         &cleaned,
-        "    __cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 5));\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;\n__cl_b3:\n    __cl_ret = (i32)((u32)i * (u32)10);\n    return __cl_ret;",
+        "__cl_tmp2 = (__cl_tmp0.count > 0);\n    if (__cl_tmp2) {\n    __cl_tmp1 = (i < 5);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp3 = __cl_tmp1;\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n                if (!(__cl_tmp3)) break;",
+    );
+    assert_contains(
+        "defer-outside",
+        &cleaned,
+        "__cl_ret = (i32)((u32)i * (u32)10);\n    return __cl_ret;",
     );
     let drain = &cleaned[cleaned
         .find("static i32 cl_impl_closeout_deferoutside_drain(void)\n{")

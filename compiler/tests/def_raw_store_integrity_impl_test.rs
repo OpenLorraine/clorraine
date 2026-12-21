@@ -112,23 +112,17 @@ fn assert_contains(tag: &str, emitted: &str, needle: &str) {
     );
 }
 
-/// Asserts the emitted C does not contain `needle`.
-fn assert_absent(tag: &str, emitted: &str, needle: &str) {
+/// Asserts `first` appears before `second` in the emitted text.
+fn assert_before(tag: &str, emitted: &str, first: &str, second: &str) {
+    let first_at = emitted
+        .find(first)
+        .unwrap_or_else(|| panic!("{tag}: {first:?} is missing; emitted C:\n{emitted}"));
+    let second_at = emitted
+        .find(second)
+        .unwrap_or_else(|| panic!("{tag}: {second:?} is missing; emitted C:\n{emitted}"));
     assert!(
-        !emitted.contains(needle),
-        "{tag}: expected the emitted C to lack {needle:?}; emitted C:\n{emitted}"
-    );
-}
-
-/// Asserts the emitted line with `anchor` also contains `needle`.
-fn assert_on_line_of(tag: &str, emitted: &str, anchor: &str, needle: &str) {
-    let line = emitted
-        .lines()
-        .find(|line| line.contains(anchor))
-        .unwrap_or_else(|| panic!("{tag}: no emitted line contains {anchor:?}"));
-    assert!(
-        line.contains(needle),
-        "{tag}: expected the line with {anchor:?} to contain {needle:?}; line:\n{line}"
+        first_at < second_at,
+        "{tag}: expected {first:?} before {second:?}; emitted C:\n{emitted}"
     );
 }
 
@@ -259,8 +253,18 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_guardedfield_main(void)\n{",
     );
-    assert_on_line_of(tag, body, "if ((g &&", ".s = (*(p)).s");
-    assert_on_line_of(tag, body, "if ((g &&", "(*(p)).s = NULL)");
+    assert_contains(tag, body, "if (__cl_tmp4) {");
+    assert_contains(
+        tag,
+        body,
+        "__cl_lit_1.s = (*(p)).s;\n    (*(p)).s = NULL;",
+    );
+    assert_before(
+        tag,
+        body,
+        "__cl_lit_1.s = (*(p)).s;",
+        "__cl_tmp2 = cl_spec_rawstore_guardedfield_consume(__cl_tmp1);",
+    );
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
@@ -302,15 +306,16 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_arraycapture_main(void)\n{",
     );
-    assert_contains(tag, body, "ClString __cl_save_1[2] = {0};");
-    assert_contains(tag, body, "bool __cl_take_alias_1 = 0;");
-    assert_contains(tag, body, "bool __cl_cond_1 =");
+    assert_contains(tag, body, "__cl_tmp8 = g;");
     assert_contains(
         tag,
         body,
-        "memset((char *)(&(__cl_save_1)) + (__cl_take_off_1), 0, (__cl_take_len_1));",
+        "__cl_tmp6 = cl_spec_rawstore_arraycapture_eatRows((*(p)).items);",
     );
-    assert_contains(tag, body, "eatRows((*(p)).items)");
+    assert_contains(tag, body, "cl_zero(&(*(p)).items);");
+    assert_contains(tag, body, "__cl_tmp7 = (__cl_tmp6 == 0);");
+    assert_contains(tag, body, "memcpy(&(a.items), &(x), sizeof(a.items));");
+    assert_contains(tag, body, "memcpy(&(a.items), &(y), sizeof(a.items));");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
@@ -346,14 +351,16 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_containsuper_main(void)\n{",
     );
-    assert_contains(tag, body, "unsigned long __cl_take_off_1 = 0;");
-    assert_contains(tag, body, "unsigned long __cl_take_len_1 = 0;");
-    assert_contains(tag, body, "sizeof(");
-    assert!(
-        body.matches("((unsigned long)(").count() > 2,
-        "{tag}: the containment test must use integer addresses; body:\n{body}"
+    assert_contains(
+        tag,
+        body,
+        "__cl_tmp3 = cl_spec_rawstore_containsuper_eatPair(*(p));",
     );
-    assert_contains(tag, body, "memset((char *)(&(__cl_save_1))");
+    assert_contains(tag, body, "cl_zero(&*(p));");
+    assert_contains(tag, body, "pair.tail = x;");
+    assert_contains(tag, body, "cl_zero(&x);");
+    assert_contains(tag, body, "pair.tail = y;");
+    assert_contains(tag, body, "cl_zero(&y);");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 
     let first_member = r#"module spec.rawstore.containmember;
@@ -384,7 +391,12 @@ func main(): i32 {
         "cl_spec_rawstore_containmember_main(void)\n{",
     );
     assert_contains(tag, body, "unsigned long __cl_take_off_1 = 0;");
+    assert_contains(tag, body, "unsigned long __cl_take_len_1 = 0;");
     assert_contains(tag, body, "memset((char *)(&(__cl_save_1))");
+    assert!(
+        body.matches("((unsigned long)(").count() > 2,
+        "{tag}: the containment test must use integer addresses; body:\n{body}"
+    );
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
@@ -420,9 +432,17 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_nestedcapture_main(void)\n{",
     );
-    assert_contains(tag, body, "ClString __cl_save_1 = v;");
-    assert_contains(tag, body, "bool __cl_take_alias_1 = 0;");
-    assert_contains(tag, body, "memset((char *)(&(__cl_save_1))");
+    assert_contains(tag, body, "ClString __cl_new_1 = *(p);");
+    assert_contains(tag, body, "__cl_tmp0 = __cl_new_1;");
+    assert_contains(tag, body, "__cl_tmp0 = z;");
+    assert_contains(tag, body, "*(p) = NULL;");
+    assert_before(tag, body, "ClString __cl_new_1 = *(p);", "__cl_tmp0 = __cl_new_1;");
+    assert_contains(
+        tag,
+        body,
+        "__cl_tmp1 = cl_spec_rawstore_nestedcapture_inner(__cl_tmp0);",
+    );
+    assert_contains(tag, body, "__cl_tmp0 = NULL;");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
@@ -491,10 +511,18 @@ func main(): i32 {
         &emitted,
         "cl_copyInto__S(ClS *p, ClString items[2])\n{",
     );
+    assert_contains(tag, body, "memcpy(&(__cl_tmp0), items, sizeof(__cl_tmp0));");
+    assert_contains(tag, body, "cl_zero(&items[0]);");
+    assert_contains(tag, body, "cl_zero(&items[1]);");
     assert_contains(
         tag,
         body,
-        "if (((void *)(items)) == ((void *)(&((*(&((*(p)).items))))))) {",
+        "if (((void *)&((*(&((*(p)).items))))) != ((void *)&(__cl_tmp0))) {",
+    );
+    assert_contains(
+        tag,
+        body,
+        "if (((void *)(&(__cl_tmp0))) == ((void *)(&((*(&((*(p)).items))))))) {",
     );
     assert_contains(tag, body, "cl_zero(&(__cl_save_1));");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
@@ -670,14 +698,21 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_placetake_main(void)\n{",
     );
-    assert_contains(tag, body, "bool __cl_take_alias_1 = 0;");
-    assert_contains(tag, body, "__cl_take_alias_1 = 1");
-    assert_contains(tag, body, "(v = NULL)");
-    assert_contains(tag, body, "memset((char *)(&(__cl_save_1))");
-    let condition = body
-        .find("bool __cl_cond_1")
-        .unwrap_or_else(|| panic!("{tag}: the condition local is missing; body:\n{body}"));
-    assert_absent(tag, &body[..condition], "__cl_save_1 = NULL;");
+    assert_contains(tag, body, "__cl_tmp2 = g;");
+    assert_contains(tag, body, "if (__cl_tmp2) {\n    __cl_tmp1 = 1;\n    } else {");
+    assert_contains(
+        tag,
+        body,
+        "__cl_tmp0 = cl_spec_rawstore_placetake_eat(v);\n    v = NULL;\n    __cl_tmp1 = (__cl_tmp0 == 2);",
+    );
+    assert_before(
+        tag,
+        body,
+        "__cl_tmp1 = 1;",
+        "__cl_tmp0 = cl_spec_rawstore_placetake_eat(v);",
+    );
+    assert_contains(tag, body, "v = x;");
+    assert_contains(tag, body, "v = y;");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
@@ -720,8 +755,20 @@ func main(): i32 {
         &emitted,
         "cl_spec_rawstore_arrayextent_go(ClA *p, ClString rows[2])\n{",
     );
-    assert_contains(tag, body, "(sizeof(rows[0]) * 2)");
-    assert_contains(tag, body, "memset((char *)(&(__cl_save_1)) + (__cl_take_off_1), 0, (__cl_take_len_1));");
+    assert_contains(tag, body, "__cl_tmp4 = cl_spec_rawstore_arrayextent_eatRows(rows);");
+    assert_contains(tag, body, "cl_zero(&rows[0]);");
+    assert_contains(tag, body, "cl_zero(&rows[1]);");
+    assert_contains(tag, body, "__cl_save_1");
+    assert_contains(
+        tag,
+        body,
+        "memcpy(&((*(&((*(p)).items)))), &(x), sizeof((*(&((*(p)).items)))))",
+    );
+    assert_contains(
+        tag,
+        body,
+        "memcpy(&((*(&((*(p)).items)))), &(y), sizeof((*(&((*(p)).items)))))",
+    );
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }
 
@@ -827,8 +874,9 @@ func main(): i32 {
     );
     let body = function_body(tag, &emitted, "cl_spec_rawstore_condrhs_main(void)\n{");
     assert_contains(tag, body, "i32 __cl_rhs_");
-    assert_contains(tag, body, "[0] = a[1];");
-    assert_contains(tag, body, "[1] = a[0];");
+    assert_contains(tag, body, "__cl_tmp0 = a[1];");
+    assert_contains(tag, body, "__cl_rhs_1[0] = __cl_tmp0;");
+    assert_contains(tag, body, "__cl_rhs_1[1] = a[0];");
     assert_contains(tag, body, "memcpy(&(a), &(__cl_rhs_");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }

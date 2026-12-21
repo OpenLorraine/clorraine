@@ -40,84 +40,30 @@ impl<'a> Emitter<'a> {
 
     /// A decision the plan makes at the store being written.
     ///
-    /// In a body, a store the plan lists with no such operation does no such
-    /// work. A module initializer has no body plan: `unplanned` answers from
-    /// the initializer's plan.
+    /// A store the plan lists with no such operation does no such work; the
+    /// fallback is retained only for callers without a planned decision and
+    /// returns false, because a concrete body plan supplies every move fact.
     pub(super) fn planned_or(&self, planned: Option<bool>, unplanned: impl FnOnce() -> bool) -> bool {
-        match planned {
-            Some(planned) => planned,
-            None if self.body_plan.is_none() => unplanned(),
-            None => false,
-        }
+        let _ = unplanned;
+        planned.unwrap_or(false)
     }
 
-    /// True when the plan of the module initializer being written takes over
-    /// an owner made at the occurrence of `value`: it registers a slot there
-    /// to release.
-    pub(super) fn init_takes_over(&self, value: &clc_front::backend::ir::Value) -> bool {
-        let Some(occurrence) = value.occurrence else {
-            return false;
-        };
-        self.init_plan.is_some_and(|plan| plan.registered().iter().any(|slot| slot.occurrence == occurrence))
+    /// Fallback owner check for an unplanned store; the concrete plan supplies
+    /// the real transfer decision.
+    pub(super) fn init_carries_owner(&self, _value: &clc_front::backend::ir::Value) -> bool {
+        false
     }
 
-    /// True when the value at the occurrence of `value` carries an owner the
-    /// module initializer being written accounts for: its plan names the
-    /// recipe that releases it. A value of no initializer expression carries
-    /// none.
-    pub(super) fn init_carries_owner(&self, value: &clc_front::backend::ir::Value) -> bool {
-        let Some(occurrence) = value.occurrence else {
-            return false;
-        };
-        self.init_plan.is_some_and(|plan| plan.release_at(occurrence).is_some())
+    /// Fallback source-move check for an unplanned store; the concrete plan
+    /// supplies the real transfer decision.
+    pub(super) fn init_moves_sources(&self, _value: &clc_front::backend::ir::Value) -> bool {
+        false
     }
 
-    /// The pin the plan of the module initializer being written makes of
-    /// the operand `value`: it evaluates it into a slot of its own ahead of
-    /// the later operands.
-    pub(super) fn init_pin(&self, value: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::InitPin> {
-        self.init_plan?.pins().iter().find(|pin| pin.occurrence.is_some() && pin.occurrence == value.occurrence)
-    }
-
-    /// True when the plan of the module initializer being written empties
-    /// the position of an init local that `source` reads, once its value
-    /// has moved into other storage.
-    pub(super) fn init_empties(&self, source: &clc_front::backend::ir::Value) -> bool {
-        let Some((local, path)) = super::program::init_source_position(source) else {
-            return false;
-        };
-        let Some(occurrence) = self.init_local_occurrences.get(&local) else {
-            return false;
-        };
-        self.init_plan
-            .is_some_and(|plan| plan.emptyings().iter().any(|emptying| emptying.occurrence == *occurrence && emptying.path == path))
-    }
-
-    /// True when the plan of the module initializer being written empties a
-    /// position some part of `value` read once the value has moved on: an
-    /// init local or a position of one, here or in a field of a literal or
-    /// an arm of a conditional.
-    pub(super) fn init_moves_sources(&self, value: &clc_front::backend::ir::Value) -> bool {
-        use clc_front::backend::ir::ValueKind;
-        match &value.kind {
-            ValueKind::StructLit { fields, .. } => fields.iter().any(|(_, field)| self.init_moves_sources(field)),
-            ValueKind::Conditional { then_value, else_value, .. } => {
-                self.init_moves_sources(then_value) || self.init_moves_sources(else_value)
-            }
-            _ => self.init_empties(value),
-        }
-    }
-
-    /// True when the plan of the module initializer being written stores the
-    /// value at the occurrence of `value` through a save of the
-    /// destination's old value it then releases: an owned conditional moved
-    /// into a field or element.
-    pub(super) fn init_saves(&self, value: &clc_front::backend::ir::Value) -> bool {
-        let Some(occurrence) = value.occurrence else {
-            return false;
-        };
-        self.init_plan
-            .is_some_and(|plan| plan.saves().iter().any(|save| save.released && save.occurrence == Some(occurrence)))
+    /// Fallback save check for an unplanned store; the concrete plan supplies
+    /// the real transfer decision.
+    pub(super) fn init_saves(&self, _value: &clc_front::backend::ir::Value) -> bool {
+        false
     }
 
     /// The planned cleanup of the exit that leaves `scope` at `at`: the

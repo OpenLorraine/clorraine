@@ -2231,6 +2231,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if compound.is_none() && self.sema.table.can_hold_view(&element_ty) {
                     self.check_raw_store_backing(&stored, &element_ty, frame_root, value.span);
                 }
+                let emit_checks = matches!(stored.kind, ValueKind::Conditional { .. });
+                let stored = self.settle_branch_expression(stored, true, emit_checks);
                 self.emit(Statement::StorePointer {
                     pointer,
                     value: stored,
@@ -5175,6 +5177,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             },
         );
         let stored = self.combine(binary, place, one, ty);
+        let emit_checks = matches!(stored.kind, ValueKind::Conditional { .. });
+        let stored = self.settle_branch_expression(stored, true, emit_checks);
         self.emit(Statement::StorePointer {
             pointer,
             value: stored,
@@ -5275,7 +5279,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return;
         }
         let check = self.lower_value(target);
-        self.emit_guard_checks(&check);
+        if self.defer_move_outs > 0 || self.in_loop_condition {
+            self.emit_guard_checks(&check);
+        }
     }
 
     /// True when any element selection of a store target sits on a
@@ -5351,10 +5357,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// side-effecting operand is stored in a temporary the guard and the
     /// operation share.
     fn combine(&mut self, op: BinaryOp, left: Value, right: Value, ty: &Ty) -> Value {
+        let eager = self.defer_move_outs == 0
+            && (!self.in_loop_condition || self.loop_condition_statements);
         let (left, right) = if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
             (
                 self.materialize_guard_operand(left),
                 self.materialize_guard_operand(right),
+            )
+        } else if eager {
+            (
+                self.settle_argument_effect(left),
+                self.settle_argument_effect(right),
             )
         } else {
             (left, right)
@@ -5365,8 +5378,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             let left = self.settle_projection_base(left);
             let right = self.settle_projection_base(right);
+            let zero = ty.is_integer()
+                && super::lower::checks::constant_zero_divisor(&right);
             let left = self.purify_division_operand(left);
-            let right = self.purify_division_operand(right);
+            let right = if zero {
+                Value::new(right.ty.clone(), ValueKind::Int(0))
+            } else {
+                self.purify_division_operand(right)
+            };
             self.emit(Statement::Check {
                 code: crate::ir::CheckCode::Division,
                 operands: crate::ir::CheckOperands::Division {
@@ -5768,7 +5787,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // repeats it on the settled index, which reads only temporaries; a
         // right-hand side with no statements keeps the single check at the
         // store, which already precedes every effect of the value.
-        if pin || self.may_emit_statements(value) {
+        if pin || compound.is_some() || self.may_emit_statements(value) {
             self.emit_guard_checks(&pointer);
         }
         let mut prepared_view = None;
@@ -5835,6 +5854,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
         };
+        let emit_checks = matches!(stored.kind, ValueKind::Conditional { .. });
+        let stored = self.settle_branch_expression(stored, true, emit_checks);
         self.emit(Statement::StorePointer {
             pointer,
             value: stored,
@@ -5861,6 +5882,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return;
         };
         let stored = self.combine(binary, element, one, &element_ty);
+        let emit_checks = matches!(stored.kind, ValueKind::Conditional { .. });
+        let stored = self.settle_branch_expression(stored, true, emit_checks);
         self.emit(Statement::StorePointer {
             pointer,
             value: stored,

@@ -196,7 +196,12 @@ fn a_release_of_an_adopted_temporary_after_its_consumer_is_reported() {
             .position(|found| matches!(&found.kind, RecipeKind::Struct { ty, .. } if ty.display() == "InnerA"))
             .map(|at| crate::ir::actions::RecipeId::new(at as u32))
             .unwrap_or(recipe);
-        ops(fixture, plan, label, &consumer[0]).push(Operation::Release { target: Target::Place(target), recipe: inner });
+        let planned = ops(fixture, plan, label, &consumer[0]);
+        let store = planned
+            .iter()
+            .position(|op| matches!(op, Operation::Store { target: Target::Place(place), .. } if named(place, "p")))
+            .expect("the store into p");
+        planned.insert(store + 1, Operation::Release { target: Target::Place(target), recipe: inner });
     });
     assert_eq!(caught(result, "t::main"), Invariant::DoubleRelease);
 }
@@ -294,31 +299,35 @@ fn a_release_by_the_wrong_deleter_or_saved_type_is_reported() {
     const SAVED: &str = r#"module t;
 import { String, stringOf } from std.text;
 struct Pair { a: String; b: String; }
+func mkP(): Pair { return Pair { a: stringOf("a"), b: stringOf("b") }; }
 func pick(c: bool): i32 {
-    let p: Pair = Pair { a: stringOf("a"), b: stringOf("b") };
-    let s: String = stringOf("s");
-    s = c ? stringOf("x") : stringOf("y");
-    return i32(len(s)) + i32(len(p.a)) - 2;
+    let p: Pair = mkP();
+    p = c ? mkP() : mkP();
+    return i32(len(p.a)) - 1;
 }
 func main(): i32 { return pick(true); }
 "#;
     clean(SAVED);
     let saved = seeded(SAVED, |_| {}, |fixture, plan| {
         let label = "t::pick";
-        let pair = plan
+        let string = plan
             .recipes()
             .iter()
-            .position(|recipe| matches!(recipe.kind, RecipeKind::Struct { .. }))
+            .position(|recipe| matches!(recipe.kind, RecipeKind::Handle { .. }))
             .map(|at| crate::ir::actions::RecipeId::new(at as u32))
-            .expect("the Pair recipe");
+            .expect("a String recipe");
         let graph = fixture.graph(label);
-        let fills = sites(graph, |statement| matches!(statement, Statement::Assign { target, .. } if named(target, "s")));
+        let fills = sites(graph, |statement| matches!(statement, Statement::Assign { target, .. } if named(target, "p")));
+        assert!(fills.len() >= 2, "the conditional store into p");
         let ops = ops(fixture, plan, label, &fills[1]);
+        let mut changed = false;
         for op in ops.iter_mut() {
             if let Operation::ReleaseSaved { recipe, .. } = op {
-                *recipe = pair;
+                *recipe = string;
+                changed = true;
             }
         }
+        assert!(changed, "the conditional store saves the old Pair: {ops:?}");
     });
     assert_eq!(caught(saved, "t::pick"), Invariant::MissingDrop);
 }

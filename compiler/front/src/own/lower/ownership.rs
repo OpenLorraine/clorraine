@@ -118,6 +118,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return !matches!(element.kind, ValueKind::ArrayLit { .. })
                 || self.array_literal_read_needs_stores(element);
         }
+        // A view-array element that widens a fresh owned source has no C
+        // initializer form: its storage must outlive the view, so the literal
+        // root is stored and owns the source until the view destination
+        // retains it.
+        if is_view_like(element_ty) && self.view_element_needs_binding(element) {
+            return true;
+        }
         self.literal_read_needs_stores(element)
     }
 
@@ -358,10 +365,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     projections: Vec::new(),
                     ty: cond_ty.clone(),
                 };
-                self.emit(Statement::Assign {
-                    target: cond_place.clone(),
-                    value: *condition,
-                });
+                self.emit_value_into_target(cond_place.clone(), *condition, false);
                 let cond_value =
                     || Value::new(cond_ty.clone(), ValueKind::Place(cond_place.clone()));
                 let then_block = self.new_block();
@@ -402,6 +406,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// release the statement's cleanup runs.
     pub(super) fn hoist_ownerless_arm(&mut self, value: Value) -> Value {
         if self.projects_from_place(&value) {
+            if self.defer_move_outs == 0 && Self::value_needs_effect_split(&value) {
+                return self.settle_branch_expression(value, true, true);
+            }
             return value;
         }
         match value.kind {
@@ -442,8 +449,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // literal holds the only reference and its release empties the sources
         // exactly once. A brace-list copy would leave the source and the
         // literal both owning the same storage.
-        let value = if matches!(value.kind, ValueKind::StructLit { .. }) {
-            self.consume_literal_sources(value)
+        let value = if matches!(
+            value.kind,
+            ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }
+        ) {
+            let value = self.consume_literal_sources(value);
+            self.settle_branch_expression(value, false, true)
         } else {
             value
         };

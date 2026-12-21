@@ -120,11 +120,16 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-temp", source);
-    assert_contains("rviimpl-temp", &emitted, "cl_impl_rvi_temp_mk(__cl_tmp0);");
+    assert_contains("rviimpl-temp", &emitted, "cl_impl_rvi_temp_mk(__cl_call_1);");
     assert_contains(
         "rviimpl-temp",
         &emitted,
-        "n = (i32)((cl_string_view(__cl_tmp0[0])).len);",
+        "__cl_tmp1 = __cl_tmp0[0];",
+    );
+    assert_contains(
+        "rviimpl-temp",
+        &emitted,
+        "n = (i32)((cl_string_view(__cl_tmp1)).len);",
     );
     // The release runs after the read and drops both elements.
     let tail = after("rviimpl-temp", &emitted, "n = (i32)((cl_string_view");
@@ -147,7 +152,7 @@ func vlen(s: str): i32 { return i32(len(s)); }
 func main(): i32 { return vlen(mk()[1]); }
 "#;
     let emitted = emit_host("rviimpl-ret", source);
-    assert_contains("rviimpl-ret", &emitted, "cl_impl_rvi_ret_mk(__cl_tmp0);");
+    assert_contains("rviimpl-ret", &emitted, "cl_impl_rvi_ret_mk(__cl_call_1);");
     assert!(
         !emitted.contains("__cl_owned"),
         "rviimpl-ret: the element of a released temporary must not be bound again"
@@ -208,9 +213,9 @@ func main(): i32 {
     let emitted = emit_host("rviimpl-literal", source);
     assert_contains("rviimpl-literal", &emitted, "__cl_tmp0 = a;");
     assert_contains("rviimpl-literal", &emitted, "a = NULL;");
-    let first = after("rviimpl-literal", &emitted, "__cl_rhs_1[0] = __cl_tmp0;");
+    let first = after("rviimpl-literal", &emitted, "c[0] = __cl_tmp0;");
     assert_contains("rviimpl-literal", first, "__cl_tmp0 = NULL;");
-    let tail = after("rviimpl-literal", &emitted, "__cl_rhs_1[1] = __cl_tmp1;");
+    let tail = after("rviimpl-literal", &emitted, "c[1] = __cl_tmp1;");
     assert_contains("rviimpl-literal", tail, "__cl_tmp1 = NULL;");
     assert!(
         !tail.contains("FreeString(__cl_tmp0") && !tail.contains("FreeString(__cl_tmp1"),
@@ -241,7 +246,7 @@ func main(): i32 {
     let tail = after(
         "rviimpl-iterable",
         &emitted,
-        "for (; (__cl_tmp0 < 2); __cl_tmp0 = (__cl_tmp0 + 1u))",
+        "for (; (__cl_tmp0 < 2u); __cl_tmp0 = (__cl_tmp0 + 1u))",
     );
     assert_contains("rviimpl-iterable", tail, "if (__cl_tmp2[0]) { FreeString(__cl_tmp2[0]); }");
     assert_contains("rviimpl-iterable", tail, "if (__cl_tmp2[1]) { FreeString(__cl_tmp2[1]); }");
@@ -406,30 +411,30 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-loophead", source);
-    let head = after("rviimpl-loophead", &emitted, "__cl_b1:");
+    let head = after("rviimpl-loophead", &emitted, "while (1) {");
     let drop = head
         .find("if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }")
         .unwrap_or_else(|| panic!("rviimpl-loophead: the loop head does not release the old temporary"));
     let store = head
-        .find("cl_impl_rvi_loophead_mk(__cl_tmp0);")
+        .find("memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));")
         .unwrap_or_else(|| panic!("rviimpl-loophead: the loop head does not re-materialize the temporary"));
     assert!(
         drop < store,
         "rviimpl-loophead: the old value must be released before the new one is stored"
     );
-    // The test is stored, then the temporary is released before the branch.
-    let test = "__cl_tmp1 = ((cl_impl_rvi_loophead_vlen(cl_string_view(__cl_tmp0[0])) == 2) && (i < 3));";
+    // The test reads the re-materialized temporary, and the value is released
+    // again before the loop branches on the stored decision.
     let tested = head
-        .find(test)
-        .unwrap_or_else(|| panic!("rviimpl-loophead: the loop head does not store its test"));
+        .find("__cl_tmp3 = cl_impl_rvi_loophead_vlen(cl_string_view(__cl_tmp0[0]));")
+        .unwrap_or_else(|| panic!("rviimpl-loophead: the loop head does not test the materialized temporary"));
     assert!(
         store < tested,
         "rviimpl-loophead: the test must read the re-materialized temporary"
     );
-    let tail = &head[tested + test.len()..];
+    let tail = &head[tested..];
     let tail = &tail[..tail
-        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
-        .unwrap_or_else(|| panic!("rviimpl-loophead: the stored test does not choose the branch"))];
+        .find("if (!(__cl_tmp4)) break;")
+        .unwrap_or_else(|| panic!("rviimpl-loophead: the stored test does not choose the loop exit"))];
     assert_contains(
         "rviimpl-loophead",
         tail,
@@ -704,12 +709,6 @@ func main(): i32 {
 ///
 /// Fails the case when no line contains it, so a shape assertion names the
 /// construct it expected to find.
-fn line_with<'a>(tag: &str, text: &'a str, needle: &str) -> &'a str {
-    text.lines()
-        .find(|line| line.contains(needle))
-        .unwrap_or_else(|| panic!("{tag}: no emitted line contains {needle:?}"))
-}
-
 /// A literal panic message passes its bytes and length directly.
 #[test]
 fn should_pass_a_pointer_and_length_for_a_literal_panic() {
@@ -808,9 +807,12 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-takeguard", source);
-    let assignment = line_with("rviimpl-takeguard", &emitted, "r = (ok &&");
-    assert_contains("rviimpl-takeguard", assignment, "sink(s)");
-    assert_contains("rviimpl-takeguard", assignment, "(s = NULL)");
+    let branch = after("rviimpl-takeguard", &emitted, "__cl_tmp1 = ok;");
+    let branch = &branch[..branch
+        .find("} else {")
+        .expect("the guarded take operand has an else branch")];
+    assert_contains("rviimpl-takeguard", branch, "__cl_tmp0 = cl_impl_rvi_takeguard_sink(s);");
+    assert_contains("rviimpl-takeguard", branch, "s = NULL;");
 }
 
 /// A conditional arm moves its `take` argument only inside the chosen arm.
@@ -828,9 +830,12 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-takearm", source);
-    let assignment = line_with("rviimpl-takearm", &emitted, "r = (cond ?");
-    assert_contains("rviimpl-takearm", assignment, "sinkCount(s)");
-    assert_contains("rviimpl-takearm", assignment, "(s = NULL)");
+    let branch = after("rviimpl-takearm", &emitted, "if (cond) {");
+    let branch = &branch[..branch
+        .find("} else {")
+        .expect("the conditional take arm has an else branch")];
+    assert_contains("rviimpl-takearm", branch, "__cl_tmp0 = cl_impl_rvi_takearm_sinkCount(s);");
+    assert_contains("rviimpl-takearm", branch, "s = NULL;");
 }
 
 /// A panic message that reads a call-result element emits the call and the
@@ -845,7 +850,12 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-panicguard", source);
-    assert_contains("rviimpl-panicguard", &emitted, "cl_impl_rvi_panicguard_mk(__cl_tmp0);");
+    assert_contains("rviimpl-panicguard", &emitted, "cl_impl_rvi_panicguard_mk(__cl_call_1);");
+    assert_contains(
+        "rviimpl-panicguard",
+        &emitted,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
+    );
     assert_contains(
         "rviimpl-panicguard",
         &emitted,
@@ -898,9 +908,12 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rviimpl-structtake", source);
-    let assignment = line_with("rviimpl-structtake", &emitted, "r = (ok &&");
-    assert_contains("rviimpl-structtake", assignment, "sink(b)");
-    assert_contains("rviimpl-structtake", assignment, "(cl_zero(&b))");
+    let branch = after("rviimpl-structtake", &emitted, "__cl_tmp2 = ok;");
+    let branch = &branch[..branch
+        .find("} else {")
+        .expect("the guarded struct take has an else branch")];
+    assert_contains("rviimpl-structtake", branch, "__cl_tmp1 = cl_impl_rvi_structtake_sink(b);");
+    assert_contains("rviimpl-structtake", branch, "cl_zero(&b);");
 }
 
 /// A C string panic message measures its length at the call.

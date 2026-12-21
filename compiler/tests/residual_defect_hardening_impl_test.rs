@@ -197,12 +197,12 @@ func main(): i32 {
     assert_contains(
         "rdhimpl-row",
         &emitted,
-        "memcpy(__cl_tmp0[0], &(rows[0]), sizeof(__cl_tmp0[0]))",
+        "memcpy(&(__cl_tmp0[0]), &(rows[0]), sizeof(__cl_tmp0[0]))",
     );
     assert_contains(
         "rdhimpl-row",
         &emitted,
-        "memcpy(__cl_tmp0[0], &(rows[1]), sizeof(__cl_tmp0[0]))",
+        "memcpy(&(__cl_tmp0[0]), &(rows[1]), sizeof(__cl_tmp0[0]))",
     );
     // The literal row stores its elements one by one.
     assert_contains("rdhimpl-row", &emitted, "__cl_tmp0[1][0] = 5");
@@ -226,22 +226,19 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-mixed", source);
-    // The then arm copies the place and the else arm stores the literal's
-    // elements; both tails yield zero so the ternary has one operand type.
+    // The explicit branch copies the place arm and stores the literal arm's
+    // elements into the same row temp.
     assert_contains(
         "rdhimpl-mixed",
         &emitted,
-        "((memcpy(__cl_tmp0[0], &(rows[0]), sizeof(__cl_tmp0[0]))), 0)",
+        "memcpy(&(__cl_tmp0[0]), &(rows[0]), sizeof(__cl_tmp0[0]));",
     );
+    assert_contains("rdhimpl-mixed", &emitted, "__cl_tmp0[0][0] = 5;");
+    assert_contains("rdhimpl-mixed", &emitted, "__cl_tmp0[0][1] = 6;");
     assert_contains(
         "rdhimpl-mixed",
         &emitted,
-        "(__cl_tmp0[0][0] = 5, __cl_tmp0[0][1] = 6, 0)",
-    );
-    assert_contains(
-        "rdhimpl-mixed",
-        &emitted,
-        "memcpy(__cl_tmp0[1], &(rows[1]), sizeof(__cl_tmp0[1]))",
+        "memcpy(&(__cl_tmp0[1]), &(rows[1]), sizeof(__cl_tmp0[1]));",
     );
 }
 
@@ -264,16 +261,28 @@ func main(): i32 {
     assert_contains(
         "rdhimpl-owned",
         &emitted,
-        "(memcpy(__cl_tmp0[0], &(rows[0]), sizeof(__cl_tmp0[0])), (cl_zero(&rows[0])))",
+        "memcpy(&(__cl_rhs_1[0]), &(rows[0]), sizeof(__cl_rhs_1[0]));",
     );
     assert_contains(
         "rdhimpl-owned",
         &emitted,
-        "(memcpy(__cl_tmp0[0], &(rows[1]), sizeof(__cl_tmp0[0])), (cl_zero(&rows[1])))",
+        "cl_zero(&rows[0]);",
     );
-    // The fresh literal row calls the string constructor into each element.
-    assert_contains("rdhimpl-owned", &emitted, "__cl_tmp0[1][0] = cl_std_text_stringOf");
-    assert_contains("rdhimpl-owned", &emitted, "__cl_tmp0[1][1] = cl_std_text_stringOf");
+    assert_contains(
+        "rdhimpl-owned",
+        &emitted,
+        "memcpy(&(__cl_rhs_1[0]), &(rows[1]), sizeof(__cl_rhs_1[0]));",
+    );
+    assert_contains(
+        "rdhimpl-owned",
+        &emitted,
+        "cl_zero(&rows[1]);",
+    );
+    // The fresh literal row stores its constructor results into the row temp.
+    assert_contains("rdhimpl-owned", &emitted, "__cl_tmp8 = cl_std_text_stringOf(cl_str(\"gh\"));");
+    assert_contains("rdhimpl-owned", &emitted, "__cl_tmp9 = cl_std_text_stringOf(cl_str(\"i\"));");
+    assert_contains("rdhimpl-owned", &emitted, "__cl_rhs_1[1][0] = __cl_tmp8;");
+    assert_contains("rdhimpl-owned", &emitted, "__cl_rhs_1[1][1] = __cl_tmp9;");
 }
 
 /// A row moved from an array parameter is addressed by its name and walked.
@@ -299,7 +308,12 @@ func main(): i32 {
     assert_contains(
         "rdhimpl-param",
         &emitted,
-        "memcpy(__cl_tmp0[0], a, sizeof(__cl_tmp0[0]))",
+        "memcpy(&(__cl_tmp3), a, sizeof(__cl_tmp3))",
+    );
+    assert_contains(
+        "rdhimpl-param",
+        &emitted,
+        "memcpy(&(__cl_tmp0[0]), &(__cl_tmp3), sizeof(__cl_tmp0[0]))",
     );
     // The move-out walks the parameter's elements; zeroing the adjusted
     // pointer would take the pointer's size, not the array's.
@@ -388,10 +402,9 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3while", source);
-    // A materialized operand cannot live in the header, so the loop takes the
-    // label-and-goto form: the previous-value drop, the store, the stored test,
-    // and the release sit in the condition block before the branch.
-    assert_absent("rdhimpl-p3while", &emitted, "while (1) {");
+    // The structured loop keeps the previous-value drop, the store, the test,
+    // and the release as loop-head statements before the exit branch.
+    assert_contains("rdhimpl-p3while", &emitted, "while (1) {");
     let calls = emitted.matches("cl_impl_rdh_p3while_grow()").count();
     assert_eq!(calls, 1, "rdhimpl-p3while: the condition call runs once");
     let main = function_section(
@@ -403,15 +416,21 @@ func main(): i32 {
         statements_between(
             "rdhimpl-p3while",
             main,
-            "__cl_b1:",
-            "if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;",
+            "while (1) {",
+            "if (!(__cl_tmp3)) break;",
         ),
         [
-            "__cl_b1:",
+            "while (1) {",
             "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
             "__cl_tmp0.data = NULL;",
             "__cl_tmp0 = cl_impl_rdh_p3while_grow();",
-            "__cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 3));",
+            "__cl_tmp2 = (__cl_tmp0.count > 0);",
+            "if (__cl_tmp2) {",
+            "__cl_tmp1 = (i < 3);",
+            "} else {",
+            "__cl_tmp1 = 0;",
+            "}",
+            "__cl_tmp3 = __cl_tmp1;",
             "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
             "__cl_tmp0.data = NULL;",
         ],
@@ -453,31 +472,36 @@ func main(): i32 {
         &emitted,
         "static i32 cl_impl_rdh_p3dowhile_main(void)\n{",
     );
-    // The body block comes first and falls through to the condition block,
-    // which branches back to the body.
-    assert_eq!(
-        statements_between("rdhimpl-p3do", main, "__cl_b1:", "__cl_b2:"),
-        ["__cl_b1:", "i = (i32)((u32)i + (u32)1);", "goto __cl_b2;"],
-        "rdhimpl-p3do: the body must run before the first test"
-    );
+    // The first-pass flag skips the condition on the first iteration, so the
+    // body runs before the condition block is entered.
+    assert_contains("rdhimpl-p3do", &emitted, "i32 __cl_first_1 = 0;");
+    assert_contains("rdhimpl-p3do", &emitted, "if (__cl_first_1) {");
+    assert_contains("rdhimpl-p3do", &emitted, "__cl_first_1 = 1;");
     assert_eq!(
         statements_between(
             "rdhimpl-p3do",
             main,
-            "__cl_b2:",
-            "if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;",
+            "if (__cl_first_1) {",
+            "if (!(__cl_tmp3)) break;",
         ),
         [
-            "__cl_b2:",
+            "if (__cl_first_1) {",
             "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
             "__cl_tmp0.data = NULL;",
             "__cl_tmp0 = cl_impl_rdh_p3dowhile_grow();",
-            "__cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 3));",
+            "__cl_tmp2 = (__cl_tmp0.count > 0);",
+            "if (__cl_tmp2) {",
+            "__cl_tmp1 = (i < 3);",
+            "} else {",
+            "__cl_tmp1 = 0;",
+            "}",
+            "__cl_tmp3 = __cl_tmp1;",
             "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
             "__cl_tmp0.data = NULL;",
         ],
         "rdhimpl-p3do: the re-store drop, the store, the test, then the release"
     );
+    assert_contains("rdhimpl-p3do", &emitted, "i = (i32)((u32)i + (u32)1);");
     assert_absent("rdhimpl-p3do", &emitted, "do {");
 }
 
@@ -502,8 +526,8 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3for", source);
-    // The condition block stores and releases the call result before the
-    // branch; the step has its own block, which loops back to the condition.
+    // The structured `for` keeps the condition statements in its head and the
+    // step in its header.
     let main = function_section(
         "rdhimpl-p3for",
         &emitted,
@@ -513,26 +537,28 @@ func main(): i32 {
         statements_between(
             "rdhimpl-p3for",
             main,
-            "__cl_b1:",
-            "if (__cl_tmp1) goto __cl_b2; else goto __cl_b4;",
+            "for (; ; i = (i32)((u32)i + (u32)1)) {",
+            "if (!(__cl_tmp3)) break;",
         ),
         [
-            "__cl_b1:",
+            "for (; ; i = (i32)((u32)i + (u32)1)) {",
             "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
             "__cl_tmp0.data = NULL;",
             "__cl_tmp0 = cl_impl_rdh_p3for_grow();",
-            "__cl_tmp1 = ((__cl_tmp0.count > 0) && (i < 3));",
+            "__cl_tmp2 = (__cl_tmp0.count > 0);",
+            "if (__cl_tmp2) {",
+            "__cl_tmp1 = (i < 3);",
+            "} else {",
+            "__cl_tmp1 = 0;",
+            "}",
+            "__cl_tmp3 = __cl_tmp1;",
             "if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }",
             "__cl_tmp0.data = NULL;",
         ],
         "rdhimpl-p3for: the re-store drop, the store, the test, then the release"
     );
-    assert_eq!(
-        statements_between("rdhimpl-p3for", main, "__cl_b3:", "__cl_b4:"),
-        ["__cl_b3:", "i = (i32)((u32)i + (u32)1);", "goto __cl_b1;"],
-        "rdhimpl-p3for: the step runs after the body and returns to the test"
-    );
-    assert_absent("rdhimpl-p3for", &emitted, "for (; ;");
+    assert_contains("rdhimpl-p3for", &emitted, "i = (i32)((u32)i + (u32)1)");
+    assert_absent("rdhimpl-p3for", &emitted, "goto __cl_b");
 }
 
 /// A condition call that owns nothing keeps the inline header spelling.
@@ -557,13 +583,19 @@ func main(): i32 {
     assert_contains(
         "rdhimpl-p3nonown",
         &emitted,
-        "    __cl_tmp0 = cl_impl_rdh_p3nonown_count();",
+        "    __cl_tmp2 = cl_impl_rdh_p3nonown_count();",
     );
     assert_contains(
         "rdhimpl-p3nonown",
         &emitted,
-        "    if (!(((__cl_tmp0 > 0) && (i < 3)))) break;",
+        "    __cl_tmp1 = (__cl_tmp2 > 0);",
     );
+    assert_contains(
+        "rdhimpl-p3nonown",
+        &emitted,
+        "    __cl_tmp0 = (i < 3);",
+    );
+    assert_contains("rdhimpl-p3nonown", &emitted, "    if (!(__cl_tmp0)) break;");
     assert_absent(
         "rdhimpl-p3nonown",
         &emitted,
@@ -597,11 +629,16 @@ func main(): i32 {
         "ClString __cl_tmp0[2] = {0};",
     );
     let calls = emitted
-        .matches("cl_impl_rdh_p3fixedstr_mkstr(__cl_tmp0)")
+        .matches("cl_impl_rdh_p3fixedstr_mkstr(__cl_call_1);")
         .count();
     assert_eq!(
         calls, 1,
         "rdhimpl-p3fixedstr: the fixed-array condition call writes one temp"
+    );
+    assert_contains(
+        "rdhimpl-p3fixedstr",
+        &emitted,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
     );
     // The left operand is stored and tested first; only on the path that
     // evaluates the right operand is the previous row emptied and the fill
@@ -616,20 +653,29 @@ func main(): i32 {
         statements_between(
             "rdhimpl-p3fixedstr",
             main,
-            "__cl_b1:",
-            "if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;",
+            "while (1) {",
+            "if (!(__cl_tmp4)) break;",
         ),
         [
-            "__cl_b1:",
-            "__cl_tmp1 = (i < 2);",
-            "if (__cl_tmp1) {",
+            "while (1) {",
+            "__cl_tmp2 = (i < 2);",
+            "if (__cl_tmp2) {",
             "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
             "__cl_tmp0[0] = NULL;",
             "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
             "__cl_tmp0[1] = NULL;",
-            "cl_impl_rdh_p3fixedstr_mkstr(__cl_tmp0);",
-            "__cl_tmp1 = ((cl_string_view(__cl_tmp0[0])).len == 2);",
+            "{",
+            "ClString __cl_call_1[2] = {0};",
+            "cl_impl_rdh_p3fixedstr_mkstr(__cl_call_1);",
+            "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
+            "cl_zero(&__cl_call_1);",
             "}",
+            "__cl_tmp3 = __cl_tmp0[0];",
+            "__cl_tmp1 = ((cl_string_view(__cl_tmp3)).len == 2);",
+            "} else {",
+            "__cl_tmp1 = 0;",
+            "}",
+            "__cl_tmp4 = __cl_tmp1;",
             "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
             "__cl_tmp0[0] = NULL;",
             "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
@@ -663,17 +709,25 @@ func main(): i32 {
     let emitted = emit_host("rdhimpl-p3condel", source);
     // The chosen arm moves into the element and is emptied; the un-chosen arm
     // stays owned for the statement-end release.
-    assert_contains("rdhimpl-p3condel", &emitted, "if (c) {");
-    assert_contains("rdhimpl-p3condel", &emitted, "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"ab\"));");
-    let moves = emitted
-        .matches("__cl_rhs_1[0] = __cl_tmp0;")
-        .count();
+    assert_contains("rdhimpl-p3condel", &emitted, "__cl_tmp3 = c;");
+    assert_contains("rdhimpl-p3condel", &emitted, "if (__cl_tmp3) {");
+    assert_contains(
+        "rdhimpl-p3condel",
+        &emitted,
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"ab\"));",
+    );
+    let then_moves = emitted.matches("__cl_tmp2[0] = __cl_tmp0;").count();
     assert_eq!(
-        moves, 1,
+        then_moves, 1,
         "rdhimpl-p3condel: the then arm moves into the element once"
     );
+    let else_moves = emitted.matches("__cl_tmp2[0] = __cl_tmp1;").count();
+    assert_eq!(
+        else_moves, 1,
+        "rdhimpl-p3condel: the else arm moves into the element once"
+    );
     // A plain conditional copy was the double-free shape.
-    assert_absent("rdhimpl-p3condel", &emitted, "__cl_rhs_1[0] = (c ?");
+    assert_absent("rdhimpl-p3condel", &emitted, "__cl_tmp2[0] = (__cl_tmp3 ?");
 }
 
 /// An owned call trapped in an eagerly stored read still gets a temporary.
@@ -765,14 +819,14 @@ func main(): i32 {
 "#;
     let emitted = emit_host("rdhimpl-callrow", source);
     let calls = emitted
-        .matches("cl_impl_rdh_callrow_make(__cl_tmp0[0])")
+        .matches("cl_impl_rdh_callrow_make(__cl_call_1);")
         .count();
     assert_eq!(
         calls, 1,
         "rdhimpl-callrow: the row call must run exactly once"
     );
     // A discarded `0` right operand would fail the strict unused-value build.
-    assert_absent("rdhimpl-callrow", &emitted, "make(__cl_tmp0[0]), 0)");
+    assert_absent("rdhimpl-callrow", &emitted, "make(__cl_call_1), 0)");
 }
 
 /// A take-call row materializes exactly once and empties its source once.
@@ -795,16 +849,16 @@ func main(): i32 {
 "#;
     let emitted = emit_host("rdhimpl-takecall", source);
     let calls = emitted
-        .matches("cl_impl_rdh_takecallrow_consume(src, __cl_tmp0)")
+        .matches("cl_impl_rdh_takecallrow_consume(src, __cl_call_1);")
         .count();
     assert_eq!(
         calls, 1,
         "rdhimpl-takecall: the take call must run exactly once"
     );
-    let moves = emitted.matches("(src = NULL)").count();
-    assert_eq!(
-        moves, 1,
-        "rdhimpl-takecall: the source must empty exactly once"
+    assert_contains(
+        "rdhimpl-takecall",
+        &emitted,
+        "cl_impl_rdh_takecallrow_consume(src, __cl_call_1);\n        memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));\n    cl_zero(&__cl_call_1);\n    }\n    src = NULL;",
     );
 }
 

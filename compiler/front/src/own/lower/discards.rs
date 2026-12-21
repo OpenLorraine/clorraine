@@ -36,10 +36,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if conditional {
             self.discard_conditional_depth -= 1;
         }
+        // A pure aggregate can still hold a settled owning temporary whose
+        // release was not registered at the store the literal never performs;
+        // evaluating its leaves here registers each owner even when the
+        // value itself has no effect to emit.
+        let value = self.materialize_discarded_literal(value);
+        // A projection of a fresh call or literal root has no storage that
+        // outlives the statement: bind its root first, even when the
+        // projection itself is a pure read, so its fields release at the
+        // statement's end.
+        let value = if matches!(&value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) {
+            self.bind_ownerless_projection_root(value)
+        } else {
+            value
+        };
         if is_pure_value(&value) {
             if keep_checks && crate::ir::value_needs_guards(&value) {
                 self.emit(Statement::Discard { value });
             }
+            return;
+        }
+        // A discarded conditional evaluates only its chosen arm. Lower the
+        // selected arm on its own branch, keeping a place-derived field a
+        // read while each fresh leaf materializes and releases once.
+        if matches!(value.kind, ValueKind::Conditional { .. }) {
+            self.emit_discarded_value(value);
             return;
         }
         // A bare call or template result has no literal field to materialize,
@@ -55,19 +76,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.bind_discarded_owner(value);
             return;
         }
-        // A bare literal statement has no conditional arm to defer, so its
-        // fresh leaves materialize here: every leaf with an effect binds to its
-        // own statement temporary and releases when the statement ends, while
-        // a place leaf stays a read.
-        let value = self.materialize_discarded_literal(value);
-        // A projection of a fresh call result names no storage that outlives
-        // the statement. Bind its ownerless root so the root's remaining
-        // fields release; a chain that already roots in storage stays a read.
-        let value = if matches!(&value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) {
-            self.bind_ownerless_projection_root(value)
-        } else {
-            value
-        };
+        // The discarded value is a whole statement right-hand side, so any
+        // effect nested inside its operands is settled into a statement
+        // temporary at its source position first.
+        let value = self.settle_branch_expression(value, true, true);
         self.emit(Statement::Discard { value });
     }
 
@@ -247,7 +259,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// elements or fields, and a call or other fresh value binds through the
     /// ordinary guarded materialization so its result is released. A place
     /// projection stays a read; only its index and bounds checks run.
-    pub(super) fn lower_len_operand_effects_value(&mut self, expr: &'a Expr) -> Value {
+    pub(in crate::own) fn lower_len_operand_effects_value(&mut self, expr: &'a Expr) -> Value {
         if super::super::is_pure_place(expr) {
             return Value {
                 ty: self.ty(expr),
@@ -489,6 +501,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// first, so the root's remaining fields release with the statement while
     /// an owning position keeps its consuming path.
     pub(super) fn materialize_discarded_field(&mut self, field: Value, position: &Ty) -> Value {
+        let eager = self.defer_move_outs == 0
+            && !self.in_loop_condition
+            && !self.speculative_lowering;
         // A field that already travels through a materialized temporary keeps
         // that single owner. The temporary may have been prepared for the
         // literal store the discard never performs, so a missing release is
@@ -497,6 +512,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Materialize {
                 destination: Some(_), ..
             } => return field,
+            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } if eager => {
+                let settled = self.settle_deferred_value(field);
+                return self.materialize_discarded_field(settled, position);
+            }
             ValueKind::Materialize {
                 temp: Some(temp),
                 ..
@@ -517,7 +536,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && !self.projects_from_place(&field)
             && matches!(field.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
         {
-            return self.bind_guarded_projection_root(field);
+            let field = self.bind_guarded_projection_root(field);
+            if !eager {
+                return field;
+            }
+            let field = self.settle_deferred_value(field);
+            if Self::value_has_effect_form(&field) {
+                return self.materialize_check_result(field);
+            }
+            return field;
         }
         // An aggregate recurses: a nested literal's or an array literal's
         // fresh leaves each bind through this rule, so every one of them gets
@@ -526,6 +553,50 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // place leaves still own their storage.
         let ty = field.ty.clone();
         match field.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let field = Value::new(
+                    ty,
+                    ValueKind::Conditional {
+                        condition,
+                        then_value,
+                        else_value,
+                    },
+                );
+                if Self::value_has_effect_form(&field) {
+                    let settled = self.settle_deferred_value(field);
+                    if Self::value_has_effect_form(&settled) {
+                        return self.materialize_check_result(settled);
+                    }
+                    return self.materialize_discarded_field(settled, position);
+                }
+                // A settled conditional keeps its branch-local temporaries.
+                // Recurse into the arms only to register each owning temp's
+                // statement release; no path runs eagerly here.
+                let ValueKind::Conditional {
+                    condition,
+                    then_value,
+                    else_value,
+                } = field.kind
+                else {
+                    unreachable!("the guard matched a conditional");
+                };
+                let then_value =
+                    Box::new(self.materialize_discarded_field(*then_value, position));
+                let else_value =
+                    Box::new(self.materialize_discarded_field(*else_value, position));
+                Value::new(
+                    field.ty,
+                    ValueKind::Conditional {
+                        condition,
+                        then_value,
+                        else_value,
+                    },
+                )
+            }
             ValueKind::StructLit { name, fields } => {
                 let declared = self.instance_fields(&ty, &name);
                 let fields = fields
@@ -561,13 +632,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if self.field_aliases_owned_storage(&field) {
                     return field;
                 }
-                if !is_pure_value(&field) {
+                if !eager {
+                    if !is_pure_value(&field) {
+                        return self.materialize_guard_operand(field);
+                    }
+                    if !(self.owns_drop(&field.ty) || self.maybe_owns(&field.ty)) {
+                        return field;
+                    }
                     return self.materialize_guard_operand(field);
                 }
-                if !(self.owns_drop(&field.ty) || self.maybe_owns(&field.ty)) {
-                    return field;
+                if Self::value_has_effect_form(&field)
+                    || matches!(&field.kind, ValueKind::Unary { op, .. } if op.is_update())
+                {
+                    let settled = self.settle_deferred_value(field);
+                    if Self::value_has_effect_form(&settled)
+                        || matches!(&settled.kind, ValueKind::Unary { op, .. } if op.is_update())
+                    {
+                        return self.materialize_check_result(settled);
+                    }
+                    return self.materialize_discarded_field(settled, position);
                 }
-                self.materialize_guard_operand(field)
+                field
             }
         }
     }
@@ -616,6 +701,60 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// True when a discarded conditional is a plain pair of unguarded calls.
+    ///
+    /// Both arms materialize fresh unguarded call results and the condition
+    /// carries no check or effect, so the guarded fill can stay the statement
+    /// discard value the concrete planner already plans per arm.
+    fn discard_conditional_is_plain_calls(value: &Value) -> bool {
+        let ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } = &value.kind
+        else {
+            return false;
+        };
+        if crate::ir::value_needs_guards(condition) || Self::value_has_effect_form(condition) {
+            return false;
+        }
+        Self::materialize_arm_is_plain_call(then_value)
+            && Self::materialize_arm_is_plain_call(else_value)
+    }
+
+    /// True when a materialized arm wraps a fresh call whose operands carry no
+    /// runtime guard, effect form or update.
+    fn materialize_arm_is_plain_call(value: &Value) -> bool {
+        let ValueKind::Materialize {
+            temp: Some(_),
+            destination: None,
+            value: inner,
+            move_outs,
+            value_move_outs,
+            adopting: false,
+        } = &value.kind
+        else {
+            return false;
+        };
+        if !move_outs.is_empty() || !value_move_outs.is_empty() {
+            return false;
+        }
+        if !matches!(
+            inner.kind,
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+        ) {
+            return false;
+        }
+        if crate::ir::value_needs_guards(inner) {
+            return false;
+        }
+        !crate::ir::concrete::value_children(inner).into_iter().any(|child| {
+            Self::value_has_effect_form(child)
+                || crate::ir::value_needs_guards(child)
+                || matches!(&child.kind, ValueKind::Unary { op, .. } if op.is_update())
+        })
+    }
+
     /// True when a discarded result needs a statement temporary to release.
     ///
     /// An owned or maybe-owning result keeps storage alive past its
@@ -626,6 +765,217 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         !ty.is_unknown()
             && !ty.is_fixed_array()
             && (self.owns_drop(ty) || self.maybe_owns(ty))
+    }
+
+    /// Evaluates a discarded value for its effects without consuming places.
+    ///
+    /// A conditional runs its condition once and evaluates only the chosen
+    /// arm; a literal evaluates its fields or elements in source order; a
+    /// fresh owning call binds a statement temporary the pending release frees;
+    /// a place read stays a read. Trapping pure operations that need guards
+    /// remain a discarded value so the planned checks run.
+    pub(in crate::own) fn emit_discarded_value(&mut self, value: Value) {
+        self.emit_discarded_value_with(value, false);
+    }
+
+    /// Evaluates a discarded value; a plain conditional's unguarded call arms
+    /// keep their per-arm guarded fill when `keep_plain_materialize` is set.
+    fn emit_discarded_value_with(&mut self, value: Value, keep_plain_materialize: bool) {
+        let plain_fill = keep_plain_materialize && Self::materialize_arm_is_plain_call(&value);
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                let conditional = Value::new(
+                    ty.clone(),
+                    ValueKind::Conditional {
+                        condition: Box::new(*condition),
+                        then_value: Box::new(*then_value),
+                        else_value: Box::new(*else_value),
+                    },
+                );
+                // Fixed-array conditionals keep the planner's per-arm
+                // destination copy, and a struct conditional with a place arm
+                // stays a read statement. Other conditionals branch so each
+                // chosen arm evaluates and releases on its own path; a plain
+                // pair of unguarded fresh calls keeps its per-arm guarded
+                // fill, which is what the concrete planner already plans.
+                let keep_conditional = ty.is_fixed_array()
+                    || (matches!(ty.kind, TyKind::Struct(..))
+                        && self.conditional_has_storage_arm(&conditional));
+                let plain_calls = Self::discard_conditional_is_plain_calls(&conditional);
+                if !keep_conditional && Self::value_needs_effect_split(&conditional) {
+                    let ValueKind::Conditional {
+                        condition,
+                        then_value,
+                        else_value,
+                    } = conditional.kind
+                    else {
+                        unreachable!("the guard matched a conditional");
+                    };
+                    let condition = self.settle_branch_expression(*condition, false, true);
+                    let cond_ty = condition.ty.clone();
+                    let cond_value = if Self::is_settled_pure(&condition) {
+                        condition
+                    } else {
+                        let id = self.new_temp(cond_ty.clone());
+                        let place = Place {
+                            base: ir::PlaceBase::Temp(id),
+                            projections: Vec::new(),
+                            ty: cond_ty.clone(),
+                        };
+                        self.emit_value_into_target(place.clone(), condition, false);
+                        Value::new(cond_ty, ValueKind::Place(place))
+                    };
+                    let then_block = self.new_block();
+                    let else_block = self.new_block();
+                    let join = self.new_block();
+                    self.terminate(Terminator::Branch {
+                        condition: cond_value,
+                        on_true: then_block,
+                        on_false: else_block,
+                        shape: BranchShape::If { join },
+                    });
+                    self.switch_to(then_block);
+                    let then_value = self.materialize_discarded_literal(*then_value);
+                    self.emit_discarded_value_with(then_value, plain_calls);
+                    self.terminate(Terminator::Goto(join));
+                    self.switch_to(else_block);
+                    let else_value = self.materialize_discarded_literal(*else_value);
+                    self.emit_discarded_value_with(else_value, plain_calls);
+                    self.terminate(Terminator::Goto(join));
+                    self.switch_to(join);
+                    return;
+                }
+                if keep_conditional || crate::ir::value_needs_guards(&conditional) {
+                    self.emit(Statement::Discard { value: conditional });
+                }
+            }
+            ValueKind::StructLit { fields, .. } => {
+                for (_, field) in fields {
+                    self.emit_discarded_value(field);
+                }
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                for element in elements {
+                    self.emit_discarded_value(element);
+                }
+                if let Some(fill) = fill {
+                    self.emit_discarded_value(*fill);
+                }
+            }
+            ValueKind::Materialize {
+                temp,
+                destination,
+                value: inner,
+                move_outs,
+                value_move_outs,
+                adopting,
+            } => {
+                let fill = Value::new(
+                    ty,
+                    ValueKind::Materialize {
+                        temp,
+                        destination,
+                        value: inner,
+                        move_outs,
+                        value_move_outs,
+                        adopting,
+                    },
+                );
+                if plain_fill {
+                    // A plain call arm's guarded fill is itself the discarded
+                    // statement, keeping its per-arm materialization plan.
+                    self.emit(Statement::Discard { value: fill });
+                    return;
+                }
+                // A checked or effect-bearing arm settles into explicit
+                // statements so its checks run on the arm that evaluates it
+                // and no guarded fill stays nested in the discarded value.
+                let settled = self.settle_deferred_value(fill);
+                self.emit_discarded_value(settled);
+            }
+            ValueKind::DiscardThen { .. } => {
+                let settled = self.settle_deferred_value(Value::new(ty, value.kind));
+                self.emit_discarded_value(settled);
+            }
+            ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. }
+            | ValueKind::Closure { .. }
+            | ValueKind::Intrinsic { .. } => {
+                let settled = self.settle_branch_expression(Value::new(ty, value.kind), true, true);
+                match settled.kind {
+                    ValueKind::Call {
+                        callee,
+                        type_args,
+                        args,
+                        receiver,
+                    } => {
+                        let result_ty = settled.ty.clone();
+                        if self.discard_binds_owner(&result_ty) {
+                            self.bind_discarded_owner(Value::new(
+                                result_ty,
+                                ValueKind::Call {
+                                    callee,
+                                    type_args,
+                                    args,
+                                    receiver,
+                                },
+                            ));
+                        } else {
+                            // A duplicable discarded named call needs no
+                            // temporary owner; emit the call statement itself.
+                            self.emit(Statement::Call {
+                                callee,
+                                type_args,
+                                args,
+                                receiver,
+                                result: None,
+                            });
+                        }
+                    }
+                    ValueKind::ClosureCall { .. }
+                    | ValueKind::Text { .. }
+                    | ValueKind::Closure { .. } => {
+                        let result_ty = settled.ty.clone();
+                        if self.discard_binds_owner(&result_ty) {
+                            self.bind_discarded_owner(settled);
+                        } else if crate::ir::value_needs_guards(&settled) {
+                            self.emit(Statement::Discard { value: settled });
+                        } else {
+                            self.emit(Statement::Discard { value: settled });
+                        }
+                    }
+                    _ => self.emit_discarded_value(settled),
+                }
+            }
+            ValueKind::Unary { op, .. } if op.is_update() => {
+                let settled = self.settle_branch_expression(Value::new(ty, value.kind), true, true);
+                self.emit_discarded_value(settled);
+            }
+            other => {
+                let value = Value::new(ty, other);
+                let settled = self.settle_branch_expression(value, false, true);
+                if matches!(
+                    settled.kind,
+                    ValueKind::Call { .. }
+                        | ValueKind::ClosureCall { .. }
+                        | ValueKind::Text { .. }
+                        | ValueKind::Closure { .. }
+                        | ValueKind::Intrinsic { .. }
+                        | ValueKind::Materialize { .. }
+                        | ValueKind::DiscardThen { .. }
+                        | ValueKind::Conditional { .. }
+                ) || matches!(&settled.kind, ValueKind::Unary { op, .. } if op.is_update())
+                {
+                    self.emit_discarded_value(settled);
+                }
+            }
+        }
     }
 
     /// Binds a discarded owning result to a declared statement temporary.

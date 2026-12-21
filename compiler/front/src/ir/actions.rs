@@ -818,6 +818,7 @@ pub fn plan(
     let context = concrete::Context {
         types,
         lifted: mono.lifted_specializations(),
+        loaded: Some(loaded),
     };
     let builder = recipes::Builder {
         types,
@@ -884,6 +885,7 @@ pub fn plan(
         let context = concrete::Context {
             types,
             lifted: mono.lifted_specializations(),
+            loaded: Some(loaded),
         };
         let planner = Planner {
             types,

@@ -199,7 +199,7 @@ impl<'a> Emitter<'a> {
                 self.empty_state(ty)
             ));
             let call =
-                self.call_with_destination_form(self.call_form(value), 
+                self.call_with_destination_form(self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,
@@ -350,16 +350,9 @@ impl<'a> Emitter<'a> {
         save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         if !self.planned_or(self.store_owned(), || self.init_carries_owner(then_value) || self.init_carries_owner(else_value)) {
-            if !self.init_fill_guards_emitted {
-                self.emit_guards(condition);
-            }
+            self.emit_guards(condition);
             let condition_c = self.value(condition);
             self.push(&format!("    if ({condition_c}) {{"));
-            let saved_fill_guards = self.init_fill_guards_emitted;
-            self.init_fill_guards_emitted = false;
-            // A module initializer never walks an arm eagerly, so the arm's
-            // element stores run their own checks too.
-            let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
             self.emit_fixed_array_assign_arm(
                 target,
                 ty,
@@ -376,8 +369,6 @@ impl<'a> Emitter<'a> {
                 literal_self_read,
             );
             self.push("    }");
-            self.init_fill_guards_emitted = saved_fill_guards;
-            self.init_walked_guards = saved_walked_guards;
             return;
         }
         // The old target must survive until the chosen arm has been stored,
@@ -436,9 +427,7 @@ impl<'a> Emitter<'a> {
             live_captures.push(capture);
         }
         let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        if !self.init_fill_guards_emitted {
-            self.emit_guards(condition);
-        }
+        self.emit_guards(condition);
         let condition_c = self.value(condition);
         if has_capture {
             // Settle the take range before either arm runs, exactly as the
@@ -458,11 +447,6 @@ impl<'a> Emitter<'a> {
         } else {
             self.push(&format!("        if ({condition_c}) {{"));
         }
-        let saved_fill_guards = self.init_fill_guards_emitted;
-        self.init_fill_guards_emitted = false;
-        // A module initializer never walks an arm eagerly, so the arm's
-        // element stores run their own checks too.
-        let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
         self.emit_fixed_array_assign_arm(
@@ -481,8 +465,6 @@ impl<'a> Emitter<'a> {
             literal_self_read,
         );
         self.push("        }");
-        self.init_fill_guards_emitted = saved_fill_guards;
-        self.init_walked_guards = saved_walked_guards;
         // An arm-time take records the flag only while the chosen arm runs;
         // clear the consumed save subrange after the branch as the scalar
         // conditional store does.
@@ -607,6 +589,12 @@ impl<'a> Emitter<'a> {
     /// `-Wsizeof-array-argument`, so it is marked through its address, as the
     /// parameter markers are.
     pub(in crate::codegen) fn emit_place_use_marker(&mut self, value: &Value) {
+        self.emit_place_use_marker_at(value, "        ");
+    }
+
+    /// Emits a use marker for every place leaf under `value` with the given
+    /// indentation.
+    pub(in crate::codegen) fn emit_place_use_marker_at(&mut self, value: &Value, indent: &str) {
         match &value.kind {
             ValueKind::Place(place) => {
                 let text = self.value(value);
@@ -616,40 +604,40 @@ impl<'a> Emitter<'a> {
                 ) && place.projections.is_empty()
                     && self.substitute(&value.ty).is_fixed_array();
                 if array_param {
-                    self.push(&format!("        if (sizeof(&{text})) {{ }}"));
+                    self.push(&format!("{indent}if (sizeof(&{text})) {{ }}"));
                 } else {
-                    self.push(&format!("        if (sizeof({text})) {{ }}"));
+                    self.push(&format!("{indent}if (sizeof({text})) {{ }}"));
                 }
             }
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
-                self.emit_place_use_marker(base);
+                self.emit_place_use_marker_at(base, indent);
             }
             ValueKind::Unary {
                 op: UnaryOp::Deref,
                 operand,
-            } => self.emit_place_use_marker(operand),
+            } => self.emit_place_use_marker_at(operand, indent),
             ValueKind::Conditional {
                 then_value,
                 else_value,
                 ..
             } => {
-                self.emit_place_use_marker(then_value);
-                self.emit_place_use_marker(else_value);
+                self.emit_place_use_marker_at(then_value, indent);
+                self.emit_place_use_marker_at(else_value, indent);
             }
             ValueKind::ArrayLit { elements, fill } => {
                 for element in elements {
-                    self.emit_place_use_marker(element);
+                    self.emit_place_use_marker_at(element, indent);
                 }
                 if let Some(fill) = fill {
-                    self.emit_place_use_marker(fill);
+                    self.emit_place_use_marker_at(fill, indent);
                 }
             }
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {
-                    self.emit_place_use_marker(field);
+                    self.emit_place_use_marker_at(field, indent);
                 }
             }
-            ValueKind::Cast { value, .. } => self.emit_place_use_marker(value),
+            ValueKind::Cast { value, .. } => self.emit_place_use_marker_at(value, indent),
             _ => {}
         }
     }

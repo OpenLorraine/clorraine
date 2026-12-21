@@ -1,18 +1,17 @@
 //! IR lowering of module initializer expressions.
 //!
-//! Module initializers currently have a legacy backend AST lowering path.
-//! This module starts migrating them into ordinary IR `Function` bodies:
-//! modules whose globals all initialize from simple literals get a body with
-//! one explicit global store per binding and a void return. Other modules keep
-//! the legacy path until every initializer form is lowered here.
+//! Every module-level binding is lowered into an ordinary IR `Function` body
+//! with one explicit global store per binding and a void return. The plan,
+//! checks, moves and releases then follow the same rules as function bodies.
 
 use super::*;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
-    /// Lowers a module's simple literal initializers into an IR function.
+    /// Lowers every module global initializer into an IR function.
     ///
-    /// Returns `None` when the module has no globals or any initializer is not
-    /// a simple literal, leaving that module on the legacy initializer path.
+    /// Returns `None` when the module has no global bindings or a global's
+    /// recorded type is unresolved (which only happens for a program that
+    /// already has diagnostics).
     pub(in crate::own) fn lower_simple_initializers(&mut self) -> Option<ir::Function> {
         let module = self.module;
         let mut entries: Vec<(String, &'a Expr, Ty)> = Vec::new();
@@ -25,13 +24,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .global(&module.name, &decl.name)
                         .cloned()
                         .unwrap_or_else(Ty::unknown);
-                    // A volatile fixed array keeps the legacy direct-leaf fill
-                    // spelling: the function-body fill core would materialize a
-                    // row temporary the volatile shape does not need.
-                    if ty.is_unknown()
-                        || (decl.volatile && ty.is_fixed_array())
-                        || !self.simple_initializer_for(&decl.value, &ty)
-                    {
+                    if ty.is_unknown() {
                         return None;
                     }
                     entries.push((decl.name.clone(), &decl.value, ty));
@@ -43,7 +36,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .global(&module.name, &decl.name)
                         .cloned()
                         .unwrap_or_else(Ty::unknown);
-                    if ty.is_unknown() || !self.simple_initializer_for(&decl.value, &ty) {
+                    if ty.is_unknown() {
                         return None;
                     }
                     entries.push((decl.name.clone(), &decl.value, ty));
@@ -70,7 +63,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             if self.initializer_has_take_projection(value) {
                 view_carrying = false;
             }
+            let saved_retain = self.retain_view_backings;
+            let saved_places = std::mem::take(&mut self.view_retention_places);
+            let saved_aliases = std::mem::take(&mut self.view_backing_aliases);
+            self.retain_view_backings = view_destination;
             let lowered = self.lower_value(value);
+            let mut retention_moves = Vec::new();
+            let mut retention_resolved = true;
+            if view_destination {
+                retention_resolved =
+                    self.collect_selected_view_backings(&lowered, &ty, &mut retention_moves);
+            }
             let mut consume_conditional_view = false;
             let lowered = if self.sema.table.stores_view_storage(&ty)
                 && matches!(lowered.kind, ValueKind::Conditional { .. })
@@ -82,62 +85,80 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 lowered
             };
+            let lowered = self.ensure_projection_lvalue(lowered, view_destination);
             let lowered = self.bind_member_receiver(lowered);
-            let lowered = self.ensure_projection_lvalue(lowered);
             let lowered = if matches!(lowered.kind, ValueKind::Conditional { .. })
                 && self.sema.table.stores_view_storage(&ty)
             {
-                let temp = self.new_temp(lowered.ty.clone());
-                let place = Place {
-                    base: ir::PlaceBase::Temp(temp),
-                    projections: Vec::new(),
-                    ty: lowered.ty.clone(),
-                };
-                self.emit(Statement::Assign {
-                    target: place.clone(),
-                    value: lowered,
-                });
-                Value::new(place.ty.clone(), ValueKind::Temp(temp))
+                let ty = lowered.ty.clone();
+                self.materialize_value_type(lowered, ty)
             } else {
                 lowered
             };
-            let member_move_out = if self.sema.table.stores_view_storage(&ty) {
-                match &lowered.kind {
-                    ValueKind::Member { base, name }
-                        if matches!(base.kind, ValueKind::Temp(_)) =>
-                    {
-                        let ValueKind::Temp(temp) = base.kind else {
-                            unreachable!();
-                        };
-                        Some(Place {
-                            base: ir::PlaceBase::Temp(temp),
-                            projections: vec![ir::Projection::Field(name.clone())],
-                            ty: lowered.ty.clone(),
-                        })
-                    }
-                    _ => None,
-                }
+            // A retained view's run-time index must survive on the retention
+            // MoveOut place as the same evaluated temporary the store reads;
+            // otherwise the place falls back to element zero and empties the
+            // wrong slot.
+            let lowered = if view_destination {
+                self.materialize_view_projection_indices(lowered)
             } else {
-                None
+                lowered
             };
-            let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
-            self.emit(Statement::Assign {
-                target,
-                value: lowered,
-            });
-            if let Some(place) = member_move_out {
-                self.emit(Statement::MoveOut { place });
-                view_carrying = false;
-            }
-            if consume_conditional_view {
-                view_carrying = false;
-            }
-            if view_destination && view_carrying {
-                let retained: Vec<usize> = (binding_floor..self.bindings.len()).collect();
-                for id in retained {
-                    let place = self.binding_place(id);
-                    self.emit(Statement::MoveOut { place });
+            if view_destination {
+                if let Some(place) = self.typed_place(&lowered) {
+                    for backing in self.resolve_view_backing_aliases(&place) {
+                        if self.place_retains_view(&backing)
+                            && !retention_moves.contains(&backing)
+                        {
+                            retention_moves.push(backing);
+                        }
+                    }
+                    // A projection place under an initializer owner names the
+                    // selected view position exactly: retaining that place is
+                    // enough, so the root's residual fields still release
+                    // instead of being kept by the unresolved fallback.
+                    if !place.projections.is_empty() && self.place_retains_view(&place) {
+                        retention_resolved = true;
+                    }
                 }
+                // The selected-position walks above already identify the exact
+                // backing leaves through literals and conditionals; the broad
+                // projection walk is only a fallback for shapes whose selected
+                // leaf cannot be resolved statically (for example a run-time
+                // index over a conditional row).
+                if !retention_resolved && retention_moves.is_empty() {
+                    self.collect_view_retention_moves(&lowered, &mut retention_moves);
+                }
+            }
+            // Notes recorded while building a literal's inner view positions
+            // belong to that literal, not to the final view destination; keep
+            // only what the final store selects. The selected-position walk
+            // above already ran before projection materialization, and the
+            // store closure notes any remaining selected source below.
+            self.view_retention_places.clear();
+            let target = Place::global(ir::GlobalId::new(&module.name, &name)).with_type(ty);
+            self.emit_value_into_target(target, lowered, false);
+            for place in std::mem::take(&mut self.view_retention_places) {
+                if !retention_moves.contains(&place) {
+                    retention_moves.push(place);
+                }
+            }
+            if view_destination && view_carrying && !retention_resolved {
+                self.retain_all_initializer_view_owners(
+                    owner_floor.releases,
+                    binding_floor,
+                    &mut retention_moves,
+                );
+            }
+            self.retain_view_backings = saved_retain;
+            self.view_retention_places = saved_places;
+            self.view_backing_aliases = saved_aliases;
+            let retained_projection = !retention_moves.is_empty();
+            for place in retention_moves {
+                self.emit(Statement::MoveOut { place });
+            }
+            if retained_projection || consume_conditional_view {
+                view_carrying = false;
             }
             self.settle_full_expression(owner_floor, view_carrying);
             if !view_carrying {
@@ -175,20 +196,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Some(function)
     }
 
-    /// Materializes a fresh call base of a member projection into a
-    /// temporary so the projection names an lvalue for the C store.
-    fn ensure_projection_lvalue(&mut self, value: Value) -> Value {
+    /// Materializes a fresh call or literal projection root into storage so
+    /// the projection names an lvalue for the C store.
+    ///
+    /// A view destination keeps the root as an owning local released with
+    /// its scope: the selected owning position is emptied after the store, so
+    /// the release frees only the other fields.
+    pub(in crate::own) fn ensure_projection_lvalue(&mut self, value: Value, retain_root: bool) -> Value {
         match value.kind {
             ValueKind::Member { base, name } => {
-                let base = self.ensure_projection_lvalue(*base);
-                let base = if matches!(
-                    base.kind,
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::StructLit { .. }
-                ) {
-                    self.materialize_value(base)
-                } else {
-                    base
-                };
+                let base = self.ensure_projection_lvalue(*base, retain_root);
+                let base = self.materialize_projection_root(base, retain_root);
                 Value::new(
                     value.ty,
                     ValueKind::Member {
@@ -197,7 +215,1018 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
+            ValueKind::Index { base, index } => {
+                let base = self.ensure_projection_lvalue(*base, retain_root);
+                let base = self.materialize_projection_root(base, retain_root);
+                Value::new(
+                    value.ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index,
+                    },
+                )
+            }
             other => Value::new(value.ty, other),
+        }
+    }
+
+    /// Binds one fresh call or literal projection root into a local.
+    pub(in crate::own) fn materialize_projection_root(&mut self, base: Value, retain_root: bool) -> Value {
+        if !matches!(
+            base.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Text { .. }
+                | ValueKind::StructLit { .. }
+        ) {
+            return base;
+        }
+        if retain_root && (self.owns_drop(&base.ty) || self.maybe_owns(&base.ty)) {
+            let ty = self.materialized_ty(&base);
+            let name = format!("__cl_itmp{}", self.next_init_view_root);
+            self.next_init_view_root += 1;
+            let id = self.declare_generated_local(&name, ty, self.current_span);
+            self.set_place(
+                id,
+                PlaceState {
+                    initialized: true,
+                    ..PlaceState::default()
+                },
+            );
+            self.bindings[id].used = true;
+            let place = self.binding_place(id);
+            self.emit_value_into_target(place.clone(), base, false);
+            return Value::new(place.ty.clone(), ValueKind::Place(place));
+        }
+        self.materialize_value(base)
+    }
+
+    /// Records selected view backings for a settle-time view store.
+    pub(in crate::own) fn note_initializer_view_backings(&mut self, dest_ty: &Ty, value: &Value) {
+        if !self.retain_view_backings || !is_view_like(dest_ty) {
+            return;
+        }
+        let mut moves = std::mem::take(&mut self.view_retention_places);
+        let _ = self.collect_selected_view_backings(value, dest_ty, &mut moves);
+        self.view_retention_places = moves;
+    }
+
+    /// Collects the owning backing places selected by a view-destination
+    /// value, resolving projections through literals before the root is
+    /// materialized.
+    ///
+    /// Returns `false` when a view-carrying source cannot be traced statically,
+    /// so the caller can keep every initializer owner alive rather than free
+    /// a possible view backing.
+    pub(in crate::own) fn collect_selected_view_backings(
+        &self,
+        value: &Value,
+        dest_ty: &Ty,
+        moves: &mut Vec<Place>,
+    ) -> bool {
+        if is_view_like(dest_ty) && !dest_ty.is_fixed_array() {
+            if let ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } = &value.kind
+            {
+                let then_ok = self.collect_selected_view_backings(then_value, dest_ty, moves);
+                let else_ok = self.collect_selected_view_backings(else_value, dest_ty, moves);
+                return then_ok && else_ok;
+            }
+            let mut leaves = Self::resolve_literal_projection_values(value);
+            if leaves.is_empty() {
+                leaves.push(value);
+            }
+            let mut resolved = true;
+            for selected in leaves {
+                if let Some(place) = self.typed_place(selected) {
+                    for backing in self.resolve_view_backing_aliases(&place) {
+                        if (self.owns_drop(&backing.ty) || self.maybe_owns(&backing.ty))
+                            && !is_view_like(&backing.ty)
+                            && self.place_retains_view(&backing)
+                            && !moves.contains(&backing)
+                        {
+                            moves.push(backing);
+                        }
+                    }
+                    if (self.owns_drop(&place.ty) || self.maybe_owns(&place.ty))
+                        && !is_view_like(&place.ty)
+                        && self.place_retains_view(&place)
+                    {
+                        if !moves.contains(&place) {
+                            moves.push(place);
+                        }
+                        continue;
+                    }
+                    continue;
+                }
+                if (self.owns_drop(&selected.ty) || self.maybe_owns(&selected.ty))
+                    && !is_view_like(&selected.ty)
+                {
+                    if let Some(place) = self.value_place(selected) {
+                        if !place
+                            .projections
+                            .iter()
+                            .any(|projection| matches!(projection, ir::Projection::Element(None)))
+                        {
+                            self.retain_view_place(place, selected, moves);
+                        }
+                        continue;
+                    }
+                }
+                // A view-returning call borrows storage from one of its
+                // arguments or its receiver (`bytes(stringOf(...))`,
+                // `toCString(...)`, `view(...)`, a helper reborrow, or a
+                // pass-through call such as `pick(asView(stringOf(...)), n)`).
+                // Retain every initializer-owned source those values can reach
+                // so the init-scope cleanup never frees the global view's
+                // backing; arguments that cannot carry storage or a view are
+                // ignored, so an unrelated scalar computation stays released.
+                if !self.retain_view_source_backings(selected, moves) {
+                    resolved = false;
+                }
+            }
+            return resolved;
+        }
+        match &value.kind {
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let then_ok = self.collect_selected_view_backings(then_value, dest_ty, moves);
+                let else_ok = self.collect_selected_view_backings(else_value, dest_ty, moves);
+                then_ok && else_ok
+            }
+            ValueKind::StructLit { fields, .. } => {
+                let TyKind::Struct(_, _) = &dest_ty.kind else {
+                    return true;
+                };
+                let name = match &value.kind {
+                    ValueKind::StructLit { name, .. } => name.clone(),
+                    _ => return true,
+                };
+                let declared = self.instance_fields(dest_ty, &name);
+                let mut resolved = true;
+                for (field, field_value) in fields {
+                    let field_ty = declared
+                        .iter()
+                        .find(|(declared, _)| declared == field)
+                        .map(|(_, field_ty)| field_ty.clone())
+                        .unwrap_or_else(|| field_value.ty.clone());
+                    if self.value_may_source_view(field_value)
+                        || is_view_like(&field_ty)
+                        || self.may_carry_view(&field_ty)
+                    {
+                        resolved &= self.collect_selected_view_backings(
+                            field_value,
+                            &field_ty,
+                            moves,
+                        );
+                    }
+                }
+                resolved
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let element_ty = dest_ty.iterated_element();
+                let mut resolved = true;
+                for element in elements {
+                    if self.value_may_source_view(element)
+                        || is_view_like(&element_ty)
+                        || self.may_carry_view(&element_ty)
+                    {
+                        resolved &= self.collect_selected_view_backings(
+                            element,
+                            &element_ty,
+                            moves,
+                        );
+                    }
+                }
+                if let Some(fill) = fill {
+                    if self.value_may_source_view(fill)
+                        || is_view_like(&element_ty)
+                        || self.may_carry_view(&element_ty)
+                    {
+                        resolved &= self.collect_selected_view_backings(
+                            fill,
+                            &element_ty,
+                            moves,
+                        );
+                    }
+                }
+                resolved
+            }
+            // A projection over storage the lowering already bound to an
+            // initializer owner names one selected place; the post-store
+            // resolution retains that place and the root's residual fields
+            // still release. Any other aggregate from a call or place may hold
+            // views of owners that cannot be named here.
+            _ => {
+                if self
+                    .typed_place(value)
+                    .is_some_and(|place| !place.projections.is_empty())
+                {
+                    return true;
+                }
+                !(self.may_carry_view(dest_ty)
+                    || self.sema.table.stores_view_storage(dest_ty)
+                    || is_view_like(dest_ty))
+            }
+        }
+    }
+
+    /// True when a value can carry or own storage a returned view may borrow.
+    fn value_may_source_view(&self, value: &Value) -> bool {
+        self.owns_drop(&value.ty)
+            || self.maybe_owns(&value.ty)
+            || is_view_like(&value.ty)
+            || self.may_carry_view(&value.ty)
+            || self.sema.table.stores_view_storage(&value.ty)
+            || matches!(value.ty.kind, TyKind::Raw(_))
+    }
+
+    /// Retains every initializer-owned place a possible view source can name.
+    ///
+    /// A view value may go through recorded aliases (`tmp = asView(owned)`), a
+    /// conditional, a materialization, or a nested call; each leaf that names
+    /// an owning place the initializer would release is moved out instead, so
+    /// the global view keeps valid storage. A direct owning place is retained
+    /// as a whole, matching how a view-returning call borrows its argument.
+    /// Returns `false` when a source shape cannot be traced statically.
+    fn retain_view_source_backings(&self, value: &Value, moves: &mut Vec<Place>) -> bool {
+        if let Some(place) = self.typed_place(value) {
+            for backing in self.resolve_view_backing_aliases(&place) {
+                if (self.owns_drop(&backing.ty) || self.maybe_owns(&backing.ty))
+                    && !is_view_like(&backing.ty)
+                    && self.place_retains_view(&backing)
+                    && !moves.contains(&backing)
+                {
+                    moves.push(backing);
+                }
+            }
+            if (self.owns_drop(&place.ty) || self.maybe_owns(&place.ty))
+                && !is_view_like(&place.ty)
+                && self.place_retains_view(&place)
+                && !moves.contains(&place)
+            {
+                moves.push(place);
+            }
+            return true;
+        }
+        match &value.kind {
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let then_ok = self.retain_view_source_backings(then_value, moves);
+                let else_ok = self.retain_view_source_backings(else_value, moves);
+                then_ok && else_ok
+            }
+            ValueKind::Call { args, receiver, .. } => {
+                let mut resolved = true;
+                if let Some(receiver) = receiver {
+                    if self.value_may_source_view(receiver) {
+                        resolved &= self.retain_view_source_backings(receiver, moves);
+                    }
+                }
+                for arg in args {
+                    if self.value_may_source_view(arg) {
+                        resolved &= self.retain_view_source_backings(arg, moves);
+                    }
+                }
+                resolved
+            }
+            ValueKind::ClosureCall { callable, args } => {
+                let mut resolved = true;
+                if self.value_may_source_view(callable) {
+                    resolved &= self.retain_view_source_backings(callable, moves);
+                }
+                for arg in args {
+                    if self.value_may_source_view(arg) {
+                        resolved &= self.retain_view_source_backings(arg, moves);
+                    }
+                }
+                resolved
+            }
+            ValueKind::Intrinsic { args, .. } => {
+                let mut resolved = true;
+                for arg in args {
+                    if self.value_may_source_view(arg) {
+                        resolved &= self.retain_view_source_backings(arg, moves);
+                    }
+                }
+                resolved
+            }
+            ValueKind::Member { base, .. } => {
+                if self.value_may_source_view(base) {
+                    self.retain_view_source_backings(base, moves)
+                } else {
+                    true
+                }
+            }
+            ValueKind::Index { base, index } => {
+                let mut resolved = true;
+                if self.value_may_source_view(base) {
+                    resolved &= self.retain_view_source_backings(base, moves);
+                }
+                if self.value_may_source_view(index) {
+                    resolved &= self.retain_view_source_backings(index, moves);
+                }
+                resolved
+            }
+            ValueKind::Materialize { value: inner, .. }
+            | ValueKind::DiscardThen { value: inner, .. }
+            | ValueKind::Cast { value: inner, .. }
+            | ValueKind::Text { value: inner, .. }
+            | ValueKind::Len { value: inner, .. }
+            | ValueKind::Unary { operand: inner, .. } => {
+                if self.value_may_source_view(inner) {
+                    self.retain_view_source_backings(inner, moves)
+                } else {
+                    true
+                }
+            }
+            ValueKind::Binary { left, right, .. } => {
+                let mut resolved = true;
+                if self.value_may_source_view(left) {
+                    resolved &= self.retain_view_source_backings(left, moves);
+                }
+                if self.value_may_source_view(right) {
+                    resolved &= self.retain_view_source_backings(right, moves);
+                }
+                resolved
+            }
+            ValueKind::RawView { pointer, length, .. } => {
+                let mut resolved = true;
+                if self.value_may_source_view(pointer) {
+                    resolved &= self.retain_view_source_backings(pointer, moves);
+                }
+                if self.value_may_source_view(length) {
+                    resolved &= self.retain_view_source_backings(length, moves);
+                }
+                resolved
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                let mut resolved = true;
+                if self.value_may_source_view(source) {
+                    resolved &= self.retain_view_source_backings(source, moves);
+                }
+                if self.value_may_source_view(lo) {
+                    resolved &= self.retain_view_source_backings(lo, moves);
+                }
+                if self.value_may_source_view(hi) {
+                    resolved &= self.retain_view_source_backings(hi, moves);
+                }
+                resolved
+            }
+            ValueKind::StructLit { fields, .. } => {
+                let mut resolved = true;
+                for (_, field) in fields {
+                    if self.value_may_source_view(field) {
+                        resolved &= self.retain_view_source_backings(field, moves);
+                    }
+                }
+                resolved
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let mut resolved = true;
+                for element in elements {
+                    if self.value_may_source_view(element) {
+                        resolved &= self.retain_view_source_backings(element, moves);
+                    }
+                }
+                if let Some(fill) = fill {
+                    if self.value_may_source_view(fill) {
+                        resolved &= self.retain_view_source_backings(fill, moves);
+                    }
+                }
+                resolved
+            }
+            ValueKind::Str(_)
+            | ValueKind::Null
+            | ValueKind::Int(_)
+            | ValueKind::Float(_)
+            | ValueKind::Char(_)
+            | ValueKind::Bool(_)
+            | ValueKind::Aggregate
+            | ValueKind::SizeOf(_)
+            | ValueKind::OffsetOf { .. }
+            | ValueKind::IsNaN(_)
+            | ValueKind::Closure { .. }
+            | ValueKind::Path(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Keeps every owner an otherwise unresolved view initializer made alive.
+    ///
+    /// When the selected backing cannot be identified statically, retaining
+    /// all generated owners and pending release places from this initializer
+    /// preserves the view's storage (a bounded leak) instead of freeing it
+    /// into a use-after-free.
+    fn retain_all_initializer_view_owners(
+        &self,
+        release_floor: usize,
+        binding_floor: usize,
+        moves: &mut Vec<Place>,
+    ) {
+        for pending in self.pending_releases.iter().skip(release_floor) {
+            let place = pending.release.place();
+            if !moves.contains(&place) {
+                moves.push(place);
+            }
+        }
+        for (id, binding) in self.bindings.iter().enumerate().skip(binding_floor) {
+            if !binding.generated {
+                continue;
+            }
+            if !(self.owns_drop(&binding.ty) || self.maybe_owns(&binding.ty)) {
+                continue;
+            }
+            let place = self.binding_place(id);
+            if !moves.contains(&place) {
+                moves.push(place);
+            }
+        }
+    }
+
+    /// The selected values of a projection chain over struct/array literals
+    /// and conditionals, when the constant fields and indices resolve.
+    fn resolve_literal_projection_values<'v>(value: &'v Value) -> Vec<&'v Value> {
+        match &value.kind {
+            ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. } => vec![value],
+            ValueKind::Member { base, name } => {
+                let mut out = Vec::new();
+                for base_value in Self::resolve_literal_projection_values(base) {
+                    out.extend(Self::select_literal_member(base_value, name));
+                }
+                out
+            }
+            ValueKind::Index { base, index } => {
+                let Some(index) = Self::constant_index(index) else {
+                    return Vec::new();
+                };
+                let mut out = Vec::new();
+                for base_value in Self::resolve_literal_projection_values(base) {
+                    out.extend(Self::select_literal_index(base_value, index));
+                }
+                out
+            }
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let mut out = Self::resolve_literal_projection_values(then_value);
+                out.extend(Self::resolve_literal_projection_values(else_value));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Applies one member selection through a literal or conditional.
+    fn select_literal_member<'v>(value: &'v Value, name: &str) -> Vec<&'v Value> {
+        match &value.kind {
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .find(|(field, _)| field == name)
+                .map(|(_, field_value)| vec![field_value])
+                .unwrap_or_default(),
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let mut out = Self::select_literal_member(then_value, name);
+                out.extend(Self::select_literal_member(else_value, name));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Applies one constant element selection through a literal or conditional.
+    fn select_literal_index<'v>(value: &'v Value, index: usize) -> Vec<&'v Value> {
+        match &value.kind {
+            ValueKind::ArrayLit { elements, fill } => elements
+                .get(index)
+                .or_else(|| fill.as_deref())
+                .map(|element| vec![element])
+                .unwrap_or_default(),
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                let mut out = Self::select_literal_index(then_value, index);
+                out.extend(Self::select_literal_index(else_value, index));
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The constant index of a literal element selection, when known.
+    fn constant_index(value: &Value) -> Option<usize> {
+        match value.kind {
+            ValueKind::Int(index) if index >= 0 => usize::try_from(index).ok(),
+            _ => None,
+        }
+    }
+
+    /// Materializes every run-time element index in a view destination's
+    /// projection chains, recursing through conditionals and aggregates so
+    /// each retained second-level slot names the same index temporary the
+    /// store read.
+    pub(in crate::own) fn materialize_view_projection_indices(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => Value::new(
+                ty,
+                ValueKind::Conditional {
+                    condition,
+                    then_value: Box::new(self.materialize_view_projection_indices(*then_value)),
+                    else_value: Box::new(self.materialize_view_projection_indices(*else_value)),
+                },
+            ),
+            ValueKind::StructLit { name, fields } => Value::new(
+                ty,
+                ValueKind::StructLit {
+                    name,
+                    fields: fields
+                        .into_iter()
+                        .map(|(field, field_value)| {
+                            (field, self.materialize_view_projection_indices(field_value))
+                        })
+                        .collect(),
+                },
+            ),
+            ValueKind::ArrayLit { elements, fill } => Value::new(
+                ty,
+                ValueKind::ArrayLit {
+                    elements: elements
+                        .into_iter()
+                        .map(|element| self.materialize_view_projection_indices(element))
+                        .collect(),
+                    fill: fill.map(|fill| {
+                        Box::new(self.materialize_view_projection_indices(*fill))
+                    }),
+                },
+            ),
+            ValueKind::Member { base, name } => Value::new(
+                ty,
+                ValueKind::Member {
+                    base: Box::new(self.materialize_view_projection_indices(*base)),
+                    name,
+                },
+            ),
+            ValueKind::Index { base, index } => {
+                let base = self.materialize_view_projection_indices(*base);
+                let index = if matches!(
+                    index.kind,
+                    ValueKind::Int(_) | ValueKind::Temp(_) | ValueKind::Materialize { .. }
+                ) {
+                    index
+                } else {
+                    Box::new(self.materialize_value(*index))
+                };
+                Value::new(
+                    ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index,
+                    },
+                )
+            }
+            other => Value::new(ty, other),
+        }
+    }
+
+    /// Records the place a value names, resolving each projection's checked
+    /// type instead of the expression's widened spelling.
+    pub(in crate::own) fn typed_place(&self, value: &Value) -> Option<Place> {
+        match &value.kind {
+            ValueKind::Place(place) => Some(place.clone()),
+            ValueKind::Temp(id) => {
+                let ty = self.temps.get(*id as usize).cloned()?;
+                Some(Place {
+                    base: ir::PlaceBase::Temp(*id),
+                    projections: Vec::new(),
+                    ty,
+                })
+            }
+            ValueKind::Materialize {
+                destination: Some(place),
+                ..
+            } => Some(place.clone()),
+            ValueKind::Materialize {
+                temp: Some(id), ..
+            } => {
+                let ty = self.temps.get(*id as usize).cloned()?;
+                Some(Place {
+                    base: ir::PlaceBase::Temp(*id),
+                    projections: Vec::new(),
+                    ty,
+                })
+            }
+            ValueKind::Member { base, name } => {
+                if name == "len" && base.ty.is_fixed_array() {
+                    return None;
+                }
+                let mut place = self.typed_place(base)?;
+                place.projections.push(ir::Projection::Field(name.clone()));
+                place.ty = self.member_type(&place.ty, name);
+                Some(place)
+            }
+            ValueKind::Index { base, index } => {
+                let mut place = self.typed_place(base)?;
+                let projection = match &index.kind {
+                    ValueKind::Int(value) => {
+                        ir::Projection::Element(usize::try_from(*value).ok())
+                    }
+                    ValueKind::Temp(id) => ir::Projection::ElementTemp(*id),
+                    ValueKind::Materialize {
+                        temp: Some(id), ..
+                    } => ir::Projection::ElementTemp(*id),
+                    _ => return None,
+                };
+                place.projections.push(projection);
+                place.ty = place.ty.iterated_element();
+                Some(place)
+            }
+            _ => None,
+        }
+    }
+
+    /// Records how a stored value's view-carrying positions copy other places.
+    pub(in crate::own) fn record_view_backing_aliases(&mut self, target: &Place, value: &Value) {
+        if !self.retain_view_backings {
+            return;
+        }
+        self.record_view_backing_aliases_at(target.clone(), value);
+    }
+
+    /// Recurses one target place and stored value to record alias links.
+    fn record_view_backing_aliases_at(&mut self, target: Place, value: &Value) {
+        match &value.kind {
+            ValueKind::Conditional {
+                then_value,
+                else_value,
+                ..
+            } => {
+                self.record_view_backing_aliases_at(target.clone(), then_value);
+                self.record_view_backing_aliases_at(target, else_value);
+                return;
+            }
+            ValueKind::StructLit { name, fields } => {
+                let declared = self.instance_fields(&target.ty, name);
+                for (field, field_value) in fields {
+                    let field_ty = declared
+                        .iter()
+                        .find(|(declared, _)| declared == field)
+                        .map(|(_, field_ty)| field_ty.clone())
+                        .unwrap_or_else(|| field_value.ty.clone());
+                    let mut child = target.clone();
+                    child.projections.push(ir::Projection::Field(field.clone()));
+                    child.ty = field_ty;
+                    self.record_view_backing_aliases_at(child, field_value);
+                }
+                return;
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let element_ty = target.ty.iterated_element();
+                for (index, element) in elements.iter().enumerate() {
+                    let mut child = target.clone();
+                    child
+                        .projections
+                        .push(ir::Projection::Element(Some(index)));
+                    child.ty = element_ty.clone();
+                    self.record_view_backing_aliases_at(child, element);
+                }
+                if let Some(fill) = fill {
+                    let extent = match &target.ty.kind {
+                        TyKind::Array { extents, .. } => {
+                            extents.first().and_then(|extent| *extent)
+                        }
+                        _ => None,
+                    };
+                    let remaining = extent.unwrap_or(elements.len() + 1).min(64);
+                    for index in elements.len()..remaining {
+                        let mut child = target.clone();
+                        child
+                            .projections
+                            .push(ir::Projection::Element(Some(index)));
+                        child.ty = element_ty.clone();
+                        self.record_view_backing_aliases_at(child, fill);
+                    }
+                }
+                return;
+            }
+            _ => {}
+        }
+        if !(self.may_carry_view(&target.ty) || is_view_like(&target.ty)) {
+            return;
+        }
+        let mut selected = Self::resolve_literal_projection_values(value);
+        if selected.is_empty() {
+            selected.push(value);
+        }
+        for selected in selected {
+            if let ValueKind::Call { callee, args, receiver, .. } = &selected.kind {
+                let mut sources: Vec<Place> = Vec::new();
+                if let Some(receiver) = receiver {
+                    if let Some(source) = self.typed_place(receiver) {
+                        sources.push(source);
+                    }
+                    for arg in args {
+                        if let Some(source) = self.typed_place(arg) {
+                            sources.push(source);
+                        }
+                    }
+                } else if let Some(index) = self.lowered_lend_source(callee) {
+                    if let Some(arg) = args.get(index) {
+                        if let Some(source) = self.typed_place(arg) {
+                            sources.push(source);
+                        }
+                    }
+                } else {
+                    for arg in args {
+                        if let Some(source) = self.typed_place(arg) {
+                            sources.push(source);
+                        }
+                    }
+                }
+                for source in sources {
+                    if source != target
+                        && !self
+                            .view_backing_aliases
+                            .contains(&(target.clone(), source.clone()))
+                    {
+                        self.view_backing_aliases.push((target.clone(), source));
+                    }
+                }
+                continue;
+            }
+            let Some(source) = self.typed_place(selected) else {
+                continue;
+            };
+            if source == target {
+                continue;
+            }
+            if !self.view_backing_aliases.contains(&(target.clone(), source.clone())) {
+                self.view_backing_aliases.push((target.clone(), source));
+            }
+        }
+    }
+
+    /// True when an alias key can name `current`'s projection prefix.
+    ///
+    /// A stored static element alias also matches a run-time element read at
+    /// that position: the call site cannot know which static slot a run-time
+    /// index selects, so every matching backing must stay retained.
+    fn alias_prefix_matches(current: &[ir::Projection], from: &[ir::Projection]) -> bool {
+        if from.len() > current.len() {
+            return false;
+        }
+        from.iter().zip(current.iter()).all(|(from, current)| match (from, current) {
+            (ir::Projection::Field(left), ir::Projection::Field(right)) => left == right,
+            (ir::Projection::ElementTemp(left), ir::Projection::ElementTemp(right)) => {
+                left == right
+            }
+            (ir::Projection::Element(Some(left)), ir::Projection::Element(Some(right))) => {
+                left == right
+            }
+            (
+                ir::Projection::Element(Some(_)),
+                ir::Projection::ElementTemp(_) | ir::Projection::Element(None),
+            ) => true,
+            (
+                ir::Projection::Element(None),
+                ir::Projection::Element(_) | ir::Projection::ElementTemp(_),
+            ) => true,
+            _ => false,
+        })
+    }
+
+    /// Resolves a stored view position through recorded alias links to the
+    /// owning places whose storage it borrows.
+    fn resolve_view_backing_aliases(&self, place: &Place) -> Vec<Place> {
+        let mut pending = vec![place.clone()];
+        let mut out: Vec<Place> = Vec::new();
+        let mut visited: Vec<Place> = Vec::new();
+        let mut steps = 0;
+        while let Some(current) = pending.pop() {
+            if visited.contains(&current) || steps > 64 {
+                continue;
+            }
+            steps += 1;
+            visited.push(current.clone());
+            let mut best_len: Option<usize> = None;
+            let mut matches: Vec<Place> = Vec::new();
+            for (from, to) in &self.view_backing_aliases {
+                if from.base != current.base
+                    || !Self::alias_prefix_matches(&current.projections, &from.projections)
+                {
+                    continue;
+                }
+                let len = from.projections.len();
+                if best_len.is_some_and(|best| len < best) {
+                    continue;
+                }
+                let suffix = &current.projections[len..];
+                let mut resolved = Place {
+                    base: to.base.clone(),
+                    projections: to.projections.clone(),
+                    ty: if suffix.is_empty() {
+                        to.ty.clone()
+                    } else {
+                        current.ty.clone()
+                    },
+                };
+                resolved.projections.extend_from_slice(suffix);
+                if best_len.is_none_or(|best| len > best) {
+                    best_len = Some(len);
+                    matches.clear();
+                }
+                if !matches.contains(&resolved) {
+                    matches.push(resolved);
+                }
+            }
+            if !matches.is_empty() {
+                pending.extend(matches);
+                continue;
+            }
+            // A view aggregate position names the backings of every view
+            // element or field under it. Those aliases are recorded one level
+            // deeper than the aggregate place itself, so follow the aliases
+            // whose projections extend the current place.
+            let mut descendants: Vec<Place> = Vec::new();
+            for (from, to) in &self.view_backing_aliases {
+                if from.base != current.base
+                    || from.projections.len() <= current.projections.len()
+                    || !Self::alias_descendant_matches(
+                        &current.projections,
+                        &from.projections,
+                    )
+                {
+                    continue;
+                }
+                if !descendants.contains(to) {
+                    descendants.push(to.clone());
+                }
+            }
+            if !descendants.is_empty() {
+                pending.extend(descendants);
+                continue;
+            }
+            out.push(current);
+        }
+        out
+    }
+
+    /// True when `from`'s projection chain extends `current`'s chain with the
+    /// same position compatibility [`Self::alias_prefix_matches`] uses.
+    fn alias_descendant_matches(current: &[ir::Projection], from: &[ir::Projection]) -> bool {
+        if from.len() <= current.len() {
+            return false;
+        }
+        current.iter().zip(from.iter()).all(|(current, from)| match (current, from) {
+            (ir::Projection::Field(left), ir::Projection::Field(right)) => left == right,
+            (ir::Projection::ElementTemp(left), ir::Projection::ElementTemp(right)) => {
+                left == right
+            }
+            (ir::Projection::Element(Some(left)), ir::Projection::Element(Some(right))) => {
+                left == right
+            }
+            (
+                ir::Projection::Element(Some(_)),
+                ir::Projection::ElementTemp(_) | ir::Projection::Element(None),
+            ) => true,
+            (
+                ir::Projection::Element(None),
+                ir::Projection::Element(_) | ir::Projection::ElementTemp(_),
+            ) => true,
+            _ => false,
+        })
+    }
+
+    /// True when a resolved place is a position under an owner the initializer
+    /// releases, so the view destination must move it out before cleanup.
+    fn place_retains_view(&self, place: &Place) -> bool {
+        match &place.base {
+            ir::PlaceBase::Temp(id) => self
+                .temps
+                .get(*id as usize)
+                .is_some_and(|ty| self.has_pending_release(*id, ty)),
+            ir::PlaceBase::Local(name) => self
+                .bindings
+                .iter()
+                .any(|binding| binding.ir_name == *name && binding.generated),
+            _ => false,
+        }
+    }
+
+    /// Records an owning backing place retained by a view destination.
+    fn retain_view_place(&self, place: Place, value: &Value, moves: &mut Vec<Place>) {
+        let mut root = value;
+        loop {
+            match &root.kind {
+                ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => root = base,
+                _ => break,
+            }
+        }
+        let retained = match &place.base {
+            ir::PlaceBase::Temp(id) => self.has_pending_release(*id, &root.ty),
+            ir::PlaceBase::Local(name) => self
+                .bindings
+                .iter()
+                .any(|binding| binding.ir_name == *name && binding.generated),
+            _ => false,
+        };
+        if retained && !moves.contains(&place) {
+            moves.push(place);
+        }
+    }
+
+    /// Collects projection positions of fresh owned roots that a view
+    /// destination retains for the program's lifetime.
+    ///
+    /// Each selected owning position is emptied after the global store, so
+    /// the root's release frees the other fields while the view's backing
+    /// storage stays allocated.
+    fn collect_view_retention_moves(&self, value: &Value, moves: &mut Vec<Place>) {
+        self.collect_view_retention_moves_chain(value, moves, false);
+    }
+
+    /// Collects selected projection positions along one chain, recording only
+    /// the outermost selected projection so an owner's aggregate prefix is not
+    /// also emptied after its selected field has been moved out.
+    fn collect_view_retention_moves_chain(
+        &self,
+        value: &Value,
+        moves: &mut Vec<Place>,
+        ancestor: bool,
+    ) {
+        match &value.kind {
+            ValueKind::Member { base, .. } => {
+                if !ancestor {
+                    self.record_view_retention_place(value, moves);
+                }
+                self.collect_view_retention_moves_chain(base, moves, true);
+                return;
+            }
+            ValueKind::Index { base, index } => {
+                if !ancestor {
+                    self.record_view_retention_place(value, moves);
+                }
+                self.collect_view_retention_moves_chain(base, moves, true);
+                self.collect_view_retention_moves_chain(index, moves, false);
+                return;
+            }
+            _ => {}
+        }
+        for child in crate::ir::concrete::value_children(value) {
+            self.collect_view_retention_moves_chain(child, moves, false);
+        }
+    }
+
+    /// Records the full projection place under `value` when its root is an
+    /// owner the initializer releases and the selected position owns storage.
+    fn record_view_retention_place(&self, value: &Value, moves: &mut Vec<Place>) {
+        if !(self.owns_drop(&value.ty) || self.maybe_owns(&value.ty)) {
+            return;
+        }
+        let Some(place) = self.value_place(value) else {
+            return;
+        };
+        if place.projections.is_empty() || moves.contains(&place) {
+            return;
+        }
+        let mut root = value;
+        loop {
+            match &root.kind {
+                ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => root = base,
+                _ => break,
+            }
+        }
+        let retained = match &place.base {
+            ir::PlaceBase::Temp(id) => self.has_pending_release(*id, &root.ty),
+            ir::PlaceBase::Local(name) => self
+                .bindings
+                .iter()
+                .any(|binding| binding.ir_name == *name && binding.generated),
+            _ => false,
+        };
+        if retained {
+            moves.push(place);
         }
     }
 
@@ -227,398 +1256,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
         });
         found
-    }
-
-    /// True when an initializer lowers without side effects or planned checks.
-    ///
-    /// Literals, module-level reads, pure unary operators, binary operators
-    /// other than division and remainder, pure conditionals, target
-    /// expressions, literal templates, and simple top-level direct calls
-    /// produce only a value in the IR body. Struct and array literals are
-    /// allowed when their fields and elements use those same pure forms
-    /// without place reads, so their stores cannot move an existing owner.
-    fn simple_initializer_for(&self, expr: &Expr, target: &Ty) -> bool {
-        if target.is_fixed_array()
-            && matches!(&expr.kind, ExprKind::ArrayLiteral { elements, fill: None } if elements.len() >= 16)
-        {
-            return false;
-        }
-        if matches!(&expr.kind, ExprKind::Template(pieces)
-            if pieces.iter().any(|piece| matches!(piece, TemplatePiece::Placeholder(_))))
-        {
-            let view_target = matches!(target.kind, TyKind::Str | TyKind::StaticStr)
-                || matches!(&target.kind, TyKind::Handle(name) if name == "String");
-            return view_target && self.simple_placeholder_template(expr);
-        }
-        if target.is_fixed_array() {
-            if self.simple_fixed_array_call(expr, true) {
-                return true;
-            }
-            if let ExprKind::Member { base, .. } = &expr.kind {
-                if (self.simple_owned_call(base, true)
-                        || self.simple_value(base, true, true))
-                    && self.recorded_ty(expr).is_some_and(|ty| {
-                        ty.is_fixed_array() && self.sema.table.duplicable(&ty)
-                    })
-                {
-                    return true;
-                }
-            }
-        }
-        if self.sema.table.stores_view_storage(target) {
-            if let ExprKind::Member { base, .. } = &expr.kind {
-                if self.simple_owned_call(base, true)
-                    && self.recorded_ty(expr).is_some()
-                {
-                    return true;
-                }
-            }
-        }
-        if matches!(target.kind, TyKind::Str | TyKind::StaticStr) {
-            if self.simple_owned_call(expr, true) {
-                return true;
-            }
-            if let ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } = &expr.kind
-            {
-                if self.recorded_ty(expr).is_some_and(|ty| {
-                    matches!(ty.kind, TyKind::Str | TyKind::StaticStr | TyKind::CString)
-                        || self.is_lend_capable_ty(&ty)
-                })
-                    && self.simple_user_call(
-                        expr,
-                        callee,
-                        type_args,
-                        args,
-                        true,
-                        false,
-                        true,
-                    )
-                {
-                    return true;
-                }
-            }
-        }
-        self.simple_value(expr, true, true)
-    }
-
-    /// True when a template with placeholders uses only copyable scalar
-    /// placeholders that need no owned part copy or intermediate statement.
-    fn simple_placeholder_template(&self, expr: &Expr) -> bool {
-        let ExprKind::Template(pieces) = &expr.kind else {
-            return false;
-        };
-        let mut placeholders = 0usize;
-        for piece in pieces {
-            let TemplatePiece::Placeholder(inner) = piece else {
-                continue;
-            };
-            placeholders += 1;
-            let Some(ty) = self.recorded_ty(inner) else {
-                return false;
-            };
-            let string_like = ty.is_param()
-                || ty.is_unknown()
-                || matches!(ty.kind, TyKind::Str | TyKind::StaticStr)
-                || matches!(&ty.kind, TyKind::Handle(name) if name == "String");
-            if string_like {
-                if !self.simple_owned_call(inner, true)
-                    && !self.simple_call_argument(inner, true)
-                {
-                    return false;
-                }
-                continue;
-            }
-            if ty.is_fixed_array()
-                || !self.sema.table.duplicable(&ty)
-                || !self.simple_value(inner, true, true)
-            {
-                return false;
-            }
-        }
-        placeholders > 0
-            && self
-                .recorded_ty(expr)
-                .is_some_and(|ty| matches!(&ty.kind, TyKind::Handle(name) if name == "String"))
-    }
-
-    /// Whether `expr` is a simple initializer, optionally rejecting place
-    /// reads inside aggregate literals and nested direct calls.
-    fn simple_value(&self, expr: &Expr, allow_places: bool, allow_calls: bool) -> bool {
-        match &expr.kind {
-            ExprKind::Int(_, _)
-            | ExprKind::Float(_)
-            | ExprKind::Char(_)
-            | ExprKind::Bool(_)
-            | ExprKind::Null
-            | ExprKind::Str(_) => true,
-            ExprKind::Name(_) | ExprKind::Qualified(_) => allow_places,
-            ExprKind::Unary { op, operand } => {
-                if op.is_update() {
-                    return allow_places
-                        && self.simple_update_place(operand)
-                        && self.simple_duplicable_result(expr);
-                }
-                matches!(op, UnaryOp::Not | UnaryOp::BitNot | UnaryOp::Neg)
-                    && self.simple_value(operand, allow_places, allow_calls)
-            }
-            ExprKind::Binary { left, right, .. } => {
-                self.simple_value(left, allow_places, allow_calls)
-                    && self.simple_value(right, allow_places, allow_calls)
-            }
-            ExprKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                let owned_branches = allow_calls && self.recorded_ty(expr).is_some();
-                self.simple_value(condition, allow_places, allow_calls)
-                    && self.simple_branch_value(
-                        then_value,
-                        allow_places,
-                        allow_calls,
-                        owned_branches,
-                    )
-                    && self.simple_branch_value(
-                        else_value,
-                        allow_places,
-                        allow_calls,
-                        owned_branches,
-                    )
-            }
-            ExprKind::Unsafe(inner) => self.simple_value(inner, allow_places, allow_calls),
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.simple_value(value, allow_places, allow_calls)
-            }
-            ExprKind::Template(pieces) => pieces
-                .iter()
-                .all(|piece| matches!(piece, TemplatePiece::Literal(_))),
-            ExprKind::Lambda { captures, .. } => {
-                allow_places
-                    && captures.is_empty()
-                    && self
-                        .initializer_lambdas
-                        .contains_key(&(expr as *const Expr as usize))
-            }
-            ExprKind::IntrinsicCall { name, args }
-                if name == "sizeof"
-                    || name == "offsetof"
-                    || name == "len"
-                    || matches!(
-                        name.as_str(),
-                        "readVolatile8"
-                            | "readVolatile16"
-                            | "readVolatile32"
-                            | "writeVolatile8"
-                            | "writeVolatile16"
-                            | "writeVolatile32"
-                    ) =>
-            {
-                args.iter().all(|arg| match arg {
-                    IntrinsicArg::Expr(inner) if name == "len" => {
-                        self.simple_len_argument(inner, allow_places, allow_calls)
-                    }
-                    IntrinsicArg::Expr(inner) => {
-                        self.simple_value(inner, allow_places, allow_calls)
-                    }
-                    IntrinsicArg::Type(_) => true,
-                })
-            }
-            ExprKind::Call {
-                type_args, args, ..
-            } if self
-                .sema
-                .type_casts
-                .contains(&(expr as *const Expr as usize)) =>
-            {
-                type_args.is_empty()
-                    && args.len() == 1
-                    && self.simple_value(&args[0].value, allow_places, allow_calls)
-            }
-            ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } => {
-                if allow_calls
-                    && self.simple_len_call(callee, type_args, args, allow_places)
-                {
-                    return true;
-                }
-                if self.simple_view_intrinsic_call(callee, type_args, args, allow_places) {
-                    return true;
-                }
-                if allow_calls
-                    && self.simple_callable_field_call(expr, callee, type_args, args, allow_places)
-                {
-                    return true;
-                }
-                if allow_calls
-                    && self.simple_module_dot_call(expr, callee, type_args, args, allow_places)
-                {
-                    return true;
-                }
-                if allow_calls
-                    && self.simple_func_global_call(expr, callee, type_args, args, allow_places)
-                {
-                    return true;
-                }
-                if allow_calls
-                    && self.simple_expression_callee_call(expr, callee, type_args, args, allow_places)
-                {
-                    return true;
-                }
-                allow_calls
-                    && self.simple_direct_call(expr, callee, type_args, args, allow_places)
-            }
-            ExprKind::Member { base, .. } => {
-                allow_places
-                    && self.simple_duplicable_result(expr)
-                    && (self.simple_place_root(base)
-                        || (allow_calls
-                            && (self.simple_owned_call(base, allow_places)
-                                || self.simple_value(base, allow_places, allow_calls))))
-            }
-            ExprKind::Index { base, index } => {
-                allow_places
-                    && (self.simple_place_root(base)
-                        || (allow_calls
-                            && (self.simple_value(base, allow_places, allow_calls)
-                                || self.simple_fixed_array_call_mode(base, allow_places, false))))
-                    && self.simple_value(index, allow_places, allow_calls)
-                    && self.simple_duplicable_result(expr)
-            }
-            ExprKind::StructLiteral { fields, .. } => fields
-                .iter()
-                .all(|field| self.simple_aggregate_element(&field.value, allow_places, allow_calls)),
-            ExprKind::ArrayLiteral { elements, fill } => {
-                elements
-                    .iter()
-                    .all(|element| self.simple_aggregate_element(element, allow_places, allow_calls))
-                    && fill
-                        .as_deref()
-                        .is_none_or(|fill| self.simple_aggregate_element(fill, allow_places, allow_calls))
-            }
-            _ => false,
-        }
-    }
-
-    /// True for a conditional arm: a simple value or, for a non-nullable
-    /// conditional, a simple owned call whose temporary the enclosing full
-    /// expression releases.
-    fn simple_branch_value(
-        &self,
-        expr: &Expr,
-        allow_places: bool,
-        allow_calls: bool,
-        allow_owned: bool,
-    ) -> bool {
-        self.simple_value(expr, allow_places, allow_calls)
-            || (allow_owned && self.simple_owned_call(expr, allow_places))
-            || (allow_owned && self.simple_fixed_array_call(expr, allow_places))
-            || (allow_owned
-                && matches!(&expr.kind, ExprKind::Member { base, .. }
-                    if self.simple_owned_call(base, true)))
-    }
-
-    /// True for an aggregate field or element: a side-effect-free value that
-    /// either reads no places or reads only copyable, non-callable storage.
-    fn simple_aggregate_element(
-        &self,
-        expr: &Expr,
-        allow_places: bool,
-        allow_calls: bool,
-    ) -> bool {
-        if self.simple_value(expr, false, allow_calls) {
-            return true;
-        }
-        if allow_calls && self.simple_fixed_array_call(expr, allow_places) {
-            return true;
-        }
-        if allow_calls && self.simple_owned_call(expr, true) {
-            return true;
-        }
-        if allow_calls
-            && matches!(expr.kind, ExprKind::Conditional { .. })
-            && self
-                .recorded_ty(expr)
-                .is_some_and(|ty| {
-                    ty.is_fixed_array() && self.sema.table.duplicable(&ty)
-                })
-            && self.simple_value(expr, allow_places, allow_calls)
-        {
-            return true;
-        }
-        if !self.simple_value(expr, true, allow_calls) {
-            return false;
-        }
-        self.simple_duplicable_result(expr) || self.simple_fixed_array_place(expr)
-    }
-
-    /// True for a copyable fixed-array place read, which aggregate fields
-    /// copy through their statement-form field stores.
-    fn simple_fixed_array_place(&self, expr: &Expr) -> bool {
-        self.simple_place_root(expr)
-            && self.recorded_ty(expr).is_some_and(|ty| {
-                ty.is_fixed_array() && self.sema.table.duplicable(&ty)
-            })
-    }
-
-    /// True for a simple direct call returning a copyable fixed array.
-    fn simple_fixed_array_call(&self, expr: &Expr, allow_places: bool) -> bool {
-        self.simple_fixed_array_call_mode(expr, allow_places, true)
-    }
-
-    /// True for a simple direct call returning a fixed array, optionally
-    /// requiring the array's elements to be copyable.
-    fn simple_fixed_array_call_mode(
-        &self,
-        expr: &Expr,
-        allow_places: bool,
-        copyable: bool,
-    ) -> bool {
-        let ExprKind::Call {
-            callee,
-            type_args,
-            args,
-        } = &expr.kind
-        else {
-            return false;
-        };
-        if !allow_places
-            || self.sema.type_casts.contains(&(expr as *const Expr as usize))
-            || matches!(callee.kind, ExprKind::Member { .. })
-            || self.is_dot_call(callee)
-        {
-            return false;
-        }
-        let Some(name) = self.callee_name(callee) else {
-            return false;
-        };
-        let (type_params, params) = match self.resolved_callee(&name) {
-            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
-            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
-            _ => return false,
-        };
-        if (!type_args.is_empty() && type_args.len() != type_params.len())
-            || args.len() != params.len()
-            || params.iter().any(|param| param.mode != Mode::None)
-            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
-        {
-            return false;
-        }
-        if !args.iter().all(|arg| {
-            matches!(arg.marker, Mode::None)
-                && self.simple_call_argument(&arg.value, allow_places)
-        }) {
-            return false;
-        }
-        self.recorded_ty(expr).is_some_and(|ty| {
-            ty.is_fixed_array() && (!copyable || self.sema.table.duplicable(&ty))
-        })
     }
 
     /// Orders the module's initializer entries the way the emitter's
@@ -668,658 +1305,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         order
     }
 
-    /// True for an update target that names a simple place, including a
-    /// member or element reached through a simple raw-pointer expression.
-    fn simple_update_place(&self, expr: &Expr) -> bool {
-        match &expr.kind {
-            ExprKind::Name(_) | ExprKind::Qualified(_) => true,
-            ExprKind::Member { base, .. } => self.simple_update_place(base),
-            ExprKind::Unary {
-                op: UnaryOp::Deref,
-                operand,
-            } => self.simple_value(operand, true, true),
-            _ => false,
-        }
-    }
-
-    /// True when a member or index base names module-level storage directly,
-    /// so its read does not materialize an intermediate value.
-    fn simple_place_root(&self, expr: &Expr) -> bool {
-        match &expr.kind {
-            ExprKind::Name(_) | ExprKind::Qualified(_) => true,
-            ExprKind::Member { base, .. } => self.simple_place_root(base),
-            _ => false,
-        }
-    }
-
-    /// True when a value is copyable and has a form the initializer and call
-    /// stores can copy without moving an owner or copying a fixed array.
-    fn simple_duplicable_result(&self, expr: &Expr) -> bool {
-        self.recorded_ty(expr).is_some_and(|ty| {
-            !ty.is_unknown()
-                && !ty.is_void()
-                && !ty.is_fixed_array()
-                && self.sema.table.duplicable(&ty)
-        })
-    }
-
-    /// True when a dot `len()` call folds a fixed-array extent without
-    /// binding storage or running a runtime effect.
-    fn simple_len_call(
-        &self,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        if !allow_places || !type_args.is_empty() || !args.is_empty() {
-            return false;
-        }
-        if self.callee_name(callee).as_deref() != Some("len") || !self.is_dot_call(callee) {
-            return false;
-        }
-        if matches!(
-            self.resolved_callee("len"),
-            Some(Callee::User(_)) | Some(Callee::Ffi(_))
-        ) {
-            return false;
-        }
-        if self
-            .callee_field_type(callee)
-            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
-        {
-            return false;
-        }
-        if self.func_binding_callee(callee).is_some_and(|id| {
-            matches!(self.bindings[id].ty.kind, TyKind::Func(_) | TyKind::Param(_))
-        }) {
-            return false;
-        }
-        if self
-            .value_callee_global_type(callee)
-            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
-        {
-            return false;
-        }
-        if self
-            .recorded_ty(callee)
-            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
-        {
-            return false;
-        }
-        match &callee.kind {
-            ExprKind::Member { base, .. } => self.simple_structural_len_operand(base),
-            ExprKind::Qualified(name) => self.qualified_structural_len(name).is_some(),
-            _ => false,
-        }
-    }
-
-    /// True for a fixed-array operand whose structural extent folds without
-    /// reading storage or evaluating a call.
-    fn simple_structural_len_operand(&self, expr: &Expr) -> bool {
-        if !self
-            .recorded_ty(expr)
-            .is_some_and(|ty| ty.is_fixed_array())
-        {
-            return false;
-        }
-        match &expr.kind {
-            ExprKind::Name(_) | ExprKind::Qualified(_) => true,
-            ExprKind::Member { base, .. } => {
-                self.simple_place_root(base)
-                    || self.simple_value(base, true, false)
-                    || folded_len_literal(base)
-            }
-            _ => self.simple_value(expr, true, false) || folded_len_literal(expr),
-        }
-    }
-
-    /// True when a call resolves to the `slice`, `rawSlice`, or `rawStr`
-    /// compiler intrinsic with simple value arguments and no shadowing user
-    /// declaration.
-    fn simple_view_intrinsic_call(
-        &self,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        let _ = type_args;
-        let Some(written) = self.callee_name(callee) else {
-            return false;
-        };
-        let resolved = if written.contains('.') {
-            written.clone()
-        } else {
-            self.module
-                .import(&written)
-                .filter(|binding| !binding.poisoned)
-                .map(|binding| binding.original.clone())
-                .unwrap_or_else(|| written.clone())
-        };
-        let name = resolved
-            .rsplit_once('.')
-            .map(|(_, simple)| simple.to_owned())
-            .unwrap_or_else(|| resolved.clone());
-        if !matches!(name.as_str(), "slice" | "rawSlice" | "rawStr") {
-            return false;
-        }
-        for candidate in [&written, &resolved] {
-            if matches!(
-                self.resolved_callee(candidate),
-                Some(Callee::User(_)) | Some(Callee::Ffi(_))
-            ) {
-                return false;
-            }
-        }
-        if let Some(field_ty) = self.callee_field_type(callee) {
-            if matches!(field_ty.kind, TyKind::Func(_) | TyKind::Param(_)) {
-                return false;
-            }
-        }
-        if self.func_binding_callee(callee).is_some_and(|id| {
-            matches!(self.bindings[id].ty.kind, TyKind::Func(_) | TyKind::Param(_))
-        }) {
-            return false;
-        }
-        if self
-            .value_callee_global_type(callee)
-            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
-        {
-            return false;
-        }
-        if self
-            .recorded_ty(callee)
-            .is_some_and(|ty| matches!(ty.kind, TyKind::Func(_) | TyKind::Param(_)))
-        {
-            return false;
-        }
-        args.iter().all(|arg| {
-            matches!(arg.marker, Mode::None)
-                && (self.simple_value(&arg.value, allow_places, true)
-                    || self.simple_fixed_array_call_mode(&arg.value, allow_places, false))
-        })
-    }
-
-    /// True for a direct call to a non-generic user function whose
-    /// parameters are unmarked and whose arguments and result are copyable,
-    /// so lowering builds an ordinary call value without moves or releases.
-    fn simple_direct_call(
-        &self,
-        expr: &Expr,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        self.simple_user_call(expr, callee, type_args, args, allow_places, true, true)
-    }
-
-    /// True for a flat owned user call: a non-generic function whose
-    /// parameters are unmarked and whose arguments are themselves simple
-    /// non-owned values. Used for top-level lend arguments.
-    fn simple_owned_call_flat(&self, expr: &Expr, allow_places: bool) -> bool {
-        let ExprKind::Call {
-            callee,
-            type_args,
-            args,
-        } = &expr.kind
-        else {
-            return false;
-        };
-        if !allow_places
-            || self.sema.type_casts.contains(&(expr as *const Expr as usize))
-            || matches!(callee.kind, ExprKind::Member { .. })
-            || self.is_dot_call(callee)
-        {
-            return false;
-        }
-        let Some(name) = self.callee_name(callee) else {
-            return false;
-        };
-        let (type_params, params) = match self.resolved_callee(&name) {
-            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
-            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
-            _ => return false,
-        };
-        if (!type_args.is_empty() && type_args.len() != type_params.len())
-            || args.len() != params.len()
-            || params.iter().any(|param| param.mode != Mode::None)
-            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
-        {
-            return false;
-        }
-        if !args.iter().all(|arg| {
-            matches!(arg.marker, Mode::None)
-                && self.simple_call_argument(&arg.value, allow_places)
-        }) {
-            return false;
-        }
-        self.recorded_ty(expr)
-            .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
-    }
-
-    /// True for a call whose callee is a simple expression producing a
-    /// function value (a call result or a function-valued conditional).
-    fn simple_expression_callee_call(
-        &self,
-        expr: &Expr,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        if !allow_places || !type_args.is_empty() || self.callee_name(callee).is_some() {
-            return false;
-        }
-        let Some(callee_ty) = self.recorded_ty(callee) else {
-            return false;
-        };
-        let TyKind::Func(signature) = &callee_ty.kind else {
-            return false;
-        };
-        if signature.params.len() != args.len()
-            || signature
-                .params
-                .iter()
-                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
-            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
-        {
-            return false;
-        }
-        if !self.simple_value(callee, allow_places, true) {
-            return false;
-        }
-        if !args.iter().zip(&signature.params).all(|(arg, param)| {
-            if arg.marker != Mode::None {
-                return false;
-            }
-            if param.mode == Mode::Take {
-                self.simple_take_argument(&arg.value, allow_places)
-            } else {
-                self.simple_call_argument(&arg.value, allow_places)
-                    || (param.mode == Mode::None
-                        && (self.simple_owned_call_flat(&arg.value, allow_places)
-                            || self.simple_owned_call(&arg.value, allow_places)))
-            }
-        }) {
-            return false;
-        }
-        self.simple_duplicable_result(expr)
-    }
-
-    /// True for a non-generic dot call to a module function whose receiver
-    /// and written arguments are simple copyable values.
-    fn simple_module_dot_call(
-        &self,
-        expr: &Expr,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        if !allow_places || !type_args.is_empty() || !self.is_dot_call(callee) {
-            return false;
-        }
-        let Some(name) = self.callee_name(callee) else {
-            return false;
-        };
-        let (type_params, params) = match self.resolved_callee(&name) {
-            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
-            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
-            _ => return false,
-        };
-        if (!type_args.is_empty() && type_args.len() != type_params.len())
-            || args.len() + 1 != params.len()
-            || params
-                .iter()
-                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
-            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
-        {
-            return false;
-        }
-        let receiver = match params[0].mode {
-            Mode::Take => {
-                match &callee.kind {
-                    ExprKind::Member { base, .. } => {
-                        self.simple_call_argument(base, allow_places)
-                            || self.simple_owned_call(base, allow_places)
-                    }
-                    ExprKind::Qualified(_) => {
-                        let ty = self.dot_receiver_type(callee);
-                        !ty.is_unknown() && self.sema.table.duplicable(&ty)
-                    }
-                    _ => false,
-                }
-            }
-            Mode::None => match &callee.kind {
-                ExprKind::Member { base, .. } => {
-                    (self.simple_value(base, true, false)
-                        && self
-                            .recorded_ty(base)
-                            .is_some_and(|ty| {
-                                !ty.is_unknown() && self.sema.table.duplicable(&ty)
-                            }))
-                        || self.simple_owned_call(base, allow_places)
-                }
-                ExprKind::Qualified(_) => {
-                    let ty = self.dot_receiver_type(callee);
-                    !ty.is_unknown() && self.sema.table.duplicable(&ty)
-                }
-                _ => false,
-            },
-            _ => false,
-        };
-        receiver
-            && args.iter().zip(&params[1..]).all(|(arg, param)| {
-                if arg.marker != Mode::None {
-                    return false;
-                }
-                if param.mode == Mode::Take {
-                    self.simple_take_argument(&arg.value, allow_places)
-                } else {
-                    self.simple_call_argument(&arg.value, allow_places)
-                        || self.simple_owned_call_flat(&arg.value, allow_places)
-                }
-            })
-            && self.simple_duplicable_result(expr)
-    }
-
-    /// True for a call through a module-level func-typed binding (a global
-    /// function value) with simple arguments and a copyable result.
-    fn simple_func_global_call(
-        &self,
-        expr: &Expr,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        if !allow_places || !type_args.is_empty() {
-            return false;
-        }
-        if !matches!(callee.kind, ExprKind::Name(_) | ExprKind::Qualified(_))
-            || self.is_dot_call(callee)
-            || self.func_binding_callee(callee).is_some()
-        {
-            return false;
-        }
-        let Some(field_ty) = self.value_callee_global_type(callee) else {
-            return false;
-        };
-        let TyKind::Func(signature) = &field_ty.kind else {
-            return false;
-        };
-        if signature.params.len() != args.len()
-            || signature
-                .params
-                .iter()
-                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
-            || self.sema.hook_calls.contains_key(&(expr as *const Expr as usize))
-        {
-            return false;
-        }
-        if !args.iter().zip(&signature.params).all(|(arg, param)| {
-            if arg.marker != Mode::None {
-                return false;
-            }
-            if param.mode == Mode::Take {
-                self.simple_take_argument(&arg.value, allow_places)
-            } else {
-                self.simple_call_argument(&arg.value, allow_places)
-                    || (param.mode == Mode::None
-                        && (self.simple_owned_call_flat(&arg.value, allow_places)
-                            || self.simple_owned_call(&arg.value, allow_places)))
-            }
-        }) {
-            return false;
-        }
-        self.simple_duplicable_result(expr)
-    }
-
-    /// True for a call through a `func`-typed struct/global field with a
-    /// simple receiver, unmarked call arguments, and copyable result.
-    fn simple_callable_field_call(
-        &self,
-        expr: &Expr,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-    ) -> bool {
-        if !allow_places || !type_args.is_empty() {
-            return false;
-        }
-        match &callee.kind {
-            ExprKind::Member { base, .. } if self.simple_place_root(base) => {}
-            ExprKind::Qualified(_) if self.is_dot_call(callee) => {}
-            _ => return false,
-        }
-        let Some(field_ty) = self.callee_field_type(callee) else {
-            return false;
-        };
-        let TyKind::Func(signature) = &field_ty.kind else {
-            return false;
-        };
-        if signature.params.len() != args.len()
-            || signature
-                .params
-                .iter()
-                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
-        {
-            return false;
-        }
-        if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
-            return false;
-        }
-        if !args.iter().zip(&signature.params).all(|(arg, param)| {
-            if arg.marker != Mode::None {
-                return false;
-            }
-            if param.mode == Mode::Take {
-                self.simple_take_argument(&arg.value, allow_places)
-            } else {
-                self.simple_call_argument(&arg.value, allow_places)
-                    || (param.mode == Mode::None
-                        && (self.simple_owned_call_flat(&arg.value, allow_places)
-                            || self.simple_owned_call(&arg.value, allow_places)))
-            }
-        }) {
-            return false;
-        }
-        self.simple_duplicable_result(expr)
-    }
-
-    /// True for a `take` call argument: a simple owned call, a conditional
-    /// whose arms the call lowering settles on the chosen path, a simple
-    /// duplicable value, or a member projection of a simple call result.
-    fn simple_take_argument(&self, expr: &Expr, allow_places: bool) -> bool {
-        self.simple_owned_call(expr, allow_places)
-            || (self.simple_value(expr, allow_places, false)
-                && self.simple_duplicable_result(expr))
-            || (matches!(expr.kind, ExprKind::Conditional { .. })
-                && self.simple_value(expr, allow_places, true))
-            || self.simple_owned_projection(expr, allow_places)
-    }
-
-    /// True for a member projection of a simple owned call result.
-    fn simple_owned_projection(&self, expr: &Expr, allow_places: bool) -> bool {
-        let ExprKind::Member { base, .. } = &expr.kind else {
-            return false;
-        };
-        allow_places
-            && self.simple_owned_call(base, allow_places)
-            && self.recorded_ty(expr).is_some_and(|ty| !ty.is_unknown())
-    }
-
-    /// True for a simple direct call whose result is an owned value that the
-    /// enclosing construct binds and releases at the statement end.
-    fn simple_owned_call(&self, expr: &Expr, allow_places: bool) -> bool {
-        let ExprKind::Call {
-            callee,
-            type_args,
-            args,
-        } = &expr.kind
-        else {
-            return false;
-        };
-        if self
-            .sema
-            .type_casts
-            .contains(&(expr as *const Expr as usize))
-        {
-            return false;
-        }
-        if !self.simple_user_call(expr, callee, type_args, args, allow_places, false, false) {
-            return false;
-        }
-        self.recorded_ty(expr)
-            .is_some_and(|ty| !ty.is_unknown() && self.owns_drop(&ty))
-    }
-
-    /// Shared user-call predicate: a non-generic `.User` callee with
-    /// unmarked parameters, simple arguments, and a concrete result type.
-    fn simple_user_call(
-        &self,
-        expr: &Expr,
-        callee: &Expr,
-        type_args: &[crate::ast::Type],
-        args: &[Arg],
-        allow_places: bool,
-        require_duplicable_result: bool,
-        allow_owned_none_argument: bool,
-    ) -> bool {
-        if !allow_places {
-            return false;
-        }
-        if matches!(callee.kind, ExprKind::Member { .. }) || self.is_dot_call(callee) {
-            return false;
-        }
-        let Some(name) = self.callee_name(callee) else {
-            return false;
-        };
-        let (type_params, params) = match self.resolved_callee(&name) {
-            Some(Callee::User(decl)) => (&decl.type_params, &decl.params),
-            Some(Callee::Ffi(signature)) => (&signature.type_params, &signature.params),
-            _ => return false,
-        };
-        if (!type_args.is_empty() && type_args.len() != type_params.len())
-            || args.len() != params.len()
-            || params
-                .iter()
-                .any(|param| !matches!(param.mode, Mode::None | Mode::Take))
-        {
-            return false;
-        }
-        if self.sema.hook_calls.contains_key(&(expr as *const Expr as usize)) {
-            return false;
-        }
-        if !args.iter().zip(params).all(|(arg, param)| {
-            if arg.marker != Mode::None {
-                return false;
-            }
-            if param.mode == Mode::Take {
-                self.simple_take_argument(&arg.value, allow_places)
-            } else {
-                self.simple_call_argument(&arg.value, allow_places)
-                    || (param.mode == Mode::None
-                        && allow_owned_none_argument
-                        && self.simple_owned_call_flat(&arg.value, allow_places))
-            }
-        }) {
-            return false;
-        }
-        if require_duplicable_result {
-            self.simple_duplicable_result(expr)
-        } else {
-            self.recorded_ty(expr).is_some_and(|ty| {
-                !ty.is_unknown() && !ty.is_void() && !ty.is_fixed_array()
-            })
-        }
-    }
-
-    /// True for a `len` argument that is either a simple value or a simple
-    /// owned call whose bound temporary is released after the store.
-    fn simple_len_argument(&self, expr: &Expr, allow_places: bool, allow_calls: bool) -> bool {
-        if self.simple_value(expr, allow_places, allow_calls) {
-            return true;
-        }
-        if allow_calls && self.simple_structural_len_operand(expr) {
-            return true;
-        }
-        if allow_calls && self.simple_placeholder_template(expr) {
-            return true;
-        }
-        if allow_calls && self.simple_fixed_array_call_index(expr, allow_places) {
-            return true;
-        }
-        allow_calls && self.simple_owned_call(expr, allow_places)
-    }
-
-    /// True for an indexed read of a fixed-array call result, whose root
-    /// binds into an initializer temporary and releases after the store.
-    fn simple_fixed_array_call_index(&self, expr: &Expr, allow_places: bool) -> bool {
-        let ExprKind::Index { base, index } = &expr.kind else {
-            return false;
-        };
-        self.simple_fixed_array_call_mode(base, allow_places, false)
-            && self.simple_value(index, allow_places, false)
-    }
-
-    /// True for a copyable call argument with no nested call or projection
-    /// that would emit a statement or temporary before the call.
-    fn simple_call_argument(&self, expr: &Expr, allow_places: bool) -> bool {
-        if matches!(expr.kind, ExprKind::Conditional { .. }) {
-            return self.simple_value(expr, allow_places, true);
-        }
-        if self.simple_fixed_array_call(expr, allow_places) {
-            return true;
-        }
-        if allow_places && self.simple_placeholder_template(expr) {
-            return true;
-        }
-        if allow_places
-            && matches!(
-                expr.kind,
-                ExprKind::StructLiteral { .. } | ExprKind::ArrayLiteral { .. }
-            )
-            && self.simple_value(expr, allow_places, true)
-        {
-            return true;
-        }
-        self.simple_duplicable_result(expr) && self.simple_value(expr, allow_places, true)
-    }
-}
-
-
-/// True when a literal receiver's fields are constant-like expressions that a
-/// structural `len` fold reads without running a runtime check.
-fn folded_len_literal(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Int(_, _)
-        | ExprKind::Float(_)
-        | ExprKind::Char(_)
-        | ExprKind::Bool(_)
-        | ExprKind::Null
-        | ExprKind::Str(_)
-        | ExprKind::Name(_)
-        | ExprKind::Qualified(_) => true,
-        ExprKind::Unary { op, operand } => !op.is_update() && folded_len_literal(operand),
-        ExprKind::Binary { left, right, .. } => {
-            folded_len_literal(left) && folded_len_literal(right)
-        }
-        ExprKind::Cast { value, .. }
-        | ExprKind::RawCast { value, .. }
-        | ExprKind::Unsafe(value) => folded_len_literal(value),
-        ExprKind::StructLiteral { fields, .. } => fields
-            .iter()
-            .all(|field| folded_len_literal(&field.value)),
-        ExprKind::ArrayLiteral { elements, fill } => {
-            elements.iter().all(folded_len_literal)
-                && fill.as_deref().is_none_or(folded_len_literal)
-        }
-        _ => false,
-    }
 }
 
 /// True when an initializer expression contains a runtime-checked operation.

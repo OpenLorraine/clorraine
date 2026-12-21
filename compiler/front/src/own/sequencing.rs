@@ -516,11 +516,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// template part, an owned argument's binding); those statements would run
     /// first. A leaf that is not stable is therefore pinned when some later
     /// leaf may emit statements.
-    pub(super) fn literal_leaf_pins(&self, leaves: &[&Expr]) -> Vec<bool> {
+    pub(super) fn literal_leaf_pins(&self, leaves: &[&Expr], view_elements: bool) -> Vec<bool> {
         let writes = ConstructWrites::of(leaves);
         let hoists: Vec<bool> = leaves
             .iter()
-            .map(|leaf| self.may_emit_statements(leaf) || self.literal_effect_operand(leaf))
+            .map(|leaf| {
+                self.may_emit_statements(leaf)
+                    || self.literal_effect_operand(leaf)
+                    || (view_elements && self.array_element_needs_owning_settlement(leaf))
+            })
             .collect();
         leaves
             .iter()
@@ -677,7 +681,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::ArrayLiteral { elements, fill } => {
                 if self.ty(expr).is_fixed_array() {
                     let leaves: Vec<&Expr> = elements.iter().chain(fill.as_deref()).collect();
-                    self.literal_leaf_pins(&leaves).into_iter().any(|pin| pin)
+                    self.literal_leaf_pins(&leaves, is_view_like(&self.ty(expr))).into_iter().any(|pin| pin)
                 } else {
                     operands(elements.iter().chain(fill.as_deref()).collect())
                 }

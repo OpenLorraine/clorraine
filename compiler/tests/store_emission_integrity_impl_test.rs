@@ -1024,11 +1024,15 @@ func main(): i32 {
     let guard = position_of(&unit, "cl_trap(\"E11211\", \"index out of range\")");
     let branch = position_of(
         &unit,
-        "if ((cl_spec_sei_impl_guardedinit_backing[cl_spec_sei_impl_guardedinit_idx] > 0)) {",
+        "__cl_tmp0 = (cl_spec_sei_impl_guardedinit_backing[cl_spec_sei_impl_guardedinit_idx] > 0);",
     );
     assert!(
         guard < branch,
-        "init-guarded-condition: the bounds guard precedes the conditional branch"
+        "init-guarded-condition: the bounds guard precedes the condition store"
+    );
+    assert!(
+        unit.contains("if (__cl_tmp0) {"),
+        "init-guarded-condition: the stored condition chooses the branch"
     );
 
     let decay = r#"module spec.sei.impl.sliceconditional;

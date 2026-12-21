@@ -376,6 +376,9 @@ impl Slots<'_, '_> {
                 known(resolved)
             }
             ValueKind::Temp(id) => self.temp_type(*id),
+            ValueKind::Call { callee, type_args, args, .. } => {
+                known(self.call_return_type(callee, type_args, args))
+            }
             ValueKind::Materialize {
                 destination: Some(place),
                 ..
@@ -385,6 +388,56 @@ impl Slots<'_, '_> {
             } => self.temp_type(*temp),
             _ => ty,
         }
+    }
+
+    /// The concrete return type of a call whose recorded type stays opaque.
+    ///
+    /// Generic calls in a shared body may record a type argument that still
+    /// names the callee's parameter; the call's argument types at this
+    /// instance infer the concrete instance and its declared return type.
+    fn call_return_type(&self, callee: &str, type_args: &[Ty], args: &[Value]) -> Ty {
+        let Some(loaded) = self.context.loaded else {
+            return Ty::unknown();
+        };
+        let Some((module, decl)) = super::resolve_callee(loaded, &self.function.module, callee)
+        else {
+            return Ty::unknown();
+        };
+        let declared: Vec<String> = decl.type_params.iter().map(|param| param.name.clone()).collect();
+        let parameters: Vec<Ty> = decl
+            .params
+            .iter()
+            .map(|param| {
+                types::resolve_ty_folded(
+                    &param.ty,
+                    &declared,
+                    self.context.types,
+                    module,
+                    loaded,
+                )
+            })
+            .collect();
+        let arg_types: Vec<Ty> = args.iter().map(|arg| self.value_type(arg)).collect();
+        let bindings: Vec<Ty> = if declared.is_empty() {
+            Vec::new()
+        } else if let Some(inferred) =
+            crate::sema::call::infer_type_args(&declared, &parameters, &arg_types)
+        {
+            inferred
+        } else if type_args.len() == declared.len() {
+            type_args.iter().map(|ty| self.substitute(ty)).collect()
+        } else {
+            return Ty::unknown();
+        };
+        let returns = types::resolve_ty_folded(
+            &decl.returns,
+            &declared,
+            self.context.types,
+            module,
+            loaded,
+        );
+        let map: BTreeMap<String, Ty> = declared.into_iter().zip(bindings).collect();
+        types::substitute(&returns, &map)
     }
 
     /// The type a conditional selects: a `null` arm takes the other arm's

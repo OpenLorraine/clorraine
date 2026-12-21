@@ -568,8 +568,13 @@ func main(): i32 {
 "#;
     let emitted = emit_host("initownbase", source);
     assert_eq!(
-        count(&emitted, "cl_spec_cc_impl_initownbase_mk(__cl_tmp0)"),
+        count(&emitted, "cl_spec_cc_impl_initownbase_mk(__cl_call);"),
         1
+    );
+    assert_contains(
+        "initownbase",
+        &emitted,
+        "memcpy(&(__cl_tmp0), &(__cl_call), sizeof(__cl_tmp0));",
     );
     assert_contains("initownbase", &emitted, "FreeString(__cl_tmp0[0])");
     assert_contains("initownbase", &emitted, "FreeString(__cl_tmp0[1])");
@@ -1155,7 +1160,12 @@ fn should_key_a_projected_element_argument_in_the_instance() {
     assert_contains(
         "elemprojkey",
         &emitted,
-        "total = (i32)((u32)total + (u32)cl_id__i32(v.y));",
+        "__cl_tmp2 = cl_id__i32(v.y);",
+    );
+    assert_contains(
+        "elemprojkey",
+        &emitted,
+        "total = (i32)((u32)total + (u32)__cl_tmp2);",
     );
     assert_eq!(
         count(&emitted, "cl_id__unknown"),
@@ -1234,7 +1244,12 @@ func main(): i32 {
     assert_contains(
         "eleminfer",
         &emitted,
-        "n = (i32)((u32)n + (u32)cl_inner__i32(v));",
+        "__cl_tmp2 = cl_inner__i32(v);",
+    );
+    assert_contains(
+        "eleminfer",
+        &emitted,
+        "n = (i32)((u32)n + (u32)__cl_tmp2);",
     );
     assert_eq!(
         count(&emitted, "cl_inner__unknown"),
@@ -1324,7 +1339,7 @@ fn should_re_emit_the_element_and_row_programs_byte_identically() {
         (
             "elemprojkey",
             PROJECTED_ELEMENT_SOURCE,
-            "total = (i32)((u32)total + (u32)cl_id__i32(v.y));",
+            "__cl_tmp2 = cl_id__i32(v.y);",
         ),
         (
             "rowguard",
@@ -3735,11 +3750,11 @@ fn should_save_a_local_container_element_before_an_aliasing_right_hand_side() {
     );
 
     let emitted = emit_host("elemlocalctl", ELEMENT_LOCAL_CONTROL_SOURCE);
-    assert_contains("elemlocalctl", &emitted, save);
+    assert_contains("elemlocalctl", &emitted, "= (*__cl_tmp2).name;");
     assert_contains(
         "elemlocalctl",
         &emitted,
-        "(*__cl_tmp1).name = cl_spec_cc_impl_elemlocalctl_dup(a[0].name);",
+        "(*__cl_tmp2).name = cl_spec_cc_impl_elemlocalctl_dup(a[0].name);",
     );
 }
 
@@ -6160,31 +6175,42 @@ func main(): i32 {
     return first(a, true) - 2;
 }
 "#;
-    let widening = "s = (c ? cl_string_view(xs[0].name) : cl_string_view(xs[1].name));";
+    let then_arm = "s = cl_string_view(xs[0].name);";
+    let else_arm = "s = cl_string_view(xs[1].name);";
     let generic_c = emit_host("implcondarms", generic);
     let concrete_c = emit_host("implcondarmsconcrete", concrete);
-    assert_eq!(
-        count(&generic_c, widening),
-        1,
-        "implcondarms: both arms must widen exactly once; emitted C:\n{generic_c}"
-    );
-    assert_eq!(
-        count(&concrete_c, widening),
-        1,
-        "implcondarmsconcrete: the concrete twin must widen exactly once; emitted C:\n{concrete_c}"
-    );
-    let generic_line = generic_c
-        .lines()
-        .find(|line| line.trim() == widening)
-        .expect("implcondarms: the generic assignment line");
-    let concrete_line = concrete_c
-        .lines()
-        .find(|line| line.trim() == widening)
-        .expect("implcondarmsconcrete: the concrete assignment line");
-    assert_eq!(
-        generic_line, concrete_line,
-        "implcondarms: the generic and concrete assignments must be byte-identical"
-    );
+    for (tag, emitted) in [
+        ("implcondarms", &generic_c),
+        ("implcondarmsconcrete", &concrete_c),
+    ] {
+        assert_eq!(
+            count(emitted, then_arm),
+            1,
+            "{tag}: the then arm must widen exactly once; emitted C:\n{emitted}"
+        );
+        assert_eq!(
+            count(emitted, else_arm),
+            1,
+            "{tag}: the else arm must widen exactly once; emitted C:\n{emitted}"
+        );
+    }
+    for (arm, tag) in [
+        (then_arm, "then"),
+        (else_arm, "else"),
+    ] {
+        let generic_line = generic_c
+            .lines()
+            .find(|line| line.trim() == arm)
+            .unwrap_or_else(|| panic!("implcondarms: the generic {tag} assignment line"));
+        let concrete_line = concrete_c
+            .lines()
+            .find(|line| line.trim() == arm)
+            .unwrap_or_else(|| panic!("implcondarmsconcrete: the concrete {tag} assignment line"));
+        assert_eq!(
+            generic_line, concrete_line,
+            "implcondarms: the generic and concrete {tag} assignments must be byte-identical"
+        );
+    }
 }
 
 /// A site whose two arms are null reports each arm once for its first instance.
@@ -6975,7 +7001,12 @@ func main(): i32 {
     assert_contains(
         "qsidefreeimpl",
         &emitted,
-        "cl_spec_cc_impl_qsidefree_mk(__cl_tmp0)",
+        "cl_spec_cc_impl_qsidefree_mk(__cl_call_1);",
+    );
+    assert_contains(
+        "qsidefreeimpl",
+        &emitted,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
     );
     assert_contains("qsidefreeimpl", &emitted, "n = 2;");
 
@@ -7116,6 +7147,11 @@ func main(): i32 {
         "qcondimpl",
         &emitted,
         "cl_spec_cc_impl_qcondimpl_mk(__cl_call_1);",
+    );
+    assert_contains(
+        "qcondimpl",
+        &emitted,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
     );
     assert_contains("qcondimpl", &emitted, "__cl_tmp2 = 2;");
     assert_contains("qcondimpl", &emitted, "if (__cl_tmp1) {");

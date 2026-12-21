@@ -676,24 +676,30 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("temprec", source);
-    assert_contains("temprec", &emitted, "ClHolder __cl_tmp0 = {0};");
     assert_contains("temprec", &emitted, "ClHolder __cl_tmp1 = {0};");
+    assert_contains("temprec", &emitted, "ClHolder __cl_tmp2 = {0};");
     assert_contains(
         "temprec",
         &emitted,
-        "__cl_tmp0 = (ClHolder){ cl_spec_cri_impl_temprec_addOne",
+        "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"x\"));",
     );
     assert_contains(
         "temprec",
         &emitted,
-        "__cl_tmp1 = cl_spec_cri_impl_temprec_makeH();",
+        "__cl_tmp1.call = cl_spec_cri_impl_temprec_addOne;",
     );
-    assert_contains("temprec", &emitted, "(__cl_tmp0.call)(5)");
+    assert_contains("temprec", &emitted, "__cl_tmp1.s = __cl_tmp0;");
+    assert_contains(
+        "temprec",
+        &emitted,
+        "__cl_tmp2 = cl_spec_cri_impl_temprec_makeH();",
+    );
     assert_contains("temprec", &emitted, "(__cl_tmp1.call)(5)");
+    assert_contains("temprec", &emitted, "(__cl_tmp2.call)(5)");
     assert_contains(
         "temprec",
         &emitted,
-        "if (__cl_tmp1.s) { FreeString(__cl_tmp1.s); }",
+        "if (__cl_tmp2.s) { FreeString(__cl_tmp2.s); }",
     );
 }
 
@@ -831,7 +837,7 @@ func main(): i32 {
     assert_contains(
         "condview",
         &emitted,
-        "cl_string_view((__cl_tmp0 ? b : __cl_owned0).v)",
+        "cl_string_view((__cl_tmp1 ? b : __cl_owned0).v)",
     );
     assert_contains(
         "condview",
@@ -869,15 +875,19 @@ func main(): i32 {
     let emitted = emit_host("condviewstruct", source);
     assert_contains("condviewstruct", &emitted, "ClP __cl_owned0 = {0};");
     assert_contains("condviewstruct", &emitted, "ClQ __cl_owned1 = {0};");
+    assert_contains("condviewstruct", &emitted, "__cl_owned0.a = __cl_tmp1;");
+    assert_contains("condviewstruct", &emitted, "__cl_owned0.b = __cl_tmp2;");
     assert_contains(
         "condviewstruct",
         &emitted,
-        "__cl_owned0 = (ClP){ cl_std_text_stringOf(cl_str(\"ab\")), cl_std_text_stringOf(cl_str(\"cd\")) };",
+        "__cl_tmp1 = cl_std_text_stringOf(cl_str(\"ab\"));",
     );
+    assert_contains("condviewstruct", &emitted, "__cl_owned1.a = __cl_tmp3;");
+    assert_contains("condviewstruct", &emitted, "__cl_owned1.b = __cl_tmp4;");
     assert_contains(
         "condviewstruct",
         &emitted,
-        "__cl_owned1 = (ClQ){ cl_std_text_stringOf(cl_str(\"ef\")), cl_std_text_stringOf(cl_str(\"gh\")) };",
+        "__cl_tmp3 = cl_std_text_stringOf(cl_str(\"ef\"));",
     );
     assert_contains(
         "condviewstruct",
@@ -1830,7 +1840,7 @@ func main(): i32 {
     assert_contains(
         "runtimeviewstoreimpl",
         &emitted,
-        "*(&(w.items[__cl_tmp0])) = cl_string_view(a.v);",
+        "*(&(w.items[__cl_tmp2])) = cl_string_view(a.v);",
     );
     assert!(
         !emitted.contains("__cl_tmp1 = (*a).v;"),

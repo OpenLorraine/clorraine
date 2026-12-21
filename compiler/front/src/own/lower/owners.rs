@@ -228,15 +228,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
                             owners.insert(LoanOwner::Temp(*temp));
                         }
+                        if let Some(carried) = self.temp_carried_owners.get(temp) {
+                            owners.extend(carried.iter().cloned());
+                        }
                     }
                 }
                 self.collect_carried_view_owners(inner, view_position, owners);
             }
             ValueKind::Temp(temp) => {
-                if view_position
-                    && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
-                {
-                    owners.insert(LoanOwner::Temp(*temp));
+                if view_position {
+                    if self.owns_drop(&value.ty) || self.maybe_owns(&value.ty) {
+                        owners.insert(LoanOwner::Temp(*temp));
+                    }
+                    if let Some(carried) = self.temp_carried_owners.get(temp) {
+                        owners.extend(carried.iter().cloned());
+                    }
                 }
             }
             ValueKind::Place(place) => {

@@ -103,7 +103,7 @@ pub fn value_needs_guards(value: &Value) -> bool {
         ValueKind::Cast { value: inner, .. } => {
             let target = &value.ty;
             let source = &inner.ty;
-            let range = target.is_integer() && source.is_numeric() && !source.is_integer();
+            let range = crate::own::lower::checks::cast_may_need_float_check(target, source);
             range || value_needs_guards(inner)
         }
         ValueKind::Unary { operand, .. } => value_needs_guards(operand),

@@ -49,13 +49,6 @@ impl<'a> Emitter<'a> {
             Some(recipe) => self.emit_typed_release(c_name, recipe, ty),
             None => {
                 debug_assert!(self.body_plan.is_none(), "a release in a body names its planned recipe");
-                debug_assert!(self.init_plan.is_none() || self.init_store.is_some(), "an initializer store releases a recipe its plan records");
-                // The recipe of the stored value, or of the element, row or
-                // arm inside it, whose storage this release empties.
-                let recipe = self.init_store.iter().flatten().copied().find(|recipe| self.releases_type(*recipe, ty));
-                if let Some(recipe) = recipe {
-                    self.emit_release(c_name, recipe);
-                }
             }
         }
     }

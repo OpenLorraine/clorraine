@@ -297,15 +297,24 @@ func main(): i32 {
 }
 "#;
     let c = emitted_profile("aggstring", "host", string_source);
+    let call = c
+        .find("__cl_tmp1 = cl_spec_tpri_aggstring_mkString();")
+        .expect("the inner call was not materialized before the aggregate");
     let inner = c
-        .find("__cl_tmp0 = (ClInner){ cl_spec_tpri_aggstring_mkString() }")
+        .find("__cl_tmp0.a = __cl_tmp1;")
         .expect("the aggregate was not adopted before the copy");
+    let mark = c
+        .find("__cl_tmp2 = cl_spec_tpri_aggstring_mark(2);")
+        .expect("the outer field was not evaluated after the inner aggregate");
     let outer = c
-        .find("p = (ClP){ __cl_tmp0,")
+        .find("p.inner = __cl_tmp0;")
         .expect("the outer literal is missing");
-    assert!(inner < outer, "the aggregate must precede the copy:\n{c}");
     assert!(
-        c.contains("p = (ClP){ __cl_tmp0,"),
+        call < inner && inner < mark && mark < outer,
+        "the inner call and aggregate must precede the outer field and copy:\n{c}"
+    );
+    assert!(
+        c.contains("p.inner = __cl_tmp0;"),
         "the outer literal did not read the adopted aggregate:\n{c}"
     );
 
@@ -330,7 +339,7 @@ func main(): i32 {
         "the fixed-array aggregate temporary was not zeroed:\n{c}"
     );
     assert!(
-        c.contains("p = (ClPA){ __cl_tmp"),
+        c.contains("p.inner = __cl_tmp0;"),
         "the outer literal did not read the adopted fixed-array aggregate:\n{c}"
     );
 }
@@ -356,7 +365,7 @@ func main(): i32 {
     for profile in ["host", "hosted-amiga"] {
         let c = emitted_profile("aggprofiles", profile, source);
         assert!(
-            c.contains("cl_zero(&__cl_tmp") && c.contains("p = (ClPA){ __cl_tmp"),
+            c.contains("cl_zero(&__cl_tmp") && c.contains("p.inner = __cl_tmp0;"),
             "{profile}: the aggregate adopt shape is missing:\n{c}"
         );
     }

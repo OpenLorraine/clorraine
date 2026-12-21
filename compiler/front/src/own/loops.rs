@@ -222,7 +222,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             lowered = self.materialize_loop_condition_operand(lowered);
         }
         self.loop_check_test_statements = self.settle_loop_condition_checks(&mut lowered);
-        self.drain_condition(floor, condition, lowered)
+        let saved_drain = self.loop_condition_drain;
+        self.loop_condition_drain = true;
+        let lowered = self.drain_condition(floor, condition, lowered);
+        self.loop_condition_drain = saved_drain;
+        lowered
     }
 
     /// Checks one expression clause of a `for` header (an init expression or

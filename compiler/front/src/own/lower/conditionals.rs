@@ -69,7 +69,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         projections: Vec::new(),
                         ty: ty.clone(),
                     };
-                    self.emit(Statement::Assign { target, value });
+                    self.emit_value_into_target(target, value, false);
                     Value::new(ty, ValueKind::Temp(temp))
                 }
             }
@@ -267,10 +267,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ),
                     None => *condition,
                 };
-                self.emit(Statement::Assign {
-                    target: place.clone(),
-                    value: assign,
-                });
+                self.emit_value_into_target(place.clone(), assign, false);
                 let read = Value::new(cond_ty.clone(), ValueKind::Place(place));
                 let then_guard = self.and_guard(guard.as_ref(), &read);
                 let negated = Value::new(
@@ -355,26 +352,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::Materialize {
-                temp: Some(temp),
+                temp: Some(_),
                 destination: None,
-                value: inner,
-                move_outs,
-                value_move_outs,
-                adopting: _,
+                ..
             } if self.defer_move_outs == 0
-                && !(self.in_loop_condition && !self.loop_condition_statements)
-                && move_outs.is_empty()
-                && value_move_outs.is_empty() => {
-                let place = Place {
-                    base: ir::PlaceBase::Temp(temp),
-                    projections: Vec::new(),
-                    ty: inner.ty.clone(),
-                };
-                self.emit(Statement::Assign {
-                    target: place,
-                    value: *inner,
-                });
-                Value::new(value.ty, ValueKind::Temp(temp))
+                && !(self.in_loop_condition && !self.loop_condition_statements) =>
+            {
+                self.settle_deferred_value(value)
             }
             other => Value::new(value.ty, other),
         }
@@ -462,10 +446,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: cond_ty.clone(),
         };
-        self.emit(Statement::Assign {
-            target: cond_place.clone(),
-            value: *condition,
-        });
+        self.emit_value_into_target(cond_place.clone(), *condition, false);
         let cond_value = || Value::new(cond_ty.clone(), ValueKind::Place(cond_place.clone()));
         let then_block = self.new_block();
         let else_block = self.new_block();
@@ -564,11 +545,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     projections: Vec::new(),
                     ty: inner.ty.clone(),
                 };
-                self.emit(Statement::Assign { target: place, value: *inner });
+                self.emit_value_into_target(place, *inner, false);
                 for place in move_outs {
                     self.emit(Statement::MoveOut { place });
                 }
                 for value in value_move_outs {
+                    let value = self.settle_deferred_value(value);
                     self.emit(Statement::MoveOutValue { value });
                 }
                 Value::new(ty, ValueKind::Temp(temp))

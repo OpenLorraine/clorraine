@@ -22,19 +22,18 @@
 # count constructor printer 1
 # count constructor ir 2
 # count method order 1
-# count method printer 16
+# count method printer 12
 # count method ir 11
-# count function order 1
-# count function printer 22
+# count function printer 18
 # count function ir 9
 # count raw order 3
-# count raw printer 51
+# count raw printer 49
 # count raw ir 100
 # count variant order 4
 # count variant printer 93
 # count variant ir 231
 # count member order 10
-# count member printer 203
+# count member printer 200
 # count member ir 456
 
 view printer backend::Consts
@@ -56,24 +55,20 @@ method ir backend::Lowered::ownership
 method printer backend::Lowered::sema
 method ir backend::Lowered::sources
 method printer backend::Lowered::types
-method printer backend::Modules::has_module
 method printer backend::Modules::module
 method printer backend::Modules::modules
 method ir backend::Ownership::boxes
 method ir backend::Ownership::functions
 method ir backend::Ownership::initializer_function
 method order backend::Ownership::hook_wrappers
-method printer backend::Ownership::init_lambdas
 method ir backend::Ownership::lifted_specializations
 method ir backend::Ownership::struct_instances
 method ir backend::Reports::push
 method printer backend::Sema::expr_types
-method printer backend::Sema::type_casts
 method ir backend::Sources::location
 method ir backend::Sources::path
 method printer backend::Types::enum_backing
 method printer backend::Types::instance_field
-method printer backend::Types::is_overlay
 method printer backend::Types::size_of
 method printer backend::Types::struct_fields
 
@@ -444,15 +439,7 @@ member ir backend::diag::Diagnostic::span
 member ir backend::diag::Diagnostic::warning
 member ir backend::diag::Diagnostic::with_help
 
-function printer backend::init_graph::global_reads
 function printer backend::init_graph::module_dependencies
-function printer backend::init_graph::resolve_global
-function printer backend::init_graph::resolve_name_global
-raw printer backend::init_graph::GlobalKey
-raw printer backend::init_graph::GlobalRef
-member printer backend::init_graph::GlobalRef::fields
-member printer backend::init_graph::GlobalRef::module
-member printer backend::init_graph::GlobalRef::name
 
 function ir backend::ir::bounds_check_condition
 function ir backend::ir::division_check_condition
@@ -814,7 +801,6 @@ member printer backend::load::Module::imports
 member printer backend::load::Module::items
 member printer backend::load::Module::name
 
-function order backend::own::pin_positions
 raw order backend::own::HookCallback
 raw order backend::own::HookWrapper
 raw order backend::own::OperandClass
@@ -878,7 +864,6 @@ function printer backend::types::type_component
 function printer backend::types::type_key
 function printer backend::types::view_element
 function printer backend::types::view_member_ty
-function printer backend::types::view_type
 
 raw ir backend::types::ClosureTy
 raw ir backend::types::FuncParam
@@ -1476,4 +1461,3 @@ member ir backend::ir::PlannedCheck::code
 member ir backend::ir::PlannedCheck::condition
 member ir backend::ir::Statement::Check::code
 member ir backend::ir::Statement::Check::operands
-

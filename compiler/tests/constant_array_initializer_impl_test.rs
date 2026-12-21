@@ -161,7 +161,7 @@ fn should_emit_one_template_and_memcpy_for_i32() {
     assert_contains(
         "impl-i32",
         &emitted,
-        "memcpy(cl_spec_ConstArrayImplI32_t, __cl_ctmpl_0, sizeof(cl_spec_ConstArrayImplI32_t));",
+        "memcpy(&(cl_spec_ConstArrayImplI32_t), __cl_ctmpl_0, sizeof(cl_spec_ConstArrayImplI32_t));",
     );
     assert_absent("impl-i32", &emitted, "cl_spec_ConstArrayImplI32_t[0] = ");
 }
@@ -215,8 +215,8 @@ func main(): i32 {{ return i32(a[0]) + i32(b[0]); }}
     let emitted = emit("impl-wide", &source);
     assert_contains("impl-wide", &emitted, "static const u16 __cl_ctmpl_0[32] = {");
     assert_contains("impl-wide", &emitted, "static const i16 __cl_ctmpl_1[32] = {");
-    assert_contains("impl-wide", &emitted, "memcpy(cl_spec_ConstArrayImplWide_a, __cl_ctmpl_0");
-    assert_contains("impl-wide", &emitted, "memcpy(cl_spec_ConstArrayImplWide_b, __cl_ctmpl_1");
+    assert_contains("impl-wide", &emitted, "memcpy(&(cl_spec_ConstArrayImplWide_a), __cl_ctmpl_0");
+    assert_contains("impl-wide", &emitted, "memcpy(&(cl_spec_ConstArrayImplWide_b), __cl_ctmpl_1");
 }
 
 #[test]
@@ -233,8 +233,8 @@ func main(): i32 {{ return i32(a[0]) + i32(b[0]); }}
     let emitted = emit("impl-sized", &source);
     assert_contains("impl-sized", &emitted, "static const usize __cl_ctmpl_0[32] = {");
     assert_contains("impl-sized", &emitted, "static const isize __cl_ctmpl_1[32] = {");
-    assert_contains("impl-sized", &emitted, "memcpy(cl_spec_ConstArrayImplSized_a, __cl_ctmpl_0");
-    assert_contains("impl-sized", &emitted, "memcpy(cl_spec_ConstArrayImplSized_b, __cl_ctmpl_1");
+    assert_contains("impl-sized", &emitted, "memcpy(&(cl_spec_ConstArrayImplSized_a), __cl_ctmpl_0");
+    assert_contains("impl-sized", &emitted, "memcpy(&(cl_spec_ConstArrayImplSized_b), __cl_ctmpl_1");
 }
 
 #[test]
@@ -253,8 +253,8 @@ func main(): i32 {{ return a[0] + b[0]; }}
     assert_contains("impl-two", &emitted, "static i32 cl_spec_ConstArrayImplTwo_b[32] = {0};");
     assert_contains("impl-two", &emitted, "__cl_ctmpl_0[32]");
     assert_contains("impl-two", &emitted, "__cl_ctmpl_1[32]");
-    assert_contains("impl-two", &emitted, "memcpy(cl_spec_ConstArrayImplTwo_a, __cl_ctmpl_0");
-    assert_contains("impl-two", &emitted, "memcpy(cl_spec_ConstArrayImplTwo_b, __cl_ctmpl_1");
+    assert_contains("impl-two", &emitted, "memcpy(&(cl_spec_ConstArrayImplTwo_a), __cl_ctmpl_0");
+    assert_contains("impl-two", &emitted, "memcpy(&(cl_spec_ConstArrayImplTwo_b), __cl_ctmpl_1");
 }
 
 #[test]
@@ -273,7 +273,7 @@ func main(): i32 {{ return t[0] + after; }}
         .split("static void cl_init_spec_ConstArrayImplPosition(void)")
         .nth(1)
         .expect("the init function");
-    let memcpy = init.find("memcpy(cl_spec_ConstArrayImplPosition_t").expect("the memcpy");
+    let memcpy = init.find("memcpy(&(cl_spec_ConstArrayImplPosition_t)").expect("the memcpy");
     let after = init.find("cl_spec_ConstArrayImplPosition_after = 5").expect("the later init");
     assert!(memcpy < after, "the template copy must precede the later global");
 }
@@ -560,9 +560,9 @@ func main(): i32 {{ return call[0] + t[0]; }}
         list = seq(1, 32)
     );
     let emitted = emit("impl-init-local", &source);
-    assert_contains("impl-init-local", &emitted, "__cl_itmp0");
+    assert_contains("impl-init-local", &emitted, "i32 __cl_call[32] = {0};");
     assert_contains("impl-init-local", &emitted, "static const i32 __cl_ctmpl_0[32] = {");
-    assert_contains("impl-init-local", &emitted, "__cl_ctmpl_0, sizeof(cl_spec_ConstArrayImplInitLocal_t)");
+    assert_contains("impl-init-local", &emitted, "memcpy(&(cl_spec_ConstArrayImplInitLocal_t), __cl_ctmpl_0, sizeof(cl_spec_ConstArrayImplInitLocal_t));");
 }
 
 #[test]

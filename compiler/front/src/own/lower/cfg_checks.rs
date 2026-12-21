@@ -20,11 +20,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Index { base, index } => {
                 self.emit_guard_checks(base);
                 self.emit_guard_checks(index);
+                let check_base = self.guard_check_operand(base);
+                let check_index = self.guard_check_operand(index);
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::Bounds,
                     operands: crate::ir::CheckOperands::Bounds {
-                        base: (**base).clone(),
-                        index: (**index).clone(),
+                        base: check_base,
+                        index: check_index,
                     },
                 });
             }
@@ -35,11 +37,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } => {
                 self.emit_guard_checks(left);
                 self.emit_guard_checks(right);
+                let dividend = self.guard_check_operand(left);
+                let divisor = self.guard_check_operand(right);
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::Division,
                     operands: crate::ir::CheckOperands::Division {
-                        dividend: (**left).clone(),
-                        divisor: (**right).clone(),
+                        dividend,
+                        divisor,
                     },
                 });
                 let _ = op;
@@ -57,11 +61,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.emit_guard_checks(inner);
                 let target = value.ty.clone();
                 let source = inner.ty.clone();
-                if target.is_integer() && source.is_numeric() && !source.is_integer() {
+                if super::checks::cast_may_need_float_check(&target, &source) {
+                    let value = self.guard_check_operand(inner);
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::FloatRange,
                         operands: crate::ir::CheckOperands::FloatRange {
-                            value: (**inner).clone(),
+                            value,
                             target,
                         },
                     });
@@ -85,6 +90,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+
+    /// Returns a pure check operand for a store-target guard.
+    ///
+    /// A nested index chain keeps its place form so concrete type resolution
+    /// still sees each projection; other non-pure operands are materialized.
+    fn guard_check_operand(&mut self, value: &Value) -> Value {
+        if Self::is_check_pure_value(value) {
+            return value.clone();
+        }
+        if let Some(place) = self.value_place(value) {
+            return Value::new(value.ty.clone(), ValueKind::Place(place));
+        }
+        self.purify_check_operand(value.clone())
+    }
 
     /// Splits an eagerly lowered conditional or short-circuit whose deferred
     /// branches carry runtime checks or effects into explicit blocks.
@@ -139,7 +158,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Settles a deferred value in the current block so every check it carries
     /// is emitted as a planned statement on the path that evaluates it.
-    pub(super) fn settle_deferred_value(&mut self, value: Value) -> Value {
+    pub(in crate::own) fn settle_deferred_value(&mut self, value: Value) -> Value {
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Conditional {
@@ -161,14 +180,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         true,
                     );
                 }
-                Value::new(
-                    ty,
+                let conditional = Value::new(
+                    ty.clone(),
                     ValueKind::Conditional {
                         condition: Box::new(condition),
                         then_value,
                         else_value,
                     },
-                )
+                );
+                if Self::value_needs_effect_split(&conditional) {
+                    let ValueKind::Conditional {
+                        condition,
+                        then_value,
+                        else_value,
+                    } = conditional.kind
+                    else {
+                        unreachable!("the guard matched a conditional");
+                    };
+                    return self.settle_conditional_read(
+                        ty,
+                        *condition,
+                        *then_value,
+                        *else_value,
+                        true,
+                    );
+                }
+                conditional
             }
             ValueKind::Binary {
                 op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
@@ -191,8 +228,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Binary { op, left, right }
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem) =>
             {
+                let zero = ty.is_integer()
+                    && super::checks::constant_zero_divisor(&right);
                 let left = self.settle_check_operand(*left);
                 let right = self.settle_check_operand(*right);
+                let right = if zero {
+                    Value::new(right.ty.clone(), ValueKind::Int(0))
+                } else {
+                    right
+                };
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::Division,
                     operands: crate::ir::CheckOperands::Division {
@@ -230,7 +274,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.materialize_check_result(operation)
             }
             ValueKind::Cast { to, value: inner } => {
-                let inner = self.settle_check_operand(*inner);
+                let float_to_int = super::checks::cast_may_need_float_check(&ty, &inner.ty);
+                let inner = if float_to_int {
+                    self.settle_check_operand(*inner)
+                } else {
+                    self.settle_operand_effect(*inner)
+                };
+                if !float_to_int {
+                    return Value::new(
+                        ty,
+                        ValueKind::Cast {
+                            to,
+                            value: Box::new(inner),
+                        },
+                    );
+                }
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::FloatRange,
                     operands: crate::ir::CheckOperands::FloatRange {
@@ -305,7 +363,37 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value_move_outs,
                 adopting,
             } => {
-                let inner = self.settle_deferred_value(*inner);
+                if matches!(&inner.kind, ValueKind::Conditional { .. }) {
+                    let ValueKind::Conditional {
+                        condition,
+                        then_value,
+                        else_value,
+                    } = inner.kind
+                    else {
+                        unreachable!("the guard matched a conditional");
+                    };
+                    return self.settle_materialized_conditional(
+                        ty,
+                        temp,
+                        destination,
+                        *condition,
+                        *then_value,
+                        *else_value,
+                        adopting,
+                        move_outs,
+                        value_move_outs,
+                    );
+                }
+                let inner = match inner.kind {
+                    ValueKind::Index { .. }
+                    | ValueKind::Member { .. }
+                    | ValueKind::Cast { .. }
+                    | ValueKind::Binary {
+                        op: BinaryOp::Div | BinaryOp::Rem,
+                        ..
+                    } => self.settle_branch_expression(*inner, true, true),
+                    _ => self.settle_deferred_value(*inner),
+                };
                 let target = match (temp, destination) {
                     (Some(temp), None) => Place {
                         base: ir::PlaceBase::Temp(temp),
@@ -344,15 +432,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         value: inner,
                     });
                 } else {
-                    self.emit(Statement::Assign {
-                        target,
-                        value: inner,
-                    });
+                    self.emit_assigned_into_target(&target, inner);
                 }
                 for place in move_outs {
                     self.emit(Statement::MoveOut { place });
                 }
                 for value in value_move_outs {
+                    let value = self.settle_deferred_value(value);
                     self.emit(Statement::MoveOutValue { value });
                 }
                 result
@@ -406,10 +492,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 args,
                 receiver,
             } => {
-                let receiver = receiver.map(|receiver| Box::new(self.settle_operand_effect(*receiver)));
+                let receiver =
+                    receiver.map(|receiver| Box::new(self.settle_call_operand(*receiver)));
                 let args = args
                     .into_iter()
-                    .map(|arg| self.settle_operand_effect(arg))
+                    .map(|arg| self.settle_call_operand(arg))
                     .collect();
                 Value::new(
                     ty,
@@ -422,10 +509,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::ClosureCall { callable, args } => {
-                let callable = self.settle_operand_effect(*callable);
+                let callable = self.settle_deferred_value(*callable);
+                let callable = if matches!(callable.kind, ValueKind::Closure { .. }) {
+                    callable
+                } else {
+                    self.ensure_pure_operand(callable)
+                };
                 let args = args
                     .into_iter()
-                    .map(|arg| self.settle_operand_effect(arg))
+                    .map(|arg| self.settle_call_operand(arg))
                     .collect();
                 Value::new(
                     ty,
@@ -443,35 +535,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Value::new(ty, ValueKind::Closure { site, captures })
             }
             ValueKind::StructLit { name, fields } => {
-                let fields = fields
-                    .into_iter()
-                    .map(|(field, value)| (field, self.settle_deferred_value(value)))
-                    .collect();
-                Value::new(ty, ValueKind::StructLit { name, fields })
+                let value = Value::new(ty, ValueKind::StructLit { name, fields });
+                self.settle_branch_expression(value, false, true)
             }
             ValueKind::ArrayLit { elements, fill } => {
-                let elements = elements
-                    .into_iter()
-                    .map(|element| self.settle_deferred_value(element))
-                    .collect();
-                let fill = fill.map(|fill| Box::new(self.settle_deferred_value(*fill)));
-                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+                let value = Value::new(ty, ValueKind::ArrayLit { elements, fill });
+                self.settle_branch_expression(value, false, true)
             }
             ValueKind::TemplateBuild(pieces) => {
-                let pieces = pieces
-                    .into_iter()
-                    .map(|piece| match piece {
-                        TemplatePart::Literal(text) => TemplatePart::Literal(text),
-                        TemplatePart::Placeholder { value, owned, form } => {
-                            TemplatePart::Placeholder {
-                                value: self.settle_deferred_value(value),
-                                owned,
-                                form,
-                            }
-                        }
-                    })
-                    .collect();
-                Value::new(ty, ValueKind::TemplateBuild(pieces))
+                let value = Value::new(ty, ValueKind::TemplateBuild(pieces));
+                self.settle_branch_expression(value, false, true)
             }
             ValueKind::Intrinsic {
                 name,
@@ -540,11 +613,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::Len { value: inner, form } => {
-                let inner = self.settle_operand_effect(*inner);
+                let inner = match form {
+                    ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
+                        if Self::len_folded_operand_has_effect(&inner) {
+                            Box::new(self.settle_operand_effect(*inner))
+                        } else {
+                            inner
+                        }
+                    }
+                    ir::LenForm::Zero => inner,
+                    _ => Box::new(self.settle_operand_effect(*inner)),
+                };
                 Value::new(
                     ty,
                     ValueKind::Len {
-                        value: Box::new(inner),
+                        value: inner,
                         form,
                     },
                 )
@@ -565,6 +648,211 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             other => Value::new(ty, other),
         }
+    }
+
+    /// Lowers a materialized conditional into explicit branch blocks.
+    ///
+    /// The condition runs once, each arm fills the materialization target on
+    /// its own path, and an owned projection arm moves its selected member out
+    /// of the source root. This is the evaluated-path form of a deferred
+    /// conditional carrier, so the skipped arm never runs and the chosen arm
+    /// releases the source it moves from only once.
+    fn settle_materialized_conditional(
+        &mut self,
+        ty: Ty,
+        temp: Option<ir::TempId>,
+        destination: Option<Place>,
+        condition: Value,
+        then_value: Value,
+        else_value: Value,
+        adopting: bool,
+        move_outs: Vec<Place>,
+        value_move_outs: Vec<Value>,
+    ) -> Value {
+        let target = match (temp, destination) {
+            (Some(temp), None) => Place {
+                base: ir::PlaceBase::Temp(temp),
+                projections: Vec::new(),
+                ty: ty.clone(),
+            },
+            (_, Some(place)) => place,
+            (None, None) => {
+                unreachable!("a materialization names a temporary or a destination")
+            }
+        };
+        let target_temp = match (&target.base, target.projections.is_empty()) {
+            (ir::PlaceBase::Temp(temp), true) => Some(*temp),
+            _ => None,
+        };
+        let condition = self.settle_branch_expression(condition, false, true);
+        let cond_ty = condition.ty.clone();
+        let cond_value = if Self::is_settled_pure(&condition) {
+            condition
+        } else {
+            let id = self.new_temp(cond_ty.clone());
+            let place = Place {
+                base: ir::PlaceBase::Temp(id),
+                projections: Vec::new(),
+                ty: cond_ty.clone(),
+            };
+            self.emit_value_into_target(place.clone(), condition, false);
+            Value::new(cond_ty, ValueKind::Place(place))
+        };
+        let then_block = self.new_block();
+        let else_block = self.new_block();
+        let join = self.new_block();
+        self.terminate(Terminator::Branch {
+            condition: cond_value,
+            on_true: then_block,
+            on_false: else_block,
+            shape: BranchShape::If { join },
+        });
+        self.switch_to(then_block);
+        self.store_conditional_materialize_arm(&target, target_temp, then_value, adopting);
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(else_block);
+        self.store_conditional_materialize_arm(&target, target_temp, else_value, adopting);
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(join);
+        for place in move_outs {
+            self.emit(Statement::MoveOut { place });
+        }
+        for value in value_move_outs {
+            let value = self.settle_deferred_value(value);
+            self.emit(Statement::MoveOutValue { value });
+        }
+        match target_temp {
+            Some(temp) => Value::new(ty, ValueKind::Temp(temp)),
+            None => Value::new(ty, ValueKind::Place(target)),
+        }
+    }
+
+    /// Stores one arm of a materialized conditional into its target.
+    fn store_conditional_materialize_arm(
+        &mut self,
+        target: &Place,
+        target_temp: Option<ir::TempId>,
+        arm: Value,
+        adopting: bool,
+    ) {
+        let arm = self.settle_branch_expression(arm, true, true);
+        if let Some(temp) = target_temp {
+            let _ = self.settle_consumed_arm(arm, Some(temp));
+        } else if adopting {
+            self.emit(Statement::Adopt {
+                target: target.clone(),
+                value: arm,
+            });
+        } else {
+            self.emit_assigned_into_target(target, arm);
+        }
+    }
+
+    /// Settles one call receiver or argument on its evaluated path.
+    ///
+    /// A call receiver or argument must carry no effect form, but a trapping
+    /// read may stay an indexed expression once its checks are emitted. An
+    /// owned element read passed to a read-only parameter stays a read of the
+    /// container, with no move into a temporary, while an effect form still
+    /// binds to a statement temporary at its source position.
+    fn settle_call_operand(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::Index { base, index } => self.settle_call_index_operand(ty, *base, *index),
+            ValueKind::Member { base, name } => {
+                let base = self.settle_call_operand(*base);
+                Value::new(
+                    ty,
+                    ValueKind::Member {
+                        base: Box::new(base),
+                        name,
+                    },
+                )
+            }
+            ValueKind::Unary {
+                op: UnaryOp::Deref,
+                operand,
+            } => {
+                let operand = self.settle_call_operand(*operand);
+                Value::new(
+                    ty,
+                    ValueKind::Unary {
+                        op: UnaryOp::Deref,
+                        operand: Box::new(operand),
+                    },
+                )
+            }
+            other => {
+                let value = self.settle_deferred_value(Value::new(ty, other));
+                if Self::is_call_operand_effect_free(&value) {
+                    value
+                } else {
+                    self.materialize_check_result(value)
+                }
+            }
+        }
+    }
+
+    /// Emits the deferred bounds checks of an indexed call operand while
+    /// keeping the indexed read itself in place.
+    fn settle_call_index_operand(&mut self, ty: Ty, base: Value, index: Value) -> Value {
+        let base = match &base.kind {
+            ValueKind::Index { .. } | ValueKind::Member { .. } | ValueKind::Unary { .. } => {
+                self.settle_call_operand(base)
+            }
+            _ => {
+                let base = self.settle_deferred_value(base);
+                if Self::is_call_operand_effect_free(&base) {
+                    base
+                } else {
+                    self.materialize_check_result(base)
+                }
+            }
+        };
+        let index = self.settle_check_operand(index);
+        let fixed_array_base = matches!(
+            &base.ty.kind,
+            TyKind::Array { extents, .. } if extents.iter().all(Option::is_some)
+        );
+        let check_base = if fixed_array_base {
+            if Self::is_check_pure_value(&base) {
+                base.clone()
+            } else {
+                Value::new(base.ty.clone(), ValueKind::Aggregate)
+            }
+        } else if Self::is_check_pure_value(&base) {
+            base.clone()
+        } else if let Some(place) = self.value_place(&base) {
+            Value::new(base.ty.clone(), ValueKind::Place(place))
+        } else {
+            self.purify_check_operand(base.clone())
+        };
+        let check_base = if Self::is_check_pure_value(&check_base) {
+            check_base
+        } else {
+            self.materialize_pure_operand(check_base)
+        };
+        self.emit(Statement::Check {
+            code: crate::ir::CheckCode::Bounds,
+            operands: crate::ir::CheckOperands::Bounds {
+                base: check_base,
+                index: index.clone(),
+            },
+        });
+        Value::new(
+            ty,
+            ValueKind::Index {
+                base: Box::new(base),
+                index: Box::new(index),
+            },
+        )
+    }
+
+    /// True when a call operand carries no effect form or update; a trapping
+    /// read is allowed because its check statement runs before the call.
+    fn is_call_operand_effect_free(value: &Value) -> bool {
+        !Self::value_has_effect_form(value)
+            && !matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
     }
 
     /// Settles an operand position of an effectful expression and ensures the
@@ -615,9 +903,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && Self::is_settled_pure(right)
             }
             ValueKind::Cast { value: inner, .. } => {
-                let float_to_int = value.ty.is_integer()
-                    && inner.ty.is_numeric()
-                    && !inner.ty.is_integer();
+                let float_to_int = super::checks::cast_may_need_float_check(&value.ty, &inner.ty);
                 !float_to_int && Self::is_settled_pure(inner)
             }
             ValueKind::Conditional {
@@ -653,6 +939,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// value the check condition and the operation may both read.
     fn settle_check_operand(&mut self, value: Value) -> Value {
         let value = self.settle_deferred_value(value);
+        // A fixed-array projection over a settled conditional has no C
+        // lvalue for a bound or copy. Distribute it into the arms after the
+        // condition and its arm fills settled, so the copy stays on the
+        // evaluated path and addresses each arm's own storage.
+        let value = if value.ty.is_fixed_array() && self.roots_in_conditional(&value) {
+            self.bind_fixed_array_root(value)
+        } else {
+            value
+        };
         if Self::is_pure_check_operand(&value) {
             return value;
         }
@@ -676,8 +971,35 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Settles an effect form into a statement temporary when it is still
+    /// nested or not allowed as a value, returning a pure result.
+    pub(super) fn settle_effect_to_temp(&mut self, value: Value) -> Value {
+        if Self::value_has_effect_form(&value)
+            || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
+        {
+            return self.materialize_check_result(value);
+        }
+        value
+    }
+
+    /// Prepares one branch result for assignment to the shared result
+    /// temporary. A call or closure may stand as the whole right-hand side, so
+    /// it is assigned directly instead of through a second copy temporary.
+    fn settle_branch_result(&mut self, value: Value) -> Value {
+        if matches!(
+            value.kind,
+            ValueKind::Call { .. }
+                | ValueKind::ClosureCall { .. }
+                | ValueKind::Closure { .. }
+                | ValueKind::Text { .. }
+        ) {
+            return value;
+        }
+        self.settle_effect_to_temp(value)
+    }
+
     /// Stores one check result in a statement temporary and returns it.
-    pub(super) fn materialize_check_result(&mut self, value: Value) -> Value {
+    pub(in crate::own) fn materialize_check_result(&mut self, value: Value) -> Value {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
         self.mark_destination_temp(temp);
@@ -687,10 +1009,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        self.emit(Statement::Assign {
-            target: place,
-            value,
-        });
+        let saved_force = self.force_checks;
+        self.force_checks = false;
+        self.emit_value_into_target(place, value, false);
+        self.force_checks = saved_force;
         Value::new(ty, ValueKind::Temp(temp))
     }
 
@@ -731,10 +1053,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     projections: Vec::new(),
                     ty: cond_ty.clone(),
                 };
-                self.emit(Statement::Assign {
-                    target: cond_place,
-                    value: condition,
-                });
+                self.emit_value_into_target(cond_place, condition, false);
                 Value::new(cond_ty, ValueKind::Temp(cond_temp))
             }
         };
@@ -750,17 +1069,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         });
         self.switch_to(then_block);
         let then_value = self.settle_deferred_value(then_value);
-        self.emit(Statement::Assign {
-            target: result_place.clone(),
-            value: then_value,
-        });
+        let then_value = self.settle_branch_result(then_value);
+        self.emit_assigned_into_target(&result_place, then_value);
         self.terminate(Terminator::Goto(join));
         self.switch_to(else_block);
         let else_value = self.settle_deferred_value(else_value);
-        self.emit(Statement::Assign {
-            target: result_place,
-            value: else_value,
-        });
+        let else_value = self.settle_branch_result(else_value);
+        self.emit_assigned_into_target(&result_place, else_value);
         self.terminate(Terminator::Goto(join));
         self.switch_to(join);
         Value::new(ty, ValueKind::Temp(result_id))
@@ -790,10 +1105,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     projections: Vec::new(),
                     ty: cond_ty.clone(),
                 };
-                self.emit(Statement::Assign {
-                    target: cond_place,
-                    value: left,
-                });
+                self.emit_value_into_target(cond_place, left, false);
                 Value::new(cond_ty, ValueKind::Temp(cond_temp))
             }
         };
@@ -815,27 +1127,93 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         });
         self.switch_to(right_block);
         let right = self.settle_deferred_value(right);
-        self.emit(Statement::Assign {
-            target: result_place.clone(),
-            value: right,
-        });
+        let right = self.settle_branch_result(right);
+        self.emit_assigned_into_target(&result_place, right);
         self.terminate(Terminator::Goto(join));
         self.switch_to(short_block);
-        self.emit(Statement::Assign {
-            target: result_place,
-            value: Value::new(ty.clone(), ValueKind::Bool(!and)),
-        });
+        self.emit_assigned_into_target(&result_place, Value::new(ty.clone(), ValueKind::Bool(!and)));
         self.terminate(Terminator::Goto(join));
         self.switch_to(join);
         Value::new(ty, ValueKind::Temp(result_id))
     }
 
 
+    /// True when a loop condition carries a guarded materialization in a
+    /// direct `len` operand position, which the planned refill path must keep.
+    fn loop_condition_keeps_materialize(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Materialize { value: inner, .. } => {
+                matches!(
+                    inner.kind,
+                    ValueKind::Call { .. }
+                        | ValueKind::ClosureCall { .. }
+                        | ValueKind::Text { .. }
+                ) && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
+            }
+            ValueKind::Conditional { .. }
+            | ValueKind::StructLit { .. }
+            | ValueKind::ArrayLit { .. }
+            | ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. }
+            | ValueKind::Closure { .. }
+            | ValueKind::Intrinsic { .. }
+            | ValueKind::DiscardThen { .. } => false,
+            ValueKind::Binary { left, right, .. } => {
+                self.loop_condition_keeps_materialize(left)
+                    || self.loop_condition_keeps_materialize(right)
+            }
+            ValueKind::Unary { operand, .. } => self.loop_condition_keeps_materialize(operand),
+            ValueKind::Member { .. } | ValueKind::Index { .. } => false,
+            ValueKind::Cast { value: inner, .. }
+            | ValueKind::IsNaN(inner)
+            | ValueKind::Len { value: inner, .. } => {
+                self.loop_condition_keeps_materialize(inner)
+            }
+            ValueKind::RawView { pointer, length, .. } => {
+                self.loop_condition_keeps_materialize(pointer)
+                    || self.loop_condition_keeps_materialize(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.loop_condition_keeps_materialize(source)
+                    || self.loop_condition_keeps_materialize(lo)
+                    || self.loop_condition_keeps_materialize(hi)
+            }
+            _ => false,
+        }
+    }
+
     /// Settles check work in a loop condition into statements in the loop
     /// head when no branch structure is needed. Returns `None` when the
     /// condition carries no check work or needs branch lowering (which stays
     /// on the planned-guard path for now).
     pub(in crate::own) fn settle_loop_condition_checks(&mut self, value: &mut Value) -> bool {
+        if self.loop_condition_keeps_materialize(value) {
+            return false;
+        }
+        if Self::value_needs_effect_split(value) {
+            let before_block = self.builder.current();
+            let pending = std::mem::replace(
+                value,
+                Value::new(Ty::unknown(), ValueKind::Aggregate),
+            );
+            let ty = pending.ty.clone();
+            let result = self.new_temp(ty.clone());
+            let place = Place {
+                base: ir::PlaceBase::Temp(result),
+                projections: Vec::new(),
+                ty: ty.clone(),
+            };
+            let saved_force = self.force_checks;
+            self.force_checks = true;
+            self.emit_value_into_target(place, pending, false);
+            self.force_checks = saved_force;
+            *value = Value::new(ty, ValueKind::Temp(result));
+            if self.builder.current() != before_block {
+                self.arm_settles += 1;
+            }
+            return true;
+        }
         let scalar_effect = self.can_split_type(&value.ty)
             && self.effect_without_owners(value)
             && self.has_effect_value(value);
@@ -1023,10 +1401,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// result owns nothing, so it can move into a branch-local assignment.
     fn branch_work_owner_free(&self, value: &Value) -> bool {
         if !matches!(value.kind, ValueKind::Place(_) | ValueKind::Temp(_))
-            && (self.owns_drop(&value.ty)
-                || self.maybe_owns(&value.ty)
-                || value.ty.is_unknown()
-                || value.ty.is_fixed_array())
+            && value.ty.is_unknown()
         {
             return false;
         }
@@ -1083,6 +1458,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.owner_free_result(&value.ty)
                     && self.branch_work_owner_free(pointer)
                     && self.branch_work_owner_free(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.branch_work_owner_free(source)
+                    && self.branch_work_owner_free(lo)
+                    && self.branch_work_owner_free(hi)
             }
             ValueKind::StructLit { fields, .. } => fields
                 .iter()
@@ -1287,9 +1667,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Cast { value: inner, .. } => {
                 let target = &value.ty;
                 let source = &inner.ty;
-                let range = (target.is_integer() || target.is_unknown())
-                    && source.is_numeric()
-                    && !source.is_integer();
+                let range = super::checks::cast_may_need_float_check(target, source);
                 range || self.split_safe_check_work(inner)
             }
             ValueKind::Intrinsic { name, args, .. } => {

@@ -86,6 +86,7 @@ impl<'a> Emitter<'a> {
         self.value_aliases.clear();
         self.pending_labels.clear();
         self.suppress_output = true;
+        self.reset_statement_lines();
         self.emitted.clear();
         self.defer_copies.clear();
         self.active_defers.clear();
@@ -95,6 +96,7 @@ impl<'a> Emitter<'a> {
         self.deferred_result_store = false;
         self.emit_regions(function, has_cleanup);
         self.suppress_output = false;
+        self.end_statement_lines();
         self.emitted.clear();
         self.defer_copies.clear();
         self.active_defers.clear();
@@ -102,7 +104,9 @@ impl<'a> Emitter<'a> {
         self.copy_region = None;
         self.used_rung_labels.clear();
         self.deferred_result_store = false;
+        self.reset_statement_lines();
         self.emit_regions(function, has_cleanup);
+        self.end_statement_lines();
     }
 
     /// Records the reachable blocks and the entry of every structured loop.

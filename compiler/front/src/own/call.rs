@@ -703,6 +703,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 values.push(value);
             }
         }
+        // The callable value of an expression callee runs before the written
+        // arguments. A call or other effect form producing the function value
+        // settles into a statement temporary in eager positions, so the outer
+        // call reads a pure receiver and evaluation order stays left-to-right.
+        let eager_receiver = self.defer_move_outs == 0
+            && (!self.in_loop_condition || self.loop_condition_statements);
+        let receiver = match receiver {
+            Some(value) if eager_receiver => Some(self.settle_argument_effect(value)),
+            other => other,
+        };
         // An update inside an argument runs at its own position: evaluation
         // is strictly left-to-right, and C leaves the order of argument
         // evaluations unspecified. Each position-dependent argument binds to
@@ -721,6 +731,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let pin_argument = pin_updates || pin_store || argument_pins[position];
             let value = self.lower_value(&arg.value);
             let value = self.settle_scalar_child(value);
+            let value = if matches!(value.kind, ValueKind::Closure { .. })
+                && self.defer_move_outs == 0
+                && (!self.in_loop_condition || self.loop_condition_statements)
+            {
+                let ty = value.ty.clone();
+                self.materialize_value_type(value, ty)
+            } else {
+                value
+            };
             // An accepted capturing callback is a two-word value that cannot
             // reach the C function pointer directly. Materialize it into a
             // statement temporary here, at its own argument position, and
@@ -1437,6 +1456,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                         if self.defer_move_outs == 0 && !self.in_loop_condition {
                             self.evaluate_len_operand_effects(base);
+                        } else {
+                            // The receiver is evaluated only on the path that
+                            // reaches this dot call: carry its bounds checks
+                            // and effects in a deferred discard value, exactly
+                            // as the free `len(expr)` spelling does.
+                            let effects = self.lower_len_operand_effects_value(base);
+                            return Some((
+                                Ty::usize_ty(),
+                                ValueKind::DiscardThen {
+                                    effects: Box::new(effects),
+                                    value: Box::new(Value {
+                                        ty: Ty::usize_ty(),
+                                        occurrence: None,
+                                        kind: ValueKind::Int(extent as i128),
+                                    }),
+                                },
+                            ));
                         }
                     }
                 }

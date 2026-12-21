@@ -315,10 +315,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         );
         self.bindings[id].used = true;
         let place = self.binding_place(id);
-        self.emit(Statement::Assign {
-            target: place.clone(),
-            value,
-        });
+        self.emit_value_into_target(place.clone(), value, false);
         Value::new(place.ty.clone(), ValueKind::Place(place))
     }
 
@@ -391,7 +388,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// where the lowered expression is evaluated. When the temporary's type
     /// owns storage it joins the statement's pending release list.
     pub(in crate::own) fn materialize_value_type(&mut self, value: Value, ty: Ty) -> Value {
+        let carried = self.carried_view_owners(&value, false);
         let temp = self.new_temp(ty.clone());
+        if !carried.is_empty() {
+            self.temp_carried_owners.insert(temp, carried);
+        }
         self.mark_destination_temp(temp);
         self.register_pending_release(temp, &ty);
         let place = Place {
@@ -399,10 +400,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        self.emit(Statement::Assign {
-            target: place,
-            value,
-        });
+        self.emit_value_into_target(place, value, false);
         Value::new(ty, ValueKind::Temp(temp))
     }
 

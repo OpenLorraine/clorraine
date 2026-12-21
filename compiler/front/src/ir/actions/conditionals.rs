@@ -218,6 +218,16 @@ impl Planner<'_, '_, '_> {
                 }
                 field_starts.push(operations.len());
             }
+            ValueKind::ArrayLit { elements, .. } if destination.fixed_array => {
+                if let (Some(target), Some(whole)) = (destination.place, destination.target) {
+                    let arm_ty = self.value_type(arm);
+                    if let Err(error) = self.plan_array_elements(site, Some(target), whole, &arm_ty, elements, &mut operations) {
+                        self.deferred_error.get_or_insert(error);
+                    }
+                } else {
+                    self.source_clears(site, arm, &mut operations);
+                }
+            }
             _ => self.source_clears(site, arm, &mut operations),
         }
         self.clear_temps = saved;
@@ -293,7 +303,9 @@ impl Planner<'_, '_, '_> {
                     || self.consumes_saved(operand, saved, materialized)
             }
             ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| self.consumes_saved(arg, saved, materialized)),
-            ValueKind::Len { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
+            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
+                self.consumes_saved(inner, saved, materialized)
+            }
             ValueKind::RawView { pointer, length, .. } => {
                 self.consumes_saved(pointer, saved, materialized)
                     || self.consumes_saved(length, saved, materialized)
@@ -357,7 +369,9 @@ impl Planner<'_, '_, '_> {
             let field_ty = self.value_type(field);
             if field_ty.is_fixed_array()
                 || (self.owns(&field_ty)
-                    && (matches!(field.kind, ValueKind::Conditional { .. }) || value_moves_pointee(field)))
+                    && (matches!(field.kind, ValueKind::Conditional { .. })
+                        || value_moves_pointee(field)
+                        || super::analysis::arm_has_storage_root(field)))
             {
                 return true;
             }

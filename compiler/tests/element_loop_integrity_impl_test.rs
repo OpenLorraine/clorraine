@@ -295,11 +295,11 @@ func main(): i32 {
     let scratch = ScratchDir::new("ei4");
     let emitted = emit_host("ei4", &scratch, source);
     assert!(
-        emitted.contains("for (; (__cl_tmp0 < 2); __cl_tmp0 = (__cl_tmp0 + 1u))"),
+        emitted.contains("for (; (__cl_tmp0 < 2u); __cl_tmp0 = (__cl_tmp0 + 1u))"),
         "ei4: the outer header should carry the outer increment"
     );
     assert!(
-        emitted.contains("for (; (__cl_tmp2 < 3); __cl_tmp2 = (__cl_tmp2 + 1u))"),
+        emitted.contains("for (; (__cl_tmp2 < 3u); __cl_tmp2 = (__cl_tmp2 + 1u))"),
         "ei4: the inner header should carry the inner increment"
     );
     assert_eq!(

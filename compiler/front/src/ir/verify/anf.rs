@@ -129,6 +129,29 @@ fn check_rhs(function: &str, at: &dyn Fn() -> String, value: &Value) -> Result<(
             Ok(())
         }
         ValueKind::Text { value, .. } => check_no_effects(function, at, value),
+        // A closure value or a call through one is a statement-level effect
+        // form like a call during the lowering migration; only its captures
+        // and arguments must stay pure here.
+        ValueKind::Closure { captures, .. } => {
+            for capture in captures {
+                check_no_effects(function, at, capture)?;
+            }
+            Ok(())
+        }
+        ValueKind::ClosureCall { callable, args } => {
+            match &callable.kind {
+                ValueKind::Closure { captures, .. } => {
+                    for capture in captures {
+                        check_no_effects(function, at, capture)?;
+                    }
+                }
+                _ => check_no_effects(function, at, callable)?,
+            }
+            for arg in args {
+                check_no_effects(function, at, arg)?;
+            }
+            Ok(())
+        }
         _ => check_no_effects(function, at, value),
     }
 }

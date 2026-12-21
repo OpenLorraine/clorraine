@@ -220,6 +220,7 @@ fn verify_in(
     let context = crate::ir::concrete::Context {
         types,
         lifted: ownership.monomorphization.lifted_specializations(),
+        loaded: None,
     };
     check_counts(program, plan)?;
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
@@ -320,6 +321,7 @@ pub fn verify_with_fault(
     let context = crate::ir::concrete::Context {
         types,
         lifted: ownership.monomorphization.lifted_specializations(),
+        loaded: None,
     };
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
@@ -357,6 +359,7 @@ pub(super) fn verify_limited(
     let context = crate::ir::concrete::Context {
         types,
         lifted: ownership.monomorphization.lifted_specializations(),
+        loaded: None,
     };
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {

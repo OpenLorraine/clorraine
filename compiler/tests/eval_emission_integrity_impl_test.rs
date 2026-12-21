@@ -200,7 +200,8 @@ func main(): i32 {
         &emitted,
         &[
             "i32 __cl_tmp0[2] = {0};",
-            "cl_spec_eei_initelement_mk(__cl_tmp0);",
+            "cl_spec_eei_initelement_mk(__cl_call);",
+            "memcpy(&(__cl_tmp0), &(__cl_call), sizeof(__cl_tmp0));",
             "cl_spec_eei_initelement_b = __cl_tmp0[1];",
         ],
     );
@@ -316,9 +317,9 @@ func main(): i32 {
         &[
             "__cl_tmp0 = cl_spec_eei_initcond_pick();",
             "if (__cl_tmp0) {",
-            "cl_spec_eei_initcond_mk(__cl_arm);",
-            "memcpy(&(cl_spec_eei_initcond_g), &(__cl_arm), sizeof(cl_spec_eei_initcond_g));",
-            "cl_zero(&__cl_arm);",
+            "cl_spec_eei_initcond_mk(__cl_call_1);",
+            "memcpy(&(cl_spec_eei_initcond_g), &(__cl_call_1), sizeof(cl_spec_eei_initcond_g));",
+            "cl_zero(&__cl_call_1);",
             "memcpy(&(cl_spec_eei_initcond_g), &(cl_spec_eei_initcond_y), sizeof(cl_spec_eei_initcond_g));",
         ],
     );
@@ -450,7 +451,15 @@ func main(): i32 {
         &emitted,
         &[
             "i32 __cl_tmp0[2] = {0};",
-            "cl_spec_eei_shortcircuit_x = (cl_spec_eei_shortcircuit_f() && ((cl_spec_eei_shortcircuit_mk(__cl_tmp0)), (__cl_tmp0[0] == 1)));",
+            "__cl_tmp1 = cl_spec_eei_shortcircuit_f();",
+            "if (__cl_tmp1) {",
+            "cl_spec_eei_shortcircuit_mk(__cl_call_1);",
+            "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
+            "__cl_tmp3 = __cl_tmp0[0];",
+            "__cl_tmp2 = (__cl_tmp3 == 1);",
+            "} else {",
+            "__cl_tmp2 = 0;",
+            "cl_spec_eei_shortcircuit_x = __cl_tmp2;",
         ],
     );
     let output = run_host("pin-shortcircuit-run", skipped);
@@ -504,10 +513,14 @@ func main(): i32 {
 "#;
     let emitted = emit_host("pin-or-result", source);
     assert!(
-        emitted.contains(
-            "cl_spec_eei_orresult_x = (cl_spec_eei_orresult_f() || ((cl_spec_eei_orresult_mk(__cl_tmp0)), (__cl_tmp0[0] == 1)));"
-        ),
-        "pin-or-result: the left-decided result preserves the short-circuit form"
+        emitted.contains("__cl_tmp1 = cl_spec_eei_orresult_f();")
+            && emitted.contains("if (__cl_tmp1) {")
+            && emitted.contains("__cl_tmp2 = 1;")
+            && emitted.contains("cl_spec_eei_orresult_mk(__cl_call_1);")
+            && emitted.contains("__cl_tmp3 = __cl_tmp0[0];")
+            && emitted.contains("__cl_tmp2 = (__cl_tmp3 == 1);")
+            && emitted.contains("cl_spec_eei_orresult_x = __cl_tmp2;"),
+        "pin-or-result: the left-decided result preserves the short-circuit branch form"
     );
     assert_run_exit("pin-or-result-run", source, 1);
 }

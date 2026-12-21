@@ -84,8 +84,15 @@ pub(super) fn apply_conditional_steps_deep(value: Value, steps: &[ConditionalPro
         } => {
             let then_value = apply_conditional_steps_deep(*then_value, steps);
             let else_value = apply_conditional_steps_deep(*else_value, steps);
+            let projected_ty = steps
+                .first()
+                .map(|step| match step {
+                    ConditionalProjectionStep::Field { ty, .. }
+                    | ConditionalProjectionStep::Index { ty, .. } => ty.clone(),
+                })
+                .unwrap_or(value.ty);
             Value::new(
-                value.ty,
+                projected_ty,
                 ValueKind::Conditional {
                     condition,
                     then_value: Box::new(then_value),

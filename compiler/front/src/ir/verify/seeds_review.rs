@@ -7,8 +7,7 @@ use super::seeds::{caught, clean, drops, named, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
 use crate::ir::actions::{Operation, RecipeId, Target};
-use crate::ir::concrete::for_each_operand;
-use crate::ir::{Place, PlaceBase, Statement, ValueKind};
+use crate::ir::{Place, PlaceBase, Statement};
 use crate::types::Ty;
 
 const EAT: &str = r#"module t;
@@ -23,22 +22,19 @@ func f(): i32 {
 func main(): i32 { return f(); }
 "#;
 
-/// The fills that move a literal's fields out of their owners, removed from
-/// the plan: the graph still moves them, so the owners stay full.
+/// The move-outs that empty a literal's field sources, removed from the
+/// plan: the graph still moves them, so the owners stay full.
 #[test]
 fn nested_fills_missing_from_the_plan_are_reported() {
     clean(EAT);
     let result = seeded(EAT, |_| {}, |fixture, plan| {
-        let mut moving = Vec::new();
-        for_each_operand(fixture.graph("t::f"), |site, value| {
-            if matches!(&value.kind, ValueKind::Materialize { move_outs, .. } if !move_outs.is_empty()) {
-                moving.push(site.clone());
-            }
+        let moving = sites(fixture.graph("t::f"), |statement| {
+            matches!(statement, Statement::MoveOut { place } if matches!(&place.base, PlaceBase::Local(name) if name == "s" || name == "t"))
         });
         assert!(moving.len() >= 2, "both fields move their owners: {moving:?}");
         let body = &mut plan.bodies_mut()[fixture.index("t::f")];
         for site in &moving {
-            assert!(body.sites_mut().remove(site).is_some(), "the fill at {site:?} is planned");
+            assert!(body.sites_mut().remove(site).is_some(), "the move-out at {site:?} is planned");
         }
     });
     assert_eq!(caught(result, "t::f"), Invariant::MissingSourceEmptying);

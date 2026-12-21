@@ -261,7 +261,7 @@ fn should_fill_a_loop_condition_update_before_every_test_when_the_condition_upda
     assert_contains(
         tag,
         looped,
-        "    while (1) {\n    __cl_tmp0 = n;\n    n = (i32)((u32)__cl_tmp0 + (u32)1);\n    if (!((__cl_tmp0 < 3))) break;",
+        "    while (1) {\n    __cl_tmp0 = n;\n    n = (i32)((u32)__cl_tmp0 + (u32)1);\n    __cl_tmp1 = (__cl_tmp0 < 3);\n    if (!(__cl_tmp1)) break;",
     );
     let done = function_body(tag, &emitted, "_doTest(void)\n{");
     assert_contains(tag, done, "__cl_tmp0 = j;\n");
@@ -1033,10 +1033,11 @@ fn should_read_the_old_element_first_when_a_compound_right_side_can_change_it() 
     let emitted = without_line_directives(&emit(tag, "host", REVIEW_SOURCE));
     let body = function_body(tag, &emitted, "cl_spec_eotimpl_review_compound(void)\n{");
     assert_contains(tag, body, "__cl_tmp1 = cl_spec_eotimpl_review_garr[__cl_tmp0];");
+    assert_contains(tag, body, "__cl_tmp2 = cl_spec_eotimpl_review_setArr();");
     assert_contains(
         tag,
         body,
-        "= (i32)((u32)__cl_tmp1 + (u32)cl_spec_eotimpl_review_setArr());",
+        "= (i32)((u32)__cl_tmp1 + (u32)__cl_tmp2);",
     );
 }
 
@@ -1451,8 +1452,12 @@ fn should_split_a_draining_flat_loop_condition_before_the_callable_designator() 
     let tag = "flatsplit";
     let emitted = without_line_directives(&emit(tag, "host", FLAT_SPLIT_SOURCE));
     let body = function_body(tag, &emitted, "cl_spec_eotimpl_flatsplit_looped(bool c, ClH a, i32 k)\n{");
-    assert_contains(tag, body, "    __cl_tmp1 = (i < k);\n    if (__cl_tmp1) {\n    bool __cl_loopcond_1 = c;");
-    assert_contains(tag, body, "    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp1 = (((__cl_loopcond_1 ? __cl_tmp0 : a).call)(5) > 0);\n    }");
+    assert_contains(tag, body, "    __cl_tmp2 = (i < k);\n    if (__cl_tmp2) {\n    __cl_tmp3 = c;\n    if (__cl_tmp3) {");
+    assert_contains(
+        tag,
+        body,
+        "    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0 : a).call)(5);\n    __cl_tmp1 = (__cl_tmp4 > 0);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp5 = __cl_tmp1;\n    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    if (!(__cl_tmp5)) break;",
+    );
     assert_absent(tag, body, "(__cl_tmp0 = ");
 }
 
@@ -1593,9 +1598,7 @@ fn should_keep_the_view_and_pointer_initializer_owners_as_before() {
     // after every later initializer.
     let owner = bound_local(tag, &body, "cl_std_text_stringOf(cl_str(\"held\"))");
     let release = format!("    if ({owner}) {{ FreeString({owner}); }}\n    {owner} = NULL;");
-    let tail = format!(
-        "{release}\n    if (__cl_owned1) {{ FreeString(__cl_owned1); }}\n    __cl_owned1 = NULL;\n    return;"
-    );
+    let tail = format!("{release}\n    return;");
     assert!(
         body.ends_with(&tail),
         "{tag}: the pointer global's owner must be released last:\n{body}"
@@ -1816,13 +1819,13 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    cl_spec_eotimpl_initreview_r[0] = cl_spec_eotimpl_initreview_getp()->a;\n    cl_spec_eotimpl_initreview_r[1] = cl_spec_eotimpl_initreview_next();",
+        "    __cl_tmp1 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp0 = __cl_tmp1->a;\n    __cl_tmp2 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_r[0] = __cl_tmp0;\n    cl_spec_eotimpl_initreview_r[1] = __cl_tmp2;",
     );
     // The call element runs before the later element's bounds check.
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
+        "    __cl_tmp3 = cl_spec_eotimpl_initreview_next();\n    if ((cl_spec_eotimpl_initreview_kk < 0)",
     );
     // The conditional between owning literals fills its owned carrier from
     // the chosen arm and releases the chosen string after the call.
@@ -1834,25 +1837,25 @@ fn should_pin_initializer_reads_through_pointers_and_owning_literals_at_their_po
     assert_contains(
         tag,
         &body,
-        "    __cl_arm.s = cl_std_text_stringOf(cl_str(\"x\"));",
+        "    __cl_tmp4 = cl_std_text_stringOf(cl_str(\"x\"));\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }\n    __cl_owned0.s = NULL;\n    __cl_owned0.s = __cl_tmp4;\n    __cl_tmp4 = NULL;\n    __cl_owned0.n = cl_spec_eotimpl_initreview_counter;",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_arm_1.s = cl_std_text_stringOf(cl_str(\"y\"));",
+        "    __cl_tmp5 = cl_std_text_stringOf(cl_str(\"y\"));\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }\n    __cl_owned0.s = NULL;\n    __cl_owned0.s = __cl_tmp5;\n    __cl_tmp5 = NULL;\n    __cl_owned0.n = 7;",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp1 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, __cl_tmp1);\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
+        "    __cl_tmp6 = cl_spec_eotimpl_initreview_next();\n    cl_spec_eotimpl_initreview_u = cl_spec_eotimpl_initreview_score(__cl_owned0, __cl_tmp6);\n    if (__cl_owned0.s) { FreeString(__cl_owned0.s); }",
     );
-    assert_eq!(body.matches("FreeString(").count(), 2, "{tag}: release count:\n{body}");
-    assert_eq!(body.matches("FreeString(__cl_owned0.s)").count(), 1, "{tag}: chosen release count:\n{body}");
+    assert_eq!(body.matches("FreeString(").count(), 3, "{tag}: release count:\n{body}");
+    assert_eq!(body.matches("FreeString(__cl_owned0.s)").count(), 3, "{tag}: chosen release count:\n{body}");
     // The update reads and writes through one stored pointer.
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp2 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp3 = (*(__cl_tmp2)).a;\n    *(&((*(__cl_tmp2)).a)) = (i32)((u32)__cl_tmp3 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp3;",
+        "    __cl_tmp7 = cl_spec_eotimpl_initreview_getp();\n    __cl_tmp8 = (*(__cl_tmp7)).a;\n    *(&((*(__cl_tmp7)).a)) = (i32)((u32)__cl_tmp8 + (u32)1);\n    cl_spec_eotimpl_initreview_w = __cl_tmp8;",
     );
     assert_eq!(body.matches("cl_spec_eotimpl_initreview_getp()").count(), 2, "{tag}: call count:\n{body}");
 }
@@ -1958,7 +1961,7 @@ fn should_release_a_short_circuit_temporary_after_the_initializer_store() {
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = (cl_spec_eotimpl_initshort_off || (((__cl_owned0 ? (FreeString(__cl_owned0), __cl_owned0 = NULL) : 0), (__cl_owned0 = cl_std_text_stringOf(cl_str(\"ab\")))), (cl_spec_eotimpl_initshort_size(__cl_owned0) == 2)));\n    if (__cl_tmp0) {\n    __cl_tmp1 = cl_spec_eotimpl_initshort_next();\n    } else {\n    __cl_tmp1 = 0;\n    }\n    cl_spec_eotimpl_initshort_q = __cl_tmp1;\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
+        "    __cl_tmp0 = cl_spec_eotimpl_initshort_off;\n    if (__cl_tmp0) {\n    __cl_tmp1 = 1;\n    } else {\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    __cl_owned0 = cl_std_text_stringOf(cl_str(\"ab\"));\n    __cl_tmp2 = cl_spec_eotimpl_initshort_size(__cl_owned0);\n    __cl_tmp1 = (__cl_tmp2 == 2);\n    }\n    if (__cl_tmp1) {\n    __cl_tmp3 = cl_spec_eotimpl_initshort_next();\n    } else {\n    __cl_tmp3 = 0;\n    }\n    cl_spec_eotimpl_initshort_q = __cl_tmp3;\n    if (__cl_owned0) { FreeString(__cl_owned0); }\n    __cl_owned0 = NULL;\n    cl_spec_eotimpl_initshort_after = ",
     );
 }
 
@@ -2083,25 +2086,35 @@ fn should_make_an_early_read_owning_literal_the_owner_of_its_fields() {
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_std_text_stringOf(cl_str(\"a\"));\n    __cl_tmp1 = (ClPS){ __cl_tmp0, cl_spec_eotimpl_inittake_next() };",
+        "    __cl_tmp0 = cl_std_text_stringOf(cl_str(\"a\"));\n    __cl_tmp1 = cl_spec_eotimpl_inittake_next();\n    cl_zero(&__cl_tmp2);\n    __cl_tmp2.s = __cl_tmp0;\n    __cl_tmp0 = NULL;\n    __cl_tmp2.n = __cl_tmp1;",
     );
-    assert_contains(tag, &body, "    __cl_owned0.ps[0] = __cl_tmp1;\n    cl_zero(&__cl_tmp1);");
+    assert_contains(tag, &body, "    __cl_owned0.ps[0] = __cl_tmp2;\n    cl_zero(&__cl_tmp2);");
     // A conditional argument fills its owned carrier from only the chosen arm.
     assert_contains(tag, &body, "    if (cl_spec_eotimpl_inittake_flag) {");
     assert_contains(
         tag,
         &body,
-        "    __cl_arm.s = cl_std_text_stringOf(cl_str(\"c\"));",
+        "    __cl_tmp5 = cl_std_text_stringOf(cl_str(\"c\"));",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_arm_1.s = cl_std_text_stringOf(cl_str(\"d\"));",
+        "    __cl_owned1.s = __cl_tmp5;\n    __cl_tmp5 = NULL;\n    __cl_owned1.n = cl_spec_eotimpl_inittake_counter;",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp3 = cl_spec_eotimpl_inittake_next();\n    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, __cl_tmp3);\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
+        "    __cl_tmp6 = cl_std_text_stringOf(cl_str(\"d\"));",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_owned1.s = __cl_tmp6;\n    __cl_tmp6 = NULL;\n    __cl_owned1.n = 9;",
+    );
+    assert_contains(
+        tag,
+        &body,
+        "    __cl_tmp7 = cl_spec_eotimpl_inittake_next();\n    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, __cl_tmp7);\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
     );
     // Every owner keeps its one null-guarded release; the moved copies are
     // zeroed instead.
@@ -2155,14 +2168,14 @@ fn should_check_a_field_inside_its_branch_when_an_initializer_arm_stores_a_liter
     assert_contains(
         tag,
         &body,
-        &format!("    if (__cl_tmp0) {{\n{check}\n    __cl_tmp2 = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];\n    __cl_tmp1.b = __cl_tmp2;"),
+        &format!("    if (__cl_tmp0) {{\n{check}\n    __cl_tmp1.b = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];\n    __cl_tmp1.a = 1;"),
     );
     // A conditional array field checks its element on the chosen branch,
     // after the earlier element's call.
     assert_contains(
         tag,
         &body,
-        &format!("    if (cl_spec_eotimpl_initarms_flag) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = cl_spec_eotimpl_initarms_say(1);\n{check}\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+        &format!("    __cl_tmp2 = cl_spec_eotimpl_initarms_flag;\n    if (__cl_tmp2) {{\n    __cl_tmp3 = cl_spec_eotimpl_initarms_say(1);\n    }} else {{\n    }}\n    if (__cl_tmp2) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = __cl_tmp3;\n{check}\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
     );
     assert_eq!(body.matches("cl_trap(\"E11211\"").count(), 2, "{tag}: check count:\n{body}");
 }

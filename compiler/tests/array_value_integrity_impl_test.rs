@@ -598,8 +598,12 @@ func main(): i32 {
 "#;
     let (output, emitted) = emit_build_run("ai13", source);
     assert!(
-        emitted.contains("cl_codegen_av_impl13_mk(__cl_tmp0);"),
-        "ai13: the call should write into the materialized temporary"
+        emitted.contains("cl_codegen_av_impl13_mk(__cl_call_1);"),
+        "ai13: the call should write into its hidden destination"
+    );
+    assert!(
+        emitted.contains("memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));"),
+        "ai13: the call result should copy into the materialized temporary"
     );
     assert!(
         emitted.contains("x = __cl_tmp0[1];"),
@@ -630,10 +634,12 @@ func main(): i32 {
 "#;
     let (output, emitted) = emit_build_run("ai14", source);
     assert!(
-        emitted.contains(
-            "(ok && ((cl_codegen_av_impl14_boom(__cl_tmp0)), (__cl_tmp0[0] == 1)))"
-        ),
-        "ai14: the call should be a comma operand inside the guarded condition"
+        emitted.contains("__cl_tmp1 = ok;")
+            && emitted.contains("if (__cl_tmp1) {")
+            && emitted.contains("cl_codegen_av_impl14_boom(__cl_call_1);")
+            && emitted.contains("__cl_tmp3 = __cl_tmp0[0];")
+            && emitted.contains("__cl_tmp2 = (__cl_tmp3 == 1);"),
+        "ai14: the call should stay inside the guarded branch"
     );
     assert_exit("ai14", &output, 0);
 }
@@ -708,7 +714,8 @@ func main(): i32 {
 "#,
     );
     assert!(
-        emitted.contains("((w.items[i]).len)"),
+        emitted.contains("__cl_tmp0 = w.items[i];")
+            && emitted.contains("element = (i32)((__cl_tmp0).len);"),
         "{tag}: the element length must read the view length"
     );
     assert!(
@@ -862,7 +869,10 @@ func main(): i32 {
 "#;
     let emitted = emit_host("lendotcallimpl", &scratch, dotcall);
     assert!(
-        emitted.contains("cl_codegen_av_impl_lendotcall_mk(__cl_tmp0)"),
+        emitted.contains("cl_codegen_av_impl_lendotcall_mk(__cl_call_1);")
+            && emitted.contains(
+                "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));"
+            ),
         "lendotcallimpl: the call receiver was not materialized"
     );
     assert!(

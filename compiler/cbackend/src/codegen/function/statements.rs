@@ -307,6 +307,12 @@ impl<'a> Emitter<'a> {
             }
             Statement::Discard { value } => {
                 self.emit_line_directive(span);
+                // A guarded materialization fills its temporary through the
+                // guard walk and has no separate value to discard.
+                if matches!(value.kind, ValueKind::Materialize { .. }) {
+                    self.emit_guards(value);
+                    return;
+                }
                 // A discarded literal with a fixed-array field that only a
                 // store can fill has no C initializer form: the literal is
                 // built in a statement-local destination and released.
@@ -356,7 +362,7 @@ impl<'a> Emitter<'a> {
                             declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
-                        let call = self.call_with_destination_form(self.call_form(value), 
+                        let call = self.call_with_destination_form(self.call_form(value),
                             callee,
                             &self.value_call_type_args(value, type_args),
                             args,
@@ -469,6 +475,7 @@ impl<'a> Emitter<'a> {
                     ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. }
                 ) {
                     self.emit_guards(value);
+                    self.emit_place_use_marker_at(value, "    ");
                     return;
                 }
                 self.emit_guards(value);

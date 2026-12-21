@@ -653,8 +653,14 @@ func main(): i32 {
     );
     let fresh = part(&[0, 0, 1]).expect("the second element is a part");
     assert!(
-        matches!(fresh, [actions::Operation::Store { transfer: true, .. }]),
-        "a fresh element is stored: {fresh:?}"
+        matches!(
+            fresh,
+            [
+                actions::Operation::Store { transfer: true, .. },
+                actions::Operation::Clear { target: actions::Target::Temp(_), .. }
+            ]
+        ),
+        "a fresh element moves through its adopted temporary and clears it: {fresh:?}"
     );
     let field = part(&[0, 0]).expect("the array field is a part");
     assert!(field.len() > moved.len() + fresh.len(), "the field holds its elements' work: {field:?}");
@@ -1021,10 +1027,41 @@ fn should_release_aggregate_replacements_and_stage_self_reading_literals() {
     assert!(releasing >= 2, "both replacements of b are planned");
     let reread = body("reread");
     let site = statement_site(reread, |statement| {
-        assigns(statement, "s") && matches!(statement, Statement::Assign { value, .. } if matches!(&value.kind, clc::ir::ValueKind::StructLit { fields, .. } if matches!(&fields[0].1.kind, clc::ir::ValueKind::Call { callee, .. } if callee == "nm")))
+        assigns(statement, "s")
+            && matches!(
+                statement,
+                Statement::Assign { value, .. }
+                    if matches!(
+                        &value.kind,
+                        clc::ir::ValueKind::StructLit { fields, .. }
+                            if matches!(
+                                &fields[1].1.kind,
+                                clc::ir::ValueKind::ArrayLit { elements, .. }
+                                    if matches!(elements.first().map(|element| &element.kind), Some(clc::ir::ValueKind::Int(3)))
+                            )
+                    )
+            )
     });
+    let index = match site.position {
+        clc::ir::concrete::Position::Statement(index) => index,
+        _ => panic!("the reread write is a statement"),
+    };
+    assert!(
+        reread.graph.blocks[site.block].statements[..index].iter().any(|instr| {
+            matches!(
+                &instr.statement,
+                Statement::Adopt { value, .. }
+                    if matches!(&value.kind, clc::ir::ValueKind::Call { callee, .. } if callee == "nm")
+            )
+        }),
+        "the self-reading call settles before the replacement releases the old value"
+    );
     let ops = reread.plan.operations(&site).expect("decides");
-    assert!(matches!(ops.first(), Some(actions::Operation::Stage { slot: 0 })), "the literal is staged first: {ops:?}");
+    assert!(
+        matches!(ops.first(), Some(actions::Operation::Release { .. }))
+            && ops.iter().any(|op| matches!(op, actions::Operation::Store { transfer: true, .. })),
+        "the replacement releases the old value and moves the fresh literal: {ops:?}"
+    );
 }
 
 /// A move whose source is reached through a value of a type parameter is an

@@ -373,12 +373,16 @@ func main(): i32 {
         1,
         "guard-index: the index must be evaluated once"
     );
-    let guard_line = emitted
-        .lines()
-        .find(|line| line.contains("if ((flag"))
+    let guard = without_line_markers(&emitted);
+    let guard_start = guard
+        .find("    if (__cl_tmp4) {\n")
         .expect("guard-index: the guarded condition must be emitted");
+    let guarded_path = &guard[guard_start..];
+    let branch_end = guarded_path
+        .find("    } else {")
+        .expect("guard-index: the guarded branch must have an else path");
     assert!(
-        guard_line.contains("__cl_tmp1 = i"),
+        guarded_path[..branch_end].contains("__cl_tmp1 = i"),
         "guard-index: the index assignment must stay inside the guarded condition"
     );
     let output = run_memory("guard-index-run", source);
@@ -614,15 +618,25 @@ fn should_release_the_condition_temporary_at_an_early_return() {
         &cleaned,
         "    if ((i == 2)) {\n    return i;\n    } else {",
     );
-    let released = between(
+    let stored = between(
         "dowhile-return",
         &cleaned,
         "__cl_tmp1 = (__cl_tmp0.count > 0);",
-        "if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;",
+        "__cl_tmp2 = __cl_tmp1;",
+    );
+    assert_eq!(
+        stored, "\n    ",
+        "dowhile-return: the test value is copied before the temporary releases"
+    );
+    let released = between(
+        "dowhile-return",
+        &cleaned,
+        "__cl_tmp2 = __cl_tmp1;",
+        "if (!(__cl_tmp2)) break;",
     );
     assert_eq!(
         released,
-        "\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    ",
+        "\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n                ",
         "dowhile-return: the stored test must free the temporary, then clear it, before the branch"
     );
     let output = run_memory("dowhile-return-run", DO_WHILE_EARLY_RETURN);
@@ -661,7 +675,7 @@ func main(): i32 {
 "#;
     let emitted = emit_host("dowhile-nested", source);
     assert_eq!(
-        count_occurrences(&emitted, "FreeBuffer(__cl_tmp2.data)"),
+        count_occurrences(&emitted, "FreeBuffer(__cl_tmp4.data)"),
         2,
         "dowhile-nested: the outer condition's re-store drop and release after its test"
     );
@@ -676,26 +690,48 @@ func main(): i32 {
         &cleaned,
         "    if (((i == 2) && (j == 2))) {\n    return 2;\n    } else {",
     );
+    let outer_guard = between(
+        "dowhile-nested",
+        &cleaned,
+        "__cl_tmp6 = (__cl_tmp4.count > 0);",
+        "__cl_tmp7 = __cl_tmp5;",
+    );
+    assert_eq!(
+        outer_guard,
+        "\n    if (__cl_tmp6) {\n    __cl_tmp5 = (i < 2);\n    } else {\n    __cl_tmp5 = 0;\n    }\n    ",
+        "dowhile-nested: the outer test keeps the short-circuit guard for its right operand"
+    );
     let outer = between(
         "dowhile-nested",
         &cleaned,
-        "__cl_tmp3 = ((__cl_tmp2.count > 0) && (i < 2));",
-        "if (__cl_tmp3) goto __cl_b1; else goto __cl_b3;",
+        "__cl_tmp7 = __cl_tmp5;",
+        "if (!(__cl_tmp7)) break;",
     );
     assert_eq!(
         outer,
-        "\n    if (__cl_tmp2.data) { FreeBuffer(__cl_tmp2.data); }\n    __cl_tmp2.data = NULL;\n    ",
+        "\n    if (__cl_tmp4.data) { FreeBuffer(__cl_tmp4.data); }\n    __cl_tmp4.data = NULL;\n                ",
         "dowhile-nested: the outer test must release its array before the branch"
+    );
+    let inner_guard = between(
+        "dowhile-nested",
+        &cleaned,
+        "__cl_tmp2 = (__cl_tmp0.count > 0);",
+        "__cl_tmp3 = __cl_tmp1;",
+    );
+    assert_eq!(
+        inner_guard,
+        "\n    if (__cl_tmp2) {\n    __cl_tmp1 = (j < 2);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    ",
+        "dowhile-nested: the inner test keeps the short-circuit guard for its right operand"
     );
     let inner = between(
         "dowhile-nested",
         &cleaned,
-        "__cl_tmp1 = ((__cl_tmp0.count > 0) && (j < 2));",
-        "if (__cl_tmp1) goto __cl_b4; else goto __cl_b6;",
+        "__cl_tmp3 = __cl_tmp1;",
+        "if (!(__cl_tmp3)) break;",
     );
     assert_eq!(
         inner,
-        "\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n    ",
+        "\n    if (__cl_tmp0.data) { FreeBuffer(__cl_tmp0.data); }\n    __cl_tmp0.data = NULL;\n                ",
         "dowhile-nested: the inner test must release its array before the branch"
     );
     let output = run_memory("dowhile-nested-run", source);

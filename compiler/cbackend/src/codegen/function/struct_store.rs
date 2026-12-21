@@ -7,7 +7,7 @@ use clc_front::backend::types::{Ty, TyKind};
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{ArrayTarget};
-use super::queries::{has_deferred_fill, value_moves_pointee, value_reads_base};
+use super::queries::{arm_has_storage_root, has_deferred_fill, value_moves_pointee, value_reads_base};
 impl<'a> Emitter<'a> {
     /// True when a conditional of structs needs per-arm store forms.
     ///
@@ -54,24 +54,15 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        if !self.init_fill_guards_emitted {
-            self.emit_guards(condition);
-        }
+        self.emit_guards(condition);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
-        let saved_fill_guards = self.init_fill_guards_emitted;
-        self.init_fill_guards_emitted = false;
-        // A module initializer never walks an arm eagerly, so the arm's
-        // element stores run their own checks too.
-        let saved_walked_guards = std::mem::replace(&mut self.init_walked_guards, false);
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
         self.emit_struct_value_store_arm(target_c, ty, then_value);
         self.push("    } else {");
         self.emit_struct_value_store_arm(target_c, ty, else_value);
         self.push("    }");
-        self.init_fill_guards_emitted = saved_fill_guards;
-        self.init_walked_guards = saved_walked_guards;
     }
 
     /// Stores one arm of a duplicable struct conditional into the target.
@@ -219,10 +210,17 @@ impl<'a> Emitter<'a> {
             let field_ty = self.substitute(&field.ty);
             // The plan moves an owned conditional field through its arm plan
             // and empties the pointee of an owned raw-pointee field.
-            let shape = matches!(field.kind, ValueKind::Conditional { .. }) || value_moves_pointee(field);
+            let storage_root = arm_has_storage_root(field);
+            let shape = matches!(field.kind, ValueKind::Conditional { .. })
+                || value_moves_pointee(field)
+                || storage_root;
             let planned = self.body_plan.map(|plan| {
                 if matches!(field.kind, ValueKind::Conditional { .. }) {
                     self.sites.site(field).is_some_and(|site| plan.conditional(site).is_some())
+                } else if storage_root {
+                    self.part_plan(field).is_some_and(|ops| {
+                        ops.iter().any(|op| matches!(op, Operation::Clear { .. }))
+                    })
                 } else {
                     self.part_plan(field).is_some_and(|ops| ops.iter().any(|op| matches!(op, Operation::Clear { target: Target::Pointee(_) })))
                 }

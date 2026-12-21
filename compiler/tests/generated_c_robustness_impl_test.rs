@@ -281,7 +281,7 @@ let n: usize = len(std.fmt.text(1234));
 func main(): i32 { println($"{n}"); return 0; }
 "#;
     let c = emitted_pair("userglobal", holder, main);
-    assert!(c.contains("(cl_std_fmt_text)(1234)"), "{c}");
+    assert!(c.contains("cl_std_fmt_text(1234)"), "{c}");
     assert!(!c.contains("cl_text_i32((i32)(1234))"), "{c}");
 }
 

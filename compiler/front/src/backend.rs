@@ -8,7 +8,7 @@
 //! into the IR. Types that decide drops, order or lowering (the type table,
 //! the constant folder) are reached only through views.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::diag::Diagnostics;
 use crate::load::Loaded;
@@ -122,11 +122,6 @@ impl<'a> Modules<'a> {
         self.0.module(name)
     }
 
-    /// Whether a module named `name` is loaded.
-    pub fn has_module(&self, name: &str) -> bool {
-        self.0.has_module(name)
-    }
-
     /// Every loaded module by name.
     pub fn modules(&self) -> &'a BTreeMap<String, load::Module> {
         &self.0.modules
@@ -139,8 +134,8 @@ impl<'a> Ownership<'a> {
         &self.0.functions
     }
 
-    /// The lowered IR initializer body for `module`, when its globals use the
-    /// migrated simple-literal lowering path.
+    /// The lowered IR initializer body for `module`, when the module has
+    /// global bindings to initialize.
     pub fn initializer_function(&self, module: &str) -> Option<&'a ir::Function> {
         self.0.initializer_functions.get(module)
     }
@@ -165,12 +160,6 @@ impl<'a> Ownership<'a> {
     pub fn hook_wrappers(&self) -> &'a [own::HookWrapper] {
         &self.0.hook_wrappers
     }
-
-    /// The lifted lambda site of each module-initializer lambda, by
-    /// expression address.
-    pub fn init_lambdas(&self) -> &'a BTreeMap<usize, usize> {
-        &self.0.init_lambdas
-    }
 }
 
 impl<'a> Sema<'a> {
@@ -178,12 +167,6 @@ impl<'a> Sema<'a> {
     pub fn expr_types(&self) -> &'a std::collections::HashMap<usize, types::Ty> {
         &self.0.expr_types
     }
-
-    /// The expression addresses of type conversions written as calls.
-    pub fn type_casts(&self) -> &'a BTreeSet<usize> {
-        &self.0.type_casts
-    }
-
 }
 
 impl<'a> Sources<'a> {
@@ -220,11 +203,6 @@ impl<'a> Types<'a> {
     /// The size of `ty` in bytes, when known.
     pub fn size_of(&self, ty: &types::Ty) -> Option<usize> {
         self.0.size_of(ty)
-    }
-
-    /// Whether struct `name` is a hardware overlay.
-    pub fn is_overlay(&self, name: &str) -> bool {
-        self.0.is_overlay(name)
     }
 
     /// The type of field `field` of an instance of `base`.
@@ -477,11 +455,6 @@ pub mod types {
         crate::types::view_element(ty)
     }
 
-    /// The view type over `element`.
-    pub fn view_type(element: Ty) -> Ty {
-        crate::types::view_type(element)
-    }
-
     /// Resolves a written type.
     pub fn resolve_ty(ty: &super::ast::Type, type_params: &[String], table: Types<'_>) -> Ty {
         crate::types::resolve_ty(ty, type_params, table.0)
@@ -512,11 +485,6 @@ pub mod own {
     pub use crate::own::HookCallback;
     pub use crate::own::HookWrapper;
     pub use crate::own::OperandClass;
-
-    /// Which operands must be pinned to keep their order.
-    pub fn pin_positions(classes: &[OperandClass]) -> Vec<bool> {
-        crate::own::pin_positions(classes)
-    }
 }
 
 /// Source positions.
@@ -549,32 +517,12 @@ pub mod borrow {
 
 /// Module initialization order.
 pub mod init_graph {
-    pub use crate::init_graph::GlobalKey;
-    pub use crate::init_graph::GlobalRef;
-
-    use super::ast::{Expr, QualifiedName};
-    use super::load::Module;
     use super::Modules;
-
-    /// The globals an initializer expression reads.
-    pub fn global_reads(modules: Modules<'_>, module: &Module, expr: &Expr) -> Vec<GlobalKey> {
-        crate::init_graph::global_reads(modules.0, module, expr)
-    }
 
     /// The modules each module's initializers depend on.
     pub fn module_dependencies(
         modules: Modules<'_>,
     ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
         crate::init_graph::module_dependencies(modules.0)
-    }
-
-    /// The global a written path names, seen from `module`.
-    pub fn resolve_global(modules: Modules<'_>, module: &Module, name: &QualifiedName) -> Option<GlobalRef> {
-        crate::init_graph::resolve_global(modules.0, module, name)
-    }
-
-    /// The global a single name names, seen from `module`.
-    pub fn resolve_name_global(modules: Modules<'_>, module: &Module, name: &str) -> Option<GlobalRef> {
-        crate::init_graph::resolve_name_global(modules.0, module, name)
     }
 }

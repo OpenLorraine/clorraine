@@ -121,36 +121,6 @@ fn assert_absent(tag: &str, emitted: &str, needle: &str) {
     );
 }
 
-/// Asserts the emitted line with `anchor` also contains `needle`.
-fn assert_on_line_of(tag: &str, emitted: &str, anchor: &str, needle: &str) {
-    let line = emitted
-        .lines()
-        .find(|line| line.contains(anchor))
-        .unwrap_or_else(|| panic!("{tag}: no emitted line contains {anchor:?}"));
-    assert!(
-        line.contains(needle),
-        "{tag}: expected the line with {anchor:?} to contain {needle:?}; line:\n{line}"
-    );
-}
-
-/// Asserts `second` follows `first` with only `#line` markers between them;
-/// any other text means a statement intervenes.
-fn assert_follows(tag: &str, emitted: &str, first: &str, second: &str) {
-    let start = emitted
-        .find(first)
-        .unwrap_or_else(|| panic!("{tag}: {first:?} is missing; emitted C:\n{emitted}"));
-    let after = &emitted[start + first.len()..];
-    let second_at = after.find(second).unwrap_or_else(|| {
-        panic!("{tag}: {second:?} does not follow {first:?}; emitted C:\n{emitted}")
-    });
-    assert!(
-        after[..second_at]
-            .lines()
-            .all(|line| line.trim().is_empty() || line.trim_start().starts_with("#line")),
-        "{tag}: a statement intervenes between {first:?} and {second:?}; emitted C:\n{emitted}"
-    );
-}
-
 /// Asserts `first` appears before `second` in the emitted text.
 fn assert_before(tag: &str, emitted: &str, first: &str, second: &str) {
     let first_at = emitted
@@ -430,21 +400,26 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_mixedbase475_main(void)\n{");
-    // The first literal's first field is stored in a temporary before its
-    // later sibling's call, so the arm's temporaries are numbered one higher.
-    assert_contains(tag, body, "__cl_tmp3.name = cl_std_text_stringOf(cl_str(\"aa\"));");
+    // The literal arm evaluates its fields into temporaries and stores them in
+    // the literal temporary; the selected row is copied from that temporary.
+    assert_contains(tag, body, "__cl_tmp4 = cl_std_text_stringOf(cl_str(\"aa\"));");
     assert_contains(
         tag,
         body,
-        "memcpy(&(__cl_tmp4), &(other.row), sizeof(__cl_tmp4));",
+        "__cl_tmp6.name = __cl_tmp4;",
     );
     assert_contains(
         tag,
         body,
-        "memcpy(&(__cl_tmp4), &(__cl_tmp3.row), sizeof(__cl_tmp4));",
+        "memcpy(&(__cl_tmp7), &(other.row), sizeof(__cl_tmp7));",
     );
-    assert_contains(tag, body, "if (__cl_tmp3.name) { FreeString(__cl_tmp3.name); }");
-    assert_contains(tag, body, "if (__cl_tmp3.tag) { FreeString(__cl_tmp3.tag); }");
+    assert_contains(
+        tag,
+        body,
+        "memcpy(&(__cl_tmp7), &(__cl_tmp6.row), sizeof(__cl_tmp7));",
+    );
+    assert_contains(tag, body, "if (__cl_tmp6.name) { FreeString(__cl_tmp6.name); }");
+    assert_contains(tag, body, "if (__cl_tmp6.tag) { FreeString(__cl_tmp6.tag); }");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 3);
 }
 
@@ -478,14 +453,12 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_dupliteral476_main(void)\n{");
-    assert_on_line_of(tag, body, "v = (g ?", "n1(__cl_tmp0.row)");
-    assert_on_line_of(tag, body, "v = (g ?", "n2(__cl_tmp0.row)");
     assert_eq!(
-        body.matches("cl_spec_condval_dupliteral476_n1(__cl_tmp0.row)").count(),
+        body.matches("cl_spec_condval_dupliteral476_n1(__cl_call_2);").count(),
         1
     );
     assert_eq!(
-        body.matches("cl_spec_condval_dupliteral476_n2(__cl_tmp0.row)").count(),
+        body.matches("cl_spec_condval_dupliteral476_n2(__cl_call_3);").count(),
         1
     );
     assert_absent(tag, body, "cl_spec_condval_dupliteral476_n1()");
@@ -538,9 +511,12 @@ func main(): i32 {
     assert_contains(tag, body, "cl_spec_condval_nested477_row1(__cl_call_3)");
     assert_contains(tag, body, "cl_spec_condval_nested477_row2(__cl_call_4)");
     assert_contains(tag, body, "cl_spec_condval_nested477_row3(__cl_call_5)");
-    assert_contains(tag, body, "__cl_arm_9.names = cl_spec_condval_nested477_name1();");
-    assert_contains(tag, body, "__cl_arm_10.names = cl_spec_condval_nested477_name2();");
-    assert_contains(tag, body, "__cl_arm_11.names = cl_spec_condval_nested477_name3();");
+    assert_contains(tag, body, "__cl_tmp7 = cl_spec_condval_nested477_name1();");
+    assert_contains(tag, body, "__cl_tmp8 = cl_spec_condval_nested477_name2();");
+    assert_contains(tag, body, "__cl_tmp9 = cl_spec_condval_nested477_name3();");
+    assert_contains(tag, body, "__cl_owned0.names = __cl_tmp7;");
+    assert_contains(tag, body, "__cl_owned0.names = __cl_tmp8;");
+    assert_contains(tag, body, "__cl_owned0.names = __cl_tmp9;");
     assert_contains(tag, body, "cl_spec_condval_nested477_consumeT(__cl_owned0)");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0);
 }
@@ -583,11 +559,11 @@ func main(): i32 {
         .find("if (__cl_tmp0) {")
         .unwrap_or_else(|| panic!("{tag}: missing branch:\n{body}"));
     let arm_end = body[arm_start..]
-        .find("} else {")
-        .unwrap_or_else(|| panic!("{tag}: missing else branch:\n{body}"));
+        .find("__cl_tmp1 = 0;")
+        .unwrap_or_else(|| panic!("{tag}: missing outer else branch:\n{body}"));
     let arm = &body[arm_start..arm_start + arm_end];
     assert!(
-        arm.contains("cl_spec_condval_deferred478_consumeT(__cl_tmp2)"),
+        arm.contains("cl_spec_condval_deferred478_consumeT((__cl_tmp2 ? (ClO){ __cl_tmp3 } : (ClO){ __cl_tmp4 }))"),
         "{tag}: the take call must stay in the selected arm:\n{body}"
     );
     assert!(
@@ -655,15 +631,16 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_order479a_main(void)\n{");
-    // The earlier field's call is stored in its own temporary before the later
-    // field's call, then copied into the literal's temporary; source order
-    // still holds.
+    // The earlier field's call is evaluated into its own temporary before the
+    // later field's call, then the fields store in source order.
     assert_before(
         tag,
         body,
-        "(((__cl_tmp0 = cl_spec_condval_order479a_tagOf())), __cl_tmp1.tag = __cl_tmp0)",
-        "__cl_tmp1.inner.names = cl_spec_condval_order479a_n1()",
+        "__cl_tmp0 = cl_spec_condval_order479a_tagOf();",
+        "__cl_tmp4 = cl_spec_condval_order479a_n1();",
     );
+    assert_before(tag, body, "__cl_tmp1.tag = __cl_tmp0;", "__cl_tmp1.inner.names = __cl_tmp4;");
+    assert_contains(tag, body, "__cl_tmp4 = NULL;");
     assert_contains(tag, body, "cl_spec_condval_order479a_useOuter(__cl_tmp1)");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0);
 
@@ -693,18 +670,18 @@ func main(): i32 {
         "cl_spec_condval_order479fill_main(void)\n{",
     );
     // The earlier field's call is stored in a temporary before the later
-    // field's call, then copied into the fill value; source order still holds.
+    // field's call, then both fill the value in source order.
     assert_before(
         fill_tag,
         body,
         "__cl_tmp0 = cl_spec_condval_order479fill_tagOf();",
-        "__cl_fill_1.tag = __cl_tmp0;",
+        "__cl_tmp1 = cl_spec_condval_order479fill_n1();",
     );
-    assert_follows(
+    assert_before(
         fill_tag,
         body,
         "__cl_fill_1.tag = __cl_tmp0;",
-        "__cl_fill_1.inner = (ClInner){ cl_spec_condval_order479fill_n1() };",
+        "__cl_fill_1.inner = (ClInner){ __cl_tmp1 };",
     );
     assert_eq!(run_host_c(fill_tag, &scratch, &emitted), 0);
 }
@@ -736,14 +713,14 @@ func main(): i32 {
 "#,
     );
     let body = function_body(tag, &emitted, "cl_spec_condval_freshroot480_main(void)\n{");
-    assert_contains(tag, body, "__cl_tmp2 = cl_spec_condval_freshroot480_mk();");
+    assert_contains(tag, body, "__cl_tmp3 = cl_spec_condval_freshroot480_mk();");
     assert_contains(
         tag,
         body,
-        "if (__cl_tmp2.inner.name) { FreeString(__cl_tmp2.inner.name); }",
+        "if (__cl_tmp3.inner.name) { FreeString(__cl_tmp3.inner.name); }",
     );
-    assert_contains(tag, body, "if (__cl_tmp2.tag) { FreeString(__cl_tmp2.tag); }");
-    assert_contains(tag, body, "if (__cl_tmp1.name) { FreeString(__cl_tmp1.name); }");
+    assert_contains(tag, body, "if (__cl_tmp3.tag) { FreeString(__cl_tmp3.tag); }");
+    assert_contains(tag, body, "if (__cl_tmp2.name) { FreeString(__cl_tmp2.name); }");
     assert_eq!(run_host_c(tag, &scratch, &emitted), 3);
 }
 

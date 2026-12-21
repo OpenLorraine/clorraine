@@ -922,7 +922,7 @@ func main(): i32 {
         .find("__cl_tmp0[0].count = 0;")
         .expect("hoist: the element release site is emitted");
     let store_at = emitted
-        .find("_grow(__cl_tmp0)")
+        .find("cl_impl_rdc_hoist_grow(__cl_call_1)")
         .expect("hoist: the guarded store is emitted");
     assert!(
         release_at < store_at,
@@ -1010,18 +1010,25 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("noopdrop", source);
-    let guarded = "    __cl_tmp1 = (i < 2);\n    if (__cl_tmp1) {\n    \
-                   if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }\n    \
-                   __cl_tmp0[0].data = NULL;\n    \
-                   if (__cl_tmp0[1].data) { FreeBuffer(__cl_tmp0[1].data); }\n    \
-                   __cl_tmp0[1].data = NULL;\n    \
-                   cl_impl_rdc_noopdrop_grow(__cl_tmp0);\n";
+    let guarded = r#"    __cl_tmp2 = (i < 2);
+    if (__cl_tmp2) {
+    if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }
+    __cl_tmp0[0].data = NULL;
+    if (__cl_tmp0[1].data) { FreeBuffer(__cl_tmp0[1].data); }
+    __cl_tmp0[1].data = NULL;
+    {
+        ClArray__i32 __cl_call_1[2] = {0};
+        cl_impl_rdc_noopdrop_grow(__cl_call_1);
+        memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));
+    cl_zero(&__cl_call_1);
+    }
+    __cl_tmp1 = (__cl_tmp0[0].count > 0);"#;
     assert_contains("noopdrop", &without_line_markers(&emitted), guarded);
     let store = "__cl_tmp1 = (__cl_tmp0[0].count > 0);";
     assert_contains("noopdrop", &emitted, store);
     let rest = &emitted[emitted.find(store).unwrap() + store.len()..];
     let release = &rest[..rest
-        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
+        .find("if (!(__cl_tmp3)) break;")
         .expect("noopdrop: the stored condition must choose the branch")];
     assert_contains(
         "noopdrop",
@@ -1071,7 +1078,7 @@ func main(): i32 {
         .find("__cl_tmp0[0].count = 0;")
         .expect("hoistcond: the element release site is emitted");
     let store_at = emitted
-        .find("x = (flag ?")
+        .find("x = __cl_tmp2;")
         .expect("hoistcond: the conditional store is emitted");
     assert!(
         release_at < store_at,

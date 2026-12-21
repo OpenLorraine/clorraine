@@ -496,7 +496,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        self.emit(Statement::Assign { target: place, value });
+        self.emit_value_into_target(place, value, false);
         Value::new(ty, ValueKind::Temp(id))
     }
 }

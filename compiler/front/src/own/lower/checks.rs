@@ -7,7 +7,27 @@
 
 use crate::ast::{BinaryOp, ScalarType, UnaryOp};
 use crate::ir::{CheckCode, CheckOperands, Value, ValueKind};
-use crate::types::{is_signed_scalar, scalar_bits, Ty, TyKind, TypeTable};
+use crate::types::{is_float_scalar, is_integer_scalar, is_signed_scalar, scalar_bits, Ty, TyKind, TypeTable};
+
+/// True when a cast may convert a float to an integer at some instance.
+///
+/// A type parameter or unknown source may resolve to a float at an instance,
+/// so the shared graph lowers a float-range check conservatively; the
+/// concrete planner omits it for instances whose source is an integer.
+pub(crate) fn cast_may_need_float_check(target: &Ty, source: &Ty) -> bool {
+    let target_may_be_int =
+        target.is_integer() || matches!(target.kind, TyKind::Param(_) | TyKind::Unknown);
+    target_may_be_int && may_be_float_source(source)
+}
+
+/// True when a source type is a float now or may resolve to one at an instance.
+pub(crate) fn may_be_float_source(source: &Ty) -> bool {
+    if source.is_numeric() {
+        !source.is_integer()
+    } else {
+        matches!(source.kind, TyKind::Param(_) | TyKind::Unknown)
+    }
+}
 
 fn bool_const(value: bool) -> Value {
     Value::new(Ty::boolean(), ValueKind::Bool(value))
@@ -46,67 +66,401 @@ fn signed_min(scalar: ScalarType) -> i128 {
     -(1i128 << (scalar_bits(scalar) - 1))
 }
 
-/// True when `value` is a literal zero divisor.
+/// True when `value` is a constant zero divisor, including a float
+/// expression cast to an integer whose C result is zero or out of range.
 pub(crate) fn is_constant_zero_divisor(value: &Value) -> bool {
+    if constant_integer(value) == Some(0) {
+        return true;
+    }
     match &value.kind {
-        ValueKind::Int(0) => true,
+        ValueKind::Cast { value: inner, .. } => {
+            if matches!(inner.ty.kind, TyKind::Scalar(scalar) if is_float_scalar(scalar)) {
+                if let Some(zero) = float_cast_zero(value, inner) {
+                    return zero;
+                }
+            }
+            is_constant_zero_divisor(inner)
+        }
         ValueKind::Materialize { value: inner, .. } => is_constant_zero_divisor(inner),
         _ => false,
     }
 }
 
-/// The constant integer value of a literal or folded integer expression,
-/// matching the C wrap and shift semantics the emitted expression uses.
-pub(super) fn constant_integer(value: &Value) -> Option<i128> {
-    fn wrap(number: i128, ty: &Ty) -> i128 {
-        let scalar = match &ty.kind {
-            TyKind::Scalar(scalar) => *scalar,
-            _ => ScalarType::I32,
-        };
-        let bits = scalar_bits(scalar).min(64);
-        let mask = if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
-        let unsigned = (number as u128) & mask;
-        if is_signed_scalar(scalar) && bits < 128 && (unsigned >> (bits - 1)) & 1 == 1 {
-            (unsigned | !mask) as i128
-        } else {
-            unsigned as i128
+fn cast_integer(number: i128, ty: &Ty) -> i128 {
+    let TyKind::Scalar(scalar) = &ty.kind else {
+        return number;
+    };
+    let bits = scalar_bits(*scalar);
+    if bits == 0 || bits >= 128 {
+        return number;
+    }
+    let mask = (1i128 << bits) - 1;
+    let mut wrapped = number & mask;
+    if is_signed_scalar(*scalar) && (wrapped & (1i128 << (bits - 1))) != 0 {
+        wrapped -= 1i128 << bits;
+    }
+    wrapped
+}
+
+/// Evaluates a parameter-free float expression at its own width.
+pub(crate) fn float_constant(value: &Value) -> Option<f64> {
+    if let ValueKind::Binary { op, left, right } = &value.kind {
+        if matches!(
+            op,
+            BinaryOp::Eq
+                | BinaryOp::Ne
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge
+        ) {
+            let left = float_constant(left)?;
+            let right = float_constant(right)?;
+            let result = match op {
+                BinaryOp::Eq => left == right,
+                BinaryOp::Ne => left != right,
+                BinaryOp::Lt => left < right,
+                BinaryOp::Le => left <= right,
+                BinaryOp::Gt => left > right,
+                BinaryOp::Ge => left >= right,
+                _ => return None,
+            };
+            return Some(if result { 1.0 } else { 0.0 });
+        }
+    }
+    if let TyKind::Scalar(scalar) = value.ty.kind {
+        if !is_float_scalar(scalar) {
+            return Some(constant_integer(value)? as f64);
         }
     }
     match &value.kind {
-        ValueKind::Int(number) => Some(wrap(*number, &value.ty)),
-        ValueKind::Unary { op: UnaryOp::Neg, operand } => {
-            constant_integer(operand).map(|n| wrap(-n, &value.ty))
+        ValueKind::Float(number) => Some(*number),
+        ValueKind::Int(number) => Some(*number as f64),
+        ValueKind::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        ValueKind::Char(byte) => Some(*byte as f64),
+        ValueKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => Some(-float_constant(operand)?),
+        ValueKind::Unary {
+            op: UnaryOp::Not,
+            operand,
+        } => Some(if constant_integer(operand)? == 0 { 1.0 } else { 0.0 }),
+        ValueKind::Cast { value: inner, .. } => {
+            if let TyKind::Scalar(scalar) = &value.ty.kind {
+                if is_integer_scalar(*scalar) {
+                    return Some(constant_integer(value)? as f64);
+                }
+            }
+            let number = float_constant(inner)?;
+            match &value.ty.kind {
+                TyKind::Scalar(ScalarType::F32) => Some(number as f32 as f64),
+                TyKind::Scalar(ScalarType::F64) => Some(number),
+                _ => None,
+            }
         }
-        ValueKind::Unary { op: UnaryOp::BitNot, operand } => {
-            constant_integer(operand).map(|n| wrap(!n, &value.ty))
-        }
-        ValueKind::Cast { value: inner, .. } => constant_integer(inner).map(|n| wrap(n, &value.ty)),
         ValueKind::Binary { op, left, right } => {
-            let left = constant_integer(left)?;
-            let right = constant_integer(right)?;
-            let ty = &value.ty;
-            let bits = match &ty.kind {
-                TyKind::Scalar(scalar) => scalar_bits(*scalar).min(64),
-                _ => 32,
-            };
-            let mask = if bits >= 128 { u128::MAX } else { (1u128 << bits) - 1 };
-            let count = ((right as u128) & ((bits - 1) as u128)) as u32;
-            let signed = matches!(&ty.kind, TyKind::Scalar(scalar) if is_signed_scalar(*scalar));
-            let number = match op {
-                BinaryOp::Add => wrap(left.wrapping_add(right), ty),
-                BinaryOp::Sub => wrap(left.wrapping_sub(right), ty),
-                BinaryOp::Mul => wrap(left.wrapping_mul(right), ty),
-                BinaryOp::Div if right != 0 => wrap(left / right, ty),
-                BinaryOp::Rem if right != 0 => wrap(left % right, ty),
-                BinaryOp::BitAnd => wrap(left & right, ty),
-                BinaryOp::BitOr => wrap(left | right, ty),
-                BinaryOp::BitXor => wrap(left ^ right, ty),
-                BinaryOp::Shl => wrap((((left as u128) & mask) << count) as i128, ty),
-                BinaryOp::Shr if signed => wrap(left >> count, ty),
-                BinaryOp::Shr => wrap(((left as u128 & mask) >> count) as i128, ty),
+            let left = float_constant(left)?;
+            let right = float_constant(right)?;
+            let result = match op {
+                BinaryOp::Add => left + right,
+                BinaryOp::Sub => left - right,
+                BinaryOp::Mul => left * right,
+                BinaryOp::Div => left / right,
                 _ => return None,
             };
-            Some(number)
+            match &value.ty.kind {
+                TyKind::Scalar(ScalarType::F32) => Some(result as f32 as f64),
+                TyKind::Scalar(ScalarType::F64) => Some(result),
+                _ => Some(result),
+            }
+        }
+        ValueKind::Materialize { value: inner, .. } => float_constant(inner),
+        _ => None,
+    }
+}
+
+/// True when an integer cast of a float expression truncates to zero.
+///
+/// An out-of-range or non-finite cast is treated as zero here: the E11212
+/// float guard runs first, so the E11210 placeholder is dead and the reported
+/// fault stays E11212.
+pub(crate) fn float_cast_zero(value: &Value, inner: &Value) -> Option<bool> {
+    let TyKind::Scalar(scalar) = value.ty.kind else {
+        return None;
+    };
+    if !is_integer_scalar(scalar) {
+        return None;
+    }
+    let number = float_constant(inner)?;
+    if !number.is_finite() {
+        return Some(true);
+    }
+    let bits = scalar_bits(scalar);
+    let (low, high) = if is_signed_scalar(scalar) {
+        (
+            -(1i128 << (bits - 1)) as f64,
+            ((1i128 << (bits - 1)) - 1) as f64,
+        )
+    } else {
+        (0.0, ((1i128 << bits) - 1) as f64)
+    };
+    if number < low || number > high {
+        return Some(true);
+    }
+    Some(number.trunc() == 0.0)
+}
+
+/// True when an always-evaluated expression contains an out-of-range float cast.
+fn contains_dead_float_cast(value: &Value) -> bool {
+    match &value.kind {
+        ValueKind::Cast { value: inner, .. } => {
+            if matches!(inner.ty.kind, TyKind::Scalar(scalar) if is_float_scalar(scalar)) {
+                if let Some(number) = float_constant(inner) {
+                    let TyKind::Scalar(target) = value.ty.kind else {
+                        return contains_dead_float_cast(inner);
+                    };
+                    if is_integer_scalar(target) {
+                        let bits = scalar_bits(target);
+                        let (low, high) = if is_signed_scalar(target) {
+                            (
+                                -(1i128 << (bits - 1)) as f64,
+                                ((1i128 << (bits - 1)) - 1) as f64,
+                            )
+                        } else {
+                            (0.0, ((1i128 << bits) - 1) as f64)
+                        };
+                        if !number.is_finite() || number < low || number > high {
+                            return true;
+                        }
+                    }
+                }
+            }
+            contains_dead_float_cast(inner)
+        }
+        ValueKind::Unary { operand, .. } => contains_dead_float_cast(operand),
+        ValueKind::Binary {
+            op: BinaryOp::LogicalAnd,
+            left,
+            right,
+        } => {
+            contains_dead_float_cast(left)
+                || (constant_integer(left).is_some_and(|value| value != 0)
+                    && contains_dead_float_cast(right))
+        }
+        ValueKind::Binary {
+            op: BinaryOp::LogicalOr,
+            left,
+            right,
+        } => {
+            contains_dead_float_cast(left)
+                || (constant_integer(left).is_some_and(|value| value == 0)
+                    && contains_dead_float_cast(right))
+        }
+        ValueKind::Binary { left, right, .. } => {
+            contains_dead_float_cast(left) || contains_dead_float_cast(right)
+        }
+        ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            if let Some(condition) = constant_integer(condition) {
+                if condition != 0 {
+                    contains_dead_float_cast(then_value)
+                } else {
+                    contains_dead_float_cast(else_value)
+                }
+            } else {
+                contains_dead_float_cast(condition)
+            }
+        }
+        ValueKind::Materialize { value: inner, .. } => contains_dead_float_cast(inner),
+        _ => false,
+    }
+}
+
+/// True when the concrete divisor is a constant zero that must not be divided.
+pub(crate) fn constant_zero_divisor(value: &Value) -> bool {
+    is_constant_zero_divisor(value) || contains_dead_float_cast(value)
+}
+
+/// The constant integer value of a literal or folded expression.
+pub(super) fn constant_integer(value: &Value) -> Option<i128> {
+    if matches!(
+        value.ty.kind,
+        TyKind::Scalar(ScalarType::F32 | ScalarType::F64)
+    ) {
+        return None;
+    }
+    match &value.kind {
+        ValueKind::Int(number) => Some(*number),
+        ValueKind::Bool(flag) => Some(i128::from(*flag)),
+        ValueKind::Char(character) => Some(*character as i128),
+        ValueKind::Float(number) => {
+            if number.is_finite() && number.abs() < i128::MAX as f64 {
+                Some(number.trunc() as i128)
+            } else {
+                None
+            }
+        }
+        ValueKind::Unary { op, operand } => {
+            let number = constant_integer(operand)?;
+            let result = match op {
+                UnaryOp::Neg => number.checked_neg()?,
+                UnaryOp::BitNot => !number,
+                UnaryOp::Not => i128::from(number == 0),
+                _ => return None,
+            };
+            let ty = if value.ty.is_unknown() {
+                operand.ty.clone()
+            } else {
+                value.ty.clone()
+            };
+            Some(cast_integer(result, &ty))
+        }
+        ValueKind::Cast { value: inner, .. } => {
+            let target = &value.ty;
+            let TyKind::Scalar(scalar) = target.kind else {
+                return None;
+            };
+            if scalar == ScalarType::Bool {
+                if matches!(inner.ty.kind, TyKind::Scalar(inner_scalar) if is_float_scalar(inner_scalar)) {
+                    return Some(i128::from(float_constant(inner)? != 0.0));
+                }
+                return Some(i128::from(constant_integer(inner)? != 0));
+            }
+            if !is_integer_scalar(scalar) {
+                return None;
+            }
+            if matches!(inner.ty.kind, TyKind::Scalar(inner_scalar) if is_float_scalar(inner_scalar)) {
+                let number = float_constant(inner)?;
+                if !number.is_finite() {
+                    return None;
+                }
+                let bits = scalar_bits(scalar);
+                let (low, high) = if is_signed_scalar(scalar) {
+                    (
+                        -(1i128 << (bits - 1)) as f64,
+                        ((1i128 << (bits - 1)) - 1) as f64,
+                    )
+                } else {
+                    (0.0, ((1i128 << bits) - 1) as f64)
+                };
+                if number < low || number > high {
+                    return None;
+                }
+                return Some(cast_integer(number.trunc() as i128, target));
+            }
+            let number = constant_integer(inner)?;
+            Some(cast_integer(number, target))
+        }
+        ValueKind::Conditional {
+            condition,
+            then_value,
+            else_value,
+        } => {
+            let condition = constant_integer(condition)?;
+            let branch = if condition != 0 { then_value } else { else_value };
+            constant_integer(branch)
+        }
+        ValueKind::Binary {
+            op: BinaryOp::LogicalAnd,
+            left,
+            right,
+        } => {
+            let left = constant_integer(left)?;
+            if left == 0 {
+                Some(0)
+            } else {
+                Some(i128::from(constant_integer(right)? != 0))
+            }
+        }
+        ValueKind::Binary {
+            op: BinaryOp::LogicalOr,
+            left,
+            right,
+        } => {
+            let left = constant_integer(left)?;
+            if left != 0 {
+                Some(1)
+            } else {
+                Some(i128::from(constant_integer(right)? != 0))
+            }
+        }
+        ValueKind::Binary { op, left, right } => {
+            let left_float = matches!(left.ty.kind, TyKind::Scalar(lscalar) if is_float_scalar(lscalar));
+            let right_float = matches!(right.ty.kind, TyKind::Scalar(rscalar) if is_float_scalar(rscalar));
+            if (left_float || right_float)
+                && matches!(
+                    op,
+                    BinaryOp::Eq
+                        | BinaryOp::Ne
+                        | BinaryOp::Lt
+                        | BinaryOp::Le
+                        | BinaryOp::Gt
+                        | BinaryOp::Ge
+                )
+            {
+                let left_value = float_constant(left)?;
+                let right_value = float_constant(right)?;
+                let result = match op {
+                    BinaryOp::Eq => left_value == right_value,
+                    BinaryOp::Ne => left_value != right_value,
+                    BinaryOp::Lt => left_value < right_value,
+                    BinaryOp::Le => left_value <= right_value,
+                    BinaryOp::Gt => left_value > right_value,
+                    BinaryOp::Ge => left_value >= right_value,
+                    _ => return None,
+                };
+                return Some(cast_integer(i128::from(result), &value.ty));
+            }
+            let left_value = constant_integer(left)?;
+            let right_value = constant_integer(right)?;
+            let result = match op {
+                BinaryOp::Add => left_value.checked_add(right_value)?,
+                BinaryOp::Sub => left_value.checked_sub(right_value)?,
+                BinaryOp::Mul => left_value.checked_mul(right_value)?,
+                BinaryOp::Div => {
+                    if right_value == 0 {
+                        return None;
+                    }
+                    left_value.checked_div(right_value)?
+                }
+                BinaryOp::Rem => {
+                    if right_value == 0 {
+                        return None;
+                    }
+                    left_value.checked_rem(right_value)?
+                }
+                BinaryOp::BitAnd => left_value & right_value,
+                BinaryOp::BitOr => left_value | right_value,
+                BinaryOp::BitXor => left_value ^ right_value,
+                BinaryOp::Shl => {
+                    let bits = match &left.ty.kind {
+                        TyKind::Scalar(scalar) => scalar_bits(*scalar).min(64),
+                        _ => 32,
+                    };
+                    left_value.wrapping_shl((right_value as u32) & (bits - 1))
+                }
+                BinaryOp::Shr => {
+                    let bits = match &left.ty.kind {
+                        TyKind::Scalar(scalar) => scalar_bits(*scalar).min(64),
+                        _ => 32,
+                    };
+                    let count = (right_value as u32) & (bits - 1);
+                    left_value.wrapping_shr(count)
+                }
+                BinaryOp::Eq => i128::from(left_value == right_value),
+                BinaryOp::Ne => i128::from(left_value != right_value),
+                BinaryOp::Lt => i128::from(left_value < right_value),
+                BinaryOp::Le => i128::from(left_value <= right_value),
+                BinaryOp::Gt => i128::from(left_value > right_value),
+                BinaryOp::Ge => i128::from(left_value >= right_value),
+                BinaryOp::LogicalAnd => i128::from(left_value != 0 && right_value != 0),
+                BinaryOp::LogicalOr => i128::from(left_value != 0 || right_value != 0),
+            };
+            Some(cast_integer(result, &value.ty))
         }
         ValueKind::Materialize { value: inner, .. } => constant_integer(inner),
         _ => None,
@@ -124,7 +478,7 @@ pub(crate) fn division_condition(
     }
     let zero = int_const(0, ty);
     let constant = constant_integer(divisor);
-    if is_constant_zero_divisor(divisor) || constant == Some(0) {
+    if constant_zero_divisor(divisor) {
         return Some(bool_const(true));
     }
     let signed = scalar_of(ty).filter(|scalar| is_signed_scalar(*scalar));
@@ -251,8 +605,18 @@ pub(crate) fn float_range_condition(
         Ty::boolean(),
         ValueKind::IsNaN(Box::new(value.clone())),
     );
-    let ge = binary(BinaryOp::Ge, value.clone(), Value::new(Ty::boolean(), ValueKind::Float(low)), Ty::boolean());
-    let le = binary(BinaryOp::Le, value.clone(), Value::new(Ty::boolean(), ValueKind::Float(high)), Ty::boolean());
+    let ge = binary(
+        BinaryOp::Ge,
+        value.clone(),
+        Value::new(source_ty.clone(), ValueKind::Float(low)),
+        Ty::boolean(),
+    );
+    let le = binary(
+        BinaryOp::Le,
+        value.clone(),
+        Value::new(source_ty.clone(), ValueKind::Float(high)),
+        Ty::boolean(),
+    );
     let inside = binary(BinaryOp::LogicalAnd, ge, le, Ty::boolean());
     let out = not(inside);
     Some(binary(BinaryOp::LogicalOr, nan, out, Ty::boolean()))

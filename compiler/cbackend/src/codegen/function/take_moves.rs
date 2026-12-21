@@ -199,14 +199,14 @@ impl<'a> Emitter<'a> {
         // A source is emptied where its plan empties it: in a body, the
         // operations of the arm or the nested value being moved; in a module
         // initializer, the plan's emptyings of its own slots.
-        let planned_source = match (self.body_plan, self.init_plan) {
-            (Some(_), _) => self.planned_only(
+        let planned_source = if self.body_plan.is_some() {
+            self.planned_only(
                 self.arm_plan(arm)
                     .map(|plan| super::super::plan::clears(&plan.operations))
                     .or_else(|| self.part_plan(arm).map(super::super::plan::clears)),
-            ),
-            (None, Some(_)) => self.init_empties(arm),
-            (None, None) => true,
+            )
+        } else {
+            true
         };
         match &arm.kind {
             ValueKind::Place(place) if planned_source => {
@@ -282,6 +282,10 @@ impl<'a> Emitter<'a> {
         for arg in args {
             self.emit_guards(arg);
         }
+        let fresh_temp = matches!(target.base, ir::PlaceBase::Temp(_)) && target.projections.is_empty();
+        if fresh_temp {
+            self.emit_reassigned_target_drop(target);
+        }
         let temp = self.unique_local("__cl_call");
         self.push("    {");
         self.push(&format!(
@@ -291,7 +295,9 @@ impl<'a> Emitter<'a> {
         ));
         let call = self.call_with_destination(callee, type_args, args, receiver, &temp);
         self.push(&format!("        {call};"));
-        self.emit_reassigned_target_drop(target);
+        if !fresh_temp {
+            self.emit_reassigned_target_drop(target);
+        }
         let target_c = self.place(target);
         let target = self.array_target(target, &target_c);
         self.push(&format!(

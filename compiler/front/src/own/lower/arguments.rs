@@ -41,7 +41,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        self.emit(Statement::Assign { target, value });
+        self.emit_value_into_target(target, value, false);
         Value::new(ty, ValueKind::Temp(temp))
     }
 
@@ -379,10 +379,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             BTreeSet::new()
         };
-        self.emit(Statement::Assign {
-            target: place.clone(),
-            value,
-        });
+        self.emit_value_into_target(place.clone(), value, false);
         let mut loans = BTreeSet::new();
         for owner in owners {
             if let Some(loan) = self.record_view_loan(owner, LoanKind::Shared, self.current_span) {
@@ -429,11 +426,49 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         );
         self.bindings[id].used = true;
         let place = self.binding_place(id);
-        self.emit(Statement::Assign {
-            target: place.clone(),
-            value,
-        });
+        self.emit_value_into_target(place.clone(), value, false);
         Value::new(place.ty.clone(), ValueKind::Place(place))
+    }
+
+    /// Binds an owning guarded view backing to a local in the declaring scope.
+    ///
+    /// A view-element argument evaluated only on a conditional arm still needs
+    /// storage that outlives the statement when the arm's view is stored into a
+    /// local destination. The generated local is declared in the surrounding
+    /// scope and filled by a deferred materialization, so the fill runs only on
+    /// the evaluated path and the scope cleanup releases the backing after the
+    /// destination's last use.
+    pub(super) fn materialize_guarded_scope_owner(&mut self, value: Value) -> Value {
+        if self.projects_from_place(&value)
+            || !self.materialize_owned_temporaries
+            || value.ty.is_unknown()
+        {
+            return self.materialize_guard_operand(value);
+        }
+        let name = format!("__cl_owned{}", self.next_owned_temp);
+        self.next_owned_temp += 1;
+        let decl_ty = self.materialized_ty(&value);
+        let id = self.declare_generated_local(&name, decl_ty.clone(), self.current_span);
+        self.set_place(
+            id,
+            PlaceState {
+                initialized: true,
+                ..PlaceState::default()
+            },
+        );
+        self.bindings[id].used = true;
+        let place = self.binding_place(id);
+        Value::new(
+            decl_ty,
+            ValueKind::Materialize {
+                temp: None,
+                destination: Some(place),
+                value: Box::new(value),
+                move_outs: Vec::new(),
+                value_move_outs: Vec::new(),
+                adopting: false,
+            },
+        )
     }
 
     /// Moves a just-declared generated local into the function body scope.

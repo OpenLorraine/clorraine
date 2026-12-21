@@ -305,7 +305,8 @@ fn a_captureless_hook_stays_a_plain_function_pointer() {
         ),
     );
     assert!(
-        c.contains("apply((LONG (*)(LONG))(void (*)(void))(cl_lambda_0), 1)"),
+        c.contains("__cl_tmp0 = cl_lambda_0;")
+            && c.contains("apply((LONG (*)(LONG))(void (*)(void))(__cl_tmp0), 1)"),
         "a capture-less callback must be passed directly through the ABI cast; emitted:\n{c}"
     );
     for absent in [
@@ -354,7 +355,8 @@ fn a_capturing_hook_emits_a_trampoline_and_a_stack_environment() {
         "the wrapper must pop the callback node; emitted:\n{c}"
     );
     assert!(
-        c.contains("cl_hookwrap_0((LONG (*)(LONG))(void (*)(void))(cl_hooktramp_0), 1, (__cl_tmp0).env)"),
+        c.contains("__cl_tmp1 = __cl_tmp0;")
+            && c.contains("cl_hookwrap_0((LONG (*)(LONG))(void (*)(void))(cl_hooktramp_0), 1, (__cl_tmp1).env)"),
         "the wrapper call must pass the trampoline and the closure environment; emitted:\n{c}"
     );
     assert!(

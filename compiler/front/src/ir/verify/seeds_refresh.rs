@@ -106,11 +106,28 @@ fn a_call_arm_lending_the_destination_writably_must_take_the_save_anew() {
     arm_refresh_is_required("p = ok ? rebuild(p) : mkP();");
 }
 
-/// A call arm lending an element of the array the run-time indexed
-/// destination is in.
+/// A call arm lending an element of the destination array.
 #[test]
 fn a_call_arm_lending_an_element_of_the_destination_array_must_take_the_save_anew() {
-    arm_refresh_is_required("xs[i] = ok ? rebuild(xs[0]) : mkP();");
+    let text = program("xs[0] = ok ? rebuild(xs[0]) : mkP();");
+    clean(&text);
+    let result = seeded(&text, |_| {}, |fixture, plan| {
+        let found = sites(fixture.graph("t::f"), |statement| {
+            matches!(
+                statement,
+                Statement::Assign { value: crate::ir::Value { kind: crate::ir::ValueKind::Call { callee, .. }, .. }, .. }
+                    if callee == "rebuild"
+            )
+        });
+        assert_eq!(found.len(), 1, "the call arm's store");
+        let body = &mut plan.bodies_mut()[fixture.index("t::f")];
+        let ops = body.operations_mut(&found[0]).expect("the store's work");
+        let saves: Vec<usize> =
+            ops.iter().enumerate().filter(|(_, op)| matches!(op, Operation::SaveOld { .. })).map(|(at, _)| at).collect();
+        assert_eq!(saves.len(), 2, "the save is taken, then taken anew: {ops:?}");
+        ops.remove(saves[1]);
+    });
+    assert_eq!(caught(result, "t::f"), Invariant::DoubleRelease);
 }
 
 /// A literal arm passing a literal that moves a field of the destination to

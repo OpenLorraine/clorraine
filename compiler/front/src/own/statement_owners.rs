@@ -166,6 +166,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         value: Value,
     ) -> Value {
         let view_carrying = self.full_expression_carries_view(expr);
+        let value = self.purify_condition_division(value);
         self.settle_full_expression(floor, view_carrying);
         // Only a release that frees something needs the value stored first;
         // an owner with nothing to drop stays pending until the enclosing
@@ -175,7 +176,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .get(floor.releases..)
             .is_some_and(|pending| pending.iter().any(|release| self.release_frees(release)));
         if view_carrying || !frees || self.is_terminated() {
-            return self.purify_condition_division(value);
+            return value;
         }
         let ty = value.ty.clone();
         let temp = self.new_temp(ty.clone());

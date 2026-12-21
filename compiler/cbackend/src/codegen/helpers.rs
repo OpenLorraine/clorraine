@@ -143,10 +143,33 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes a `#line` directive for a construct whose source is known.
+    ///
+    /// Inside a function body, statements lowered from the same source line
+    /// share the directive already written for that line; top-level items and
+    /// new lines always emit their own directive.
     pub(crate) fn emit_line_directive(&mut self, span: Span) {
         let line = self.line_of(span);
+        if self.statement_line_scope {
+            let key = (span.file, line);
+            if self.last_statement_line == Some(key) {
+                return;
+            }
+            self.last_statement_line = Some(key);
+        }
         let path = c_string_body(self.path_of(span));
         self.push(&format!("#line {line} \"{path}\""));
+    }
+
+    /// Resets the statement line memory at the start of a function body walk.
+    pub(crate) fn reset_statement_lines(&mut self) {
+        self.statement_line_scope = true;
+        self.last_statement_line = None;
+    }
+
+    /// Ends a function body walk's statement line scope.
+    pub(crate) fn end_statement_lines(&mut self) {
+        self.statement_line_scope = false;
+        self.last_statement_line = None;
     }
 
     /// Writes the `#line` directive of the hook support a capturing hook

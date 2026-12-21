@@ -402,10 +402,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 projections: Vec::new(),
                 ty: ty.clone(),
             };
-            self.emit(Statement::Assign {
-                target: place,
-                value,
-            });
+            self.emit_assigned_into_target(&place, value);
             return Value::new(ty, ValueKind::Temp(carrier));
         };
         let inner = self.settle_projection_base(*inner);
@@ -426,10 +423,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 (place.clone(), Value::new(ty, ValueKind::Temp(temp)))
             }
         };
-        self.emit(Statement::Assign {
-            target: place,
-            value: inner,
-        });
+        self.emit_assigned_into_target(&place, inner);
         for source in move_outs {
             self.emit(Statement::MoveOut { place: source });
         }

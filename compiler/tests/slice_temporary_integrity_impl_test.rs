@@ -426,7 +426,12 @@ func main(): i32 {
     assert_contains(
         "sti-impl5",
         &emitted,
-        "ClBox__String __cl_return_1 = (ClBox__String){ __cl_tmp3 };",
+        "ClBox__String __cl_return_1 = {0};",
+    );
+    assert_contains(
+        "sti-impl5",
+        &emitted,
+        "__cl_return_1.v = __cl_tmp3;\n    __cl_tmp3 = NULL;",
     );
     let output = run_host("sti-impl5-run", source);
     assert_exit("sti-impl5-run", &output, 3);
@@ -518,8 +523,13 @@ func main(): i32 {
     assert_before(
         "sti-impl7",
         &emitted,
-        "_mkArray(__cl_tmp5);",
+        "cl_spec_sti_impl7_mkArray(__cl_call_1);",
         "__cl_tmp7 = __cl_tmp5[__cl_tmp6];",
+    );
+    assert_contains(
+        "sti-impl7",
+        &emitted,
+        "memcpy(&(__cl_tmp5), &(__cl_call_1), sizeof(__cl_tmp5));",
     );
     assert_contains(
         "sti-impl7",
@@ -575,7 +585,7 @@ func main(): i32 {
     // field's call runs, which renumbers the later temporaries; `first()`
     // still runs before `make()`.
     assert_contains("sti-impl8", &emitted, "__cl_tmp0 = first();");
-    assert_before("sti-impl8", &emitted, "__cl_tmp0 = first();", "make(__cl_tmp1);");
+    assert_before("sti-impl8", &emitted, "__cl_tmp0 = first();", "make(__cl_call_1);");
     assert_contains(
         "sti-impl8",
         &emitted,
@@ -662,7 +672,7 @@ func main(): i32 {
 "#;
     let emitted = emit_host("sti-impl10", source);
     assert_eq!(
-        emitted.matches("make(__cl_tmp0);").count(),
+        emitted.matches("make(__cl_call_1);").count(),
         1,
         "sti-impl10: the root call must be emitted exactly once"
     );
@@ -914,15 +924,15 @@ func main(): i32 {
 "#;
     let emitted = emit_host("sti-impl17", source);
     // The `out` literal's elements are now evaluated in source order, which
-    // pins each element's first field and then the element itself before the
-    // next element, so the store index is a later temporary (`__cl_tmp7`).
+    // pins each element's fields and literal before the next element, so the
+    // store index is a later temporary (`__cl_tmp11`).
     assert_contains(
         "sti-impl17",
         &emitted,
-        "if ((*(&(out[__cl_tmp7]))).a) { FreeString((*(&(out[__cl_tmp7]))).a); }",
+        "if ((*(&(out[__cl_tmp11]))).a) { FreeString((*(&(out[__cl_tmp11]))).a); }",
     );
-    assert_contains("sti-impl17", &emitted, "(*(&(out[__cl_tmp7]))).a = NULL;");
-    assert_absent("sti-impl17", &emitted, "*(&(out[__cl_tmp7])).a");
+    assert_contains("sti-impl17", &emitted, "(*(&(out[__cl_tmp11]))).a = NULL;");
+    assert_absent("sti-impl17", &emitted, "*(&(out[__cl_tmp11])).a");
     let output = run_host("sti-impl17-run", source);
     assert_exit("sti-impl17-run", &output, 3);
 }

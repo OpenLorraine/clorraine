@@ -215,24 +215,13 @@ pub(super) struct Emitter<'a> {
     pub(super) return_site: Option<clc_front::backend::ir::OperandSite>,
     /// The program's plan: its initializers and module releases.
     pub(super) action: Option<PlanView<'a>>,
-    /// The plan of the module initializer being written.
-    pub(super) init_plan: Option<&'a clc_front::backend::ir::InitializerPlan>,
     /// The prepared body last opened, whose slot types the body's
     /// declarations and temporaries use.
-    ///
-    /// A temporary created in a generic body for a value the declaration
-    /// cannot type (the selected member of a conditional take, for example)
-    /// has the type the front end resolved from the value that fills it, so
-    /// its declaration, its drop and its move-outs use the instance's shape.
     pub(super) body: Option<&'a ConcreteBody>,
+    /// True while emitting a front-end lowered module initializer function.
+    pub(super) module_initializer: bool,
     /// C name assigned to each source local or parameter of the open function.
     pub(super) local_names: BTreeMap<String, String>,
-    /// Init locals handed out in the module initializer being emitted.
-    ///
-    /// A module initializer stores operands it must not re-evaluate into
-    /// `__cl_itmp<N>` locals; the counter resets per init function, so the
-    /// numbering is stable per function.
-    pub(super) init_locals: usize,
     /// Constant-array data templates handed out so far.
     ///
     /// An eligible constant scalar array emits one block-scope
@@ -240,87 +229,6 @@ pub(super) struct Emitter<'a> {
     /// and continues across user function bodies, so each emitted name is
     /// distinct within its function.
     pub(super) init_templates: usize,
-    /// The owning init locals of the current init function, in the order
-    /// they were taken over, each with the initializer expression, by its
-    /// number in source pre-order, whose value it holds, and the local's
-    /// type.
-    pub(super) init_owners: Vec<(String, Option<u32>, Ty)>,
-    /// The init local and the position each move-out statement empties.
-    pub(super) init_move_outs: BTreeMap<String, (String, String)>,
-    /// Move-out statements for retained view projections discovered while
-    /// walking a nested initializer operand; they run after the global store.
-    pub(super) init_pending_move_outs: Vec<String>,
-    /// The initializer expression, by its number in source pre-order, whose
-    /// value each init local of the current init function holds.
-    pub(super) init_local_occurrences: BTreeMap<String, Option<u32>>,
-    /// The position in `init_owners` of the binding being written's first
-    /// owner.
-    pub(super) init_slot_base: usize,
-    /// The init local that holds each owned slot the module's initializers
-    /// took over, with the recipe the plan releases the slot with and the
-    /// local's type.
-    pub(super) init_slot_owners: Vec<(clc_front::backend::ir::SlotId, String, Option<clc_front::backend::ir::RecipeId>, Ty)>,
-    /// The recipes the initializer's plan records for the value the shared
-    /// store core is storing and the values stored inside it, which its
-    /// releases take: an initializer has no per-store operations. `None`
-    /// outside such a store.
-    pub(super) init_store: Option<Vec<clc_front::backend::ir::RecipeId>>,
-    /// Init locals that hold a store-needing struct literal.
-    ///
-    /// A view destination that reads one member of such a literal moves the
-    /// member out after the store and registers the local for release, so the
-    /// residual sibling fields free while the view keeps the member's storage.
-    pub(super) init_literal_locals: BTreeSet<String>,
-    /// The store-needing literals created for the current global initializer.
-    ///
-    /// A view destination registers every one of them for release after the
-    /// read member is moved out, so nested literals do not leak their residual
-    /// fields.
-    pub(super) init_global_literals: Vec<(String, Ty)>,
-    /// True while the current global's initializer feeds a view destination.
-    ///
-    /// A view keeps the storage it points into for the program's lifetime, so
-    /// the owned values of such an initializer are retained rather than
-    /// released; every other destination copies its bytes and releases its
-    /// temporaries.
-    pub(super) init_retain_owners: bool,
-    /// The call-result init locals of the current global initializer.
-    ///
-    /// The materializing walk may bind a fixed-array call result before the
-    /// projection chain sees it. Marking the local lets the chain register that
-    /// local for release and empty the selected position.
-    pub(in crate::codegen) init_call_locals: BTreeSet<String>,
-    /// The stored position of the current global initializer's view value.
-    ///
-    /// A view destination can store one constant position of a literal while
-    /// its sibling fill rows release; the selection travels with the
-    /// initializer walk so only unselected backing is registered for release.
-    pub(in crate::codegen) init_select: program::ViewSelect,
-    /// True while a module initializer's walked literal fields are stored.
-    ///
-    /// The initializer walk already emitted each operand's runtime guards at
-    /// the operand's source position. The fixed-array store core would emit
-    /// them again, so this flag suppresses the second copy for that path.
-    pub(super) init_walked_guards: bool,
-    /// True while the stores about to run may reuse guards the walk already
-    /// emitted.
-    ///
-    /// The module initializer walk emits each operand's runtime guards at the
-    /// operand's source position. The store core would emit them again, so this
-    /// flag suppresses the second copy for a whole module array fill and for a
-    /// module struct-literal field. A conditional arm is never walked, so the
-    /// store core clears the flag for arm stores; every set is saved and
-    /// restored around its walk.
-    pub(super) init_fill_guards_emitted: bool,
-    /// The array literals of the module array fill being prepared, by
-    /// address.
-    ///
-    /// The fill binds each call and conditional element of these literals
-    /// into an init local before any element is stored, so the walk prepares
-    /// their elements at their own positions and stores an earlier element
-    /// that a later binding could reorder. The set is filled only while one
-    /// fill's value is walked.
-    pub(super) init_fill_rows: BTreeSet<usize>,
     /// Materializations whose fill was already emitted as a statement.
     ///
     /// A loop condition whose right `&&` operand carries a conditional
@@ -437,6 +345,11 @@ pub(super) struct Emitter<'a> {
     /// True while a planning pass runs; it suppresses output but records the
     /// labels the real pass needs.
     pub(super) suppress_output: bool,
+    /// True while emitting a function body's statements, where consecutive
+    /// statements from one source line share one `#line` directive.
+    pub(super) statement_line_scope: bool,
+    /// The last source file and line a body statement directive named.
+    pub(super) last_statement_line: Option<(clc_front::backend::span::FileId, u32)>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///

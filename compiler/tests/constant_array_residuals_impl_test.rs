@@ -234,7 +234,7 @@ func main(): i32 {{ return t[0] - 1; }}
     assert_contains(
         "impl-local-global",
         &emitted,
-        "memcpy(cl_spec_ConstArrayLocalImplGlobal_t, __cl_ctmpl_",
+        "memcpy(&(cl_spec_ConstArrayLocalImplGlobal_t), __cl_ctmpl_",
     );
 }
 

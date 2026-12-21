@@ -377,14 +377,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// The `index < len(iterable)` condition of an element loop.
     fn for_in_condition(&self, iterable: &Value, index: &Value) -> Value {
-        let form = crate::ir::LenForm::for_type(&iterable.ty);
-        let length = Value::new(
-            Ty::usize_ty(),
-            ValueKind::Len {
-                value: Box::new(iterable.clone()),
-                form,
-            },
-        );
+        let length = if let TyKind::Array { extents, .. } = &iterable.ty.kind {
+            if extents.iter().all(Option::is_some) {
+                let extent = extents.first().and_then(|size| *size).unwrap_or(0);
+                Value::new(Ty::usize_ty(), ValueKind::Int(extent as i128))
+            } else {
+                let form = crate::ir::LenForm::for_type(&iterable.ty);
+                Value::new(
+                    Ty::usize_ty(),
+                    ValueKind::Len {
+                        value: Box::new(iterable.clone()),
+                        form,
+                    },
+                )
+            }
+        } else {
+            let form = crate::ir::LenForm::for_type(&iterable.ty);
+            Value::new(
+                Ty::usize_ty(),
+                ValueKind::Len {
+                    value: Box::new(iterable.clone()),
+                    form,
+                },
+            )
+        };
         Value::new(
             Ty::boolean(),
             ValueKind::Binary {

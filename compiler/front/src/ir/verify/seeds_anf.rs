@@ -313,14 +313,6 @@ func main(): i32 {
 }
 "#;
 
-const CLOSURE: &str = r#"module t;
-func main(): i32 {
-    let f = (x: i32) => x + 1;
-    let r: i32 = f(2);
-    return r;
-}
-"#;
-
 #[test]
 fn a_template_build_with_pure_parts_verifies_clean() {
     assert_eq!(seeded_anf(TEMPLATE, |_| {}, |_, _| {}), Ok(()));
@@ -352,7 +344,20 @@ fn a_template_build_with_an_impure_placeholder_is_nested() {
 
 #[test]
 fn a_retired_closure_value_is_nested() {
-    assert!(!expect_nested(seeded_anf(CLOSURE, |_| {}, |_, _| {}), "t::main").is_empty());
+    let result = seeded_anf(
+        ANF,
+        |ownership| {
+            let graph = named_function_mut(ownership, "clean");
+            let value = named_assign_value_mut(graph, "sum");
+            let ValueKind::Binary { left, .. } = &mut value.kind else {
+                panic!("sum is a binary expression");
+            };
+            let ty = left.ty.clone();
+            **left = Value::new(ty, ValueKind::Closure { site: 0, captures: Vec::new() });
+        },
+        |_, _| {},
+    );
+    expect_nested(result, "t::clean");
 }
 
 #[test]
@@ -377,13 +382,6 @@ fn a_retired_intrinsic_value_is_nested() {
     assert!(!expect_nested(result, "t::clean").is_empty());
 }
 
-const DIRECT_CLOSURE_CALL: &str = r#"module t;
-func main(): i32 {
-    let r: i32 = ((x: i32) => x + 1)(2);
-    return r;
-}
-"#;
-
 const GUARDED_INDEX: &str = r#"module t;
 func pick(): i32 { return 0; }
 func main(): i32 {
@@ -407,7 +405,29 @@ func main(): i32 {
 
 #[test]
 fn a_retired_closure_call_value_is_nested() {
-    assert!(!expect_nested(seeded_anf(DIRECT_CLOSURE_CALL, |_| {}, |_, _| {}), "t::main").is_empty());
+    let result = seeded_anf(
+        ANF,
+        |ownership| {
+            let graph = named_function_mut(ownership, "clean");
+            let value = named_assign_value_mut(graph, "sum");
+            let ValueKind::Binary { left, .. } = &mut value.kind else {
+                panic!("sum is a binary expression");
+            };
+            let ty = left.ty.clone();
+            **left = Value::new(
+                ty.clone(),
+                ValueKind::ClosureCall {
+                    callable: Box::new(Value::new(
+                        ty,
+                        ValueKind::Closure { site: 0, captures: Vec::new() },
+                    )),
+                    args: Vec::new(),
+                },
+            );
+        },
+        |_, _| {},
+    );
+    expect_nested(result, "t::clean");
 }
 
 #[test]

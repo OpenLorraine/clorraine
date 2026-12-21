@@ -216,7 +216,7 @@ fn parts_of(value: &Value) -> Vec<&Value> {
         ValueKind::Binary { left, right, .. } => vec![left, right],
         ValueKind::Cast { value: inner, .. } => vec![inner],
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
-        ValueKind::Len { value: inner, .. } => vec![inner],
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
@@ -229,5 +229,31 @@ fn parts_of(value: &Value) -> Vec<&Value> {
             })
             .collect(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::{PlaceBase, TextForm};
+    use crate::types::Ty;
+
+    #[test]
+    fn text_parts_include_the_converted_operand() {
+        let place = Place {
+            base: PlaceBase::Local("value".to_owned()),
+            projections: Vec::new(),
+            ty: Ty::handle("String"),
+        };
+        let text = Value::new(
+            Ty::handle("String"),
+            ValueKind::Text {
+                value: Box::new(Value::new(Ty::handle("String"), ValueKind::Place(place.clone()))),
+                form: TextForm::StringCopy,
+            },
+        );
+        let parts = parts_of(&text);
+        assert_eq!(parts.len(), 1);
+        assert!(matches!(&parts[0].kind, ValueKind::Place(found) if found == &place));
     }
 }

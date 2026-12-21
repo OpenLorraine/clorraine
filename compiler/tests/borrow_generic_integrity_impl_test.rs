@@ -1175,7 +1175,7 @@ func main(): i32 {
         first, second,
         "pqnestedinit: the two emissions differ; first:\n{first}\nsecond:\n{second}"
     );
-    assert_contains("pqnestedinit", &first, "h.name = (ClInner)");
+    assert_contains("pqnestedinit", &first, "h.name = __cl_lit");
 
     // A run-time element write clears the narrowing of every element at that
     // position, so the later constant-index read reports the null use.

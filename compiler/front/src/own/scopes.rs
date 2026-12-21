@@ -298,6 +298,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.destination_temps.truncate(saved_temps);
         self.lent_snapshot_temps.truncate(saved_temps);
         self.temp_loan_owners.retain(|temp, _| (*temp as usize) < saved_temps);
+        self.temp_carried_owners.retain(|temp, _| (*temp as usize) < saved_temps);
         self.pending_releases.truncate(saved_releases);
         self.created_owners.truncate(saved_owners);
         // A temporary the deferred block materialized is no longer a binding,
@@ -369,6 +370,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.destination_temps.truncate(saved_temps);
                 self.lent_snapshot_temps.truncate(saved_temps);
                 self.temp_loan_owners.retain(|temp, _| (*temp as usize) < saved_temps);
+        self.temp_carried_owners.retain(|temp, _| (*temp as usize) < saved_temps);
                 self.pending_releases = saved_releases.clone();
                 self.created_owners = saved_created_owners.clone();
                 self.next_registration = saved_next_registration;
@@ -409,6 +411,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.destination_temps.truncate(saved_temps);
         self.lent_snapshot_temps.truncate(saved_temps);
         self.temp_loan_owners.retain(|temp, _| (*temp as usize) < saved_temps);
+        self.temp_carried_owners.retain(|temp, _| (*temp as usize) < saved_temps);
         self.pending_releases = saved_releases;
         self.created_owners = saved_created_owners;
         // A speculative body may bind view owners; the real pass declares them

@@ -107,6 +107,16 @@ impl<'a> Emitter<'a> {
         if matches!(place.base, PlaceBase::DerefTemp { .. }) {
             return false;
         }
+        if let PlaceBase::Local(name) = &place.base {
+            if self.function.is_some_and(|function| {
+                function
+                    .locals
+                    .iter()
+                    .any(|local| local.generated && local.name == *name)
+            }) {
+                return false;
+            }
+        }
         if let PlaceBase::Global(id) = &place.base {
             if self.globals.get(id).is_some_and(|global| global.volatile) {
                 return false;
@@ -336,9 +346,7 @@ impl<'a> Emitter<'a> {
             // The module-initializer walk already emitted this operand's
             // guards where it evaluated the operand; the store core must not
             // emit the same division or bounds check a second time.
-            if !self.init_walked_guards {
-                self.emit_guards(value);
-            }
+            self.emit_guards(value);
             let lowered = self.store_text(value, element);
             self.push(&format!("    {} = {lowered};", sub.text));
             if element_owned {
@@ -375,6 +383,19 @@ impl<'a> Emitter<'a> {
                     first.bytes
                 ));
                 return;
+            }
+            // A module initializer keeps a constant-zero nested fill as direct
+            // leaf stores when the target cannot use the compact form (for
+            // example a volatile global): the zero has no evaluation to keep
+            // and no row temporary is needed.
+            if self.module_initializer && nested_zero {
+                if let ValueKind::ArrayLit { elements, fill } = &fill.kind {
+                    for index in prefix..extent {
+                        let sub = target.element(index);
+                        self.emit_array_assign_to(&sub, element_ty, elements, fill, compact);
+                    }
+                    return;
+                }
             }
             // The fill expression evaluates once; the row value is then copied
             // to every covered row. A row has no C assignment form, so it
@@ -480,9 +501,7 @@ impl<'a> Emitter<'a> {
         // branch used to return before the guard step and dropped bounds,
         // division, and float-to-integer checks.
         if super::super::program::init_operand_is_pure(fill) {
-            if !self.init_fill_guards_emitted {
-                self.emit_guards(fill);
-            }
+            self.emit_guards(fill);
             let lowered = self.store_text(fill, element);
             let constant = super::super::expr::constant_fill_integer(fill);
             if compact && self.should_compact_fill(element, extent.saturating_sub(prefix), constant) {
@@ -499,9 +518,7 @@ impl<'a> Emitter<'a> {
         // would re-run a call or conditional; the literal check already rejects
         // a non-duplicable fill value, so the copy is safe. The preparation
         // may have guarded this operand already on the module path.
-        if !self.init_fill_guards_emitted {
-            self.emit_guards(fill);
-        }
+        self.emit_guards(fill);
         let local = self.unique_local("__cl_fill");
         self.push(&format!(
             "    {} = {};",

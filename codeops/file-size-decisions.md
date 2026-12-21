@@ -5,17 +5,22 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
-| compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1349 | 2026-12-17 |
-| compiler/front/src/ir.rs | keep-whole | core graph schema and builder enforce one block/terminator contract; specialization records live in focused child modules | 1089 | 2026-12-17 |
+| compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1463 | 2026-12-21 |
+| compiler/front/src/ir.rs | keep-whole | core graph schema and builder enforce one block/terminator contract; specialization records live in focused child modules | 1299 | 2026-12-21 |
 | compiler/front/src/ir/actions.rs | keep-whole | the planner's public operation, recipe, arm and field-range types plus the entry walk; each decision family already lives in ir/actions/ submodules | 1370 | 2026-12-17 |
-| compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 722 | 2026-12-17 |
+| compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 746 | 2026-12-21 |
 | compiler/front/src/ir/actions/initializers.rs | keep-whole | the initializer plan's public records and slot registry; the walk, literals and type arguments already live in child modules | 823 | 2026-12-16 |
 | compiler/front/src/ir/actions/initializers/walk.rs | keep-whole | one initializer evaluation walk in source order; literal and lowering helpers already live in walk/ children | 793 | 2026-12-16 |
 | compiler/front/src/ir/verify/init_exprs.rs | keep-whole | the independent initializer obligation walk; settle and leak exemptions already live in init_exprs/ submodules | 729 | 2026-12-15 |
 | compiler/front/src/own/generics.rs | keep-whole | pre-existing legacy generic walker; G3 changes only the new Check/IsNaN arm; split follow-up is deferred per the recorded plan scope | 1666 | 2026-12-17 |
+| compiler/front/src/own/initializer_lowering.rs | keep-whole | one module-initializer lowering and view-retention walk over shared FunctionChecker state; splitting would export private fields and cross-file flows | 1399 | 2026-12-21 |
 | compiler/front/src/own/instance_check.rs | keep-whole | pre-existing legacy instance checker; G3 edits only the new Check/IsNaN arm; split follow-up is deferred per the recorded plan scope | 5356 | 2026-12-17 |
-| compiler/front/src/own/lower/value.rs | keep-whole | one expression-lowering dispatch method plus its cast, box allocation and global const fold helpers; splitting it would extract match arms from a single function body | 1054 | 2026-12-17 |
+| compiler/front/src/own/lower/cfg_checks.rs | keep-whole | one check-CFG settlement walk over shared FunctionChecker state and branch builders; splitting would export internals and split one flow | 1745 | 2026-12-21 |
+| compiler/front/src/own/lower/discards.rs | keep-whole | one discarded-expression lowering and statement-owner settlement dispatch over shared FunctionChecker state; splitting would export private fields and cross-file flows | 997 | 2026-12-21 |
+| compiler/front/src/own/lower/sequence.rs | keep-whole | one source-order settlement dispatch shares FunctionChecker state and recursive helpers; splitting would export private fields and cross-file flows | 2412 | 2026-12-21 |
+| compiler/front/src/own/lower/value.rs | keep-whole | one expression-lowering dispatch method plus its cast, box allocation and global const fold helpers; splitting it would extract match arms from a single function body | 1701 | 2026-12-21 |
 | compiler/runtime/shim_host.c | keep-whole | One host runtime unit embedded whole into emitted C; static inline helpers the emitter includes as a single file | 740 | 2026-12-11 |
+| compiler/tests/anf_lowering_impl_test.rs | keep-whole | one plan implementation pin suite sharing its compile/emit/assert harness; splitting would duplicate private harness state | 6327 | 2026-12-21 |
 | compiler/tests/anf_lowering_spec_test.rs | keep-whole | one complementary host behavior-oracle suite sharing its own compile/run helper; splitting would export private harness state | 356 | 2026-12-17 |
 | compiler/tests/approved_corrections_spec_test.rs | keep-whole | one runtime oracle per approved correction sharing the counted-handle fixture and both-helper-mode runner | 4063 | 2026-12-16 |
 | compiler/tests/cleanup_shapes_runtime_spec_test.rs | keep-whole | one runtime-control oracle for the cleanup shapes sharing the compile, strict-build, sanitizer and expectation harness across profiles | 2906 | 2026-12-15 |

@@ -408,7 +408,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::TemplateBuild(_) => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    self.materialize_guard_operand(value)
+                    if self.eager_conditional_arm
+                        && self.guarded_view_destination
+                        && self.defer_move_outs > 0
+                    {
+                        self.materialize_guarded_scope_owner(value)
+                    } else {
+                        self.materialize_guard_operand(value)
+                    }
                 } else {
                     value
                 }

@@ -249,11 +249,21 @@ func main(): i32 {
         &emitted,
         "__cl_tmp0 = cl_impl_cvi_discard_sink(s)",
     );
-    let tail = after("cviimpl-discard", &emitted, "(void)((ok ?");
-    assert_contains(
-        "cviimpl-discard",
-        tail,
-        "if (__cl_tmp0) { FreeString(__cl_tmp0); }",
+    let branch = after("cviimpl-discard", &emitted, "if (ok) {");
+    assert_contains("cviimpl-discard", branch, "s = NULL;");
+    let after_branch = after("cviimpl-discard", branch, "} else {");
+    let release = after_branch
+        .find("if (__cl_tmp0) { FreeString(__cl_tmp0); }")
+        .unwrap_or_else(|| {
+            panic!("cviimpl-discard: the discarded transfer temporary is not released after the branch")
+        });
+    let branch_end = after_branch
+        .find("}
+")
+        .unwrap_or_else(|| panic!("cviimpl-discard: the branch does not close"));
+    assert!(
+        branch_end < release,
+        "cviimpl-discard: the discarded transfer temporary must be released after the branch"
     );
 }
 
@@ -317,11 +327,22 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-ret", source);
-    assert_contains("cviimpl-ret", &emitted, "ClString __cl_save_1 = __cl_ret;");
-    assert_contains("cviimpl-ret", &emitted, "__cl_ret = __cl_tmp0;");
-    assert_contains("cviimpl-ret", &emitted, "__cl_tmp0 = NULL;");
-    assert_contains("cviimpl-ret", &emitted, "__cl_ret = t;");
-    assert_contains("cviimpl-ret", &emitted, "t = NULL;");
+    assert_contains("cviimpl-ret", &emitted, "if (ok) {");
+    let then_arm = after("cviimpl-ret", &emitted, "if (ok) {");
+    assert_contains(
+        "cviimpl-ret",
+        then_arm,
+        "__cl_tmp0 = cl_impl_cvi_ret_sink(s);",
+    );
+    assert_contains("cviimpl-ret", then_arm, "s = NULL;");
+    assert_contains("cviimpl-ret", then_arm, "__cl_tmp1 = __cl_tmp0;");
+    assert_contains("cviimpl-ret", then_arm, "__cl_tmp0 = NULL;");
+    let else_arm = after("cviimpl-ret", then_arm, "} else {");
+    assert_contains("cviimpl-ret", else_arm, "__cl_tmp1 = t;");
+    assert_contains("cviimpl-ret", else_arm, "t = NULL;");
+    let stored = after("cviimpl-ret", else_arm, "}");
+    assert_contains("cviimpl-ret", stored, "__cl_ret = __cl_tmp1;");
+    assert_contains("cviimpl-ret", stored, "__cl_tmp1 = NULL;");
     assert_contains("cviimpl-ret", &emitted, "return __cl_ret;");
 }
 
@@ -369,29 +390,44 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-composite", source);
-    assert_contains("cviimpl-composite", &emitted, "ClBox __cl_arm");
-    let arm = after("cviimpl-composite", &emitted, "ClBox __cl_arm");
-    assert_contains("cviimpl-composite", arm, ".name = __cl_tmp0;");
-    assert_contains("cviimpl-composite", arm, "c = __cl_arm");
-    let store_at = arm
-        .find(".name = __cl_tmp0;")
-        .unwrap_or_else(|| panic!("cviimpl-composite: the field is not stored"));
-    let stored = &arm[store_at..];
-    let zero_at = stored
-        .find("__cl_tmp0 = NULL;")
+    let branch = after("cviimpl-composite", &emitted, "if (ok) {");
+    assert_contains(
+        "cviimpl-composite",
+        branch,
+        "__cl_tmp1 = cl_impl_cvi_composite_sink(s);",
+    );
+    assert_contains("cviimpl-composite", branch, "s = NULL;");
+    let empty_at = branch
+        .find("__cl_tmp1 = NULL;")
         .unwrap_or_else(|| panic!("cviimpl-composite: the source temporary is not emptied"));
-    let move_at = stored
-        .find("c = __cl_arm")
-        .unwrap_or_else(|| panic!("cviimpl-composite: the local is not moved in"));
+    let store_at = branch
+        .find("c.name = __cl_tmp1;")
+        .unwrap_or_else(|| panic!("cviimpl-composite: the destination is not stored"));
+    let cleared_at = branch[store_at..]
+        .find("__cl_tmp1 = NULL;")
+        .map(|offset| store_at + offset)
+        .unwrap_or_else(|| panic!("cviimpl-composite: the stored source is not emptied"));
     assert!(
-        zero_at < move_at,
-        "cviimpl-composite: the source must be emptied before the local is moved in"
+        store_at < cleared_at && empty_at < cleared_at,
+        "cviimpl-composite: the source is copied into the destination and then emptied"
+    );
+    assert_contains("cviimpl-composite", branch, "c.tag = 2;");
+    let alternate = after("cviimpl-composite", branch, "} else {");
+    let copy_at = alternate
+        .find("c = b;")
+        .unwrap_or_else(|| panic!("cviimpl-composite: the place arm is not stored"));
+    let zero_at = alternate
+        .find("cl_zero(&b);")
+        .unwrap_or_else(|| panic!("cviimpl-composite: the place arm source is not emptied"));
+    assert!(
+        copy_at < zero_at,
+        "cviimpl-composite: the place arm must be stored before its source is emptied"
     );
 }
 
-/// A field read from a fresh call result is copied without being emptied: it
-/// has no caller storage, and re-rendering the call would duplicate its side
-/// effect (and produce an invalid assignment to an rvalue).
+/// A field read from a fresh call result is copied through the materialized
+/// temporary that owns the call result. Re-rendering the call would duplicate
+/// its side effect and produce an invalid assignment to an rvalue.
 #[test]
 fn should_copy_a_field_of_a_call_result_without_emptying_it() {
     let source = r#"module impl.cvi.callfield;
@@ -406,10 +442,17 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-callfield", source);
-    assert_contains("cviimpl-callfield", &emitted, "c = cl_impl_cvi_callfield_mk().name;");
+    let branch = after("cviimpl-callfield", &emitted, "if (ok) {");
+    assert_contains(
+        "cviimpl-callfield",
+        branch,
+        "__cl_tmp0 = cl_impl_cvi_callfield_mk();",
+    );
+    assert_contains("cviimpl-callfield", branch, "c = __cl_tmp0.name;");
+    assert_contains("cviimpl-callfield", branch, "__cl_tmp0.name = NULL;");
     assert!(
         !emitted.contains("mk().name = NULL"),
-        "cviimpl-callfield: a field of a call result has no caller storage to empty"
+        "cviimpl-callfield: a field of a call result must not be emptied through the call"
     );
     // The emitted unit must build: no `&(<call>().field)` guard may reach C.
     build_strict_host("cviimpl-callfield", &emitted);
@@ -511,23 +554,34 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-condconsume", source);
-    let tail = after("cviimpl-condconsume", &emitted, "ClString __cl_save_1 = s;");
-    let call_at = tail
+    let branch = after("cviimpl-condconsume", &emitted, "if (outer) {");
+    let call_at = branch
         .find("cl_impl_cvi_condconsume_sink(s);")
         .unwrap_or_else(|| panic!("cviimpl-condconsume: the consuming call is absent"));
-    let consumed = &tail[call_at..];
-    // The take-ran capture clears the saved value with a byte range; the
-    // drop below then finds nothing to free.
+    let consumed = &branch[call_at..];
     let zero_at = consumed
-        .find("memset((char *)(&(__cl_save_1))")
-        .or_else(|| consumed.find("__cl_save_1 = NULL;"))
-        .unwrap_or_else(|| panic!("cviimpl-condconsume: the saved value is not emptied"));
-    let drop_at = consumed
-        .find("if (__cl_save_1)")
-        .unwrap_or_else(|| panic!("cviimpl-condconsume: the saved value has no release"));
+        .find("s = NULL;")
+        .unwrap_or_else(|| panic!("cviimpl-condconsume: the consumed destination is not emptied"));
+    let inner_at = consumed
+        .find("if (__cl_tmp1) {")
+        .unwrap_or_else(|| panic!("cviimpl-condconsume: the inner conditional is absent"));
     assert!(
-        zero_at < drop_at,
-        "cviimpl-condconsume: the consumed destination's saved value must be emptied before its release"
+        zero_at < inner_at,
+        "cviimpl-condconsume: the consumed destination must be emptied before the inner arm stores"
+    );
+    let outer_else_at = emitted
+        .rfind("} else {")
+        .expect("cviimpl-condconsume: the outer else arm is missing");
+    let outer_else = &emitted[outer_else_at..];
+    let release = outer_else
+        .find("if (s) { FreeString(s); }")
+        .unwrap_or_else(|| panic!("cviimpl-condconsume: the outer else does not release the old destination"));
+    let store = outer_else
+        .find("s = b;")
+        .unwrap_or_else(|| panic!("cviimpl-condconsume: the outer else does not store the arm"));
+    assert!(
+        release < store,
+        "cviimpl-condconsume: the outer else arm must release the old destination before storing"
     );
 }
 
@@ -556,16 +610,18 @@ func main(): i32 {
         "cl_impl_cvi_guardarg_main(void)\n{",
     );
     let guard_at = main
-        .find("if ((0 &&")
-        .unwrap_or_else(|| panic!("cviimpl-guardarg: the guarded operand is not embedded"));
+        .find("if (__cl_tmp4) {")
+        .unwrap_or_else(|| panic!("cviimpl-guardarg: the guarded operand is not a branch"));
     let before = &main[..guard_at];
+    assert_contains("cviimpl-guardarg", before, "__cl_tmp4 = 0;");
     assert!(
         !before.contains("boom(") && !before.contains("eat("),
         "cviimpl-guardarg: the guarded operands must not run before the guard"
     );
-    let guarded = after("cviimpl-guardarg", main, "if ((0 &&");
+    let guarded = after("cviimpl-guardarg", main, "if (__cl_tmp4) {");
     assert_contains("cviimpl-guardarg", guarded, "eat(__cl_tmp");
-    assert_contains("cviimpl-guardarg", guarded, "(c = NULL)");
+    assert_contains("cviimpl-guardarg", guarded, "__cl_tmp1 = c;");
+    assert_contains("cviimpl-guardarg", guarded, "c = NULL;");
 }
 
 /// A struct literal with a fixed-array field stores every field, because a C
@@ -647,19 +703,23 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-consumed", source);
-    let tail = after("cviimpl-consumed", &emitted, "s = __cl_tmp0;");
-    // The arm's take records the runtime flag; the capture clears the saved
-    // byte range before the release below.
-    let zero_at = tail
-        .find("memset((char *)(&(__cl_save_1))")
-        .or_else(|| tail.find("__cl_save_1 = NULL;"))
-        .unwrap_or_else(|| panic!("cviimpl-consumed: the saved value is not emptied"));
-    let drop_at = tail
-        .find("if (__cl_save_1)")
-        .unwrap_or_else(|| panic!("cviimpl-consumed: the saved value has no release"));
+    let branch = after("cviimpl-consumed", &emitted, "if (ok) {");
+    let call_at = branch
+        .find("cl_impl_cvi_consumed_sink(s);")
+        .unwrap_or_else(|| panic!("cviimpl-consumed: the consuming call is absent"));
+    let consumed = &branch[call_at..];
+    let zero_at = consumed
+        .find("s = NULL;")
+        .unwrap_or_else(|| panic!("cviimpl-consumed: the consumed source is not cleared"));
+    let release_at = consumed
+        .find("if (s) { FreeString(s); }")
+        .unwrap_or_else(|| panic!("cviimpl-consumed: the destination has no release"));
+    let assign_at = consumed
+        .find("s = __cl_tmp0;")
+        .unwrap_or_else(|| panic!("cviimpl-consumed: the arm value is not stored"));
     assert!(
-        zero_at < drop_at,
-        "cviimpl-consumed: the consumed destination's saved value must be emptied before its release"
+        zero_at < release_at && release_at < assign_at,
+        "cviimpl-consumed: the consumed source must be cleared before the destination is overwritten"
     );
 }
 
@@ -814,10 +874,21 @@ func main(): i32 {
 "#;
     let emitted = emit_host("cviimpl-argcall", source);
     assert_contains("cviimpl-argcall", &emitted, "i32 __cl_owned0[2] = {0};");
-    assert_contains("cviimpl-argcall", &emitted, "if (ok) {");
-    assert_contains("cviimpl-argcall", &emitted, "cl_impl_cvi_argcall_mkA(__cl_arm");
-    assert_contains("cviimpl-argcall", &emitted, "cl_impl_cvi_argcall_mkB(__cl_arm");
-    assert_contains("cviimpl-argcall", &emitted, "eat(__cl_owned0);");
+    let branch = after("cviimpl-argcall", &emitted, "if (ok) {");
+    assert_contains("cviimpl-argcall", branch, "cl_impl_cvi_argcall_mkA(__cl_call_");
+    assert_contains(
+        "cviimpl-argcall",
+        branch,
+        "memcpy(&(__cl_owned0), &(__cl_call_",
+    );
+    let alternate = after("cviimpl-argcall", branch, "} else {");
+    assert_contains("cviimpl-argcall", alternate, "cl_impl_cvi_argcall_mkB(__cl_call_");
+    assert_contains(
+        "cviimpl-argcall",
+        alternate,
+        "memcpy(&(__cl_owned0), &(__cl_call_",
+    );
+    assert_contains("cviimpl-argcall", &emitted, "cl_impl_cvi_argcall_eat(__cl_owned0);");
 }
 
 /// A conditional array argument with literal arms stores each chosen arm's
@@ -940,17 +1011,16 @@ func main(): i32 {
     assert_contains(
         "cviimpl-rowmov",
         &emitted,
-        "memcpy(&((*(&(rows[__cl_tmp2])))), &(__cl_tmp3), sizeof((*(&(rows[__cl_tmp2])))));",
+        "memcpy(&((*(&(rows[__cl_tmp6])))), &(__cl_tmp7), sizeof((*(&(rows[__cl_tmp6])))));",
     );
 }
 
 /// A run-time-index scalar store empties the moved source and releases the
 /// element it replaces exactly once.
 ///
-/// The right-hand side reads the source binding, which may name the very
-/// container the element belongs to, so the replaced element is saved before
-/// the store and released after it instead of being released ahead of the
-/// store.
+/// The owned right-hand side moves into a temporary before the replaced
+/// element is released, so the release runs ahead of the element store and
+/// the stored temporary is emptied afterwards.
 #[test]
 fn should_move_an_owned_scalar_source_and_release_the_replaced_element() {
     let source = r#"module impl.cvi.scalarmov;
@@ -969,25 +1039,34 @@ func main(): i32 {
     let emitted = emit_host("cviimpl-scalarmov", source);
     let moved = after("cviimpl-scalarmov", &emitted, "__cl_tmp3 = s;");
     assert_contains("cviimpl-scalarmov", moved, "s = NULL;");
-    let saved = emitted
-        .find("= *(&(rows[__cl_tmp2]));")
-        .unwrap_or_else(|| panic!("cviimpl-scalarmov: the replaced element is not saved"));
+    let moved_at = emitted
+        .find("__cl_tmp3 = s;")
+        .expect("cviimpl-scalarmov: the source is not moved into a temporary");
+    let released = emitted
+        .find("if (*(&(rows[__cl_tmp2]))) { FreeString(*(&(rows[__cl_tmp2]))); }")
+        .unwrap_or_else(|| panic!("cviimpl-scalarmov: the replaced element is not released"));
     let assigned = emitted
         .find("*(&(rows[__cl_tmp2])) = __cl_tmp3;")
         .unwrap_or_else(|| panic!("cviimpl-scalarmov: the element is not assigned"));
     assert!(
-        saved < assigned,
-        "cviimpl-scalarmov: the replaced element must be saved before the new value is stored"
+        moved_at < released && released < assigned,
+        "cviimpl-scalarmov: the source moves first, then the replaced element is released before the store"
     );
     assert_eq!(
-        emitted.matches("FreeString(__cl_save_").count(),
+        emitted
+            .matches("FreeString(*(&(rows[__cl_tmp2])))")
+            .count(),
         1,
-        "cviimpl-scalarmov: the saved element must be released exactly once"
+        "cviimpl-scalarmov: the replaced element must be released exactly once"
     );
-    assert_eq!(
-        emitted.matches("FreeString(*(&(rows[i])))").count(),
-        0,
-        "cviimpl-scalarmov: the replaced element must not be released ahead of the store"
+    assert!(
+        !emitted.contains("FreeString(*(&(rows[i])))"),
+        "cviimpl-scalarmov: the replaced element must not be released through the source index expression"
+    );
+    assert_contains(
+        "cviimpl-scalarmov",
+        after("cviimpl-scalarmov", &emitted, "*(&(rows[__cl_tmp2])) = __cl_tmp3;"),
+        "__cl_tmp3 = NULL;",
     );
 }
 
@@ -1009,13 +1088,15 @@ func main(): i32 {
 "#;
     let emitted = emit_host("cviimpl-guardlit", source);
     let condition_at = emitted
-        .find("if ((ok &&")
-        .unwrap_or_else(|| panic!("cviimpl-guardlit: the short circuit is not emitted"));
+        .find("if (__cl_tmp1) {")
+        .unwrap_or_else(|| panic!("cviimpl-guardlit: the guarded branch is not emitted"));
+    assert_contains("cviimpl-guardlit", &emitted[..condition_at], "__cl_tmp1 = ok;");
     assert!(
         !emitted[..condition_at].contains("__cl_tmp0[0] ="),
         "cviimpl-guardlit: the literal must not be stored before the condition"
     );
     let guarded = &emitted[condition_at..];
+    assert_contains("cviimpl-guardlit", guarded, "__cl_tmp3 = cl_impl_cvi_guardlit_boom();");
     assert_contains("cviimpl-guardlit", guarded, "__cl_tmp0[0] = ");
 }
 
@@ -1151,8 +1232,9 @@ func main(): i32 {
     assert_contains(
         "cviimpl-p3ret",
         &emitted,
-        "(cl_impl_cvi_p3ret_make())(4)",
+        "__cl_tmp0 = cl_impl_cvi_p3ret_make();",
     );
+    assert_contains("cviimpl-p3ret", &emitted, "(__cl_tmp0)(4);");
 }
 
 /// A function-pointer array element is called through the element value.
@@ -1311,8 +1393,8 @@ func main(): i32 {
     assert_contains("cviimpl-p3borrow", &emitted, "void (*run)(ClEntity *);");
     // The writable lend of `e` is an effect, so the field's func value is read
     // into a temporary first; the call still passes the address.
-    assert_contains("cviimpl-p3borrow", &emitted, "__cl_tmp0 = ops.run;");
-    assert_contains("cviimpl-p3borrow", &emitted, "(__cl_tmp0)(&(e));");
+    assert_contains("cviimpl-p3borrow", &emitted, "__cl_tmp1 = ops.run;");
+    assert_contains("cviimpl-p3borrow", &emitted, "(__cl_tmp1)(&(e));");
 }
 
 /// A func-type `borrow` parameter spells by value when the borrowed struct is
@@ -1357,11 +1439,15 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-rv3guard", source);
+    let branch = after("cviimpl-rv3guard", &emitted, "if (__cl_tmp2) {");
+    assert_contains("cviimpl-rv3guard", branch, "cl_lambda_0(5, __cl_call_1);");
     assert_contains(
         "cviimpl-rv3guard",
-        &emitted,
-        "((cl_lambda_0(5, __cl_tmp0)), (__cl_tmp0[0] == 5))",
+        branch,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
     );
+    assert_contains("cviimpl-rv3guard", branch, "(__cl_tmp0[0] == 5)");
+    build_strict_host("cviimpl-rv3guard", &emitted);
 }
 
 /// A discarded fixed-array call through a module-level func-typed global still
@@ -1491,12 +1577,19 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-rr3capguard", source);
+    let branch = after("cviimpl-rr3capguard", &emitted, "if (__cl_tmp2) {");
     assert_contains(
         "cviimpl-rr3capguard",
-        &emitted,
-        "cl_lambda_0(&(((struct ClEnv_0){ base })), 5, __cl_tmp0)",
+        branch,
+        "cl_lambda_0(&(((struct ClEnv_0){ base })), 5, __cl_call_1);",
     );
-    assert_contains("cviimpl-rr3capguard", &emitted, "(__cl_tmp0[0] == 15)");
+    assert_contains(
+        "cviimpl-rr3capguard",
+        branch,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
+    );
+    assert_contains("cviimpl-rr3capguard", branch, "(__cl_tmp0[0] == 15)");
+    build_strict_host("cviimpl-rr3capguard", &emitted);
 }
 
 /// A callable-bound parameter's fixed-array call in a guard takes the hidden
@@ -1514,12 +1607,15 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-rr3boundguard", source);
+    let body = after("cviimpl-rr3boundguard", &emitted, "cl_apply__closure_0(ClClosure_0 f, bool flag)\n{");
+    assert_contains("cviimpl-rr3boundguard", body, "((f).fn((f).env, 5, __cl_call_1));");
     assert_contains(
         "cviimpl-rr3boundguard",
-        &emitted,
-        "((f).fn((f).env, 5, __cl_tmp0))",
+        body,
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
     );
-    assert_contains("cviimpl-rr3boundguard", &emitted, "(__cl_tmp0[0] == 5)");
+    assert_contains("cviimpl-rr3boundguard", body, "__cl_tmp3 = __cl_tmp0[0];");
+    assert_contains("cviimpl-rr3boundguard", body, "__cl_tmp2 = (__cl_tmp3 == 5);");
 }
 
 /// A closure field spells a fixed-array parameter exactly as the lifted
@@ -1649,27 +1745,32 @@ func main(): i32 {
         &emitted,
         "static i32 cl_impl_cvi_p4dowhile_main(void)\n{",
     );
-    let body = after("cviimpl-p4dowhile", main, "__cl_b1:");
-    let guards = after(
-        "cviimpl-p4dowhile",
-        body,
-        "i = (i32)((u32)i + (u32)1);",
-    );
-    let guards = after("cviimpl-p4dowhile", guards, "goto __cl_b2;");
-    let guards = after("cviimpl-p4dowhile", guards, "__cl_b2:");
-    let test = after(
+    let guards = after("cviimpl-p4dowhile", main, "if (__cl_first_1) {");
+    assert_contains(
         "cviimpl-p4dowhile",
         guards,
-        "cl_impl_cvi_p4dowhile_mk(__cl_tmp0);",
+        "__cl_tmp3 = cl_impl_cvi_p4dowhile_vlen(cl_string_view(__cl_tmp0[0]));",
     );
-    let release = after(
-        "cviimpl-p4dowhile",
-        test,
-        "__cl_tmp1 = ((cl_impl_cvi_p4dowhile_vlen(cl_string_view(__cl_tmp0[0])) == 2) && (i < 3));",
+    assert_contains("cviimpl-p4dowhile", guards, "__cl_tmp2 = (__cl_tmp3 == 2);");
+    assert_contains("cviimpl-p4dowhile", guards, "if (__cl_tmp2) {");
+    assert_contains("cviimpl-p4dowhile", guards, "__cl_tmp1 = (i < 3);");
+    let test = after("cviimpl-p4dowhile", guards, "__cl_tmp4 = __cl_tmp1;");
+    let release = &test[..test
+        .find("if (!(__cl_tmp4)) break;")
+        .expect("cviimpl-p4dowhile: the stored test must choose the loop exit")];
+    let flag_at = main
+        .find("__cl_first_1 = 1;")
+        .expect("cviimpl-p4dowhile: the first-pass flag is never set");
+    let body_at = main
+        .find("i = (i32)((u32)i + (u32)1);")
+        .expect("cviimpl-p4dowhile: the body increment is missing");
+    let continue_at = main
+        .find("continue;")
+        .expect("cviimpl-p4dowhile: the body does not loop back");
+    assert!(
+        flag_at < body_at && body_at < continue_at,
+        "cviimpl-p4dowhile: the first-pass flag must be set before the body runs"
     );
-    let release = &release[..release
-        .find("if (__cl_tmp1) goto __cl_b1; else goto __cl_b3;")
-        .expect("cviimpl-p4dowhile: the stored test must branch back to the body")];
     assert_contains(
         "cviimpl-p4dowhile",
         release,
@@ -1730,23 +1831,29 @@ func main(): i32 {
 "#;
     let emitted = emit_host("cviimpl-p4grow", source);
     // The left operand is stored and tested first; on the path that
-    // evaluates the right operand, the previous buffers are released and the
-    // growable fill runs, as statements, before the right operand's test.
+    // evaluates the right operand, the previous buffers are released before
+    // the growable fill writes its hidden destination and the copied value is
+    // tested.
     let lines: Vec<&str> = emitted
         .lines()
         .map(str::trim)
         .filter(|line| !line.starts_with("#line"))
         .collect();
     let condition = [
-        "__cl_tmp1 = (i < 3);",
-        "if (__cl_tmp1) {",
+        "__cl_tmp2 = (i < 3);",
+        "if (__cl_tmp2) {",
         "if (__cl_tmp0[0].data) { FreeBuffer(__cl_tmp0[0].data); }",
         "__cl_tmp0[0].data = NULL;",
         "if (__cl_tmp0[1].data) { FreeBuffer(__cl_tmp0[1].data); }",
         "__cl_tmp0[1].data = NULL;",
-        "cl_impl_cvi_p4grow_growable(__cl_tmp0);",
-        "__cl_tmp1 = (__cl_tmp0[0].count > 0);",
+        "{",
+        "ClArray__i32 __cl_call_1[2] = {0};",
+        "cl_impl_cvi_p4grow_growable(__cl_call_1);",
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
+        "cl_zero(&__cl_call_1);",
         "}",
+        "__cl_tmp1 = (__cl_tmp0[0].count > 0);",
+        "} else {",
     ];
     assert!(
         lines.windows(condition.len()).any(|window| window == condition),
@@ -1755,8 +1862,8 @@ func main(): i32 {
     let rest = after("cviimpl-p4grow", &emitted, "__cl_tmp1 = (__cl_tmp0[0].count > 0);");
     // The operand is released after each evaluation, before the branch.
     let release = &rest[..rest
-        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
-        .expect("cviimpl-p4grow: the stored condition must choose the branch")];
+        .find("if (!(__cl_tmp3)) break;")
+        .expect("cviimpl-p4grow: the stored condition must choose the loop exit")];
     assert_contains(
         "cviimpl-p4grow",
         release,
@@ -1805,15 +1912,17 @@ func main(): i32 {
         .find(store)
         .unwrap_or_else(|| panic!("cviimpl-p4growstr: the emitted C does not contain {store:?}"));
     let (before, rest) = emitted.split_at(at);
-    // The left operand is stored and tested first; the hoisted drop and the
-    // fill run only on the path that evaluates the right operand.
+    // The left operand is stored and tested first; the drop of the previous
+    // value and the fill run only on the path that evaluates the right
+    // operand.
     let hoist = &before[before
-        .rfind("__cl_tmp1 = (i < 2);")
+        .rfind("__cl_tmp2 = (i < 2);")
         .expect("cviimpl-p4growstr: the left operand must be stored first")..];
     assert!(
-        hoist.contains("if (__cl_tmp1) {")
-            && hoist.find("if (__cl_tmp0[0].data) {") < hoist.find("cl_impl_cvi_p4growstr_grow(__cl_tmp0);"),
-        "cviimpl-p4growstr: the drop must precede the fill inside the right operand's path; emitted C:\n{emitted}"
+        hoist.contains("if (__cl_tmp2) {")
+            && hoist.find("if (__cl_tmp0[0].data) {")
+                < hoist.find("cl_impl_cvi_p4growstr_grow(__cl_call_1);"),
+        "cviimpl-p4growstr: the drop must run before the fill inside the right operand's path; emitted C:\n{emitted}"
     );
     assert_contains("cviimpl-p4growstr", hoist, "if (__cl_tmp0[0].data) {");
     assert_eq!(
@@ -1822,8 +1931,8 @@ func main(): i32 {
         "cviimpl-p4growstr: the previous element must be released before the re-store"
     );
     let release = &rest[..rest
-        .find("if (__cl_tmp1) goto __cl_b2; else goto __cl_b3;")
-        .expect("cviimpl-p4growstr: the stored condition must choose the branch")];
+        .find("if (!(__cl_tmp3)) break;")
+        .expect("cviimpl-p4growstr: the stored condition must choose the loop exit")];
     assert_eq!(
         release.matches("__cl_tmp0[0].count = 0;").count(),
         1,
@@ -1932,13 +2041,19 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("cviimpl-rv4f2", source);
-    assert_contains(
-        "cviimpl-rv4f2",
-        &emitted,
-        "((cl_zero(&a[0])), (cl_zero(&a[1])))",
+    let tail = after("cviimpl-rv4f2", &emitted, "cl_impl_cvi_rv4f2_eat(a);");
+    let clear0 = tail
+        .find("cl_zero(&a[0]);")
+        .expect("cviimpl-rv4f2: the guarded move-out does not clear the first element");
+    let clear1 = tail
+        .find("cl_zero(&a[1]);")
+        .expect("cviimpl-rv4f2: the guarded move-out does not clear the second element");
+    assert!(
+        clear0 < clear1,
+        "cviimpl-rv4f2: the guarded move-out must clear the elements in order"
     );
     assert!(
-        !emitted.contains("(cl_zero(&a))"),
+        !emitted.contains("cl_zero(&a);") && !emitted.contains("(cl_zero(&a))"),
         "cviimpl-rv4f2: the adjusted parameter must not reach cl_zero directly"
     );
 }

@@ -186,7 +186,7 @@ fn should_move_the_place_arms_member_into_an_adopting_temporary() {
     let emitted = emit_host(tag, STORE_SOURCE);
     // The struct literal's first field is stored first, which renumbers the
     // temporaries.
-    assert_follows(tag, &emitted, "__cl_tmp2 = a.v;", "a.v = NULL;");
+    assert_follows(tag, &emitted, "__cl_tmp3 = a.v;", "a.v = NULL;");
 }
 
 /// A store binds the fresh arm's call root and empties the moved member.
@@ -203,9 +203,9 @@ fn should_bind_and_empty_the_fresh_arms_root_before_the_store() {
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp3 = cl_spec_cpiimpl_armstore_mkBox();",
+        "__cl_tmp4 = cl_spec_cpiimpl_armstore_mkBox();",
     );
-    assert_follows(tag, &emitted, "__cl_tmp4 = __cl_tmp3.v;", "__cl_tmp3.v = NULL;");
+    assert_follows(tag, &emitted, "__cl_tmp5 = __cl_tmp4.v;", "__cl_tmp4.v = NULL;");
 }
 
 /// A store selects between the two adopting temporaries and releases the
@@ -220,8 +220,8 @@ fn should_select_between_the_two_adopting_temporaries() {
     assert_contains(tag, &emitted, "ClString __cl_save_1 = s;");
     // The struct literal's first field is stored first, which shifts the
     // adopting temporaries' numbers by one.
-    assert_contains(tag, &emitted, "s = __cl_tmp2;");
-    assert_contains(tag, &emitted, "s = __cl_tmp4;");
+    assert_contains(tag, &emitted, "s = __cl_tmp3;");
+    assert_contains(tag, &emitted, "s = __cl_tmp5;");
     assert_contains(tag, &emitted, "if (__cl_save_1) { FreeString(__cl_save_1); }");
 }
 
@@ -237,10 +237,10 @@ fn should_release_the_fresh_arms_un_moved_field_after_the_store() {
     // The temporaries are renumbered because the struct literal's first field
     // is stored first.
     let moved_out = emitted
-        .find("__cl_tmp4 = __cl_tmp3.v;")
+        .find("__cl_tmp5 = __cl_tmp4.v;")
         .expect("the fresh arm's member moves out");
     let released = emitted
-        .rfind("if (__cl_tmp3.w) { FreeString(__cl_tmp3.w); }")
+        .rfind("if (__cl_tmp4.w) { FreeString(__cl_tmp4.w); }")
         .expect("the fresh root's sibling field releases");
     assert!(
         released > moved_out,
@@ -281,15 +281,15 @@ func main(): i32 {
 fn should_keep_the_guarded_place_arm_inline_and_bind_the_fresh_root() {
     let tag = "armguard";
     let emitted = emit_host(tag, GUARD_SOURCE);
-    assert_contains(tag, &emitted, "(c ? b : ");
+    assert_contains(tag, &emitted, "__cl_tmp4 = c;");
+    assert_contains(tag, &emitted, "(__cl_tmp4 ? b : __cl_tmp1).v");
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp0 = cl_spec_cpiimpl_armguard_mk()",
+        "__cl_tmp1 = cl_spec_cpiimpl_armguard_mk();",
     );
-    assert_contains(tag, &emitted, "__cl_tmp0)).v");
     assert_absent(tag, &emitted, "= b.v;");
-    assert_contains(tag, &emitted, "if (__cl_tmp0.v) { FreeString(__cl_tmp0.v); }");
+    assert_contains(tag, &emitted, "if (__cl_tmp1.v) { FreeString(__cl_tmp1.v); }");
 }
 
 /// The projecting return case: a function returns a projection of a mixed
@@ -325,13 +325,13 @@ fn should_move_the_member_out_for_a_projecting_return() {
     let emitted = emit_host(tag, RETURN_SOURCE);
     // The struct literal's first field is stored first, which renumbers the
     // temporaries.
-    assert_follows(tag, &emitted, "__cl_tmp2 = a.v;", "a.v = NULL;");
+    assert_follows(tag, &emitted, "__cl_tmp3 = a.v;", "a.v = NULL;");
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp3 = cl_spec_cpiimpl_armreturn_mkBox();",
+        "__cl_tmp4 = cl_spec_cpiimpl_armreturn_mkBox();",
     );
-    assert_follows(tag, &emitted, "__cl_tmp4 = __cl_tmp3.v;", "__cl_tmp3.v = NULL;");
+    assert_follows(tag, &emitted, "__cl_tmp5 = __cl_tmp4.v;", "__cl_tmp4.v = NULL;");
     assert_contains(tag, &emitted, "__cl_ret = ");
 }
 
@@ -427,17 +427,22 @@ func main(): i32 {
 fn should_fill_a_guarded_struct_literal_receiver_once() {
     let tag = "guardliteral";
     let emitted = emit_host(tag, GUARDED_LITERAL_SOURCE);
+    assert_contains(tag, &emitted, "__cl_tmp1 = 1;");
+    assert_contains(tag, &emitted, "if (__cl_tmp1) {");
     assert_contains(
         tag,
         &emitted,
-        "__cl_tmp0 = (ClH){ cl_spec_cpiimpl_guardliteral_addOne, cl_std_text_stringOf(cl_str(\"x\")) }",
+        "__cl_tmp3 = cl_spec_cpiimpl_guardliteral_addOne;",
     );
+    assert_contains(
+        tag,
+        &emitted,
+        "__cl_tmp4 = cl_std_text_stringOf(cl_str(\"x\"));",
+    );
+    assert_contains(tag, &emitted, "__cl_tmp0.call = __cl_tmp3;");
+    assert_contains(tag, &emitted, "__cl_tmp0.s = __cl_tmp4;");
+    assert_contains(tag, &emitted, "__cl_tmp4 = NULL;");
     assert_contains(tag, &emitted, "(__cl_tmp0.call)(5)");
-    assert_contains(
-        tag,
-        &emitted,
-        "__cl_tmp0.s ? (FreeString(__cl_tmp0.s), __cl_tmp0.s = NULL) : 0",
-    );
     assert_contains(tag, &emitted, "if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }");
 }
 
@@ -787,17 +792,18 @@ func main(): i32 {
 fn should_guard_materialize_a_discarded_conditionals_arms() {
     let tag = "conddiscard";
     let emitted = emit_host(tag, CONDITIONAL_DISCARD_SOURCE);
+    assert_contains(tag, &emitted, "if (c) {");
     assert_contains(
         tag,
         &emitted,
-        "(__cl_tmp0 = cl_spec_cpiimpl_conddiscard_make1())",
+        "__cl_tmp0 = cl_spec_cpiimpl_conddiscard_make1();",
     );
     assert_contains(
         tag,
         &emitted,
-        "(__cl_tmp1 = cl_spec_cpiimpl_conddiscard_make2())",
+        "__cl_tmp1 = cl_spec_cpiimpl_conddiscard_make2();",
     );
-    let tail = after(tag, &emitted, "(void)((c ?");
+    let tail = after(tag, &emitted, "if (c) {");
     assert_contains(tag, tail, "if (__cl_tmp1) { FreeString(__cl_tmp1); }");
     assert_contains(tag, tail, "if (__cl_tmp0) { FreeString(__cl_tmp0); }");
 }
@@ -826,17 +832,17 @@ func main(): i32 {
 fn should_keep_a_discarded_conditionals_place_arm_a_read() {
     let tag = "conddiscardplace";
     let emitted = emit_host(tag, CONDITIONAL_PLACE_SOURCE);
-    let tail = after(tag, &emitted, "(void)((ok ?");
-    let stmt = &tail[..tail
-        .find(';')
-        .expect("the discard statement ends with a semicolon")];
+    let tail = after(tag, &emitted, "if (ok) {");
+    let branch = &tail[..tail
+        .find("__cl_ret = ")
+        .expect("the discard statement precedes the return expression")];
     assert_contains(
         tag,
-        stmt,
-        "(__cl_tmp0 = cl_spec_cpiimpl_conddiscardplace_make1())",
+        branch,
+        "__cl_tmp0 = cl_spec_cpiimpl_conddiscardplace_make1();",
     );
-    assert_contains(tag, stmt, ": t))");
-    assert_absent(tag, stmt, "t = NULL");
+    assert_contains(tag, branch, "} else {");
+    assert_absent(tag, branch, "t = NULL");
     assert_contains(tag, &emitted, "if (__cl_tmp0) { FreeString(__cl_tmp0); }");
 }
 
@@ -871,8 +877,10 @@ fn should_lower_a_discarded_intrinsic_dot_call_without_a_bare_len() {
     assert_contains(
         tag,
         &emitted,
-        "__cl_owned0 = cl_spec_cpiimpl_dotlendiscard_mk().v;",
+        "__cl_tmp0 = cl_spec_cpiimpl_dotlendiscard_mk();",
     );
+    assert_contains(tag, &emitted, "__cl_owned0 = __cl_tmp0.v;");
+    assert_contains(tag, &emitted, "__cl_tmp0.v = NULL;");
     assert_contains(tag, &emitted, "(void)((cl_string_view(__cl_owned0)).len);");
     assert_contains(tag, &emitted, "if (__cl_owned0) { FreeString(__cl_owned0); }");
 }

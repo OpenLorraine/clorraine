@@ -2490,7 +2490,15 @@ func main(): i32 { return i32(a[0][0]) + i32(s.cells[0][0]) - 194; }
     );
     let c = std::fs::read_to_string(&c_path).expect("read emitted C");
     let init = function_body(&c, "static void cl_init_impl_anfinitviewagg(void)");
-    assert!(init.contains("cl_string_view(cl_std_text_stringOf("), "{init}");
+    // The pinned first view element owns its backing in a scope owner rather
+    // than an adopting alias, so the view array keeps the String alive; the
+    // second element's backing is a reachable statement temporary and the
+    // struct's view cell uses the next generated owner.
+    assert!(init.contains("__cl_owned0 = cl_std_text_stringOf(cl_str(\"a\"));"), "{init}");
+    assert!(init.contains("__cl_tmp0 = cl_std_text_stringOf(cl_str(\"b\"));"), "{init}");
+    assert!(init.contains("cl_impl_anfinitviewagg_a[0] = cl_string_view(__cl_owned0);"), "{init}");
+    assert!(init.contains("cl_impl_anfinitviewagg_a[1] = cl_string_view(__cl_tmp0);"), "{init}");
+    assert!(init.contains("cl_impl_anfinitviewagg_s.cells[0] = cl_string_view(__cl_owned1);"), "{init}");
     assert!(!init.contains("__cl_itmp"), "{init}");
 }
 
@@ -3301,7 +3309,8 @@ func main(): i32 { return g[0] + row[0][0] - 7; }
         2,
         "each conditional branches on its stored condition: {init}"
     );
-    assert!(init.contains("memcpy(&(cl_impl_anfinitarrcond_g), &(__cl_arm), sizeof(cl_impl_anfinitarrcond_g));"), "{init}");
+    assert!(init.contains("cl_impl_anfinitarrcond_mk(__cl_call_1);"), "{init}");
+    assert!(init.contains("memcpy(&(cl_impl_anfinitarrcond_g), &(__cl_call_1), sizeof(cl_impl_anfinitarrcond_g));"), "{init}");
     assert!(init.contains("cl_impl_anfinitarrcond_row[0][0] = 1;"), "{init}");
 }
 
@@ -3522,7 +3531,8 @@ func main(): i32 { return log; }
     let c = std::fs::read_to_string(&c_path).expect("read emitted C");
     let init = function_body(&c, "static void cl_init_impl_anfinitarithorder(void)");
     assert!(init.contains("__cl_tmp0 = cl_impl_anfinitarithorder_idx();"), "{init}");
-    assert!(init.contains("cl_impl_anfinitarithorder_mk(__cl_tmp2);"), "{init}");
+    assert!(init.contains("cl_impl_anfinitarithorder_mk(__cl_call);"), "{init}");
+    assert!(init.contains("memcpy(&(__cl_tmp2), &(__cl_call), sizeof(__cl_tmp2));"), "{init}");
     assert!(init.contains("cl_impl_anfinitarithorder_x = "), "{init}");
     assert!(!init.contains("__cl_itmp"), "{init}");
 }
@@ -4176,7 +4186,7 @@ func main(): i32 {
         lines
             .iter()
             .skip(loop_head + 1)
-            .take(2)
+            .take(4)
             .any(|line| line.contains("if (!(")),
         "the loop tests the stored condition: {main}"
     );
@@ -4658,8 +4668,10 @@ func main(): i32 {
     );
     assert!(
         main.contains("while (1) {")
-            && main.contains("__cl_tmp5 = cl_impl_anflazybranch_xs[0];")
-            && main.contains("if (!(__cl_tmp4)) break;"),
+            && main.contains("__cl_tmp4 = c;")
+            && main.contains("if (__cl_tmp4) {")
+            && main.contains("__cl_tmp3 = (cl_impl_anflazybranch_xs[0] == 1);")
+            && main.contains("if (!(__cl_tmp3)) break;"),
         "the while condition keeps a structured loop around its split condition: {main}"
     );
 }
@@ -4816,11 +4828,15 @@ func main(): i32 {
         &c,
         "static bool cl_impl_anfexampleshapes_cond(ClRow r, bool c)",
     );
+    let first = cond.find("__cl_tmp0 = c;").expect("the condition is stored");
+    let first_call = cond
+        .find("__cl_tmp1 = cl_impl_anfexampleshapes_flag(r.xs[0]);")
+        .expect("the first guarded call reads the indexed element in place");
+    let second_call = cond
+        .find("__cl_tmp2 = cl_impl_anfexampleshapes_flag(r.xs[1]);")
+        .expect("the second guarded call reads the indexed element in place");
     assert!(
-        cond.contains("__cl_tmp2 = r.xs[0];")
-            && cond.contains("__cl_tmp1 = cl_impl_anfexampleshapes_flag(__cl_tmp2);")
-            && cond.contains("__cl_tmp4 = r.xs[1];")
-            && cond.contains("__cl_tmp3 = cl_impl_anfexampleshapes_flag(__cl_tmp4);"),
+        first < first_call && first_call < second_call,
         "the lazy condition calls split into ordered branches: {cond}"
     );
     let text_len = function_body(&c, "static usize cl_impl_anfexampleshapes_textLen(void)");
@@ -4895,4 +4911,1417 @@ func main(): i32 {
             .unwrap_or_else(|| panic!("missing {needle:?} in order: {main}"));
         at += found + needle.len();
     }
+}
+
+/// Returned generic field materializations settle into adopting statements,
+/// and a discarded immediate closure call and a closure value are accepted as
+/// statement-level call/closure forms by the forced ANF verifier.
+#[test]
+fn should_lower_generic_return_fields_and_closure_calls_under_forced_anf() {
+    let sources = [
+        r#"module impl.anfgenericswap;
+struct P<T> { x: T; y: T; }
+func swap<T>(p: P<T>): P<T> { return P<T> { x: p.y, y: p.x }; }
+func main(): i32 {
+    let p: P<i32> = swap(P<i32> { x: 1, y: 2 });
+    return p.x - 2;
+}
+"#,
+        r#"module impl.anfclosurecall;
+func apply(f: func(i32): i32, v: i32): i32 { return f(v); }
+func main(): i32 {
+    let f: func(i32): i32 = (x: i32) => x * 2 + 1;
+    let counter: i32 = 1;
+    ([borrow counter] (n: i32) => { counter = counter + n; })(2);
+    return apply(f, 1) + counter - 7;
+}
+"#,
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let scratch = ScratchDir::new(&format!("genericswap{index}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(
+            output.status.success(),
+            "case {index}: clc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+
+/// A constant float-expression divisor whose cast truncates to zero emits
+/// the typed zero placeholder after the float-range check, with no C division
+/// by the constant zero.
+#[test]
+fn should_emit_a_typed_zero_placeholder_for_a_constant_float_divisor() {
+    let source = r#"module impl.anfzerodiv;
+func main(): i32 {
+    let x: i32 = 7;
+    let q: i32 = x / i32(f32(1 / 2 + 1 / 2));
+    return q;
+}
+"#;
+    let scratch = ScratchDir::new("zerodiv");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfzerodiv_main(void)");
+    assert!(
+        main.contains("if (1) cl_trap(\"E11210\", \"integer division by zero\");"),
+        "the constant-zero divisor keeps the E11210 trap: {main}"
+    );
+    assert!(
+        main.contains("q = ((void)(x), (i32)0);"),
+        "the division lowers to the typed zero placeholder: {main}"
+    );
+    assert!(
+        !main.contains("q = (x /"),
+        "the C must not divide by the constant-zero expression: {main}"
+    );
+}
+
+/// An owned element read passed to a read-only call parameter inside a
+/// guarded branch stays an indexed read after its bounds check instead of
+/// moving the element into a temporary.
+#[test]
+fn should_keep_an_owned_element_read_in_place_in_a_guarded_call_argument() {
+    let source = r#"module impl.anfguardlend;
+import { String, stringOf } from std.text;
+func useS(s: String, n: i32): i32 { return n; }
+func next(): i32 { return 1; }
+func main(): i32 {
+    let ss: String[2] = [stringOf("a"), stringOf("b")];
+    let i: i32 = 1;
+    let c: bool = true;
+    let r: i32 = c ? useS(ss[i], next()) : 0;
+    return r;
+}
+"#;
+    let scratch = ScratchDir::new("guardlend");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfguardlend_main(void)");
+    assert!(
+        main.contains("if ((__cl_tmp2 < 0) || ((usize)(__cl_tmp2) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");"),
+        "the bounds check stays before the guarded call: {main}"
+    );
+    assert!(
+        main.contains("cl_impl_anfguardlend_useS(ss[__cl_tmp2], __cl_tmp"),
+        "the guarded call reads the owned element in place: {main}"
+    );
+    assert!(
+        !main.contains("!= &(ss["),
+        "the owned element read is not moved into a temporary: {main}"
+    );
+}
+
+/// Non-finite constant float casts keep the expression form so strict C never
+/// spells `inf.0` or `NaN.0` and the runtime float-range guard reports E11212.
+#[test]
+fn should_keep_non_finite_float_casts_in_expression_form() {
+    let source = r#"module impl.anfnonfinite;
+func main(): i32 {
+    let a: i32 = i32(1.0 / 0.0);
+    let b: i32 = i32(0.0 / 0.0);
+    let c: i32 = i32(-1.0 / 0.0);
+    return a + b + c;
+}
+"#;
+    let scratch = ScratchDir::new("nonfinite");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfnonfinite_main(void)");
+    assert!(
+        main.contains("(1.0 / 0.0)") && main.contains("(0.0 / 0.0)"),
+        "the non-finite float expressions stay in expression form: {main}"
+    );
+    assert!(
+        !main.contains("inf.0") && !main.contains("NaN.0"),
+        "non-finite literals are never spelled as invalid C: {main}"
+    );
+    let object = scratch.path().join("out.o");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-c",
+            &c_path.display().to_string(),
+            "-o",
+            &object.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "strict C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+}
+
+/// Module-initializer view stores retain every backing owner the selected view
+/// borrows, including a view array with pinned earlier elements, a run-time
+/// indexed field, and a conditional root.
+#[test]
+fn should_retain_module_view_backings_for_pinned_elements_and_runtime_indices() {
+    let source = r#"module impl.anfviewretain;
+import { String, stringOf } from std.text;
+struct Wrap { name: String; cells: str[2]; }
+func idx(): usize { return 1; }
+let flag: bool = false;
+let views: str[2] = [
+    Wrap { name: stringOf("owned1"), cells: [stringOf("A"), stringOf("B")] }.cells[0],
+    Wrap { name: stringOf("owned2"), cells: [stringOf("C"), stringOf("D")] }.cells[0]
+];
+let runtime: str = Wrap { name: stringOf("owned3"), cells: [stringOf("E"), stringOf("F")] }.cells[idx()];
+let chosen: str = (flag
+    ? Wrap { name: stringOf("owned4"), cells: [stringOf("G"), stringOf("H")] }
+    : Wrap { name: stringOf("owned5"), cells: [stringOf("I"), stringOf("J")] }).cells[idx()];
+func main(): i32 {
+    return i32(views[0][0]) - 65 + i32(views[1][0]) - 67
+        + i32(runtime[0]) - 70 + i32(chosen[0]) - 74;
+}
+"#;
+    let scratch = ScratchDir::new("viewretain");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "strict C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert!(ran.status.success(), "the retained views must stay readable: {ran:?}");
+    assert_eq!(ran.status.code(), Some(0), "the view bytes stay intact");
+}
+
+/// A discarded conditional reads a place arm without emptying it while the
+/// fresh arm's owning temporary still releases after the branch.
+#[test]
+fn should_discard_a_conditional_place_arm_as_a_read() {
+    let source = r#"module impl.anfconddiscard;
+import { String, stringOf } from std.text;
+func make1(): String { return stringOf("m1"); }
+func main(): i32 {
+    let ok: bool = true;
+    let t: String = stringOf("t");
+    ok ? make1() : t;
+    return i32(len(t)) - 1;
+}
+"#;
+    let scratch = ScratchDir::new("conddiscard");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfconddiscard_main(void)");
+    let tail = main
+        .split_once("if (ok) {")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("the discard branches on ok: {main}"));
+    let else_arm = tail
+        .split_once("} else {")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("the discard has an else arm: {main}"));
+    let else_end = else_arm
+        .find("\n    }")
+        .map(|offset| &else_arm[..offset])
+        .unwrap_or(else_arm);
+    assert!(
+        tail[..tail.find("} else {").unwrap_or(0)].contains("= cl_impl_anfconddiscard_make1();"),
+        "the fresh arm runs in the chosen branch: {main}"
+    );
+    assert!(
+        !else_end.contains("t = NULL;"),
+        "the place arm stays a read: {main}"
+    );
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "strict C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0), "the place stays readable");
+}
+
+/// A module-level view built through nested reborrow helpers keeps the selected
+/// backing alive while an unrelated temporary in the same initializer is
+/// released.
+#[test]
+fn should_retain_a_reborrowed_module_view_backing_and_release_unrelated_temporaries() {
+    let source = r#"module impl.anfreborrow;
+import { String, stringOf } from std.text;
+func asView(s: String): str { return s; }
+func size(s: String): usize { return len(s); }
+func pick(a: str, n: usize): str { return a; }
+let v: str = pick(asView(stringOf("a")), size(stringOf("bb")));
+func main(): i32 { return i32(v[0]) - 97; }
+"#;
+    let scratch = ScratchDir::new("reborrow");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfreborrow(void)");
+    let after_store = init
+        .split_once("cl_impl_anfreborrow_v = cl_impl_anfreborrow_pick(__cl_tmp0, __cl_tmp1);")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("the initializer stores the picked view: {init}"));
+    let moved = after_store
+        .find("__cl_owned0 = NULL;")
+        .unwrap_or_else(|| panic!("the reborrowed backing is retained: {init}"));
+    let freed = after_store
+        .find("if (__cl_owned1) { FreeString(__cl_owned1); }")
+        .unwrap_or_else(|| panic!("the unrelated temporary is released: {init}"));
+    assert!(
+        moved < freed,
+        "the view backing moves out before cleanup frees the unrelated string: {init}"
+    );
+    let executable = scratch.path().join("out");
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-std=c99",
+        "-O0",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-no-pie",
+    ]);
+    if std::env::var_os("RDC_ASAN").is_some() {
+        cc.arg("-fsanitize=address");
+    }
+    let built = cc
+        .args(["-o", &executable.display().to_string(), &c_path.display().to_string()])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ran.stderr));
+    assert!(
+        !String::from_utf8_lossy(&ran.stderr).contains("Sanitizer"),
+        "the view backing must stay valid: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// A static module view field beside an unrelated owning temporary does not
+/// retain that temporary past the initializer.
+#[test]
+fn should_release_an_unrelated_initializer_temporary_beside_a_static_view() {
+    let source = r#"module impl.anfstaticview;
+import { String, stringOf } from std.text;
+func size(s: String): usize { return len(s); }
+struct Lab { names: str[1]; n: usize; }
+let lab: Lab = Lab { names: ["x"], n: size(stringOf("ab")) };
+func main(): i32 { return i32(lab.names[0][0]) - 120 + i32(lab.n) - 2; }
+"#;
+    let scratch = ScratchDir::new("staticview");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let init = function_body(&c, "static void cl_init_impl_anfstaticview(void)");
+    let after = init
+        .split_once("cl_impl_anfstaticview_lab.n = __cl_tmp0;")
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| panic!("the initializer stores the unrelated length: {init}"));
+    assert!(
+        after.contains("if (__cl_owned0) { FreeString(__cl_owned0); }"),
+        "the unrelated initializer temporary is released: {init}"
+    );
+    assert!(
+        !after.contains("cl_zero(&__cl_owned0)"),
+        "the static view keeps no unused scope owner alive: {init}"
+    );
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "strict C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0));
+}
+
+/// A pinned owning call in a view-array element binds to a scope owner rather
+/// than a non-owning adopting alias, so the view backing stays alive and is
+/// released with the scope.
+#[test]
+fn should_keep_scope_owners_for_pinned_view_array_elements() {
+    let source = r#"module impl.anfviewowners;
+import { String, stringOf } from std.text;
+func main(): i32 {
+    let arr: str[2] = [stringOf("aa"), stringOf("bb")];
+    return i32(arr[0][0]) - 97 + i32(arr[1][0]) - 98;
+}
+"#;
+    let scratch = ScratchDir::new("viewowners");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anfviewowners_main(void)");
+    assert!(
+        main.contains("__cl_owned0 = cl_std_text_stringOf(cl_str(\"aa\"));"),
+        "the first view element keeps an owning backing: {main}"
+    );
+    assert!(
+        main.contains("__cl_owned1 = cl_std_text_stringOf(cl_str(\"bb\"));"),
+        "the second view element keeps an owning backing: {main}"
+    );
+    assert!(
+        !main.contains("__cl_tmp0 = cl_std_text_stringOf(cl_str(\"aa\"));"),
+        "the view element is not pinned to a non-owning adopting alias: {main}"
+    );
+    let executable = scratch.path().join("out");
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-std=c99",
+        "-O0",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-no-pie",
+    ]);
+    if std::env::var_os("RDC_ASAN").is_some() {
+        cc.arg("-fsanitize=address");
+    }
+    let built = cc
+        .args(["-o", &executable.display().to_string(), &c_path.display().to_string()])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0));
+    assert!(
+        !String::from_utf8_lossy(&ran.stderr).contains("Sanitizer"),
+        "the view array backing must stay valid: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+/// A module whole-array view store retains its fresh backing owners and still
+/// releases residual fields; a conditional whole-array view store and a
+/// conditional local view store keep their backings alive to scope exit.
+#[test]
+fn should_keep_whole_array_view_backings_alive_and_release_residuals() {
+    let sources = [
+        r#"module impl.anfwholeview;
+import { String, stringOf } from std.text;
+struct W { cells: str[2]; k: String; }
+let whole: str[2] = W { cells: [stringOf("P"), stringOf("Q")], k: stringOf("kk") }.cells;
+func main(): i32 { return i32(whole[0][0]) - 80 + i32(whole[1][0]) - 81; }
+"#,
+        r#"module impl.anfcondwholeview;
+import { String, stringOf } from std.text;
+struct W { cells: str[2]; k: String; }
+let flag: bool = true;
+let whole: str[2] = flag ? W { cells: [stringOf("P"), stringOf("Q")], k: stringOf("kk") }.cells
+                          : W { cells: [stringOf("R"), stringOf("S")], k: stringOf("ll") }.cells;
+func main(): i32 { return i32(whole[0][0]) - 80 + i32(whole[1][0]) - 81; }
+"#,
+        r#"module impl.anflocalcondwholeview;
+import { String, stringOf } from std.text;
+struct W { cells: str[2]; }
+func main(): i32 {
+    let flag: bool = true;
+    let whole: str[2] = flag ? W { cells: [stringOf("AB"), stringOf("CD")] }.cells
+                             : W { cells: [stringOf("EF"), stringOf("GH")] }.cells;
+    return i32(whole[0][0]) - 65 + i32(whole[1][0]) - 67;
+}
+"#,
+        r#"module impl.anflocalcondview;
+import { String, stringOf } from std.text;
+struct W { cells: str[2]; }
+func main(): i32 {
+    let flag: bool = true;
+    let one: str = flag ? W { cells: [stringOf("AB"), stringOf("CD")] }.cells[0]
+                        : W { cells: [stringOf("EF"), stringOf("GH")] }.cells[1];
+    return i32(one[0]) - 65;
+}
+"#,
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let scratch = ScratchDir::new(&format!("wholeview{index}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(
+            output.status.success(),
+            "case {index}: clc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+        if index == 0 {
+            let tail = c
+                .split("memcpy(&(cl_impl_anfwholeview_whole)")
+                .nth(1)
+                .unwrap_or("");
+            assert!(
+                tail.contains("__cl_owned0 = NULL;") && tail.contains("__cl_owned1 = NULL;"),
+                "case {index}: the fresh view backings stay retained:\n{c}"
+            );
+        } else if index == 1 {
+            let tail = c
+                .split("memcpy(&(cl_impl_anfcondwholeview_whole)")
+                .nth(1)
+                .unwrap_or("");
+            assert!(
+                tail.contains("__cl_tmp0 = NULL;") && tail.contains("__cl_tmp1 = NULL;"),
+                "case {index}: the fresh view backings stay retained:\n{c}"
+            );
+        } else {
+            assert!(
+                c.contains("__cl_owned0 = cl_std_text_stringOf("),
+                "case {index}: the conditional view backing uses a scope owner:\n{c}"
+            );
+        }
+        let executable = scratch.path().join("out");
+        let mut cc = Command::new("cc");
+        cc.args([
+            "-std=c99",
+            "-O0",
+            "-g",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+        ]);
+        if std::env::var_os("RDC_ASAN").is_some() {
+            cc.arg("-fsanitize=address");
+        }
+        let built = cc
+            .args(["-o", &executable.display().to_string(), &c_path.display().to_string()])
+            .output()
+            .expect("spawn cc");
+        assert!(
+            built.status.success(),
+            "case {index}: C build failed: {}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let ran = Command::new(&executable).output().expect("run emitted program");
+        assert_eq!(
+            ran.status.code(),
+            Some(0),
+            "case {index}: stderr: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&ran.stderr).contains("Sanitizer"),
+            "case {index}: the view backing must stay valid: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+}
+
+/// A generic float-to-integer cast keeps the E11212 check at its concrete
+/// float instance and stays a plain conversion for integer instances.
+#[test]
+fn should_keep_the_generic_float_cast_range_check() {
+    let source = r#"module impl.anfgenericcast;
+func toInt<T>(x: T): i32 { return i32(x); }
+func main(): i32 {
+    let bad: i32 = toInt<f64>(1.0e30);
+    return bad;
+}
+"#;
+    let scratch = ScratchDir::new("genericcast");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(
+        built.status.success(),
+        "C build failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert!(!ran.status.success(), "the out-of-range cast must trap");
+    assert!(
+        String::from_utf8_lossy(&ran.stderr).contains("E11212"),
+        "the out-of-range cast reports E11212: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    let good = r#"module impl.anfgenericcastok;
+func toInt<T>(x: T): i32 { return i32(x); }
+func main(): i32 { return toInt<i32>(7) - 7; }
+"#;
+    let scratch = ScratchDir::new("genericcastok");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, good).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(output.status.success(), "clc failed: {}", String::from_utf8_lossy(&output.stderr));
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(built.status.success(), "C build failed: {}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ran.stderr));
+}
+
+/// Conditional values stored through indexed and raw stores keep their arm
+/// runtime checks on the evaluated path only.
+#[test]
+fn should_keep_deferred_checks_in_conditional_indexed_and_raw_stores() {
+    let taken = [
+        (
+            "bounds",
+            r#"module impl.anfcondstorebounds;
+import { String, stringOf } from std.text;
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let out: String[2] = [stringOf("x"), stringOf("y")];
+    let c: bool = true;
+    let k: usize = 1;
+    let i: usize = 5;
+    out[k] = c ? f(arr[i]) : stringOf("b");
+    return 0;
+}
+"#,
+            "E11211",
+        ),
+        (
+            "division",
+            r#"module impl.anfcondstorediv;
+import { String, stringOf } from std.text;
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let out: String[2] = [stringOf("x"), stringOf("y")];
+    let c: bool = true;
+    let k: usize = 1;
+    let d: i32 = 0;
+    out[k] = c ? f(10 / d) : stringOf("b");
+    return 0;
+}
+"#,
+            "E11210",
+        ),
+        (
+            "raw",
+            r#"module impl.anfcondstoreraw;
+import { String, stringOf } from std.text;
+struct S { out: String[2]; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [7, 8];
+    let b: S = S { out: [stringOf("x"), stringOf("y")] };
+    let c: bool = true;
+    let k: usize = 1;
+    let i: usize = 5;
+    unsafe {
+        let p: raw S = &b;
+        (*p).out[k] = c ? f(arr[i]) : stringOf("b");
+    }
+    return 0;
+}
+"#,
+            "E11211",
+        ),
+    ];
+    for (tag, source, code) in taken {
+        let scratch = ScratchDir::new(&format!("condstore{tag}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(output.status.success(), "{tag}: clc failed: {}", String::from_utf8_lossy(&output.stderr));
+        let executable = scratch.path().join("out");
+        let built = Command::new("cc")
+            .args([
+                "-std=c99",
+                "-O0",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-no-pie",
+                "-o",
+                &executable.display().to_string(),
+                &c_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn cc");
+        assert!(built.status.success(), "{tag}: C build failed: {}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).output().expect("run emitted program");
+        assert!(!ran.status.success(), "{tag}: the taken arm must trap");
+        assert!(
+            String::from_utf8_lossy(&ran.stderr).contains(code),
+            "{tag}: expected {code}, stderr: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+    let untaken = r#"module impl.anfcondstoreuntaken;
+import { String, stringOf } from std.text;
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let out: String[2] = [stringOf("x"), stringOf("y")];
+    let c: bool = false;
+    let k: usize = 1;
+    let i: usize = 5;
+    out[k] = c ? f(arr[i]) : stringOf("b");
+    return i32(len(out[1])) - 1;
+}
+"#;
+    let scratch = ScratchDir::new("condstoreuntaken");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, untaken).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(output.status.success(), "untaken: clc failed: {}", String::from_utf8_lossy(&output.stderr));
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(built.status.success(), "untaken: C build failed: {}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0), "untaken: stderr: {}", String::from_utf8_lossy(&ran.stderr));
+}
+
+/// Assert conditions and discarded expressions settle their effect-bearing
+/// operands so the forced ANF verifier accepts them.
+#[test]
+fn should_accept_assert_and_discarded_intrinsics_under_forced_anf() {
+    let sources = [
+        r#"module impl.anfassertcall;
+func c(): bool { return true; }
+func main(): i32 { assert(c()); return 0; }
+"#,
+        r#"module impl.anfassertindex;
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let bad: i32 = 5;
+    assert(xs[bad] == 0);
+    return 0;
+}
+"#,
+        r#"module impl.anfassertmsg;
+func c(): bool { return true; }
+func main(): i32 { assert(c(), "message"); return 0; }
+"#,
+        r#"module impl.anfdiscarded;
+struct S { a: i32; }
+func s(): str { return "abc"; }
+func mk(): S { return S { a: 1 }; }
+func n(): usize { return 2; }
+let x: u8 = 1;
+func main(): i32 {
+    len(s());
+    mk().a;
+    unsafe {
+        let p: raw u8 = &x;
+        writeVolatile8(p, 2);
+        readVolatile8(p);
+        std.mem.rawSlice<u8>(p, n());
+        std.mem.rawStr(p, n());
+    }
+    return 0;
+}
+"#,
+        r#"module impl.anfdiscardedcond;
+import { String, stringOf } from std.text;
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let i: usize = 5;
+    let c: bool = true;
+    c ? f(arr[i]) : stringOf("b");
+    return 0;
+}
+"#,
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let scratch = ScratchDir::new(&format!("forcedanf{index}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .env("CLORRAINE_FORCE_ANF_VERIFIER", "1")
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(
+            output.status.success(),
+            "case {index}: clc failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+/// A conditional text conversion over a consumed place does not double-free
+/// the moved backing.
+#[test]
+fn should_not_double_free_a_conditional_text_arm() {
+    let source = r#"module impl.anftextarm;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+import { text } from std.fmt;
+struct S { a: String; b: i32; }
+func id(take s: String): String { return s; }
+func main(): i32 {
+    let obj: S = S { a: stringOf("old"), b: 0 };
+    let c: bool = true;
+    obj = c ? S { a: text(id(obj.a)), b: 1 } : S { a: stringOf("new"), b: 2 };
+    println($"{obj.a} {obj.b}");
+    return 0;
+}
+"#;
+    let scratch = ScratchDir::new("textarm");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(output.status.success(), "clc failed: {}", String::from_utf8_lossy(&output.stderr));
+    let executable = scratch.path().join("out");
+    let mut cc = Command::new("cc");
+    cc.args([
+        "-std=c99",
+        "-O0",
+        "-g",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-no-pie",
+    ]);
+    if std::env::var_os("RDC_ASAN").is_some() {
+        cc.arg("-fsanitize=address");
+    }
+    let built = cc
+        .args(["-o", &executable.display().to_string(), &c_path.display().to_string()])
+        .output()
+        .expect("spawn cc");
+    assert!(built.status.success(), "C build failed: {}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0), "stderr: {}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), "old 1");
+    assert!(!String::from_utf8_lossy(&ran.stderr).contains("Sanitizer"));
+}
+
+/// Each eager bounds check emits one trap even when a value is settled twice.
+#[test]
+fn should_emit_one_trap_for_settled_dynamic_view_checks() {
+    let source = r#"module impl.anfonecheck;
+func set(borrow v: u8[]): void {
+    v[0] = 50;
+}
+func first<T>(xs: T[]): T {
+    return xs[0];
+}
+func main(): i32 {
+    let a: u8[2] = [1, 2];
+    let v: u8[] = unsafe std.mem.rawSlice<u8>(raw u8(&a[0]), 2);
+    set(v);
+    return i32(first<u8>(v)) - 50;
+}
+"#;
+    let scratch = ScratchDir::new("onecheck");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(output.status.success(), "clc failed: {}", String::from_utf8_lossy(&output.stderr));
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let set = function_body(&c, "static void cl_impl_anfonecheck_set(ClSlice_u8 v)");
+    assert_eq!(set.matches("E11211").count(), 1, "one store check:\n{set}");
+    let first = function_body(&c, "static u8 cl_first__u8(ClSlice_u8 xs)");
+    assert_eq!(first.matches("E11211").count(), 1, "one return read check:\n{first}");
+}
+
+/// Conditional fields nested in owning literals keep their deferred checks on
+/// the evaluated arm, including indexed, raw and array-literal stores.
+#[test]
+fn should_keep_nested_conditional_literal_checks() {
+    let cases = [
+        (
+            "local",
+            r#"module impl.anfnestedlocal;
+import { String, stringOf } from std.text;
+struct H { s: String; n: i32; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let c: bool = true;
+    let i: usize = 5;
+    let h: H = H { s: c ? f(arr[i]) : stringOf("b"), n: 2 };
+    return 0;
+}
+"#,
+            "E11211",
+        ),
+        (
+            "indexed",
+            r#"module impl.anfnestedindexed;
+import { String, stringOf } from std.text;
+struct H { s: String; n: i32; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let c: bool = true;
+    let k: usize = 1;
+    let i: usize = 5;
+    let out: H[2] = [H { s: stringOf("x"), n: 0 }, H { s: stringOf("y"), n: 0 }];
+    out[k] = H { s: c ? f(arr[i]) : stringOf("b"), n: 2 };
+    return 0;
+}
+"#,
+            "E11211",
+        ),
+        (
+            "raw",
+            r#"module impl.anfnestedraw;
+import { String, stringOf } from std.text;
+struct H { s: String; n: i32; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let c: bool = true;
+    let i: usize = 5;
+    let h: H = H { s: stringOf("x"), n: 0 };
+    unsafe {
+        let p: raw H = &h;
+        *p = H { s: c ? f(arr[i]) : stringOf("b"), n: 2 };
+    }
+    return 0;
+}
+"#,
+            "E11211",
+        ),
+        (
+            "division",
+            r#"module impl.anfnesteddiv;
+import { String, stringOf } from std.text;
+struct H { s: String; n: i32; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let c: bool = true;
+    let d: i32 = 0;
+    let h: H = H { s: c ? f(10 / d) : stringOf("b"), n: 2 };
+    return 0;
+}
+"#,
+            "E11210",
+        ),
+        (
+            "cast",
+            r#"module impl.anfnestedcast;
+import { String, stringOf } from std.text;
+struct H { s: String; n: i32; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let c: bool = true;
+    let x: f64 = 1.0e30;
+    let h: H = H { s: c ? f(i32(x)) : stringOf("b"), n: 2 };
+    return 0;
+}
+"#,
+            "E11212",
+        ),
+    ];
+    for (tag, source, code) in cases {
+        let scratch = ScratchDir::new(&format!("nestedcond{tag}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(output.status.success(), "{tag}: clc failed: {}", String::from_utf8_lossy(&output.stderr));
+        let executable = scratch.path().join("out");
+        let built = Command::new("cc")
+            .args([
+                "-std=c99",
+                "-O0",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-no-pie",
+                "-o",
+                &executable.display().to_string(),
+                &c_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn cc");
+        assert!(built.status.success(), "{tag}: C build failed: {}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).output().expect("run emitted program");
+        assert!(!ran.status.success(), "{tag}: the taken arm must trap");
+        assert!(
+            String::from_utf8_lossy(&ran.stderr).contains(code),
+            "{tag}: expected {code}, stderr: {}",
+            String::from_utf8_lossy(&ran.stderr)
+        );
+    }
+    let untaken = r#"module impl.anfnesteduntaken;
+import { String, stringOf } from std.text;
+struct H { s: String; n: i32; }
+func f(x: i32): String { return stringOf("a"); }
+func main(): i32 {
+    let arr: i32[2] = [1, 2];
+    let c: bool = false;
+    let k: usize = 1;
+    let i: usize = 5;
+    let out: H[2] = [H { s: stringOf("x"), n: 0 }, H { s: stringOf("y"), n: 0 }];
+    out[k] = H { s: c ? f(arr[i]) : stringOf("b"), n: 2 };
+    return i32(len(out[1].s)) - 1;
+}
+"#;
+    let scratch = ScratchDir::new("nestedconduntaken");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, untaken).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(output.status.success(), "untaken: clc failed: {}", String::from_utf8_lossy(&output.stderr));
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(built.status.success(), "untaken: C build failed: {}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert_eq!(ran.status.code(), Some(0), "untaken: stderr: {}", String::from_utf8_lossy(&ran.stderr));
+}
+
+/// Discarded projections release their fresh roots and checked literal fields
+/// keep strict C builds warning-free.
+#[test]
+fn should_release_discarded_projection_roots_and_keep_checked_fields() {
+    let cases = [
+        r#"module impl.anfdiscardproj;
+import { String, stringOf } from std.text;
+struct S { a: String; b: String; }
+func mk(): S { return S { a: stringOf("aa"), b: stringOf("bb") }; }
+func main(): i32 { mk().a; return 0; }
+"#,
+        r#"module impl.anfdiscardlitproj;
+import { String, stringOf } from std.text;
+struct S { a: String; b: String; }
+func a(): String { return stringOf("aa"); }
+func b(): String { return stringOf("bb"); }
+func main(): i32 {
+    let n: i32 = 0;
+    while (n < 2) { S { a: a(), b: b() }.a; n = n + 1; }
+    assert(true, S { a: a(), b: b() }.a);
+    return 0;
+}
+"#,
+    ];
+    for (index, source) in cases.iter().enumerate() {
+        let scratch = ScratchDir::new(&format!("discardproj{index}"));
+        let source_path = scratch.path().join("main.clo");
+        std::fs::write(&source_path, source).expect("write the program");
+        let c_path = scratch.path().join("out.c");
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .args([
+                "--profile",
+                "host",
+                "-o",
+                &c_path.display().to_string(),
+                &source_path.display().to_string(),
+            ])
+            .output()
+            .expect("spawn clc");
+        assert!(output.status.success(), "case {index}: clc failed: {}", String::from_utf8_lossy(&output.stderr));
+        let executable = scratch.path().join("out");
+        let mut cc = Command::new("cc");
+        cc.args([
+            "-std=c99",
+            "-O0",
+            "-g",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+        ]);
+        if std::env::var_os("RDC_ASAN").is_some() {
+            cc.arg("-fsanitize=address");
+        }
+        let built = cc
+            .args(["-o", &executable.display().to_string(), &c_path.display().to_string()])
+            .output()
+            .expect("spawn cc");
+        assert!(built.status.success(), "case {index}: C build failed: {}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).output().expect("run emitted program");
+        assert_eq!(ran.status.code(), Some(0), "case {index}: stderr: {}", String::from_utf8_lossy(&ran.stderr));
+        assert!(!String::from_utf8_lossy(&ran.stderr).contains("Sanitizer"));
+    }
+    let checked = r#"module impl.anfdiscardchecked;
+struct S { a: i32; b: i32; }
+func bad(): i32 { return 5; }
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    S { a: 1, b: xs[bad()] };
+    return 0;
+}
+"#;
+    let scratch = ScratchDir::new("discardchecked");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, checked).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(output.status.success(), "checked: clc failed: {}", String::from_utf8_lossy(&output.stderr));
+    let executable = scratch.path().join("out");
+    let built = Command::new("cc")
+        .args([
+            "-std=c99",
+            "-O0",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-no-pie",
+            "-o",
+            &executable.display().to_string(),
+            &c_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn cc");
+    assert!(built.status.success(), "checked: strict C build failed: {}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output().expect("run emitted program");
+    assert!(!ran.status.success(), "checked: the bounds check must trap");
+    assert!(
+        String::from_utf8_lossy(&ran.stderr).contains("E11211"),
+        "checked: expected E11211, stderr: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
 }

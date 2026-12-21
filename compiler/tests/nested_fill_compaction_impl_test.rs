@@ -771,7 +771,7 @@ func main(): i32 {
     assert_contains(
         "volatile-impure-prefix",
         &emitted,
-        "cl_impl_NestedImpurePrefix_g[0][0] = __cl_fillrow_",
+        "cl_impl_NestedImpurePrefix_g[0][0] = __cl_tmp0[0];",
     );
 }
 

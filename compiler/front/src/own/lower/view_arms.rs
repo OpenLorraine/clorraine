@@ -127,6 +127,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// their storage. Every other arm binds through the deferred fill.
     pub(super) fn own_ownerless_arm(&mut self, value: Value) -> Value {
         if self.projects_from_place(&value) {
+            if self.defer_move_outs == 0 && Self::value_needs_effect_split(&value) {
+                return self.settle_branch_expression(value, true, true);
+            }
             return value;
         }
         match value.kind {
@@ -173,6 +176,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.materialize_guard_operand(value)
     }
 
+    /// Settles one hoisted conditional arm's effects in its own branch block,
+    /// so the returned conditional carries pure temporary reads and is not
+    /// split into a second branch structure by its consumer.
+    fn settle_hoisted_branch_arm(&mut self, value: Value) -> Value {
+        let value = self.settle_branch_expression(value, true, true);
+        self.settle_effect_to_temp(value)
+    }
+
     /// Evaluates a view conditional's ownerless arm roots on their own paths.
     ///
     /// A view binding of a conditional projection (`(c ? b : mk()).v`) must
@@ -196,10 +207,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     projections: Vec::new(),
                     ty: cond_ty.clone(),
                 };
-                self.emit(Statement::Assign {
-                    target: cond_place.clone(),
-                    value: *condition,
-                });
+                self.emit_value_into_target(cond_place.clone(), *condition, false);
                 let cond_value =
                     || Value::new(cond_ty.clone(), ValueKind::Place(cond_place.clone()));
                 let then_block = self.new_block();
@@ -213,9 +221,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 });
                 self.switch_to(then_block);
                 let then_value = self.own_view_arm(*then_value);
+                let then_value = self.settle_hoisted_branch_arm(then_value);
                 self.terminate(Terminator::Goto(join));
                 self.switch_to(else_block);
                 let else_value = self.own_view_arm(*else_value);
+                let else_value = self.settle_hoisted_branch_arm(else_value);
                 self.terminate(Terminator::Goto(join));
                 self.switch_to(join);
                 Value::new(

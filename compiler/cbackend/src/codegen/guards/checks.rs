@@ -1,8 +1,8 @@
 //! Division, bounds and float-to-integer guard statements and trap expressions.
 //!
 //! The concrete fault formulas come from the shared front-end check builders;
-//! this module only renders them for module-initializer lowering, which has no
-//! prepared body plan yet.
+//! this module renders them only as fallbacks for values that have no prepared
+//! body-plan decision.
 
 use clc_front::backend::ir::Value;
 use clc_front::backend::types::Ty;

@@ -349,7 +349,17 @@ func main(): i32 {
     assert_contains(
         "structstorecall",
         &emitted,
-        "memcpy(&(cl_spec_mii_impl_structstorecall_boxed.arr), &(__cl_call), sizeof(cl_spec_mii_impl_structstorecall_boxed.arr));",
+        "i32 __cl_tmp0[2] = {0};",
+    );
+    assert_contains(
+        "structstorecall",
+        &emitted,
+        "memcpy(&(__cl_tmp0), &(__cl_call), sizeof(__cl_tmp0));",
+    );
+    assert_contains(
+        "structstorecall",
+        &emitted,
+        "memcpy(&(cl_spec_mii_impl_structstorecall_boxed.arr), &(__cl_tmp0), sizeof(cl_spec_mii_impl_structstorecall_boxed.arr));",
     );
     assert_contains("structstorecall", &emitted, "cl_zero(&__cl_call);");
 }
@@ -533,15 +543,25 @@ func main(): i32 {
     assert_contains(
         "elementrelease",
         &emitted,
-        "cl_spec_mii_impl_elementrelease_two(__cl_tmp0);",
+        "cl_spec_mii_impl_elementrelease_two(__cl_call);",
     );
     assert_contains(
         "elementrelease",
         &emitted,
-        "cl_spec_mii_impl_elementrelease_g = (cl_string_view(__cl_tmp0[0])).len;",
+        "memcpy(&(__cl_tmp0), &(__cl_call), sizeof(__cl_tmp0));",
+    );
+    assert_contains(
+        "elementrelease",
+        &emitted,
+        "__cl_tmp1 = __cl_tmp0[0];",
+    );
+    assert_contains(
+        "elementrelease",
+        &emitted,
+        "cl_spec_mii_impl_elementrelease_g = (cl_string_view(__cl_tmp1)).len;",
     );
     let after_store = emitted
-        .split("cl_spec_mii_impl_elementrelease_g = (cl_string_view(__cl_tmp0[0])).len;")
+        .split("cl_spec_mii_impl_elementrelease_g = (cl_string_view(__cl_tmp1)).len;")
         .nth(1)
         .and_then(|rest| rest.split("\n}\n").next())
         .expect("the element store is emitted inside the init function");
@@ -787,7 +807,17 @@ fn should_call_an_expression_callee_in_an_initializer() {
     assert_contains(
         "exprcallee",
         &emitted,
-        "cl_spec_mii_impl_exprcallee_h = (cl_spec_mii_impl_exprcallee_mk())(5);",
+        "i32 (*__cl_tmp0)(i32) = NULL;",
+    );
+    assert_contains(
+        "exprcallee",
+        &emitted,
+        "__cl_tmp0 = cl_spec_mii_impl_exprcallee_mk();",
+    );
+    assert_contains(
+        "exprcallee",
+        &emitted,
+        "cl_spec_mii_impl_exprcallee_h = (__cl_tmp0)(5);",
     );
     assert_contains(
         "exprcallee",
@@ -896,7 +926,12 @@ func main(): i32 {
     assert_contains(
         "inferview",
         &emitted,
-        "__cl_tmp1 = cl_viewOf__i32(((ClSlice_i32){",
+        "__cl_tmp2 = ((ClSlice_i32){ (__cl_tmp0) + (0), (usize)((4) - (0)) });",
+    );
+    assert_contains(
+        "inferview",
+        &emitted,
+        "__cl_tmp1 = cl_viewOf__i32(__cl_tmp2);",
     );
     assert_eq!(
         count(&emitted, "cl_spec_mii_impl_inferview_viewOf("),
@@ -940,7 +975,12 @@ fn should_release_a_guarded_initializer_bind_once_after_its_store() {
     assert_contains(
         "guardbind",
         &emitted,
-        "cl_spec_mii_impl_guardbind_hit = (cl_spec_mii_impl_guardbind_yes && ",
+        "__cl_tmp0 = cl_spec_mii_impl_guardbind_yes;",
+    );
+    assert_contains(
+        "guardbind",
+        &emitted,
+        "if (__cl_tmp0) {",
     );
     assert_contains(
         "guardbind",
@@ -952,16 +992,22 @@ fn should_release_a_guarded_initializer_bind_once_after_its_store() {
         &emitted,
         "__cl_owned1 = cl_std_text_stringOf(cl_str(\"ab\"));",
     );
-    let guard_store = "cl_spec_mii_impl_guardbind_hit = (cl_spec_mii_impl_guardbind_yes && ";
-    let hit_store = emitted
-        .split(guard_store)
-        .nth(1)
-        .and_then(|rest| rest.split(";\n").next())
-        .expect("the guarded hit store is emitted");
-    assert!(
-        hit_store.contains("cl_spec_mii_impl_guardbind_firstByte(__cl_owned0) == 97"),
-        "guardbind: the guarded right side calls with the bound owner:\n{hit_store}"
+    assert_contains(
+        "guardbind",
+        &emitted,
+        "__cl_tmp2 = cl_spec_mii_impl_guardbind_firstByte(__cl_owned0);",
     );
+    assert_contains(
+        "guardbind",
+        &emitted,
+        "__cl_tmp1 = (__cl_tmp2 == 97);",
+    );
+    assert_contains(
+        "guardbind",
+        &emitted,
+        "cl_spec_mii_impl_guardbind_hit = __cl_tmp1;",
+    );
+    let guard_store = "cl_spec_mii_impl_guardbind_hit = __cl_tmp1;";
     let after_hit = emitted
         .split(guard_store)
         .nth(1)
@@ -1052,7 +1098,7 @@ fn should_re_emit_the_resolved_call_and_guard_programs_byte_identically() {
         (
             "exprcallee",
             EXPR_CALLEE_SOURCE,
-            "cl_spec_mii_impl_exprcallee_h = (cl_spec_mii_impl_exprcallee_mk())(5);",
+            "cl_spec_mii_impl_exprcallee_h = (__cl_tmp0)(5);",
         ),
         (
             "guardbind",
@@ -1423,15 +1469,15 @@ fn should_widen_a_nullable_conditional_argument_under_its_guard() {
 #[test]
 fn should_widen_a_nullable_member_projection_under_its_guard() {
     let emitted = emit_host("nullguardmember", NULLGUARD_MEMBER);
-    let store = "cl_spec_miiimpl_nullguardmember_t = (__cl_tmp1.name ? cl_string_view(__cl_tmp1.name) : cl_zero_ClStr());";
+    let store = "cl_spec_miiimpl_nullguardmember_t = (__cl_itmp2.name ? cl_string_view(__cl_itmp2.name) : cl_zero_ClStr());";
     assert_contains(
         "nullguardmember",
         &emitted,
-        "cl_spec_miiimpl_nullguardmember_s = (__cl_tmp0.name ? cl_string_view(__cl_tmp0.name) : cl_zero_ClStr());",
+        "cl_spec_miiimpl_nullguardmember_s = (__cl_itmp1.name ? cl_string_view(__cl_itmp1.name) : cl_zero_ClStr());",
     );
     assert_contains("nullguardmember", &emitted, store);
     assert!(
-        !emitted.contains("= cl_string_view(__cl_tmp1.name)"),
+        !emitted.contains("= cl_string_view(__cl_itmp2.name)"),
         "nullguardmember: the member must widen through the guard; emitted C:\n{emitted}"
     );
     let store_at = emitted
@@ -1441,7 +1487,7 @@ fn should_widen_a_nullable_member_projection_under_its_guard() {
         .get(store_at..)
         .expect("the guarded store offset is inside the emitted C");
     let move_out_at = after_store
-        .find("__cl_tmp1.name = NULL;")
+        .find("__cl_itmp2.name = NULL;")
         .map(|offset| store_at + offset)
         .expect("nullguardmember: the member move-out is missing after its store");
     assert!(
@@ -1528,7 +1574,7 @@ fn should_re_emit_the_guarded_view_stores_identically() {
     assert_contains(
         "reemitnullguardmember",
         &first,
-        "(__cl_tmp0.name ? cl_string_view(__cl_tmp0.name) : cl_zero_ClStr())",
+        "(__cl_itmp1.name ? cl_string_view(__cl_itmp1.name) : cl_zero_ClStr())",
     );
 }
 
@@ -1857,29 +1903,35 @@ func main(): i32 {
     );
     let emitted = &first;
     assert_eq!(
-        count(emitted, "__cl_tmp0 = cl_spec_miiimpl_nullguardindex_next()"),
+        count(emitted, "__cl_tmp1 = cl_spec_miiimpl_nullguardindex_next()"),
         1,
         "nullguardindex: the index call must fill exactly once; emitted C:\n{emitted}"
     );
-    assert_contains(
-        "nullguardindex",
-        emitted,
-        "), (xs[__cl_tmp0].name ? cl_string_view(xs[__cl_tmp0].name) : cl_zero_ClStr())",
+    assert_eq!(
+        count(
+            emitted,
+            "s = (xs[__cl_tmp1].name ? cl_string_view(xs[__cl_tmp1].name) : cl_zero_ClStr());"
+        ),
+        2,
+        "nullguardindex: both branch stores test the filled place; emitted C:\n{emitted}"
+    );
+    assert_eq!(
+        count(
+            emitted,
+            "if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");"
+        ),
+        2,
+        "nullguardindex: one bounds check per branch; emitted C:\n{emitted}"
     );
     assert_contains(
         "nullguardindex",
         emitted,
-        "cl_trap(\"E11211\", \"index out of range\")",
+        "__cl_tmp1 = (i / j);",
     );
-    assert_contains(
-        "nullguardindex",
-        emitted,
-        "), (xs[(i / j)].name ? cl_string_view(xs[(i / j)].name) : cl_zero_ClStr())",
-    );
-    assert_contains(
-        "nullguardindex",
-        emitted,
-        "cl_trap(\"E11210\", \"integer division by zero\")",
+    assert_eq!(
+        count(emitted, "cl_trap(\"E11210\", \"integer division by zero\")"),
+        1,
+        "nullguardindex: the division check must run once in its branch; emitted C:\n{emitted}"
     );
 }
 
@@ -1936,7 +1988,7 @@ func main(): i32 {
     assert_eq!(
         count(
             emitted,
-            "__cl_tmp0 = cl_spec_miiimpl_nullguardflatindex_next()"
+            "__cl_tmp1 = cl_spec_miiimpl_nullguardflatindex_next()"
         ),
         1,
         "nullguardflatindex: the call index must fill exactly once; emitted C:\n{emitted}"
@@ -1944,36 +1996,55 @@ func main(): i32 {
     // The explicit update statements each carry a `#line` directive, so the
     // read and store are counted separately and checked in source order.
     assert_eq!(
-        count(emitted, "__cl_tmp0 = i;"),
+        count(emitted, "__cl_tmp2 = i;"),
         1,
         "nullguardflatindex: the update index must be read once; emitted C:\n{emitted}"
     );
     assert_eq!(
-        count(emitted, "i = (i32)((u32)__cl_tmp0 + (u32)1);"),
+        count(emitted, "i = (i32)((u32)__cl_tmp2 + (u32)1);"),
         1,
         "nullguardflatindex: the update index must store once; emitted C:\n{emitted}"
     );
-    let read = emitted.find("__cl_tmp0 = i;").expect("the update read");
+    let read = emitted.find("__cl_tmp2 = i;").expect("the update read");
     let store = emitted
-        .find("i = (i32)((u32)__cl_tmp0 + (u32)1);")
+        .find("i = (i32)((u32)__cl_tmp2 + (u32)1);")
         .expect("the update store");
     assert!(read < store, "nullguardflatindex: the read precedes the store");
     assert_eq!(
         count(
             emitted,
-            "s = (xs[__cl_tmp0].v ? cl_string_view(xs[__cl_tmp0].v) : cl_zero_ClStr());"
+            "s = (xs[__cl_tmp1].v ? cl_string_view(xs[__cl_tmp1].v) : cl_zero_ClStr());"
         ),
-        2,
-        "nullguardflatindex: both stores must test the filled place; emitted C:\n{emitted}"
+        1,
+        "nullguardflatindex: the call store tests the filled place; emitted C:\n{emitted}"
+    );
+    assert_eq!(
+        count(
+            emitted,
+            "s = (xs[__cl_tmp2].v ? cl_string_view(xs[__cl_tmp2].v) : cl_zero_ClStr());"
+        ),
+        1,
+        "nullguardflatindex: the update store tests the filled place; emitted C:\n{emitted}"
     );
     assert!(
-        !emitted.contains("((__cl_tmp0 = "),
+        !emitted.contains("((__cl_tmp1 = ") && !emitted.contains("((__cl_tmp2 = "),
         "nullguardflatindex: the fill must not ride inline as well; emitted C:\n{emitted}"
     );
-    assert_contains(
-        "nullguardflatindex",
-        emitted,
-        "if ((__cl_tmp0 < 0) || ((usize)(__cl_tmp0) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");",
+    assert_eq!(
+        count(
+            emitted,
+            "if ((__cl_tmp1 < 0) || ((usize)(__cl_tmp1) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");"
+        ),
+        1,
+        "nullguardflatindex: the call index trap: emitted C:\n{emitted}"
+    );
+    assert_eq!(
+        count(
+            emitted,
+            "if ((__cl_tmp2 < 0) || ((usize)(__cl_tmp2) >= (usize)(2))) cl_trap(\"E11211\", \"index out of range\");"
+        ),
+        1,
+        "nullguardflatindex: the update index trap: emitted C:\n{emitted}"
     );
 }
 

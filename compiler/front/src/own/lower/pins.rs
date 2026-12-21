@@ -144,6 +144,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
+        let value = if Self::value_has_effect_form(&value) {
+            self.settle_branch_expression(value, true, true)
+        } else {
+            value
+        };
+        self.record_view_backing_aliases(&target, &value);
         if lent_read {
             self.mark_lent_snapshot_temp(temp);
             self.emit(Statement::Adopt { target, value });
@@ -203,37 +209,61 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// statement's guards run after the leaf effects.
     pub(super) fn pin_literal_effect_leaves(&mut self, value: Value) -> Value {
         let ty = value.ty.clone();
+        self.pin_literal_effect_leaves_at(value, &ty)
+    }
+
+    /// Pins literal effect leaves with their declared destination types so a
+    /// view element keeps an owning backing instead of an adopting alias.
+    fn pin_literal_effect_leaves_at(&mut self, value: Value, ty: &Ty) -> Value {
+        let own_ty = value.ty.clone();
         match value.kind {
             ValueKind::ArrayLit { elements, fill } => {
+                let element_ty = ty.iterated_element();
                 let elements = elements
                     .into_iter()
-                    .map(|element| self.pin_literal_effect_leaves(element))
+                    .map(|element| self.pin_literal_effect_leaves_at(element, &element_ty))
                     .collect();
-                let fill = fill.map(|fill| Box::new(self.pin_literal_effect_leaves(*fill)));
-                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+                let fill = fill.map(|fill| {
+                    Box::new(self.pin_literal_effect_leaves_at(*fill, &element_ty))
+                });
+                Value::new(own_ty, ValueKind::ArrayLit { elements, fill })
             }
             ValueKind::StructLit { name, fields } => {
+                let declared = self.instance_fields(ty, &name);
                 let fields = fields
                     .into_iter()
-                    .map(|(name, field)| (name, self.pin_literal_effect_leaves(field)))
+                    .map(|(field_name, field)| {
+                        let field_ty = declared
+                            .iter()
+                            .find(|(declared, _)| declared == &field_name)
+                            .map(|(_, field_ty)| field_ty.clone())
+                            .unwrap_or_else(|| field.ty.clone());
+                        (
+                            field_name,
+                            self.pin_literal_effect_leaves_at(field, &field_ty),
+                        )
+                    })
                     .collect();
-                Value::new(ty, ValueKind::StructLit { name, fields })
+                Value::new(own_ty, ValueKind::StructLit { name, fields })
             }
             ValueKind::Member { base, name } => {
-                let base = self.pin_literal_effect_leaves(*base);
-                Value::new(ty, ValueKind::Member { base: Box::new(base), name })
+                let base_ty = base.ty.clone();
+                let base = self.pin_literal_effect_leaves_at(*base, &base_ty);
+                Value::new(own_ty, ValueKind::Member { base: Box::new(base), name })
             }
             ValueKind::Index { base, index } => {
-                let base = self.pin_literal_effect_leaves(*base);
-                let index = self.pin_literal_effect_leaves(*index);
-                Value::new(ty, ValueKind::Index { base: Box::new(base), index: Box::new(index) })
+                let base_ty = base.ty.clone();
+                let index_ty = index.ty.clone();
+                let base = self.pin_literal_effect_leaves_at(*base, &base_ty);
+                let index = self.pin_literal_effect_leaves_at(*index, &index_ty);
+                Value::new(own_ty, ValueKind::Index { base: Box::new(base), index: Box::new(index) })
             }
             other => {
-                let value = Value::new(ty, other);
+                let value = Value::new(own_ty, other);
                 if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
                     || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
                 {
-                    self.pin_literal_operand(value)
+                    self.pin_literal_operand(value, ty)
                 } else {
                     value
                 }
@@ -259,11 +289,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// an update uses the plain statement temporary. An owning call or an
     /// owning non-fixed `StructLit` binds to an adopting `Statement::Adopt`
     /// temporary: the literal stores the handle/fields and a loop re-entry must
-    /// not release a value the literal now owns. A fixed-array value keeps the
-    /// existing element-wise store path. A non-owning aggregate or an `ArrayLit`
-    /// stays inline; a value that already names a place keeps its consuming
-    /// move, and a guarded operand keeps its deferred fill.
-    pub(super) fn pin_literal_operand(&mut self, value: Value) -> Value {
+    /// not release a value the literal now owns. When the literal position is
+    /// a view, the operand is borrowed rather than consumed, so the owning
+    /// value binds to a scope owner that stays alive for the view. A
+    /// fixed-array value keeps the existing element-wise store path. A
+    /// non-owning aggregate or an `ArrayLit` stays inline; a value that already
+    /// names a place keeps its consuming move, and a guarded operand keeps its
+    /// deferred fill.
+    pub(super) fn pin_literal_operand(&mut self, value: Value, target_ty: &Ty) -> Value {
         if self.defer_move_outs > 0 || (self.in_loop_condition && !self.loop_condition_statements) {
             return self.pin_update_value(value);
         }
@@ -289,14 +322,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // its inline value.
         if value.ty.is_fixed_array() {
             self.materialize_value(value)
-        } else if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+        } else if (matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+            || matches!(value.kind, ValueKind::StructLit { .. }))
             && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
         {
-            self.materialize_adopted_operand(value)
-        } else if matches!(value.kind, ValueKind::StructLit { .. })
-            && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
-        {
-            self.materialize_adopted_operand(value)
+            if is_view_like(target_ty) {
+                self.materialize_scoped_owner(value)
+            } else {
+                self.materialize_adopted_operand(value)
+            }
         } else if matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) {
             value
         } else {
@@ -321,7 +355,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        self.emit(Statement::Adopt { target, value });
+        self.emit_value_into_target(target, value, true);
         Value::new(ty, ValueKind::Temp(temp))
     }
 

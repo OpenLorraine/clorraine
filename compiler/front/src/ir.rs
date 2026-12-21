@@ -131,7 +131,7 @@ pub enum LoanKind {
 ///
 /// The shape is a [`ValueKind`]; the wrapper keeps the type next to it so a
 /// caller reads `.ty` and `.kind` without a separate lookup.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Value {
     /// The checked type of the value.
     pub ty: Ty,
@@ -326,7 +326,7 @@ impl LenForm {
 /// name explicitly becomes a temporary, which is sufficient because the
 /// ownership decisions have already been made by the time the statement is
 /// emitted.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ValueKind {
     /// A place read as a value.
     Place(Place),
@@ -579,7 +579,7 @@ pub enum ValueKind {
 }
 
 /// One part of a planned template build.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TemplatePart {
     /// Literal text between placeholders.
     Literal(String),
@@ -630,7 +630,7 @@ impl CheckCode {
 
 /// The pure operands a concrete-instance check planner resolves into a fault
 /// condition.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CheckOperands {
     /// Integer division or remainder operands.
     Division {
@@ -1110,6 +1110,19 @@ impl Builder {
             self.function.blocks[self.current].terminator,
             Terminator::Unreachable
         ) {
+            // Two identical checks in a row guard the same pure operands, so
+            // the second can never fault once the first passed.
+            if let Statement::Check { code, operands } = &statement {
+                if let Some(Instr {
+                    statement: Statement::Check { code: previous_code, operands: previous_operands },
+                    ..
+                }) = self.function.blocks[self.current].statements.last()
+                {
+                    if code == previous_code && operands == previous_operands {
+                        return;
+                    }
+                }
+            }
             let span = self.span;
             self.function.blocks[self.current]
                 .statements

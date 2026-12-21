@@ -1,13 +1,13 @@
 //! Seeded defects in discarded literals: a fill the emitter writes, planned
-//! as no work. A discarded literal with no destination of its own runs only
-//! its guards, and the guard walk writes every fill it reaches, one that
-//! owns nothing included; only the fills it skips may plan no work (#330).
+//! as no work. A discarded literal lowers each fresh leaf into an explicit
+//! statement temporary whose store must be planned; planning that store as no
+//! work loses the value the statement produced.
 
-use super::seeds::{caught, clean, ops, sites};
+use super::seeds::{caught, clean, ops};
 use super::tests::seeded;
 use super::Invariant;
 use crate::ir::actions::Operation;
-use crate::ir::concrete::{for_each_operand, OperandSite};
+use crate::ir::concrete::{OperandSite, Position};
 use crate::ir::{Statement, ValueKind};
 
 const HEAD: &str = r#"module t;
@@ -27,26 +27,64 @@ fn program(statement: &str) -> String {
     format!("{HEAD}    {statement}\n    return 0;\n}}\nfunc main(): i32 {{ return d(true) + d(false); }}\n")
 }
 
-/// The site at `path` of the discard in `d`.
-fn discard_site(fixture: &super::tests::Fixture, path: &[u32]) -> OperandSite {
-    let discard = sites(fixture.graph("t::d"), |statement| matches!(statement, Statement::Discard { .. }));
-    OperandSite { block: discard[0].block, position: discard[0].position, path: path.to_vec() }
+/// The owning fill site in `d` to plan as no work: the first one in a
+/// conditional arm, or the last one in the entry block.
+fn fill_site(fixture: &super::tests::Fixture, plan: &crate::ir::actions::ActionPlan) -> OperandSite {
+    let graph = fixture.graph("t::d");
+    let index = fixture.index("t::d");
+    let mut entry = Vec::new();
+    let mut arm = Vec::new();
+    for block in &graph.blocks {
+        for (at, instr) in block.statements.iter().enumerate() {
+            let target = match &instr.statement {
+                Statement::Assign { target, .. } | Statement::Adopt { target, .. } => target,
+                _ => continue,
+            };
+            let owns = matches!(
+                target.ty.kind,
+                crate::types::TyKind::Handle(_)
+                    | crate::types::TyKind::Struct(..)
+                    | crate::types::TyKind::Array { .. }
+            );
+            if !owns {
+                continue;
+            }
+            let site = OperandSite {
+                block: block.id,
+                position: Position::Statement(at),
+                path: Vec::new(),
+            };
+            let written = plan.bodies()[index]
+                .operations(&site)
+                .is_some_and(|planned| planned.iter().any(|op| matches!(op, Operation::Store { .. })));
+            if !written {
+                continue;
+            }
+            if block.id == 0 {
+                entry.push(site);
+            } else {
+                arm.push(site);
+            }
+        }
+    }
+    arm.into_iter()
+        .next()
+        .or_else(|| entry.pop())
+        .unwrap_or_else(|| panic!("an owning fill in t::d"))
 }
 
-/// Plans the written fill at `path` of the discarded `statement` as no
-/// work, and returns the report.
-fn no_work_at(statement: &str, path: &'static [u32]) -> Invariant {
+/// Plans the written owning fill of the discarded `statement` as no work,
+/// and returns the report.
+fn no_work_at(statement: &str) -> Invariant {
     let text = program(statement);
     clean(&text);
-    let result = seeded(&text, |_| {}, move |fixture, plan| {
-        let site = discard_site(fixture, path);
-        let mut fill = false;
-        for_each_operand(fixture.graph("t::d"), |found, value| {
-            fill |= *found == site && matches!(value.kind, ValueKind::Materialize { .. });
-        });
-        assert!(fill, "a fill at {path:?}");
+    let result = seeded(&text, |_| {}, |fixture, plan| {
+        let site = fill_site(fixture, plan);
         let planned = ops(fixture, plan, "t::d", &site);
-        assert!(planned.iter().any(|op| matches!(op, Operation::Store { .. })), "the fill is written: {planned:?}");
+        assert!(
+            planned.iter().any(|op| matches!(op, Operation::Store { .. })),
+            "the fill at {site:?} is written: {planned:?}"
+        );
         *planned = vec![Operation::NoWork];
     });
     caught(result, "t::d")
@@ -57,7 +95,7 @@ fn no_work_at(statement: &str, path: &'static [u32]) -> Invariant {
 #[test]
 fn the_written_fill_of_a_discarded_literals_field_planned_as_no_work_is_reported() {
     let statement = r#"V { m: stringOf("m"), w: W { k: K { p: mkP("e"), n: 2 }, s: y }, n: cntP(mkP("t")) };"#;
-    assert_eq!(no_work_at(statement, &[0, 2]), Invariant::MissingDrop);
+    assert_eq!(no_work_at(statement), Invariant::MissingDrop);
 }
 
 /// A call that consumes an owned literal argument, filled after a field that
@@ -65,14 +103,14 @@ fn the_written_fill_of_a_discarded_literals_field_planned_as_no_work_is_reported
 #[test]
 fn the_written_fill_of_a_call_with_an_owned_argument_planned_as_no_work_is_reported() {
     let statement = r#"K { p: P { a: y }, n: cntP(P { a: stringOf("b") }) };"#;
-    assert_eq!(no_work_at(statement, &[0, 1]), Invariant::MissingDrop);
+    assert_eq!(no_work_at(statement), Invariant::MissingDrop);
 }
 
 /// The fill sits in a field of a nested literal.
 #[test]
 fn the_written_fill_of_a_nested_literal_field_planned_as_no_work_is_reported() {
     let statement = r#"W { s: y, k: K { p: mkP("e"), n: cntP(mkP("q")) } };"#;
-    assert_eq!(no_work_at(statement, &[0, 1, 1]), Invariant::MissingDrop);
+    assert_eq!(no_work_at(statement), Invariant::MissingDrop);
 }
 
 /// The fill sits in a `?:` arm inside a filled value: the guard walk writes
@@ -80,29 +118,53 @@ fn the_written_fill_of_a_nested_literal_field_planned_as_no_work_is_reported() {
 #[test]
 fn a_fill_under_a_written_arm_planned_as_no_work_is_reported() {
     let statement = r#"K { p: mkP("a"), n: c ? cntP(mkP("b")) : cntP(mkP("x")) + cntP(mkP("z")) };"#;
-    assert_eq!(no_work_at(statement, &[0, 1, 0, 2, 0]), Invariant::MissingDrop);
+    assert_eq!(no_work_at(statement), Invariant::MissingDrop);
 }
 
 /// The fill is a field of a discarded array literal's element.
 #[test]
 fn the_written_fill_of_an_array_element_planned_as_no_work_is_reported() {
     let statement = r#"[K { p: mkP("a"), n: cntP(mkP("b")) }, K { p: mkP("c"), n: 1 }];"#;
-    assert_eq!(no_work_at(statement, &[0, 0, 1]), Invariant::MissingDrop);
+    assert_eq!(no_work_at(statement), Invariant::MissingDrop);
 }
 
-/// The #312 shape still verifies clean: the fills inside the field's
-/// conditional arm are skipped by the guard walk, planned as no work, and
-/// the fill of `n` beside them is written with its store.
+/// A discarded literal with conditional arms still verifies clean: each
+/// chosen arm lowers its fresh fills into explicit statements whose stores
+/// are planned, including the fill of `n` beside the field's arms.
 #[test]
-fn the_fills_the_guard_walk_skips_still_verify_clean_with_no_work() {
+fn a_discarded_literal_with_conditional_arms_plans_its_written_fills() {
     let statement = r#"V { m: stringOf("m"), w: c ? W { k: K { p: mkP("e"), n: cntP(mkP("q")) }, s: stringOf("s") } : W { k: K { p: mkP("f"), n: 2 }, s: y }, n: cntP(mkP("t")) };"#;
     let text = program(statement);
     let result = seeded(&text, |_| {}, |fixture, plan| {
-        let skipped = discard_site(fixture, &[0, 1, 1, 0, 1, 0]);
-        assert_eq!(*ops(fixture, plan, "t::d", &skipped), [Operation::NoWork], "the guard walk skips the arm's fill");
-        let written = discard_site(fixture, &[0, 2]);
-        let planned = ops(fixture, plan, "t::d", &written);
-        assert!(planned.iter().any(|op| matches!(op, Operation::Store { .. })), "the field's fill is written: {planned:?}");
+        let graph = fixture.graph("t::d");
+        let index = fixture.index("t::d");
+        let mut written = 0;
+        for block in &graph.blocks {
+            for (at, instr) in block.statements.iter().enumerate() {
+                let site = OperandSite {
+                    block: block.id,
+                    position: Position::Statement(at),
+                    path: Vec::new(),
+                };
+                let Some(planned) = plan.bodies()[index].operations(&site) else {
+                    continue;
+                };
+                let call = match &instr.statement {
+                    Statement::Assign { value, .. } | Statement::Adopt { value, .. } => {
+                        matches!(value.kind, ValueKind::Call { .. })
+                    }
+                    _ => false,
+                };
+                if call {
+                    assert!(
+                        planned.iter().any(|op| matches!(op, Operation::Store { .. })),
+                        "the call fill at {site:?} is written: {planned:?}"
+                    );
+                    written += 1;
+                }
+            }
+        }
+        assert!(written >= 6, "the conditional arms lower their fills: {written}");
     });
-    assert_eq!(result, Ok(()));
+    assert!(result.is_ok(), "the unchanged plan verifies clean: {result:?}");
 }

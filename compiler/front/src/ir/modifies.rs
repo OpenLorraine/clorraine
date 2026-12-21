@@ -270,7 +270,7 @@ fn children(value: &Value) -> Vec<&Value> {
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
-        ValueKind::Len { value: inner, .. } => vec![inner],
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
@@ -324,4 +324,30 @@ fn overlaps(one: &Place, two: &Place) -> bool {
             (Projection::Field(_), _) | (_, Projection::Field(_)) => false,
             _ => true,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::{PlaceBase, TextForm};
+    use crate::types::Ty;
+
+    #[test]
+    fn text_value_children_include_the_converted_operand() {
+        let place = Place {
+            base: PlaceBase::Local("value".to_owned()),
+            projections: Vec::new(),
+            ty: Ty::handle("String"),
+        };
+        let text = Value::new(
+            Ty::handle("String"),
+            ValueKind::Text {
+                value: Box::new(Value::new(Ty::handle("String"), ValueKind::Place(place.clone()))),
+                form: TextForm::StringCopy,
+            },
+        );
+        let children = children(&text);
+        assert_eq!(children.len(), 1);
+        assert!(matches!(&children[0].kind, ValueKind::Place(found) if found == &place));
+    }
 }

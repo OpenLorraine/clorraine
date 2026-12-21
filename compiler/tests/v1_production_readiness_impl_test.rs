@@ -83,14 +83,6 @@ fn assert_contains(tag: &str, emitted: &str, needle: &str) {
     );
 }
 
-/// Asserts the emitted C does not contain `needle`.
-fn assert_absent(tag: &str, emitted: &str, needle: &str) {
-    assert!(
-        !emitted.contains(needle),
-        "{tag}: emitted C unexpectedly contains {needle:?}"
-    );
-}
-
 /// Asserts `first` appears before `second` in the emitted C.
 fn assert_before(tag: &str, emitted: &str, first: &str, second: &str) {
     let first_at = emitted
@@ -130,19 +122,37 @@ func main(): i32 {
     assert_contains(
         "nested-fill-pin",
         &emitted,
-        "ClString __cl_itmp1 = cl_std_text_stringOf(cl_str(\"aa\"));",
+        "ClString __cl_owned0 = NULL;",
     );
     assert_contains(
         "nested-fill-pin",
         &emitted,
-        "ClString __cl_itmp2 = cl_std_text_stringOf(cl_str(\"bb\"));",
+        "__cl_owned0 = cl_std_text_stringOf(cl_str(\"aa\"));",
     );
     assert_contains(
         "nested-fill-pin",
         &emitted,
-        "if (__cl_itmp2) { FreeString(__cl_itmp2); }",
+        "__cl_owned1 = cl_std_text_stringOf(cl_str(\"bb\"));",
     );
-    assert_absent("nested-fill-pin", &emitted, "FreeString(__cl_itmp1)");
+    assert_contains(
+        "nested-fill-pin",
+        &emitted,
+        "if (__cl_owned1) { FreeString(__cl_owned1); }",
+    );
+    let stored = emitted
+        .find("cl_spec_v1pr_nestedfill_first = __cl_tmp0.rows[0][0];")
+        .expect("nested-fill-pin: the selected view store is emitted");
+    let after = &emitted[stored..];
+    let cleared = after
+        .find("__cl_owned0 = NULL;")
+        .expect("nested-fill-pin: the selected backing is emptied after the store");
+    let freed = after
+        .find("if (__cl_owned0) { FreeString(__cl_owned0); }")
+        .expect("nested-fill-pin: the root cleanup follows the retention move");
+    assert!(
+        cleared < freed,
+        "nested-fill-pin: the selected backing empties before its root cleanup"
+    );
 }
 
 /// ST-3: move the selected member out and release the unselected root whole.
@@ -167,28 +177,36 @@ func main(): i32 {
     assert_contains(
         "multi-element-pin",
         &emitted,
-        "__cl_itmp3.names[0] = cl_zero_ClStr();",
+        "cl_spec_v1pr_multielement_picked = __cl_owned2.names[0];",
     );
     assert_contains(
         "multi-element-pin",
         &emitted,
-        "if (__cl_itmp1.v) { FreeString(__cl_itmp1.v); }",
+        "if (__cl_owned1.v) { FreeString(__cl_owned1.v); }",
     );
     assert_contains(
         "multi-element-pin",
         &emitted,
-        "if (__cl_itmp1.w) { FreeString(__cl_itmp1.w); }",
+        "if (__cl_owned1.w) { FreeString(__cl_owned1.w); }",
     );
     assert_contains(
         "multi-element-pin",
         &emitted,
-        "if (__cl_itmp0.w) { FreeString(__cl_itmp0.w); }",
+        "if (__cl_owned0.w) { FreeString(__cl_owned0.w); }",
     );
-    assert_before(
-        "multi-element-pin",
-        &emitted,
-        "__cl_itmp0.v = NULL;",
-        "if (__cl_itmp0.v) { FreeString(__cl_itmp0.v); }",
+    let stored = emitted
+        .find("cl_spec_v1pr_multielement_picked = __cl_owned2.names[0];")
+        .expect("multi-element-pin: the selected view store is emitted");
+    let after = &emitted[stored..];
+    let cleared = after
+        .find("__cl_owned0.v = NULL;")
+        .expect("multi-element-pin: the selected member is emptied after the store");
+    let freed = after
+        .find("if (__cl_owned0.v) { FreeString(__cl_owned0.v); }")
+        .expect("multi-element-pin: the root cleanup follows the retention move");
+    assert!(
+        cleared < freed,
+        "multi-element-pin: the selected member empties before its root cleanup"
     );
 }
 
@@ -295,28 +313,28 @@ func main(): i32 {
     assert_contains(
         "indexed-view-pin",
         &emitted,
-        "usize __cl_itmp1 = cl_spec_v1pr_indexedview_pick();",
+        "__cl_tmp1 = cl_spec_v1pr_indexedview_pick();",
     );
     assert_before(
         "indexed-view-pin",
         &emitted,
-        "cl_spec_v1pr_indexedview_selected = cl_string_view(__cl_itmp0[__cl_itmp1]);",
-        "__cl_itmp0[__cl_itmp1] = NULL;",
+        "cl_spec_v1pr_indexedview_selected = cl_string_view(__cl_tmp0[__cl_tmp1]);",
+        "__cl_tmp0[__cl_tmp1] = NULL;",
     );
     assert_contains(
         "indexed-view-pin",
         &emitted,
-        "__cl_itmp0[__cl_itmp1] = NULL;",
+        "__cl_tmp0[__cl_tmp1] = NULL;",
     );
     assert_contains(
         "indexed-view-pin",
         &emitted,
-        "if (__cl_itmp0[0]) { FreeString(__cl_itmp0[0]); }",
+        "if (__cl_tmp0[0]) { FreeString(__cl_tmp0[0]); }",
     );
     assert_contains(
         "indexed-view-pin",
         &emitted,
-        "if (__cl_itmp0[1]) { FreeString(__cl_itmp0[1]); }",
+        "if (__cl_tmp0[1]) { FreeString(__cl_tmp0[1]); }",
     );
 }
 

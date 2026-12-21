@@ -117,7 +117,7 @@ fn children(value: &Value) -> Vec<&Value> {
             })
             .collect(),
         ValueKind::Intrinsic { args, .. } => args.iter().collect(),
-        ValueKind::Len { value: inner, .. } => vec![inner],
+        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],

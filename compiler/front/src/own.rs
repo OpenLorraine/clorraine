@@ -257,6 +257,12 @@ struct FunctionChecker<'a, 'd> {
     /// borrowed parameter slot, or a projected target — keeps the derived
     /// element in place instead.
     view_destination_adopts: bool,
+    /// True while lowering an initializer for a view destination.
+    ///
+    /// A conditional arm storing fresh owned calls into a `str` or view-array
+    /// destination binds each backing to a scope owner, so the views copied
+    /// into the destination stay valid after the branch joins.
+    guarded_view_destination: bool,
     /// Locals initialized by a view-returning call whose argument roots at a
     /// fresh call.
     ///
@@ -428,6 +434,18 @@ struct FunctionChecker<'a, 'd> {
     /// plumbing, so the member-receiver bind must not also fire there: the
     /// condition machinery already binds the calls it contains.
     in_loop_condition: bool,
+    /// True while a loop test's condition is drained, so a deferred
+    /// materialization stays for the planner instead of expanding into a
+    /// branch result temporary.
+    loop_condition_drain: bool,
+    /// True while a `let` or `const` initializer is stored, so a conditional
+    /// initializer lowers to explicit branches instead of the assignment
+    /// conditional plan.
+    in_declaration_initializer: bool,
+    /// True while lowering a loop test, whose deferred checks were not
+    /// emitted at expression-lowering time and must be written by the branch
+    /// settlement pass.
+    force_checks: bool,
     /// True while the ownership pass evaluates a loop condition.
     ///
     /// The lowering flag marks the deferred-emission context after the
@@ -479,6 +497,10 @@ struct FunctionChecker<'a, 'd> {
     /// through, retained when a deferred materialization is settled into a
     /// plain statement temporary.
     temp_loan_owners: std::collections::BTreeMap<ir::TempId, std::collections::BTreeSet<ir::TempId>>,
+    /// The view backings a value materialized into a plain statement temporary
+    /// carries, so a later ownership walk through that temporary still names
+    /// the owner storage the views read.
+    temp_carried_owners: std::collections::BTreeMap<ir::TempId, std::collections::BTreeSet<super::own::LoanOwner>>,
     report_diagnostics: bool,
     /// True while lowering a `defer` body.
     ///
@@ -487,6 +509,20 @@ struct FunctionChecker<'a, 'd> {
     /// body-scope release would run once for the whole program rather than
     /// once per execution.
     defer_body: bool,
+    /// Next initializer-local slot for a projection root retained by a view
+    /// destination.
+    next_init_view_root: u32,
+    /// True while lowering an initializer whose destination stores a view, so
+    /// settled view stores record their owning backing places.
+    retain_view_backings: bool,
+    /// Owning backing places recorded while settling view stores in an
+    /// initializer destination.
+    view_retention_places: Vec<ir::Place>,
+    /// Alias links from a stored aggregate position to the place it copies,
+    /// recorded while lowering an initializer whose destination stores a view.
+    /// Later selected view positions resolve through these links to the owning
+    /// backing place they borrow.
+    view_backing_aliases: Vec<(ir::Place, ir::Place)>,
     /// The later-use duplicability duties this body owes its instances.
     ///
     /// The checker records each maybe-owning store whose source is used again;

@@ -240,6 +240,7 @@ pub fn prepare(
     let context = Context {
         types: &sema.table,
         lifted: ownership.monomorphization.lifted_specializations(),
+        loaded: Some(loaded),
     };
     let mut bodies = Vec::new();
     for module in loaded.modules.values() {
@@ -371,6 +372,7 @@ pub fn prepare_body(
     let context = Context {
         types,
         lifted: &[],
+        loaded: None,
     };
     context.body(
         None,
@@ -531,6 +533,7 @@ impl<'a> Index<'a> {
 pub(crate) struct Context<'a> {
     pub(crate) types: &'a TypeTable,
     pub(crate) lifted: &'a [crate::ir::LiftedSpecialization],
+    pub(crate) loaded: Option<&'a Loaded>,
 }
 
 impl Context<'_> {

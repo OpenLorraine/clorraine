@@ -1174,7 +1174,7 @@ func main(): i32 {
 "#;
     let emitted = emit_host("sti-st20", source);
     assert!(
-        emitted.contains("__cl_tmp0 = cl_spec_sti_st20_mk();"),
+        emitted.contains("__cl_owned0 = cl_spec_sti_st20_mk();"),
         "sti-st20: the projection chain must bind the whole call result"
     );
     let output = run_memory("sti-st20", source);

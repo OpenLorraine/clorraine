@@ -7,7 +7,7 @@ use super::seeds::{caught, clean, named, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
 use crate::ir::actions::{Operation, RecipeId, Target};
-use crate::ir::concrete::{for_each_operand, OperandSite, Position};
+use crate::ir::concrete::{OperandSite, Position};
 use crate::ir::{Place, PlaceBase, Statement, ValueKind};
 use crate::types::Ty;
 
@@ -116,27 +116,39 @@ func d(ok: bool): i32 {
 func main(): i32 { return d(true); }
 "#;
 
-/// A discarded struct conditional with an arm the emitter cannot store in
-/// the discard's destination (here the else arm is a filled temporary) runs
-/// only its arms' guards, and those write each arm's own fills: planning
-/// the then arm's fills as no work loses their values.
+/// A discarded struct conditional lowers each arm's fresh leaves into
+/// explicit statement fills: planning the then arm's written fills as no
+/// work loses their values.
 #[test]
 fn fills_the_emitter_writes_planned_as_no_work_are_reported() {
     clean(WRITTEN_ARMS);
     let result = seeded(WRITTEN_ARMS, |_| {}, |fixture, plan| {
         let graph = fixture.graph("t::d");
-        let discard = sites(graph, |statement| matches!(statement, Statement::Discard { .. }));
+        let index = fixture.index("t::d");
         let mut fills = Vec::new();
-        for_each_operand(graph, |site, value| {
-            if site.block == discard[0].block
-                && site.position == discard[0].position
-                && site.path.len() > 2
-                && site.path[..2] == [0, 1]
-                && matches!(value.kind, ValueKind::Materialize { .. })
-            {
-                fills.push(site.clone());
+        for block in &graph.blocks {
+            for (at, instr) in block.statements.iter().enumerate() {
+                let owned_fill = matches!(
+                    &instr.statement,
+                    Statement::Assign { target, .. } | Statement::Adopt { target, .. }
+                        if matches!(target.base, PlaceBase::Temp(_))
+                );
+                if !owned_fill {
+                    continue;
+                }
+                let site = OperandSite {
+                    block: block.id,
+                    position: Position::Statement(at),
+                    path: Vec::new(),
+                };
+                if plan.bodies()[index]
+                    .operations(&site)
+                    .is_some_and(|planned| planned.iter().any(|op| matches!(op, Operation::Store { .. })))
+                {
+                    fills.push(site);
+                }
             }
-        });
+        }
         assert!(fills.len() >= 2, "the then arm fills temporaries: {fills:?}");
         for site in &fills {
             *ops(fixture, plan, "t::d", site) = vec![Operation::NoWork];
@@ -161,35 +173,43 @@ func d(c: bool): i32 {
 func main(): i32 { return d(true) + d(false); }
 "#;
 
-/// A discarded literal with no destination of its own runs only its guards,
-/// so the fills inside its field's conditional arms are never written
-/// (#312). The planner plans exactly the fills the shared guard walk
-/// skips as no work, and the verifier, which takes the same fills as
-/// unwritten, accepts the plan; with either side alone the skipped fill is
-/// a `missing drop` or a planned release the emitter never writes.
+/// A discarded literal lowers its field's conditional arms into explicit
+/// statements, and every fresh call fill in every arm plans its store; the
+/// unchanged plan verifies clean.
 #[test]
-fn a_discarded_literal_plans_no_work_exactly_for_the_fills_its_guards_skip() {
+fn a_discarded_literal_plans_a_store_for_every_conditional_arm_fill() {
     clean(DISCARDED_LITERAL);
     let result = seeded(DISCARDED_LITERAL, |_| {}, |fixture, plan| {
         let graph = fixture.graph("t::d");
-        let discard = sites(graph, |statement| matches!(statement, Statement::Discard { .. }));
-        let Some(Statement::Discard { value }) = graph.blocks[discard[0].block].statements.iter().map(|instr| &instr.statement).find(|statement| matches!(statement, Statement::Discard { .. })) else {
-            unreachable!()
-        };
-        let unwritten = crate::ir::guard_unwritten_fills(value);
-        assert!(!unwritten.is_empty(), "the field's arms hold fills the guard walk skips");
-        let mut fills = Vec::new();
-        for_each_operand(graph, |site, operand| {
-            if site.block == discard[0].block && site.position == discard[0].position && matches!(operand.kind, ValueKind::Materialize { .. }) {
-                fills.push(site.clone());
+        let index = fixture.index("t::d");
+        let mut fills = 0;
+        for block in &graph.blocks {
+            for (at, instr) in block.statements.iter().enumerate() {
+                let call = matches!(
+                    &instr.statement,
+                    Statement::Assign { value, .. } | Statement::Adopt { value, .. }
+                        if matches!(value.kind, ValueKind::Call { .. })
+                );
+                if !call {
+                    continue;
+                }
+                let site = OperandSite {
+                    block: block.id,
+                    position: Position::Statement(at),
+                    path: Vec::new(),
+                };
+                let planned = plan.bodies()[index]
+                    .operations(&site)
+                    .unwrap_or_else(|| panic!("the call fill at {site:?} is planned"));
+                assert!(
+                    planned.iter().any(|op| matches!(op, Operation::Store { .. })),
+                    "the call fill at {site:?} is written: {planned:?}"
+                );
+                assert_ne!(planned, [Operation::NoWork], "the call fill at {site:?} is written");
+                fills += 1;
             }
-        });
-        assert!(fills.len() > unwritten.len(), "a fill the guard walk reaches is written: {fills:?}");
-        for site in &fills {
-            let skipped = unwritten.iter().any(|relative| site.path.len() == relative.len() + 1 && site.path[1..] == relative[..]);
-            let planned = ops(fixture, plan, "t::d", site).clone();
-            assert_eq!(planned == [Operation::NoWork], skipped, "{site:?}: {planned:?}");
         }
+        assert!(fills >= 6, "the conditional arms lower written fills: {fills}");
     });
     assert!(result.is_ok(), "the unchanged plan verifies clean: {result:?}");
 }
