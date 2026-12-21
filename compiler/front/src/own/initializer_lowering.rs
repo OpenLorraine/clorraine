@@ -511,15 +511,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 resolved
             }
-            ValueKind::Intrinsic { args, .. } => {
-                let mut resolved = true;
-                for arg in args {
-                    if self.value_may_source_view(arg) {
-                        resolved &= self.retain_view_source_backings(arg, moves);
-                    }
-                }
-                resolved
-            }
             ValueKind::Member { base, .. } => {
                 if self.value_may_source_view(base) {
                     self.retain_view_source_backings(base, moves)
@@ -538,7 +529,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 resolved
             }
             ValueKind::Materialize { value: inner, .. }
-            | ValueKind::DiscardThen { value: inner, .. }
             | ValueKind::Cast { value: inner, .. }
             | ValueKind::Text { value: inner, .. }
             | ValueKind::Len { value: inner, .. }

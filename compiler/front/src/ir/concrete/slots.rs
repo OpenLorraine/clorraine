@@ -115,11 +115,6 @@ impl Slots<'_, '_> {
                         }
                     }
                     Statement::Discard { value } => self.collect_materialized(value),
-                    Statement::Guards { checks } => {
-                        for check in checks {
-                            self.collect_materialized(check);
-                        }
-                    }
                     Statement::Check { operands, .. } => {
                         for operand in operands.values() {
                             self.collect_materialized(operand);
@@ -175,10 +170,6 @@ impl Slots<'_, '_> {
             }
         }
         match &value.kind {
-            ValueKind::DiscardThen { effects, value } => {
-                self.collect_materialized(effects);
-                self.collect_materialized(value);
-            }
             ValueKind::Member { base, .. } => self.collect_materialized(base),
             ValueKind::Index { base, index } => {
                 self.collect_materialized(base);
@@ -234,11 +225,6 @@ impl Slots<'_, '_> {
             }
             ValueKind::ClosureCall { callable, args } => {
                 self.collect_materialized(callable);
-                for arg in args {
-                    self.collect_materialized(arg);
-                }
-            }
-            ValueKind::Intrinsic { args, .. } => {
                 for arg in args {
                     self.collect_materialized(arg);
                 }

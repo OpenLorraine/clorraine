@@ -305,33 +305,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 );
                 self.materialize_check_result(operation)
             }
-            ValueKind::Intrinsic {
-                name,
-                args,
-                type_arg,
-            } if name == "slice" && args.len() >= 3 => {
-                let mut settled = Vec::with_capacity(args.len());
-                for arg in args {
-                    settled.push(self.settle_check_operand(arg));
-                }
-                self.emit(Statement::Check {
-                    code: crate::ir::CheckCode::Bounds,
-                    operands: crate::ir::CheckOperands::SliceRange {
-                        source: settled[0].clone(),
-                        lo: settled[1].clone(),
-                        hi: settled[2].clone(),
-                    },
-                });
-                let operation = Value::new(
-                    ty.clone(),
-                    ValueKind::Intrinsic {
-                        name,
-                        args: settled,
-                        type_arg,
-                    },
-                );
-                self.materialize_check_result(operation)
-            }
             ValueKind::Materialize {
                 temp: Some(temp),
                 destination: None,
@@ -443,13 +416,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 result
             }
-            ValueKind::DiscardThen { effects, value } => {
-                let effects = self.settle_deferred_value(*effects);
-                if !matches!(effects.kind, ValueKind::Aggregate) {
-                    self.emit(Statement::Discard { value: effects });
-                }
-                self.settle_deferred_value(*value)
-            }
             ValueKind::Binary { op, left, right } => {
                 let left = self.settle_operand_effect(*left);
                 let right = self.settle_operand_effect(*right);
@@ -546,24 +512,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let value = Value::new(ty, ValueKind::TemplateBuild(pieces));
                 self.settle_branch_expression(value, false, true)
             }
-            ValueKind::Intrinsic {
-                name,
-                args,
-                type_arg,
-            } => {
-                let args = args
-                    .into_iter()
-                    .map(|arg| self.settle_operand_effect(arg))
-                    .collect();
-                Value::new(
-                    ty,
-                    ValueKind::Intrinsic {
-                        name,
-                        args,
-                        type_arg,
-                    },
-                )
-            }
             ValueKind::SliceView {
                 source,
                 lo,
@@ -615,7 +563,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Len { value: inner, form } => {
                 let inner = match form {
                     ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
-                        if Self::len_folded_operand_has_effect(&inner) {
+                        if Self::len_operand_has_effect(form, &inner) {
                             Box::new(self.settle_operand_effect(*inner))
                         } else {
                             inner
@@ -933,9 +881,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::Text { .. }
             | ValueKind::TemplateBuild(_)
             | ValueKind::Closure { .. }
-            | ValueKind::Intrinsic { .. }
             | ValueKind::Materialize { .. }
-            | ValueKind::DiscardThen { .. }
             | ValueKind::SliceView { .. } => false,
         }
     }
@@ -1161,9 +1107,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
-            | ValueKind::Closure { .. }
-            | ValueKind::Intrinsic { .. }
-            | ValueKind::DiscardThen { .. } => false,
+            | ValueKind::Closure { .. } => false,
             ValueKind::Binary { left, right, .. } => {
                 self.loop_condition_keeps_materialize(left)
                     || self.loop_condition_keeps_materialize(right)
@@ -1306,9 +1250,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 TemplatePart::Literal(_) => false,
                 TemplatePart::Placeholder { value, .. } => self.check_work_needs_branch(value),
             }),
-            ValueKind::Intrinsic { args, .. } => {
-                args.iter().any(|arg| self.check_work_needs_branch(arg))
-            }
             ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.check_work_needs_branch(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.check_work_needs_branch(pointer) || self.check_work_needs_branch(length)
@@ -1317,9 +1258,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.check_work_needs_branch(source)
                     || self.check_work_needs_branch(lo)
                     || self.check_work_needs_branch(hi)
-            }
-            ValueKind::DiscardThen { effects, value } => {
-                self.check_work_needs_branch(effects) || self.check_work_needs_branch(value)
             }
             ValueKind::Materialize { value, value_move_outs, .. } => {
                 self.check_work_needs_branch(value)
@@ -1533,7 +1471,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && value_move_outs.is_empty()
                     && self.effect_without_owners(inner)
             }
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => false,
+            ValueKind::Materialize { .. } => false,
+            ValueKind::Closure { .. } => false,
             ValueKind::Call { args, receiver, .. } => {
                 receiver.as_deref().is_none_or(|r| self.effect_without_owners(r))
                     && args.iter().all(|arg| self.effect_without_owners(arg))
@@ -1594,7 +1533,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::Path(_)
             | ValueKind::Aggregate
             | ValueKind::Temp(_) => true,
-            ValueKind::Closure { .. } | ValueKind::Intrinsic { .. } => false,
         }
     }
 
@@ -1604,8 +1542,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
-            | ValueKind::Materialize { .. }
-            | ValueKind::DiscardThen { .. } => true,
+            | ValueKind::Materialize { .. } => true,
             ValueKind::Unary { op, operand } => op.is_update() || self.has_effect_value(operand),
             ValueKind::Binary { left, right, .. } => {
                 self.has_effect_value(left) || self.has_effect_value(right)
@@ -1675,13 +1612,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let range = super::checks::cast_may_need_float_check(target, source);
                 range || self.split_safe_check_work(inner)
             }
-            ValueKind::Intrinsic { name, args, .. } => {
-                let slice_check = name == "slice"
-                    && args.len() >= 3
-                    && !(super::checks::constant_integer(&args[1]) == Some(0)
-                        && super::checks::constant_integer(&args[2]) == Some(0));
-                slice_check || args.iter().any(|arg| self.split_safe_check_work(arg))
-            }
             ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.split_safe_check_work(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.split_safe_check_work(pointer) || self.split_safe_check_work(length)
@@ -1694,7 +1624,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || self.split_safe_check_work(lo)
                     || self.split_safe_check_work(hi)
             }
-            ValueKind::DiscardThen { .. } => true,
             ValueKind::Conditional {
                 condition,
                 then_value,

@@ -206,7 +206,7 @@ pub fn verify_anf(
 /// A-normal-form bodies; `CLORRAINE_FORCE_ANF_VERIFIER=1` forces it in debug
 /// builds so the switch can be exercised before the default is enabled.
 fn nested_effect_enabled() -> bool {
-    const DEFAULT_ENFORCE: bool = false;
+    const DEFAULT_ENFORCE: bool = true;
     DEFAULT_ENFORCE
         || (cfg!(debug_assertions)
             && std::env::var_os("CLORRAINE_FORCE_ANF_VERIFIER").is_some_and(|value| value == "1"))
@@ -403,9 +403,7 @@ fn verify_graph(
     sema: Option<&crate::sema::SemaOutput>,
     enforce_nested_effect: bool,
 ) -> Result<(), Violation> {
-    if enforce_nested_effect {
-        anf::check(label, graph, plan)?;
-    }
+    let enforce_anf = enforce_nested_effect;
     let checker = flow::Checker::new(
         label.to_owned(),
         graph,
@@ -419,6 +417,9 @@ fn verify_graph(
     moves::check_body(label, graph, plan, &body.slots(context, graph))?;
     staged::check(label, graph, plan, &body.slots(context, graph), context.types)?;
     body_order::check(label, graph)?;
+    if enforce_anf {
+        anf::check(label, graph, plan)?;
+    }
     // The flow check reads the indexed parts through bounds-checked lookups,
     // so a defect in the operations themselves is reported as that defect;
     // an index that names the wrong operations is reported here.

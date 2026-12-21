@@ -32,9 +32,6 @@ impl<'a> Emitter<'a> {
         }
         match &value.kind {
             ValueKind::Place(place) => self.place(place),
-            // The effects run where this value is evaluated; the yielded value
-            // is the one the enclosing expression reads.
-            ValueKind::DiscardThen { value, .. } => self.value(value),
             ValueKind::Int(number) => {
                 if *number < 0 {
                     format!("{number}")
@@ -176,9 +173,6 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::SizeOf(ty) => self.size_of_type(ty),
             ValueKind::OffsetOf { ty, field } => self.offset_of_field(ty, field),
-            // Retired intrinsic values are no longer produced by lowering;
-            // the fallback keeps the renderer total for staged paths.
-            ValueKind::Intrinsic { .. } => "0".to_owned(),
             ValueKind::IsNaN(inner) => format!("(cl_isnan((double)({})))", self.value(inner)),
             ValueKind::Call {
                 callee,

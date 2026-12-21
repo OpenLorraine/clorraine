@@ -21,20 +21,16 @@
 # count view ir 4
 # count constructor printer 1
 # count constructor ir 2
-# count method order 1
 # count method printer 12
 # count method ir 11
 # count function printer 18
-# count function ir 9
-# count raw order 3
+# count function ir 5
 # count raw printer 49
 # count raw ir 102
-# count variant order 4
 # count variant printer 93
-# count variant ir 234
-# count member order 10
+# count variant ir 231
 # count member printer 200
-# count member ir 486
+# count member ir 480
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -60,7 +56,6 @@ method printer backend::Modules::modules
 method ir backend::Ownership::boxes
 method ir backend::Ownership::functions
 method ir backend::Ownership::initializer_function
-method order backend::Ownership::hook_wrappers
 method ir backend::Ownership::lifted_specializations
 method ir backend::Ownership::struct_instances
 method ir backend::Reports::push
@@ -441,13 +436,9 @@ member ir backend::diag::Diagnostic::with_help
 
 function printer backend::init_graph::module_dependencies
 
-function ir backend::ir::bounds_check_condition
-function ir backend::ir::division_check_condition
-function ir backend::ir::float_range_check_condition
 function ir backend::ir::len_form
 function ir backend::ir::slice_form
 function ir backend::ir::text_form
-function ir backend::ir::slice_check_condition
 function ir backend::ir::value_has_materialize
 function ir backend::ir::value_needs_guards
 raw ir backend::ir::BasicBlock
@@ -544,7 +535,6 @@ variant ir backend::ir::Statement::Check
 variant ir backend::ir::Statement::Defer
 variant ir backend::ir::Statement::Discard
 variant ir backend::ir::Statement::Drop
-variant ir backend::ir::Statement::Guards
 variant ir backend::ir::Statement::Move
 variant ir backend::ir::Statement::MoveOut
 variant ir backend::ir::Statement::MoveOutValue
@@ -576,11 +566,9 @@ variant ir backend::ir::ValueKind::Char
 variant ir backend::ir::ValueKind::Closure
 variant ir backend::ir::ValueKind::ClosureCall
 variant ir backend::ir::ValueKind::Conditional
-variant ir backend::ir::ValueKind::DiscardThen
 variant ir backend::ir::ValueKind::Float
 variant ir backend::ir::ValueKind::Index
 variant ir backend::ir::ValueKind::Int
-variant ir backend::ir::ValueKind::Intrinsic
 variant ir backend::ir::ValueKind::IsNaN
 variant ir backend::ir::ValueKind::Len
 variant ir backend::ir::ValueKind::Materialize
@@ -685,7 +673,6 @@ member ir backend::ir::Statement::Discard::value
 member ir backend::ir::Statement::Drop::order
 member ir backend::ir::Statement::Drop::place
 member ir backend::ir::Statement::Drop::scope
-member ir backend::ir::Statement::Guards::checks
 member ir backend::ir::Statement::Move::source
 member ir backend::ir::Statement::Move::target
 member ir backend::ir::Statement::MoveOut::place
@@ -732,16 +719,11 @@ member ir backend::ir::ValueKind::ClosureCall::callable
 member ir backend::ir::ValueKind::Conditional::condition
 member ir backend::ir::ValueKind::Conditional::else_value
 member ir backend::ir::ValueKind::Conditional::then_value
-member ir backend::ir::ValueKind::DiscardThen::effects
-member ir backend::ir::ValueKind::DiscardThen::value
 member ir backend::ir::ValueKind::Index::base
 member ir backend::ir::ValueKind::Index::index
 member ir backend::ir::LenForm::for_type
 member ir backend::ir::TextForm::for_type
 member ir backend::ir::SliceForm::for_type
-member ir backend::ir::ValueKind::Intrinsic::args
-member ir backend::ir::ValueKind::Intrinsic::name
-member ir backend::ir::ValueKind::Intrinsic::type_arg
 member ir backend::ir::ValueKind::Len::form
 member ir backend::ir::ValueKind::Len::value
 member ir backend::ir::ValueKind::Materialize::adopting
@@ -804,23 +786,6 @@ member printer backend::load::Module::imports
 member printer backend::load::Module::items
 member printer backend::load::Module::name
 
-raw order backend::own::HookCallback
-raw order backend::own::HookWrapper
-raw order backend::own::OperandClass
-variant order backend::own::OperandClass::Effect
-variant order backend::own::OperandClass::Read
-variant order backend::own::OperandClass::Stable
-variant order backend::own::OperandClass::Trap
-member order backend::own::HookCallback::arg
-member order backend::own::HookCallback::closure
-member order backend::own::HookCallback::hook_id
-member order backend::own::HookWrapper::callbacks
-member order backend::own::HookWrapper::callee
-member order backend::own::HookWrapper::modes
-member order backend::own::HookWrapper::name
-member order backend::own::HookWrapper::params
-member order backend::own::HookWrapper::returns
-member order backend::own::OperandClass::join
 
 raw ir backend::profile::Profile
 variant ir backend::profile::Profile::Freestanding

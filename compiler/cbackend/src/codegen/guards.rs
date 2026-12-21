@@ -4,9 +4,7 @@ use clc_front::backend::ast::BinaryOp;
 use clc_front::backend::ir::{Operation, Value, ValueKind, TemplatePart};
 
 use super::Emitter;
-use self::checks::trap_expression;
 
-mod checks;
 mod discard;
 mod emit;
 mod move_expr;
@@ -58,24 +56,16 @@ impl<'a> Emitter<'a> {
                 self.guard_expressions(left, out);
                 self.guard_expressions(right, out);
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem) {
-                    if self.body_plan.is_some() {
-                        if let Some(expression) = self.planned_trap_expression(value) {
-                            out.push(expression);
-                        }
-                    } else if let Some(condition) = self.division_guard_condition(left, right) {
-                        out.push(trap_expression(&condition, "E11210", "integer division by zero"));
+                    if let Some(expression) = self.planned_trap_expression(value) {
+                        out.push(expression);
                     }
                 }
             }
             ValueKind::Index { base, index } => {
                 self.guard_expressions(base, out);
                 self.guard_expressions(index, out);
-                if self.body_plan.is_some() {
-                    if let Some(expression) = self.planned_trap_expression(value) {
-                        out.push(expression);
-                    }
-                } else if let Some(condition) = self.bounds_guard_condition(base, index) {
-                    out.push(trap_expression(&condition, "E11211", "index out of range"));
+                if let Some(expression) = self.planned_trap_expression(value) {
+                    out.push(expression);
                 }
             }
             ValueKind::Cast { value: inner, .. } => {
@@ -83,16 +73,8 @@ impl<'a> Emitter<'a> {
                 let target = self.substitute(&value.ty);
                 let source = self.substitute(&inner.ty);
                 if target.is_integer() && source.is_numeric() && !source.is_integer() {
-                    if self.body_plan.is_some() {
-                        if let Some(expression) = self.planned_trap_expression(value) {
-                            out.push(expression);
-                        }
-                    } else if let Some(condition) = self.float_guard_condition(inner, &target) {
-                        out.push(trap_expression(
-                            &condition,
-                            "E11212",
-                            "float-to-integer conversion out of range",
-                        ));
+                    if let Some(expression) = self.planned_trap_expression(value) {
+                        out.push(expression);
                     }
                 }
             }
@@ -138,41 +120,9 @@ impl<'a> Emitter<'a> {
                 self.guard_expressions(source, out);
                 self.guard_expressions(lo, out);
                 self.guard_expressions(hi, out);
-                if self.body_plan.is_some() {
-                    if let Some(expression) = self.planned_trap_expression(value) {
-                        out.push(expression);
-                    }
-                } else {
-                    let args = [
-                        source.as_ref().clone(),
-                        lo.as_ref().clone(),
-                        hi.as_ref().clone(),
-                    ];
-                    if let Some(condition) = self.slice_guard_condition_text(&args) {
-                        out.push(trap_expression(&condition, "E11211", "index out of range"));
-                    }
+                if let Some(expression) = self.planned_trap_expression(value) {
+                    out.push(expression);
                 }
-            }
-            ValueKind::Intrinsic { name, args, .. } => {
-                for arg in args {
-                    self.guard_expressions(arg, out);
-                }
-                if name == "slice" {
-                    if self.body_plan.is_some() {
-                        if let Some(expression) = self.planned_trap_expression(value) {
-                            out.push(expression);
-                        }
-                    } else if let Some(condition) = self.slice_guard_condition_text(args) {
-                        out.push(trap_expression(&condition, "E11211", "index out of range"));
-                    }
-                }
-            }
-            ValueKind::DiscardThen { effects, value } => {
-                let discarded = self.discard_expression(effects);
-                if discarded != "0" {
-                    out.push(discarded);
-                }
-                self.guard_expressions(value, out);
             }
             // A materialized operand inside a conditionally evaluated value
             // (a short-circuit operand or a `?:` arm) carries its side effect

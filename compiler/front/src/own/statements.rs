@@ -2046,6 +2046,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let floor = self.owner_floor();
         let scrutinee = self.lower_value(&decl.scrutinee);
         let scrutinee = self.drain_condition(floor, &decl.scrutinee, scrutinee);
+        let scrutinee = if Self::switch_scrutinee_needs_settle(&scrutinee) {
+            self.materialize_check_result(scrutinee)
+        } else {
+            scrutinee
+        };
         let pre = self.state.clone();
         let floor = self.scopes.len();
         let exit = self.new_block();

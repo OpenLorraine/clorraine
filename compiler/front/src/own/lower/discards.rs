@@ -145,7 +145,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// shapes the effect lowering produces.
     pub(in crate::own) fn contains_discard_then(value: &Value) -> bool {
         match &value.kind {
-            ValueKind::DiscardThen { .. } => true,
             ValueKind::Binary { left, right, .. } => {
                 Self::contains_discard_then(left) || Self::contains_discard_then(right)
             }
@@ -172,8 +171,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ValueKind::Text { value: inner, .. } => Self::contains_discard_then(inner),
             ValueKind::IsNaN(inner) => Self::contains_discard_then(inner),
-            ValueKind::Intrinsic { args, .. } => {
-                args.iter().any(Self::contains_discard_then)
+            ValueKind::Len { value: inner, form: crate::ir::LenForm::Extent(_) }
+                if Self::value_has_effect_form(inner) =>
+            {
+                true
             }
             ValueKind::Len { value: inner, .. } => Self::contains_discard_then(inner),
             ValueKind::RawView { pointer, length, .. } => {
@@ -512,7 +513,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Materialize {
                 destination: Some(_), ..
             } => return field,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } if eager => {
+            ValueKind::Materialize { .. } if eager => {
                 let settled = self.settle_deferred_value(field);
                 return self.materialize_discarded_field(settled, position);
             }
@@ -898,15 +899,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let settled = self.settle_deferred_value(fill);
                 self.emit_discarded_value(settled);
             }
-            ValueKind::DiscardThen { .. } => {
-                let settled = self.settle_deferred_value(Value::new(ty, value.kind));
-                self.emit_discarded_value(settled);
-            }
             ValueKind::Call { .. }
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
-            | ValueKind::Closure { .. }
-            | ValueKind::Intrinsic { .. } => {
+            | ValueKind::Closure { .. } => {
                 let settled = self.settle_branch_expression(Value::new(ty, value.kind), true, true);
                 match settled.kind {
                     ValueKind::Call {
@@ -966,9 +962,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         | ValueKind::ClosureCall { .. }
                         | ValueKind::Text { .. }
                         | ValueKind::Closure { .. }
-                        | ValueKind::Intrinsic { .. }
                         | ValueKind::Materialize { .. }
-                        | ValueKind::DiscardThen { .. }
                         | ValueKind::Conditional { .. }
                 ) || matches!(&settled.kind, ValueKind::Unary { op, .. } if op.is_update())
                 {

@@ -51,7 +51,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::TemplateBuild(_)
-                | ValueKind::Intrinsic { .. }
         ) {
             return value;
         }
@@ -83,7 +82,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let value = self.settle_return_literal(value);
         if matches!(
             value.kind,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+            ValueKind::Materialize { .. }
         ) {
             let settled = self.settle_deferred_value(value);
             return self.purify_return_value(settled);
@@ -94,11 +93,79 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::Closure { .. }
-                | ValueKind::Intrinsic { .. }
         ) {
             return self.store_return_temp(value);
         }
         self.purify_return_value(value)
+    }
+
+    /// True when a switch scrutinee carries an effect or trapping operation
+    /// that the terminator cannot hold directly.
+    pub(crate) fn switch_scrutinee_needs_settle(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Call { .. }
+            | ValueKind::ClosureCall { .. }
+            | ValueKind::Text { .. }
+            | ValueKind::Closure { .. }
+            | ValueKind::Materialize { .. } => true,
+            ValueKind::Unary { op, operand } => {
+                op.is_update() || Self::switch_scrutinee_needs_settle(operand)
+            }
+            ValueKind::Binary { op, left, right } => {
+                matches!(op, BinaryOp::Div | BinaryOp::Rem)
+                    || Self::switch_scrutinee_needs_settle(left)
+                    || Self::switch_scrutinee_needs_settle(right)
+            }
+            ValueKind::Cast { value: inner, .. } => {
+                super::checks::cast_may_need_float_check(&value.ty, &inner.ty)
+                    || Self::switch_scrutinee_needs_settle(inner)
+            }
+            ValueKind::Conditional {
+                condition,
+                then_value,
+                else_value,
+            } => {
+                Self::switch_scrutinee_needs_settle(condition)
+                    || Self::switch_scrutinee_needs_settle(then_value)
+                    || Self::switch_scrutinee_needs_settle(else_value)
+            }
+            ValueKind::Member { base, .. } | ValueKind::IsNaN(base) => {
+                Self::switch_scrutinee_needs_settle(base)
+            }
+            ValueKind::Index { base, index } => {
+                Self::switch_scrutinee_needs_settle(base)
+                    || Self::switch_scrutinee_needs_settle(index)
+            }
+            ValueKind::Len { value: inner, form } => match form {
+                ir::LenForm::Zero | ir::LenForm::Extent(_) => false,
+                _ => Self::switch_scrutinee_needs_settle(inner),
+            },
+            ValueKind::RawView { pointer, length, .. } => {
+                Self::switch_scrutinee_needs_settle(pointer)
+                    || Self::switch_scrutinee_needs_settle(length)
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                Self::switch_scrutinee_needs_settle(source)
+                    || Self::switch_scrutinee_needs_settle(lo)
+                    || Self::switch_scrutinee_needs_settle(hi)
+            }
+            ValueKind::StructLit { fields, .. } => fields
+                .iter()
+                .any(|(_, field)| Self::switch_scrutinee_needs_settle(field)),
+            ValueKind::ArrayLit { elements, fill } => {
+                elements.iter().any(Self::switch_scrutinee_needs_settle)
+                    || fill
+                        .as_deref()
+                        .is_some_and(Self::switch_scrutinee_needs_settle)
+            }
+            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
+                TemplatePart::Literal(_) => false,
+                TemplatePart::Placeholder { value, .. } => {
+                    Self::switch_scrutinee_needs_settle(value)
+                }
+            }),
+            _ => false,
+        }
     }
 
     /// True when a returned value may be stored in a plain statement temporary
@@ -333,10 +400,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. }
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
-                | ValueKind::Intrinsic { .. }
                 | ValueKind::Materialize { .. }
-                | ValueKind::DiscardThen { .. }
         ) || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
+    }
+
+    /// True when a folded `len` operand needs its effects settled at the
+    /// evaluated position.
+    ///
+    /// A concrete extent created while lowering a deferred `len` carries the
+    /// operand's effect value directly, so nested effect forms are walked
+    /// recursively. An unresolved generic operand keeps the baseline top-level
+    /// check: a generic conditional fold resolves to a constant and evaluates
+    /// nothing at the concrete instance.
+    pub(super) fn len_operand_has_effect(form: ir::LenForm, value: &Value) -> bool {
+        match form {
+            ir::LenForm::Extent(_) => Self::value_has_effect_form(value),
+            _ => Self::len_folded_operand_has_effect(value),
+        }
     }
 
     /// Settles one deferred branch expression at its evaluated position.
@@ -354,7 +434,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ) -> Value {
         let ty = value.ty.clone();
         match value.kind {
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => {
+            ValueKind::Materialize { .. } => {
                 self.settle_deferred_value(Value::new(ty, value.kind))
             }
             ValueKind::Conditional {
@@ -476,29 +556,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     text
                 } else {
                     self.materialize_effect_operand(text)
-                }
-            }
-            ValueKind::Intrinsic {
-                name,
-                args,
-                type_arg,
-            } => {
-                let args = args
-                    .into_iter()
-                    .map(|arg| self.settle_branch_expression(arg, false, emit_checks))
-                    .collect();
-                let intrinsic = Value::new(
-                    ty,
-                    ValueKind::Intrinsic {
-                        name,
-                        args,
-                        type_arg,
-                    },
-                );
-                if top_level {
-                    self.settle_deferred_value(intrinsic)
-                } else {
-                    self.materialize_effect_operand(intrinsic)
                 }
             }
             ValueKind::Index { base, index } => {
@@ -665,12 +722,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // concrete instance, so neither may settle effects here.
                 let inner = match form {
                     ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
-                        if Self::len_folded_operand_has_effect(&inner) {
-                            let inner = self.settle_len_effect(*inner);
-                            if Self::is_check_pure_value(&inner) {
-                                Box::new(inner)
+                        if Self::len_operand_has_effect(form, &inner) {
+                            let settled = self.settle_len_effect(*inner);
+                            if Self::is_check_pure_value(&settled) {
+                                Box::new(settled)
                             } else {
-                                Box::new(self.materialize_pure_operand(inner))
+                                Box::new(self.materialize_pure_operand(settled))
                             }
                         } else {
                             inner
@@ -919,9 +976,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::Closure { .. }
-                | ValueKind::Intrinsic { .. }
                 | ValueKind::Materialize { .. }
-                | ValueKind::DiscardThen { .. }
         ) || matches!(&arm.kind, ValueKind::Unary { op, .. } if op.is_update())
         {
             return self.materialize_check_result(arm);
@@ -1022,9 +1077,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::Closure { .. }
-                | ValueKind::Intrinsic { .. }
                 | ValueKind::Materialize { .. }
-                | ValueKind::DiscardThen { .. }
         ) || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
         {
             if value.ty.is_fixed_array()
@@ -1086,9 +1139,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::Closure { .. }
-                | ValueKind::Intrinsic { .. }
                 | ValueKind::Materialize { .. }
-                | ValueKind::DiscardThen { .. }
         ) || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
             || crate::ir::concrete::value_children(value)
                 .into_iter()
@@ -1123,9 +1174,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::ClosureCall { .. }
             | ValueKind::Closure { .. }
             | ValueKind::Text { .. }
-            | ValueKind::Intrinsic { .. }
-            | ValueKind::Materialize { .. }
-            | ValueKind::DiscardThen { .. } => true,
+            | ValueKind::Materialize { .. } => true,
             ValueKind::Unary { op, operand } => {
                 op.is_update() || Self::value_needs_effect_split(operand)
             }
@@ -1235,7 +1284,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let ty = value.ty.clone();
         if matches!(
             value.kind,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+            ValueKind::Materialize { .. }
         ) {
             let settled = self.settle_deferred_value(value);
             return self.purify_return_value(settled);
@@ -1246,7 +1295,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::Closure { .. }
-                | ValueKind::Intrinsic { .. }
         ) {
             return self.store_return_temp(value);
         }
@@ -1321,6 +1369,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 self.store_return_snapshot(Value::new(ty, value.kind))
             }
+            ValueKind::Index { base, index } => {
+                let base = self.purify_return_value(*base);
+                let index = self.purify_return_value(*index);
+                Value::new(
+                    ty,
+                    ValueKind::Index {
+                        base: Box::new(base),
+                        index: Box::new(index),
+                    },
+                )
+            }
             ValueKind::Binary { op, left, right } => {
                 let left = self.purify_return_value(*left);
                 let right = self.purify_return_value(*right);
@@ -1393,7 +1452,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // evaluation the source does not have.
                 let inner = match form {
                     ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
-                        if Self::len_folded_operand_has_effect(&inner) {
+                        if Self::len_operand_has_effect(form, &inner) {
                             Box::new(self.purify_len_value(*inner))
                         } else {
                             inner
@@ -1449,9 +1508,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::Text { .. }
             | ValueKind::TemplateBuild(_)
             | ValueKind::Closure { .. }
-            | ValueKind::Intrinsic { .. }
-            | ValueKind::Materialize { .. }
-            | ValueKind::DiscardThen { .. } => true,
+            | ValueKind::Materialize { .. } => true,
             ValueKind::Binary { op, left, right } => {
                 matches!(op, BinaryOp::Div | BinaryOp::Rem)
                     || Self::division_operand_needs_temp(left)
@@ -1555,7 +1612,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     Value::new(ty, value.kind)
                 }
             }
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. } => {
+            ValueKind::Materialize { .. } => {
                 let settled = self.settle_deferred_value(Value::new(ty, value.kind));
                 if Self::is_settled_pure(&settled) {
                     settled
@@ -1656,12 +1713,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Len { value: inner, form } => {
                 let inner = match form {
                     ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
-                        if Self::len_folded_operand_has_effect(&inner) {
-                            let inner = self.settle_len_effect(*inner);
-                            if Self::is_check_pure_value(&inner) {
-                                Box::new(inner)
+                        if Self::len_operand_has_effect(form, &inner) {
+                            let settled = self.settle_len_effect(*inner);
+                            if Self::is_check_pure_value(&settled) {
+                                Box::new(settled)
                             } else {
-                                Box::new(self.materialize_pure_operand(inner))
+                                Box::new(self.materialize_pure_operand(settled))
                             }
                         } else {
                             inner
@@ -1742,7 +1799,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let ty = value.ty.clone();
         if matches!(
             value.kind,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+            ValueKind::Materialize { .. }
         ) {
             let settled = self.settle_deferred_value(Value::new(ty, value.kind));
             if Self::is_settled_pure(&settled) {
@@ -1818,9 +1875,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::ClosureCall { .. }
             | ValueKind::Text { .. }
             | ValueKind::Closure { .. }
-            | ValueKind::Intrinsic { .. }
-            | ValueKind::Materialize { .. }
-            | ValueKind::DiscardThen { .. } => false,
+            | ValueKind::Materialize { .. } => false,
         }
     }
 
@@ -1831,7 +1886,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if matches!(
             value.kind,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+            ValueKind::Materialize { .. }
         ) {
             let settled = self.settle_deferred_value(value);
             if Self::is_check_pure_value(&settled) {
@@ -1847,15 +1902,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// The temporary owns an owned call result for the statement's release,
     /// while a view or scalar operand becomes a plain temporary.
     fn settle_len_effect(&mut self, value: Value) -> Value {
-        if matches!(
-            value.kind,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
-        ) {
+        let value = self.settle_branch_expression(value, false, true);
+        if matches!(value.kind, ValueKind::Materialize { .. }) {
             let settled = self.settle_deferred_value(value);
             if Self::is_check_pure_value(&settled) {
                 return settled;
             }
             return self.materialize_check_result(settled);
+        }
+        if Self::is_check_pure_value(&value) {
+            return value;
         }
         self.materialize_check_result(value)
     }
@@ -1872,9 +1928,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. }
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
-                | ValueKind::Intrinsic { .. }
                 | ValueKind::Materialize { .. }
-                | ValueKind::DiscardThen { .. }
         ) {
             self.settle_len_effect(value)
         } else {
@@ -1925,25 +1979,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 | ValueKind::ClosureCall { .. }
                 | ValueKind::Text { .. }
                 | ValueKind::Closure { .. }
-                | ValueKind::Intrinsic { .. }
                 | ValueKind::Materialize { .. }
-                | ValueKind::DiscardThen { .. }
         ) {
             return value;
         }
         if !mentions_type_param(&value.ty)
-            && (matches!(value.kind, ValueKind::DiscardThen { .. })
-                || matches!(
-                    &value.kind,
-                    ValueKind::Materialize { value: inner, .. }
-                        if matches!(
-                            inner.kind,
-                            ValueKind::Place(_)
-                                | ValueKind::Temp(_)
-                                | ValueKind::Path(_)
-                                | ValueKind::Member { .. }
-                        )
-                ))
+            && matches!(
+                &value.kind,
+                ValueKind::Materialize { value: inner, .. }
+                    if matches!(
+                        inner.kind,
+                        ValueKind::Place(_)
+                            | ValueKind::Temp(_)
+                            | ValueKind::Path(_)
+                            | ValueKind::Member { .. }
+                    )
+            )
         {
             return self.settle_deferred_value(value);
         }
@@ -1974,7 +2025,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if matches!(
             value.kind,
-            ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+            ValueKind::Materialize { .. }
         ) {
             return self.settle_deferred_value(value);
         }
@@ -2148,7 +2199,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Len { value: inner, form } => {
                 let inner = match form {
                     ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
-                        if Self::len_folded_operand_has_effect(&inner) {
+                        if Self::len_operand_has_effect(form, &inner) {
                             Box::new(self.settle_len_effect(*inner))
                         } else {
                             inner
@@ -2161,10 +2212,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             ValueKind::Call { .. }
                                 | ValueKind::ClosureCall { .. }
                                 | ValueKind::Text { .. }
-                                | ValueKind::Intrinsic { .. }
                                 | ValueKind::Materialize { .. }
-                                | ValueKind::DiscardThen { .. }
-                        ) {
+                                        ) {
                             self.settle_len_effect(*inner)
                         } else {
                             self.settle_scalar_effects(*inner)

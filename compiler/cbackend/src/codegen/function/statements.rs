@@ -487,7 +487,6 @@ impl<'a> Emitter<'a> {
             Statement::Borrow { .. }
             | Statement::Drop { .. }
             | Statement::Defer { .. }
-            | Statement::Guards { .. }
             | Statement::ScopeEnd { .. }
             | Statement::ScopeExit { .. } => {}
             Statement::Check { .. } => {

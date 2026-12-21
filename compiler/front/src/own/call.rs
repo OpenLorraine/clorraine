@@ -1464,13 +1464,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let effects = self.lower_len_operand_effects_value(base);
                             return Some((
                                 Ty::usize_ty(),
-                                ValueKind::DiscardThen {
-                                    effects: Box::new(effects),
-                                    value: Box::new(Value {
-                                        ty: Ty::usize_ty(),
-                                        occurrence: None,
-                                        kind: ValueKind::Int(extent as i128),
-                                    }),
+                                ValueKind::Len {
+                                    value: Box::new(effects),
+                                    form: crate::ir::LenForm::Extent(extent),
                                 },
                             ));
                         }

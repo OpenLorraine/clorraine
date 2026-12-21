@@ -102,27 +102,6 @@ impl<'a> super::Emitter<'a> {
         }
     }
 
-    /// The concrete fault condition text for a `slice` call.
-    ///
-    /// Module-initializer lowering has no prepared body plan, so it builds the
-    /// shared concrete slice condition at the call site.
-    pub(in crate::codegen) fn slice_guard_condition_text(&self, args: &[Value]) -> Option<String> {
-        let source = args.first()?;
-        let lo = args.get(1)?;
-        let hi = args.get(2)?;
-        let condition = clc_front::backend::ir::slice_check_condition(source, lo, hi)?;
-        Some(self.condition_text(&condition))
-    }
-
-    /// Emits the concrete slice guard statement for module initializers.
-    pub(in crate::codegen) fn emit_slice_guard_condition(&mut self, args: &[Value]) {
-        if let Some(condition) = self.slice_guard_condition_text(args) {
-            self.push(&format!(
-                "    if ({condition}) cl_trap(\"E11211\", \"index out of range\");"
-            ));
-        }
-    }
-
     /// Emits the deferred fills of every materialized operand in a planned
     /// condition, including operands on the right of a logical operator.
     fn emit_condition_fills(&mut self, condition: &Value) {

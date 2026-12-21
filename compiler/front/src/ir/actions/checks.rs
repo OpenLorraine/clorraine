@@ -98,12 +98,6 @@ pub(super) fn plan_value(
             );
             Some(PlannedCheck { code: CheckCode::FloatRange, condition })
         }
-        ValueKind::Intrinsic { name, args, .. } if name == "slice" && args.len() >= 3 => {
-            let condition = crate::own::lower::checks::slice_condition(
-                &args[0], &args[1], &args[2],
-            );
-            Some(PlannedCheck { code: CheckCode::Bounds, condition })
-        }
         ValueKind::SliceView { source, lo, hi, .. } => {
             let condition = crate::own::lower::checks::slice_condition(source, lo, hi);
             Some(PlannedCheck { code: CheckCode::Bounds, condition })

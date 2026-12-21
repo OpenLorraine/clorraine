@@ -33,12 +33,9 @@ func main(): i32 {
 "#;
 
 const DISCARD: &str = r#"module t;
-import { String, stringOf } from std.text;
-func make1(): String { return stringOf("a"); }
-func make2(): String { return stringOf("b"); }
 func main(): i32 {
-    let c: bool = true;
-    c ? make1() : make2();
+    let a: i32[2] = [1, 2];
+    a[0];
     return 0;
 }
 "#;

@@ -405,7 +405,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         matches!(
             value.kind,
             ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-                | ValueKind::Intrinsic { .. }
         ) || (is_view_like(&value.ty) && !is_pure_value(value))
     }
 

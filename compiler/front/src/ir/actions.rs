@@ -1368,8 +1368,7 @@ impl Planner<'_, '_, '_> {
                         self.checks.insert(site.clone(), checks::plan(*code, operands, &self.slots, self.types));
                         None
                     }
-                    Statement::Guards { .. }
-                    | Statement::Borrow { .. }
+                    Statement::Borrow { .. }
                     | Statement::Defer { .. }
                     | Statement::ScopeEnd { .. }
                     | Statement::ScopeExit { .. }
@@ -1654,14 +1653,13 @@ impl Planner<'_, '_, '_> {
             }
             ValueKind::Unary { operand, .. } => types::contains_param(&operand.ty) || self.value_param_origin(operand),
             ValueKind::Materialize { value: inner, .. }
-            | ValueKind::Cast { value: inner, .. }
-            | ValueKind::DiscardThen { value: inner, .. } => self.value_param_origin(inner),
+            | ValueKind::Cast { value: inner, .. } => self.value_param_origin(inner),
             ValueKind::Conditional {
                 then_value,
                 else_value,
                 ..
             } => self.value_param_origin(then_value) || self.value_param_origin(else_value),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Intrinsic { .. } => {
+            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
                 types::contains_param(&value.ty)
             }
             ValueKind::Len { value: inner, .. } => self.value_param_origin(inner),

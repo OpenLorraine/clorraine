@@ -154,12 +154,6 @@ impl<'a> Ownership<'a> {
     pub fn lifted_specializations(&self) -> &'a [ir::LiftedSpecialization] {
         self.0.monomorphization.lifted_specializations()
     }
-
-    /// The lowered hook wrappers the action planner copies into its hook
-    /// plans.
-    pub fn hook_wrappers(&self) -> &'a [own::HookWrapper] {
-        &self.0.hook_wrappers
-    }
 }
 
 impl<'a> Sema<'a> {
@@ -271,43 +265,6 @@ pub mod ast {
 
 /// The lowered IR.
 pub mod ir {
-/// The pure fault condition for a concrete slice range check.
-pub fn slice_check_condition(
-    source: &crate::ir::Value,
-    lo: &crate::ir::Value,
-    hi: &crate::ir::Value,
-) -> Option<crate::ir::Value> {
-    crate::own::lower::checks::slice_condition(source, lo, hi)
-}
-
-/// The pure fault condition for a concrete integer division check.
-pub fn division_check_condition(
-    dividend: &crate::ir::Value,
-    divisor: &crate::ir::Value,
-    ty: &crate::types::Ty,
-) -> Option<crate::ir::Value> {
-    crate::own::lower::checks::division_condition(dividend, divisor, ty)
-}
-
-/// The pure fault condition for a concrete bounds check.
-pub fn bounds_check_condition(
-    base: &crate::ir::Value,
-    index: &crate::ir::Value,
-    base_ty: &crate::types::Ty,
-    index_ty: &crate::types::Ty,
-) -> Option<crate::ir::Value> {
-    crate::own::lower::checks::bounds_condition(base, index, base_ty, index_ty)
-}
-
-/// The pure fault condition for a concrete float-to-integer conversion.
-pub fn float_range_check_condition(
-    value: &crate::ir::Value,
-    source_ty: &crate::types::Ty,
-    target: &crate::types::Ty,
-) -> Option<crate::ir::Value> {
-    crate::own::lower::checks::float_range_condition(value, source_ty, target)
-}
-
 /// The concrete length form for a value of `ty`, resolved without backend
 /// type classification.
 pub fn len_form(ty: &crate::types::Ty) -> crate::ir::LenForm {
@@ -480,13 +437,6 @@ pub mod load {
     pub use crate::load::DeclKind;
     pub use crate::load::ImportBinding;
     pub use crate::load::Module;
-}
-
-/// Records of the ownership stage.
-pub mod own {
-    pub use crate::own::HookCallback;
-    pub use crate::own::HookWrapper;
-    pub use crate::own::OperandClass;
 }
 
 /// Source positions.

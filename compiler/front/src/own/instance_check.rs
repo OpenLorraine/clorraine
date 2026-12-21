@@ -1717,10 +1717,6 @@ fn check_value_fills(
         check_fill_type(&value.ty, params, args, sema, span, diagnostics);
     }
     match &value.kind {
-        ValueKind::DiscardThen { effects, value } => {
-            check_value_fills(effects, params, args, sema, span, diagnostics);
-            check_value_fills(value, params, args, sema, span, diagnostics);
-        }
         ValueKind::Call {
             receiver, args: call_args, ..
         } => {
@@ -1775,11 +1771,6 @@ fn check_value_fills(
                 if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
                     check_value_fills(inner, params, args, sema, span, diagnostics);
                 }
-            }
-        }
-        ValueKind::Intrinsic { args: call_args, .. } => {
-            for arg in call_args {
-                check_value_fills(arg, params, args, sema, span, diagnostics);
             }
         }
         ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {

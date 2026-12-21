@@ -36,22 +36,14 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(left);
                 self.emit_guards(right);
                 if matches!(op, BinaryOp::Div | BinaryOp::Rem) && !self.eager_guards {
-                    if self.body_plan.is_some() {
-                        self.emit_planned_value_guard(value);
-                    } else {
-                        self.emit_division_guard(left, right);
-                    }
+                    self.emit_planned_value_guard(value);
                 }
             }
             ValueKind::Index { base, index } => {
                 self.emit_guards(base);
                 self.emit_guards(index);
                 if !self.eager_guards {
-                    if self.body_plan.is_some() {
                     self.emit_planned_value_guard(value);
-                } else {
-                    self.emit_bounds_guard(base, index);
-                }
                 }
             }
             ValueKind::Cast { value: inner, .. } => {
@@ -63,11 +55,7 @@ impl<'a> Emitter<'a> {
                     && !source.is_integer()
                     && !self.eager_guards
                 {
-                    if self.body_plan.is_some() {
-                        self.emit_planned_value_guard(value);
-                    } else {
-                        self.emit_float_guard(inner, &target);
-                    }
+                    self.emit_planned_value_guard(value);
                 }
             }
             ValueKind::Call {
@@ -123,35 +111,8 @@ impl<'a> Emitter<'a> {
                 self.emit_guards(lo);
                 self.emit_guards(hi);
                 if !self.eager_guards {
-                    if self.body_plan.is_some() {
-                        self.emit_planned_value_guard(value);
-                    } else {
-                        let args = [
-                            source.as_ref().clone(),
-                            lo.as_ref().clone(),
-                            hi.as_ref().clone(),
-                        ];
-                        self.emit_slice_guard_condition(&args);
-                    }
+                    self.emit_planned_value_guard(value);
                 }
-            }
-            ValueKind::Intrinsic { name, args, .. } => {
-                for arg in args {
-                    self.emit_guards(arg);
-                }
-                if name == "slice" && !self.eager_guards {
-                    if self.body_plan.is_some() {
-                        self.emit_planned_value_guard(value);
-                    } else {
-                        self.emit_slice_guard_condition(args);
-                    }
-                }
-            }
-            // The carried effects run on this path and yield the constant.
-            // The expression is a comma sequence, so it remains a statement
-            // here and an inline guard under a short-circuit or `?:` arm.
-            ValueKind::DiscardThen { effects, .. } => {
-                self.emit_discard_effects(effects);
             }
             // A materialized operand is always evaluated where it stands, so
             // it is filled by a statement before the guarded construct. A
@@ -492,11 +453,6 @@ impl<'a> Emitter<'a> {
                 self.emit_conditional_drop_hoists(lo);
                 self.emit_conditional_drop_hoists(hi);
             }
-            ValueKind::Intrinsic { args, .. } => {
-                for arg in args {
-                    self.emit_conditional_drop_hoists(arg);
-                }
-            }
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {
                     self.emit_conditional_drop_hoists(field);
@@ -720,11 +676,6 @@ impl<'a> Emitter<'a> {
                 self.prefill_loop_condition_materializations(lo);
                 self.prefill_loop_condition_materializations(hi);
             }
-            ValueKind::Intrinsic { args, .. } => {
-                for arg in args {
-                    self.prefill_loop_condition_materializations(arg);
-                }
-            }
             ValueKind::StructLit { fields, .. } => {
                 for (_, field) in fields {
                     self.prefill_loop_condition_materializations(field);
@@ -749,10 +700,6 @@ impl<'a> Emitter<'a> {
                 for capture in captures {
                     self.prefill_loop_condition_materializations(capture);
                 }
-            }
-            ValueKind::DiscardThen { effects, value } => {
-                self.prefill_loop_condition_materializations(effects);
-                self.prefill_loop_condition_materializations(value);
             }
             _ => {}
         }

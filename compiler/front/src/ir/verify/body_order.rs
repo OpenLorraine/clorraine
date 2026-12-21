@@ -116,12 +116,10 @@ fn children(value: &Value) -> Vec<&Value> {
                 TemplatePart::Placeholder { value: inner, .. } => Some(inner),
             })
             .collect(),
-        ValueKind::Intrinsic { args, .. } => args.iter().collect(),
         ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
-        ValueKind::DiscardThen { effects, value: inner } => vec![effects, inner],
         ValueKind::Materialize { value: inner, .. } => vec![inner],
         _ => Vec::new(),
     }

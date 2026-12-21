@@ -170,7 +170,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let mut check_base = if fixed_array_base {
                 if matches!(
                     base.kind,
-                    ValueKind::Materialize { .. } | ValueKind::DiscardThen { .. }
+                    ValueKind::Materialize { .. }
                 ) {
                     let settled = self.settle_deferred_value(base.clone());
                     if Self::is_check_pure_value(&settled) {
@@ -1178,13 +1178,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             return Value {
                                 ty: Ty::usize_ty(),
                                 occurrence: None,
-                                kind: ValueKind::DiscardThen {
-                                    effects: Box::new(effects),
-                                    value: Box::new(Value {
-                                        ty: Ty::usize_ty(),
-                                        occurrence: None,
-                                        kind: ValueKind::Int(extent as i128),
-                                    }),
+                                kind: ValueKind::Len {
+                                    value: Box::new(effects),
+                                    form: crate::ir::LenForm::Extent(extent),
                                 },
                             };
                         }

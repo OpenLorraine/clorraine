@@ -110,3 +110,132 @@ fn should_not_keep_the_retired_backend_move_classifiers() {
         }
     }
 }
+
+/// ST-15: the retired IR forms, guard fallback formulas, order-tagged facade
+/// rows, and old backend closure/initializer symbols are absent from the
+/// sources, and the surviving IR records are listed.
+#[test]
+fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
+    let record = read("compiler/front/src/backend/ALLOWLIST");
+    for line in record.lines() {
+        assert!(
+            !line.contains(" order "),
+            "the facade record keeps an order-tagged row: {line}"
+        );
+        for retired in [
+            "ClosureSite",
+            "CaptureInfo",
+            "OperandClass",
+            "HookCallback",
+            "HookWrapper",
+            "hook_wrappers",
+            "pin_positions",
+            "ValueKind::Intrinsic",
+            "ValueKind::DiscardThen",
+            "Statement::Guards",
+        ] {
+            assert!(
+                !line.contains(retired),
+                "the facade record keeps the retired item {retired}: {line}"
+            );
+        }
+    }
+    for count in [
+        "# count view printer 4",
+        "# count view ir 4",
+        "# count constructor printer 1",
+        "# count constructor ir 2",
+        "# count method printer 12",
+        "# count method ir 11",
+        "# count function printer 18",
+        "# count function ir 5",
+        "# count raw printer 49",
+        "# count raw ir 102",
+        "# count variant printer 93",
+        "# count variant ir 231",
+        "# count member printer 200",
+        "# count member ir 480",
+    ] {
+        assert!(record.lines().any(|line| line == count), "missing facade count `{count}`");
+    }
+    for row in [
+        "raw ir backend::ir::CheckCode",
+        "raw ir backend::ir::CheckOperands",
+        "raw ir backend::ir::Statement",
+        "raw ir backend::ir::PlannedCheck",
+        "raw ir backend::ir::MovePlan",
+        "raw ir backend::ir::DiscardForm",
+        "raw ir backend::ir::InitMove",
+        "raw ir backend::ir::HookPlan",
+        "raw ir backend::ir::CallbackPlan",
+        "raw ir backend::ir::ClosurePlan",
+        "raw ir backend::ir::CapturePlan",
+        "raw ir backend::ir::CallForm",
+        "raw ir backend::ir::ClosureForm",
+    ] {
+        assert!(record.lines().any(|line| line == row), "the record lists {row}");
+    }
+    let ir = read("compiler/front/src/ir.rs");
+    for retired in ["Statement::Guards", "ValueKind::Intrinsic", "ValueKind::DiscardThen"] {
+        assert!(!ir.contains(retired), "the IR still names the retired form {retired}");
+    }
+    let facade = read("compiler/front/src/backend.rs");
+    for retired in [
+        "hook_wrappers",
+        "pub mod own",
+        "ClosureSite",
+        "CaptureInfo",
+        "OperandClass",
+        "HookCallback",
+        "HookWrapper",
+        "pin_positions",
+        "bounds_check_condition",
+        "division_check_condition",
+        "float_range_check_condition",
+        "slice_check_condition",
+    ] {
+        assert!(!facade.contains(retired), "the facade still exposes {retired}");
+    }
+    let retired_backend = [
+        "fn emit_slice_guard",
+        "fn slice_guard_condition(",
+        "fn emit_slice_guard_condition",
+        "fn emit_division_guard",
+        "fn emit_bounds_guard",
+        "fn emit_float_guard",
+        "fn division_guard_condition",
+        "fn bounds_guard_condition",
+        "fn float_guard_condition",
+        "fn trap_expression",
+        "fn init_carries_owner",
+        "fn emit_conditional_move_store",
+        "fn emit_conditional_move_return",
+        "fn take_alias_address",
+        "fn emit_take_alias",
+    ];
+    let mut sources = Vec::new();
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("list") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|end| end == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    walk(&root().join("compiler/cbackend/src"), &mut sources);
+    for path in &sources {
+        let text = std::fs::read_to_string(path).expect("read backend source");
+        for name in retired_backend {
+            assert!(
+                !text.contains(name),
+                "{} still defines or calls the retired backend surface {name}",
+                path.display()
+            );
+        }
+    }
+    assert!(!root().join("compiler/cbackend/src/codegen/guards/checks.rs").exists());
+    assert!(!root().join("compiler/cbackend/src/codegen/program/global_lower.rs").exists());
+    assert!(!root().join("compiler/cbackend/src/codegen/program/init_materialize.rs").exists());
+}

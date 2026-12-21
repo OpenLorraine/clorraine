@@ -46,7 +46,6 @@ pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }
         | ValueKind::Text { .. }
-        | ValueKind::Intrinsic { .. }
         | ValueKind::RawView { .. }
         | ValueKind::SliceView { .. }
         | ValueKind::TemplateBuild(_)

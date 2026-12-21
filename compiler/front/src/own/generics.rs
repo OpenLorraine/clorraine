@@ -1028,10 +1028,6 @@ fn value_mentions_type_param(value: &Value) -> bool {
         ValueKind::SizeOf(ty) | ValueKind::OffsetOf { ty, .. } => {
             super::lower::mentions_type_param(ty)
         }
-        ValueKind::Intrinsic { args, type_arg, .. } => {
-            type_arg.iter().any(super::lower::mentions_type_param)
-                || args.iter().any(value_mentions_type_param)
-        }
         ValueKind::Closure { captures, .. } => captures.iter().any(value_mentions_type_param),
         ValueKind::ClosureCall { callable, args } => {
             value_mentions_type_param(callable) || args.iter().any(value_mentions_type_param)
@@ -1099,11 +1095,6 @@ fn walk_function(
                 }
                 Statement::Discard { value } => {
                     walk_value(value, bindings, function, program, sema, mono, enclosing)
-                }
-                Statement::Guards { checks } => {
-                    for check in checks {
-                        walk_value(check, bindings, function, program, sema, mono, enclosing);
-                    }
                 }
                 Statement::Check { operands, .. } => {
                     for operand in operands.values() {
@@ -1499,10 +1490,7 @@ fn walk_value(
     // at a `Wrap<i32>` instance names the struct inside the view, so the
     // instance is recorded even when no local or parameter spells it.
     match &value.kind {
-        ValueKind::Intrinsic {
-            type_arg: Some(ty), ..
-        }
-        | ValueKind::SizeOf(ty)
+        ValueKind::SizeOf(ty)
         | ValueKind::OffsetOf { ty, .. }
         | ValueKind::RawView { element: ty, .. }
         | ValueKind::SliceView { element: ty, .. } => {
@@ -1512,10 +1500,6 @@ fn walk_value(
         _ => {}
     }
     match &value.kind {
-        ValueKind::DiscardThen { effects, value } => {
-            walk_value(effects, bindings, function, program, sema, mono, enclosing);
-            walk_value(value, bindings, function, program, sema, mono, enclosing);
-        }
         ValueKind::Call {
             callee,
             type_args,
@@ -1573,11 +1557,6 @@ fn walk_value(
                 if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
                     walk_value(inner, bindings, function, program, sema, mono, enclosing);
                 }
-            }
-        }
-        ValueKind::Intrinsic { args, .. } => {
-            for arg in args {
-                walk_value(arg, bindings, function, program, sema, mono, enclosing);
             }
         }
         ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {

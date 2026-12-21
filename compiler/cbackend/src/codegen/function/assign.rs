@@ -38,7 +38,6 @@ impl<'a> Emitter<'a> {
     /// value.
     pub(in crate::codegen) fn needs_statement_discard(&self, value: &Value) -> bool {
         match &value.kind {
-            ValueKind::DiscardThen { .. } => true,
             ValueKind::Binary { left, right, .. } => {
                 self.needs_statement_discard(left) || self.needs_statement_discard(right)
             }
@@ -62,9 +61,6 @@ impl<'a> Emitter<'a> {
                     .as_deref()
                     .is_some_and(|receiver| self.needs_statement_discard(receiver))
                     || args.iter().any(|arg| self.needs_statement_discard(arg))
-            }
-            ValueKind::Intrinsic { args, .. } => {
-                args.iter().any(|arg| self.needs_statement_discard(arg))
             }
             ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.needs_statement_discard(inner),
             ValueKind::RawView { pointer, length, .. } => {

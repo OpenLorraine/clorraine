@@ -333,11 +333,6 @@ impl<'a> Emitter<'a> {
         if self.is_prefilled_materialization(value) {
             return self.value(value);
         }
-        // An arm whose effects run where it is evaluated keeps its guard
-        // expression inside the arm, so the skipped path never runs it.
-        if matches!(value.kind, ValueKind::DiscardThen { .. }) {
-            return self.guarded_value(value);
-        }
         // A null-shaped arm carries no computed value: the arm takes the
         // result's own empty value exactly as the null literal does.
         if matches!(value.kind, ValueKind::Null) || self.carries_null_shape(value) {

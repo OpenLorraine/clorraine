@@ -338,7 +338,6 @@ impl Planner<'_, '_, '_> {
                 (matches!(op, crate::ast::UnaryOp::Deref) && self.owns(&self.value_type(value)))
                     || self.consumes_saved(operand, saved, materialized)
             }
-            ValueKind::Intrinsic { args, .. } => args.iter().any(|arg| self.consumes_saved(arg, saved, materialized)),
             ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
                 self.consumes_saved(inner, saved, materialized)
             }
@@ -370,9 +369,6 @@ impl Planner<'_, '_, '_> {
             ValueKind::ClosureCall { callable, args } => {
                 self.consumes_saved(callable, saved, materialized)
                     || args.iter().any(|arg| self.consumes_saved(arg, saved, materialized))
-            }
-            ValueKind::DiscardThen { effects, value: inner } => {
-                self.consumes_saved(effects, saved, materialized) || self.consumes_saved(inner, saved, materialized)
             }
             ValueKind::StructLit { fields, .. } => {
                 fields.iter().any(|(_, field)| self.consumes_saved(field, saved, materialized))

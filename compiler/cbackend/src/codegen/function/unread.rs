@@ -61,11 +61,6 @@ pub(in crate::codegen) fn unread_locals(
                     }
                 }
                 Statement::Discard { value } => note_value(value, &mut read, &null_shape),
-                Statement::Guards { checks } => {
-                    for check in checks {
-                        note_value(check, &mut read, &null_shape);
-                    }
-                }
                 Statement::Drop { place, .. } => {
                     if drop_reads(site(block_id, ir::Position::Statement(index)), place) {
                         note_place(place, &mut read);
@@ -162,10 +157,6 @@ pub(in crate::codegen) fn note_store_value(
 pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>, null_shape: &impl Fn(&Ty) -> bool) {
     match &value.kind {
         ValueKind::Place(place) => note_place(place, read),
-        ValueKind::DiscardThen { effects, value } => {
-            note_value(effects, read, null_shape);
-            note_value(value, read, null_shape);
-        }
         ValueKind::Member { base, .. } => note_value(base, read, null_shape),
         ValueKind::Index { base, index } => {
             note_value(base, read, null_shape);
@@ -240,11 +231,6 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 {
                     note_value(arg, read, null_shape);
                 }
-            }
-        }
-        ValueKind::Intrinsic { args, .. } => {
-            for arg in args {
-                note_value(arg, read, null_shape);
             }
         }
         ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => note_value(inner, read, null_shape),

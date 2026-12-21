@@ -267,22 +267,6 @@ fn an_update_operator_in_a_value_is_nested() {
     expect_nested(result, "t::clean");
 }
 
-#[test]
-fn an_obsolete_statement_guard_is_nested() {
-    let result = seeded_anf(
-        ANF,
-        |ownership| {
-            let graph = named_function_mut(ownership, "clean");
-            let entry = graph.entry;
-            let span = graph.blocks[entry].statements[0].span.clone();
-            graph.blocks[entry]
-                .statements
-                .insert(0, Instr { span, statement: Statement::Guards { checks: Vec::new() } });
-        },
-        |_, _| {},
-    );
-    expect_nested(result, "t::clean");
-}
 
 #[test]
 fn a_check_decision_with_the_wrong_code_is_nested() {
@@ -360,27 +344,6 @@ fn a_retired_closure_value_is_nested() {
     expect_nested(result, "t::clean");
 }
 
-#[test]
-fn a_retired_intrinsic_value_is_nested() {
-    let result = seeded_anf(
-        ANF,
-        |ownership| {
-            let graph = named_function_mut(ownership, "clean");
-            let value = named_assign_value_mut(graph, "call");
-            let ty = value.ty.clone();
-            *value = Value::new(
-                ty,
-                ValueKind::Intrinsic {
-                    name: "slice".to_owned(),
-                    args: Vec::new(),
-                    type_arg: None,
-                },
-            );
-        },
-        |_, _| {},
-    );
-    assert!(!expect_nested(result, "t::clean").is_empty());
-}
 
 const GUARDED_INDEX: &str = r#"module t;
 func pick(): i32 { return 0; }
@@ -388,18 +351,6 @@ func main(): i32 {
     let xs: i32[2] = [1, 2];
     let y: i32 = xs[pick()];
     return y;
-}
-"#;
-
-const STRUCTURAL_LEN: &str = r#"module t;
-func main(): i32 {
-    let a: i32[2] = [1, 2];
-    let b: i32[2] = [3, 4];
-    let c: bool = true;
-    while (len(c ? a : b) > 0) {
-        break;
-    }
-    return 0;
 }
 "#;
 
@@ -431,7 +382,7 @@ fn a_retired_closure_call_value_is_nested() {
 }
 
 #[test]
-fn a_retired_materialize_value_is_nested() {
+fn an_unplanned_materialize_value_is_nested() {
     let result = seeded_anf(
         GUARDED_INDEX,
         |ownership| {
@@ -451,29 +402,22 @@ fn a_retired_materialize_value_is_nested() {
                 },
             );
         },
-        |_, _| {},
-    );
-    expect_nested(result, "t::main");
-}
-
-#[test]
-fn a_retired_discard_then_value_is_nested() {
-    let result = seeded_anf(
-        STRUCTURAL_LEN,
-        |ownership| {
-            let graph = named_function_mut(ownership, "main");
-            let placeholder = Value::new(Ty::unknown(), ValueKind::Aggregate);
-            let old = std::mem::replace(named_assign_value_mut(graph, "c"), placeholder);
-            let ty = old.ty.clone();
-            *named_assign_value_mut(graph, "c") = Value::new(
-                ty,
-                ValueKind::DiscardThen {
-                    effects: Box::new(Value::new(Ty::usize_ty(), ValueKind::Int(0))),
-                    value: Box::new(old),
-                },
-            );
+        |fixture, plan| {
+            let body = &mut plan.bodies_mut()[fixture.index("t::main")];
+            let sites: Vec<OperandSite> = body
+                .sites_mut()
+                .keys()
+                .filter(|site| site.path.first() == Some(&0))
+                .cloned()
+                .collect();
+            let mut removed = 0;
+            for site in sites {
+                if body.sites_mut().remove(&site).is_some() {
+                    removed += 1;
+                }
+            }
+            assert!(removed > 0, "the materialize is planned");
         },
-        |_, _| {},
     );
     expect_nested(result, "t::main");
 }

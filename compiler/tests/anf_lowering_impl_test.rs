@@ -67,8 +67,7 @@ fn has_effect(value: &Value) -> bool {
         ValueKind::Call { .. }
         | ValueKind::ClosureCall { .. }
         | ValueKind::Text { .. }
-        | ValueKind::Materialize { .. }
-        | ValueKind::DiscardThen { .. } => true,
+        | ValueKind::Materialize { .. } => true,
         ValueKind::Binary { left, right, .. } => has_effect(left) || has_effect(right),
         ValueKind::Index { base, index } => has_effect(base) || has_effect(index),
         ValueKind::Cast { value, .. }
@@ -88,7 +87,6 @@ fn has_effect(value: &Value) -> bool {
             TemplatePart::Literal(_) => false,
             TemplatePart::Placeholder { value, .. } => has_effect(value),
         }),
-        ValueKind::Intrinsic { args, .. } => args.iter().any(has_effect),
         ValueKind::Len { value, .. } => has_effect(value),
         ValueKind::RawView { pointer, length, .. } => {
             has_effect(pointer) || has_effect(length)
@@ -403,22 +401,16 @@ func main(): i32 {
         let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
         let mut sizes = 0usize;
         let mut offsets = 0usize;
-        let mut names = Vec::new();
         for body in program.bodies() {
             let graph = &ownership.functions[body.function()];
             clc::ir::concrete::for_each_operand(graph, |_, value| match &value.kind {
                 ValueKind::SizeOf(_) => sizes += 1,
                 ValueKind::OffsetOf { .. } => offsets += 1,
-                ValueKind::Intrinsic { name, .. } => names.push(name.clone()),
                 _ => {}
             });
         }
         assert_eq!(sizes, 1, "the sizeof value lowers explicitly");
         assert_eq!(offsets, 1, "the offsetof value lowers explicitly");
-        assert!(
-            !names.iter().any(|name| name == "sizeof" || name == "offsetof"),
-            "no generic intrinsic node remains: {names:?}"
-        );
     });
 }
 
@@ -448,7 +440,6 @@ func main(): i32 {
         let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
         let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
         let mut forms = Vec::new();
-        let mut intrinsic_lens = 0usize;
         for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
             let graph = &ownership.functions[body.function()];
             clc::ir::concrete::for_each_operand(graph, |site, value| match &value.kind {
@@ -462,13 +453,9 @@ func main(): i32 {
                         forms.push(resolved);
                     }
                 }
-                clc::ir::ValueKind::Intrinsic { name, .. } if name == "len" => {
-                    intrinsic_lens += 1;
-                }
                 _ => {}
             });
         }
-        assert_eq!(intrinsic_lens, 0, "no generic len intrinsic node remains");
         assert!(forms.contains(&clc::ir::LenForm::ViewLen), "the str instance uses ViewLen: {forms:?}");
         assert!(forms.contains(&clc::ir::LenForm::StringLen), "the String instance uses StringLen: {forms:?}");
     });
@@ -504,7 +491,6 @@ func main(): i32 {
         let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
         let mut fixed = 0usize;
         let mut views = 0usize;
-        let mut legacy = 0usize;
         for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
             let graph = &ownership.functions[body.function()];
             if graph.module != "impl.anfslice" {
@@ -522,13 +508,11 @@ func main(): i32 {
                     }
                     clc::ir::SliceForm::View => views += 1,
                 },
-                clc::ir::ValueKind::Intrinsic { name, .. } if name == "slice" => legacy += 1,
                 _ => {}
             });
         }
         assert!(fixed >= 1, "the fixed-array slice uses FixedArray");
         assert!(views >= 1, "the view-sourced slice uses View");
-        assert_eq!(legacy, 0, "no slice intrinsic node remains");
     });
 }
 
@@ -770,7 +754,6 @@ func main(): i32 {
         let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
         let mut slices = 0usize;
         let mut strings = 0usize;
-        let mut legacy = 0usize;
         for body in program.bodies() {
             let graph = &ownership.functions[body.function()];
             if graph.name != "main" || graph.module != "impl.anfrawview" {
@@ -781,17 +764,11 @@ func main(): i32 {
                     clc::ir::RawViewKind::Slice => slices += 1,
                     clc::ir::RawViewKind::Str => strings += 1,
                 },
-                clc::ir::ValueKind::Intrinsic { name, .. }
-                    if name == "rawSlice" || name == "rawStr" =>
-                {
-                    legacy += 1;
-                }
                 _ => {}
             });
         }
         assert_eq!(slices, 1, "one rawSlice view value");
         assert_eq!(strings, 1, "one rawStr view value");
-        assert_eq!(legacy, 0, "no view-builder intrinsic node remains");
     });
 }
 

@@ -215,12 +215,10 @@ fn parts_of(value: &Value) -> Vec<&Value> {
         ValueKind::Unary { operand, .. } => vec![operand],
         ValueKind::Binary { left, right, .. } => vec![left, right],
         ValueKind::Cast { value: inner, .. } => vec![inner],
-        ValueKind::Intrinsic { args, .. } => args.iter().collect(),
         ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
-        ValueKind::DiscardThen { effects, value: inner } => vec![effects, inner],
         ValueKind::TemplateBuild(pieces) => pieces
             .iter()
             .filter_map(|piece| match piece {

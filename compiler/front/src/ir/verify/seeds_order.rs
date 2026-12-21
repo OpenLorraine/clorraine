@@ -179,11 +179,6 @@ fn replace_temp(value: &mut crate::ir::Value, temp: crate::ir::TempId, replaceme
                 }
             }
         }
-        ValueKind::Intrinsic { args, .. } => {
-            for arg in args {
-                found += replace_temp(arg, temp, replacement);
-            }
-        }
         ValueKind::Len { value: inner, .. }
         | ValueKind::Text { value: inner, .. }
         | ValueKind::IsNaN(inner) => found += replace_temp(inner, temp, replacement),
@@ -195,10 +190,6 @@ fn replace_temp(value: &mut crate::ir::Value, temp: crate::ir::TempId, replaceme
             found += replace_temp(source, temp, replacement)
                 + replace_temp(lo, temp, replacement)
                 + replace_temp(hi, temp, replacement);
-        }
-        ValueKind::DiscardThen { effects, value: inner } => {
-            found += replace_temp(effects, temp, replacement)
-                + replace_temp(inner, temp, replacement);
         }
         ValueKind::Materialize { value: inner, .. } => {
             found += replace_temp(inner, temp, replacement);

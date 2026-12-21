@@ -113,11 +113,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.collect_lowered_temp_owners(source, owners);
                 }
             }
-            ValueKind::Intrinsic { name, args, .. } if name == "slice" => {
-                if let Some(source) = args.first() {
-                    self.collect_lowered_temp_owners(source, owners);
-                }
-            }
             ValueKind::SliceView { source, .. } => {
                 self.collect_lowered_temp_owners(source, owners);
             }
@@ -290,23 +285,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
-            ValueKind::Intrinsic { name, args, .. } => {
-                if view_position && is_view_like(&value.ty) {
-                    for temp in self.lowered_temp_owners(value) {
-                        owners.insert(LoanOwner::Temp(temp));
-                    }
-                    for id in self.lowered_owner_bindings(value) {
-                        owners.insert(LoanOwner::Binding(id));
-                    }
-                    if name == "slice" || name == "rawSlice" || name == "rawStr" {
-                        for arg in args {
-                            if self.may_carry_view(&arg.ty) {
-                                self.collect_carried_view_owners(arg, true, owners);
-                            }
-                        }
-                    }
-                }
-            }
             ValueKind::Call { callee, args, .. } => {
                 // An aggregate call result may copy any argument's view-like
                 // positions into its result — a pass-through or borrowing
@@ -432,11 +410,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .lowered_lend_source(callee)
                     .and_then(|index| args.get(index))
                 {
-                    self.collect_lowered_owner_bindings(source, owners);
-                }
-            }
-            ValueKind::Intrinsic { name, args, .. } if name == "slice" => {
-                if let Some(source) = args.first() {
                     self.collect_lowered_owner_bindings(source, owners);
                 }
             }

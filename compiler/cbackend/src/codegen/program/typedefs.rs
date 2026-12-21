@@ -362,11 +362,6 @@ impl<'a> Emitter<'a> {
                         self.collect_value_slice_types(pointer, subst, found);
                         self.collect_value_slice_types(value, subst, found);
                     }
-                    Statement::Guards { checks } => {
-                        for check in checks {
-                            self.collect_value_slice_types(check, subst, found);
-                        }
-                    }
                     Statement::Check { operands, .. } => {
                         for operand in operands.values() {
                             self.collect_value_slice_types(operand, subst, found);
@@ -463,14 +458,6 @@ impl<'a> Emitter<'a> {
                 }
                 self.collect_value_slice_types(pointer, subst, found);
                 self.collect_value_slice_types(length, subst, found);
-            }
-            ValueKind::Intrinsic { args, type_arg, .. } => {
-                if let Some(ty) = type_arg {
-                    collect_slice_types(&super::super::substitute_in(ty, subst), found);
-                }
-                for arg in args {
-                    self.collect_value_slice_types(arg, subst, found);
-                }
             }
             ValueKind::Call { args, receiver, .. } => {
                 for arg in args {

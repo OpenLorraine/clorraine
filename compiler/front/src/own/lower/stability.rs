@@ -239,7 +239,6 @@ pub(super) fn arm_reads_run_time_index(value: &Value) -> bool {
 pub(in crate::own) fn is_pure_value(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Call { .. }
-        | ValueKind::Intrinsic { .. }
         | ValueKind::Len { .. }
         | ValueKind::RawView { .. }
         | ValueKind::SliceView { .. }
@@ -250,11 +249,6 @@ pub(in crate::own) fn is_pure_value(value: &Value) -> bool {
         ValueKind::Unary { op, operand } => !op.is_update() && is_pure_value(operand),
         ValueKind::Binary { left, right, .. } => is_pure_value(left) && is_pure_value(right),
         ValueKind::Cast { value: inner, .. } => is_pure_value(inner),
-        // The carried effects must be materialized once, so the value is not
-        // pure even when both parts are.
-        ValueKind::DiscardThen { effects, value } => {
-            is_pure_value(effects) && is_pure_value(value)
-        }
         ValueKind::Conditional {
             condition,
             then_value,

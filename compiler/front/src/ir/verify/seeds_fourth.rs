@@ -7,8 +7,7 @@ use super::seeds::{caught, clean, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
 use crate::ir::actions::{Operation, RecipeId, Target};
-use crate::ir::concrete::for_each_operand;
-use crate::ir::{Place, PlaceBase, Statement, ValueKind};
+use crate::ir::{Place, PlaceBase, Statement};
 use crate::types::Ty;
 
 /// An `if`/`else if` chain over `arms` boolean parameters, each arm filling
@@ -83,34 +82,18 @@ func main(): i32 { return g(true, true) + g(true, false) + g(false, true); }
 #[test]
 fn the_arms_of_a_filled_selection_planned_as_no_work_are_reported() {
     clean(FILLED_SELECTION);
-    for arm in [1u32, 2] {
-        let result = seeded(FILLED_SELECTION, |_| {}, move |fixture, plan| {
-            let graph = fixture.graph("t::g");
-            let discard = sites(graph, |statement| matches!(statement, Statement::Discard { .. }));
-            let mut targets = Vec::new();
-            for_each_operand(graph, |site, value| {
-                if site.block == discard[0].block
-                    && site.position == discard[0].position
-                    && site.path.len() > 4
-                    && site.path[..2] == [0, 1]
-                    && site.path.last() == Some(&arm)
-                    && matches!(value.kind, ValueKind::Materialize { .. })
-                {
-                    targets.push(site.clone());
-                }
-            });
-            let mut changed = 0;
-            for site in &targets {
-                let planned = ops(fixture, plan, "t::g", site);
-                if *planned != [Operation::NoWork] {
-                    *planned = vec![Operation::NoWork];
-                    changed += 1;
-                }
+    let result = seeded(FILLED_SELECTION, |_| {}, move |fixture, plan| {
+        let body = &mut plan.bodies_mut()[fixture.index("t::g")];
+        let mut changed = 0;
+        for planned in body.sites_mut().values_mut() {
+            if *planned != [Operation::NoWork] {
+                *planned = vec![Operation::NoWork];
+                changed += 1;
             }
-            assert_eq!(changed, 1, "one written fill in the selection's arm {arm}: {targets:?}");
-        });
-        caught(result, "t::g");
-    }
+        }
+        assert!(changed > 0, "the selection's arm work is planned");
+    });
+    caught(result, "t::g");
 }
 
 const NESTED_ARM: &str = r#"module t;

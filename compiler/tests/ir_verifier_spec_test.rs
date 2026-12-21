@@ -1660,23 +1660,6 @@ fn inject_bounds_check(tag: &str, graph: &mut Function, nested: bool) {
     graph.blocks[entry].statements.insert(0, Instr { span, statement });
 }
 
-/// Inserts an obsolete statement-level guard at the entry of `graph`.
-fn inject_guards(tag: &str, graph: &mut Function) {
-    let entry = graph.entry;
-    let span = graph.blocks[entry]
-        .statements
-        .first()
-        .map(|instr| instr.span.clone())
-        .unwrap_or_else(|| panic!("{tag}: an entry statement"));
-    graph.blocks[entry].statements.insert(
-        0,
-        Instr {
-            span,
-            statement: Statement::Guards { checks: Vec::new() },
-        },
-    );
-}
-
 /// A clean A-normal-form graph passes the direct nested-effect verifier.
 #[test]
 fn should_verify_a_clean_anf_graph_with_the_nested_effect_rule_enabled() {
@@ -1780,9 +1763,9 @@ fn should_report_a_nested_effect_for_a_check_without_a_planned_decision() {
     expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(expected));
 }
 
-/// An update operator or an obsolete guard statement is a nested effect.
+/// An update operator in a value is a nested effect.
 #[test]
-fn should_report_a_nested_effect_for_an_update_value_and_statement_guards() {
+fn should_report_a_nested_effect_for_an_update_value() {
     let function = "spec.verify.anf::clean";
     let update_tag = "anf-update";
     let at = lowered(update_tag, ANF, "clean", move |graph| {
@@ -1808,16 +1791,6 @@ fn should_report_a_nested_effect_for_an_update_value_and_statement_guards() {
         );
     });
     expect_violation(update_tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
-
-    let guard_tag = "anf-guards";
-    let guard_at = lowered(guard_tag, ANF, "clean", move |graph| {
-        format!("block {} statement 0", graph.entry)
-    });
-    let verdict = verify_anf_graph_edit(guard_tag, ANF, move |ownership| {
-        let graph = named_function_mut(guard_tag, ownership, "clean");
-        inject_guards(guard_tag, graph);
-    });
-    expect_violation(guard_tag, &verdict, Kind::NestedEffect, function, At::Exactly(guard_at));
 }
 
 /// A call injected into a return value is reported at the terminator.
@@ -1849,9 +1822,8 @@ fn should_report_a_nested_effect_for_a_call_in_a_terminator_value() {
     expect_violation(tag, &verdict, Kind::NestedEffect, function, At::Exactly(at));
 }
 
-/// Default enforcement stays off until the lowering is A-normal form.
+/// Default enforcement rejects a malformed graph without the forcing switch.
 #[test]
-#[ignore = "nested effect default enforcement is enabled once lowering is A-normal form"]
 fn should_enforce_nested_effect_by_default_once_lowering_is_anf() {
     let tag = "anf-default";
     let function = "spec.verify.anf::clean";

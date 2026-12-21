@@ -555,10 +555,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return;
         }
         match &mut value.kind {
-            ValueKind::DiscardThen { effects, value } => {
-                self.materialize_owned_calls(effects);
-                self.materialize_owned_calls(value);
-            }
             ValueKind::Binary { left, right, .. } => {
                 self.materialize_owned_calls(left);
                 self.materialize_owned_calls(right);
@@ -589,11 +585,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if let Some(receiver) = receiver {
                     self.materialize_owned_calls(receiver);
                 }
-                for arg in args {
-                    self.materialize_owned_calls(arg);
-                }
-            }
-            ValueKind::Intrinsic { args, .. } => {
                 for arg in args {
                     self.materialize_owned_calls(arg);
                 }

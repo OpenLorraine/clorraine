@@ -70,8 +70,7 @@ impl<'a> Emitter<'a> {
         // the original arguments cross by the `ffi` ABI, and each appended
         // environment value reads the closure temporary's `env` member.
         if let Some(wrapper) = self
-            .ownership
-            .hook_wrappers()
+            .hooks()
             .iter()
             .find(|wrapper| wrapper.name == callee)
         {

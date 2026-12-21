@@ -469,15 +469,6 @@ pub enum ValueKind {
         /// How the source storage is read, or unresolved for a generic source.
         form: SliceForm,
     },
-    /// A reserved built-in call such as `len`, `sizeof`, `assert`, or `panic`.
-    Intrinsic {
-        /// The intrinsic name.
-        name: String,
-        /// The value arguments in order.
-        args: Vec<Value>,
-        /// The type argument of `sizeof`, when one is written.
-        type_arg: Option<Ty>,
-    },
     /// A lambda value: a capture-less function pointer or a two-word closure.
     ///
     /// A capture-less lambda is a plain C function pointer, so its only capture
@@ -501,23 +492,6 @@ pub enum ValueKind {
         callable: Box<Value>,
         /// The call arguments in source order.
         args: Vec<Value>,
-    },
-    /// A value whose evaluation runs another value's effects first.
-    ///
-    /// A conditionally evaluated position cannot carry a statement before it:
-    /// the statement would run on a skipped arm, a short-circuit path, or one
-    /// loop test instead of every test. The effects are lowered into their own
-    /// value and emitted where this value is evaluated, then the yielded value
-    /// is read. The structural `len` of a fixed-array operand uses this to keep
-    /// the fold while still running the operand's conditional, literal, and
-    /// index effects on the evaluated path.
-    DiscardThen {
-        /// The value whose effects run where this value is evaluated. Its own
-        /// result is not read; a fresh owning result binds and releases through
-        /// the ordinary guarded materialization.
-        effects: Box<Value>,
-        /// The value produced after the effects.
-        value: Box<Value>,
     },
     /// True when the float operand is NaN.
     IsNaN(Box<Value>),
@@ -720,17 +694,6 @@ pub enum Statement {
         pointer: Value,
         /// The value stored.
         value: Value,
-    },
-    /// Runtime guards for a store target that has no value form.
-    ///
-    /// A store target never evaluates as a value, so its element bounds checks
-    /// cannot ride on the stored value. The checker lowers the target's element
-    /// selection into index values here; the emitter runs the ordinary guard
-    /// pass over them and evaluates nothing.
-    Guards {
-        /// One value per outermost element selection; each carries the index
-        /// chain so the guard pass visits every level in evaluation order.
-        checks: Vec<Value>,
     },
     /// Transfer an owned value: copy into `target`, then zero `source`.
     Move {

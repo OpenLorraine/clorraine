@@ -47,7 +47,6 @@ pub fn value_has_materialize(value: &Value) -> bool {
                 .is_some_and(value_has_materialize)
                 || args.iter().any(value_has_materialize)
         }
-        ValueKind::Intrinsic { args, .. } => args.iter().any(value_has_materialize),
         ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => value_has_materialize(inner),
         ValueKind::RawView { pointer, length, .. } => {
             value_has_materialize(pointer) || value_has_materialize(length)
@@ -72,9 +71,6 @@ pub fn value_has_materialize(value: &Value) -> bool {
         ValueKind::Closure { captures, .. } => captures.iter().any(value_has_materialize),
         ValueKind::ClosureCall { callable, args } => {
             value_has_materialize(callable) || args.iter().any(value_has_materialize)
-        }
-        ValueKind::DiscardThen { effects, value } => {
-            value_has_materialize(effects) || value_has_materialize(value)
         }
         _ => false,
     }
@@ -125,7 +121,6 @@ pub fn value_needs_guards(value: &Value) -> bool {
                 .is_some_and(value_needs_guards)
                 || args.iter().any(value_needs_guards)
         }
-        ValueKind::Intrinsic { args, .. } => args.iter().any(value_needs_guards),
         ValueKind::Len { value, .. } | ValueKind::Text { value, .. } => value_needs_guards(value),
         ValueKind::RawView { pointer, length, .. } => {
             value_needs_guards(pointer) || value_needs_guards(length)
@@ -149,9 +144,6 @@ pub fn value_needs_guards(value: &Value) -> bool {
         // filled by a statement before the construct; a loop header cannot
         // carry that statement.
         ValueKind::Materialize { .. } => true,
-        // The effects must run where the value is evaluated; a loop header
-        // moves them into the per-test guard position.
-        ValueKind::DiscardThen { .. } => true,
         ValueKind::Closure { captures, .. } => captures.iter().any(value_needs_guards),
         ValueKind::ClosureCall { callable, args } => {
             value_needs_guards(callable) || args.iter().any(value_needs_guards)
@@ -204,23 +196,11 @@ pub fn guard_unwritten_fills(value: &Value) -> Vec<Vec<u32>> {
                 left,
                 ..
             } => !std::ptr::eq(child, &**left),
-            ValueKind::DiscardThen { effects, .. } => !std::ptr::eq(child, &**effects),
             _ => false,
         };
         match &value.kind {
             // A fill forms its whole value: nothing inside it is skipped.
             ValueKind::Materialize { .. } => {}
-            // The effects run through the discard of their own form, which
-            // writes every fill they hold.
-            ValueKind::DiscardThen { effects, .. } => {
-                for (index, child) in children.into_iter().enumerate() {
-                    if !std::ptr::eq(child, &**effects) {
-                        path.push(index as u32);
-                        skipped(child, path, out);
-                        path.pop();
-                    }
-                }
-            }
             _ => {
                 for (index, child) in children.into_iter().enumerate() {
                     path.push(index as u32);

@@ -42,7 +42,6 @@ pub fn statement_operands(statement: &Statement) -> Vec<&Value> {
         | Statement::MoveOutValue { value }
         | Statement::Discard { value } => vec![value],
         Statement::StorePointer { pointer, value } => vec![pointer, value],
-        Statement::Guards { checks } => checks.iter().collect(),
         Statement::Check { operands, .. } => operands.values(),
         Statement::Call { args, receiver, .. } => {
             args.iter().chain(receiver.as_deref()).collect()
@@ -94,7 +93,6 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
                 _ => None,
             })
             .collect(),
-        ValueKind::Intrinsic { args, .. } => args.iter().collect(),
         ValueKind::Len { value, .. } | ValueKind::Text { value, .. } => vec![value],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
@@ -103,7 +101,6 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
         ValueKind::ClosureCall { callable, args } => {
             std::iter::once(&**callable).chain(args.iter()).collect()
         }
-        ValueKind::DiscardThen { effects, value } => vec![effects, value],
         ValueKind::Materialize {
             value,
             value_move_outs,

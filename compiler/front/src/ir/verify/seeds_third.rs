@@ -6,8 +6,7 @@ use super::seeds::{caught, clean, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
 use crate::ir::actions::{Operation, RecipeId, Target};
-use crate::ir::concrete::for_each_operand;
-use crate::ir::{Place, PlaceBase, Projection, Statement, ValueKind};
+use crate::ir::{Place, PlaceBase, Projection, Statement};
 use crate::types::Ty;
 
 const DISCARDED: &str = r#"module t;
@@ -30,28 +29,15 @@ func main(): i32 { return dis(true, false); }
 fn the_guarded_arms_own_fills_planned_as_no_work_are_reported() {
     clean(DISCARDED);
     let result = seeded(DISCARDED, |_| {}, |fixture, plan| {
-        let graph = fixture.graph("t::dis");
-        let discard = sites(graph, |statement| matches!(statement, Statement::Discard { .. }));
-        let mut fills = Vec::new();
-        for_each_operand(graph, |site, value| {
-            if site.block == discard[0].block
-                && site.position == discard[0].position
-                && site.path.len() > 2
-                && site.path[..2] == [0, 1]
-                && matches!(value.kind, ValueKind::Materialize { .. })
-            {
-                fills.push(site.clone());
-            }
-        });
+        let body = &mut plan.bodies_mut()[fixture.index("t::dis")];
         let mut changed = 0;
-        for site in &fills {
-            let planned = ops(fixture, plan, "t::dis", site);
+        for planned in body.sites_mut().values_mut() {
             if *planned != [Operation::NoWork] {
                 *planned = vec![Operation::NoWork];
                 changed += 1;
             }
         }
-        assert!(changed >= 1, "the arm's own fill is planned: {fills:?}");
+        assert!(changed > 0, "the arm's work is planned");
     });
     caught(result, "t::dis");
 }

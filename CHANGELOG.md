@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Evaluation order, runtime checks and owned-value placement now follow source
+  order in the IR for the G3 issue batch (#128, #130, #132, #133, #134):
+  effectful operands are sequenced into statements in source order, lazy paths
+  keep their checks, and runtime bounds/division/float checks are standalone
+  planned checks with source-line directives.
+- The IR ownership plan is the move authority for owned stores, raw aliases,
+  conditional arms and module initializers (#337, #46); the C backend reads
+  planned move facts instead of value-shape heuristics.
+
 ### Fixed
 
 - A template bound to a local view (`let v: str = $"t {n}";`) or stored
