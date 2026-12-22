@@ -1,0 +1,937 @@
+//! Specification tests for the C the backend emits: the order and shape of its
+//! type declarations, the names its calls resolve to, the spelling of zero
+//! values, nulls and string literals, and its `#line` directives.
+//!
+//! Each case is one complete program. It is written into a scratch folder,
+//! compiled with `clc`, built with the strict flags every shipped unit must
+//! pass, and run; the observable is the C compiler's verdict, the program's
+//! standard output and its exit status. A few cases also read the emitted C,
+//! where the text itself is the contract: `#line` directives, and nulls of an
+//! integer handle.
+//!
+//! The legs a case can name:
+//!
+//! - the host line (`-O0 -g -Wall -Wextra -Werror`), always;
+//! - AddressSanitizer with leak detection beside every host run when
+//!   `RDC_ASAN` is set, linked with `-no-pie` because the pinned container's
+//!   sanitizer runtime is unstable for position-independent executables;
+//! - `hosted-amiga` with m68k GCC and the same strict warnings, run under
+//!   `vamos`;
+//! - `hosted-amiga` with vbcc, build-only: only its exit status counts,
+//!   because the NDK headers carry vbcc warnings of their own.
+//!
+//! The m68k and vbcc legs skip with a `skip:` note when their tools are not on
+//! `PATH`, so the host legs always run.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+/// How long `clc` may take on one program.
+const COMPILER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a C compiler may take on one unit, where the case limits it.
+const C_COMPILER_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one built program may run.
+const RUN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long any other tool run may take before the case fails as a hang.
+const TOOL_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How many lines of a failing tool's output a failure message quotes.
+const EXCERPT_LINES: usize = 40;
+
+/// The variable that adds the AddressSanitizer run to every host run.
+const ASAN_VARIABLE: &str = "RDC_ASAN";
+
+/// The SDK image's configuration for vbcc's `+aos68k` target. Named by its
+/// path it is always read; the bare name is looked up at random when `VBCC` is
+/// not set.
+const VBCC_CONFIG: &str = "/opt/amiga/bin/aos68k";
+
+/// Temporary directory that removes itself when the test finishes.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("clc-typedc-{}-{tag}-{sequence}", std::process::id()));
+        std::fs::create_dir_all(&path).unwrap_or_else(|error| panic!("cannot create {}: {error}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Decodes tool output as text, dropping the carriage returns `vamos` writes.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).replace('\r', "")
+}
+
+/// The first lines of a tool's output, enough to explain a failure.
+fn excerpt(output: &str) -> String {
+    let lines: Vec<&str> = output.lines().collect();
+    if lines.len() <= EXCERPT_LINES {
+        return output.to_owned();
+    }
+    format!("{}\n... ({} more lines)", lines[..EXCERPT_LINES].join("\n"), lines.len() - EXCERPT_LINES)
+}
+
+/// True when `tool` is an executable file on `PATH`.
+fn tool_available(tool: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(tool).is_file()))
+}
+
+/// Runs a command in `dir` with its output captured in files, and fails the
+/// case when it outlives `limit`.
+///
+/// The output goes to files because a killed child that wrote into a full pipe
+/// would otherwise block the wait.
+fn run_bounded(tag: &str, command: &mut Command, dir: &Path, limit: Duration) -> Output {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+    let stdout_path = dir.join(format!("run-{sequence}.out"));
+    let stderr_path = dir.join(format!("run-{sequence}.err"));
+    let create = |path: &Path| std::fs::File::create(path).unwrap_or_else(|error| panic!("{tag}: cannot create {}: {error}", path.display()));
+    let mut child = command
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(create(&stdout_path))
+        .stderr(create(&stderr_path))
+        .spawn()
+        .unwrap_or_else(|error| panic!("{tag}: cannot run {command:?}: {error}"));
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("{tag}: {command:?} did not finish within {limit:?}");
+            }
+            Err(error) => panic!("{tag}: cannot wait for {command:?}: {error}"),
+        }
+    };
+    let read = |path: &Path| std::fs::read(path).unwrap_or_else(|error| panic!("{tag}: cannot read {}: {error}", path.display()));
+    Output { status, stdout: read(&stdout_path), stderr: read(&stderr_path) }
+}
+
+/// One case: its files in a scratch folder, the entry module first.
+struct Case {
+    tag: &'static str,
+    scratch: ScratchDir,
+    sources: Vec<String>,
+}
+
+impl Case {
+    /// Writes a program of one module.
+    fn new(tag: &'static str, program: &str) -> Self {
+        Self::of_modules(tag, &[("main.clo", program)])
+    }
+
+    /// Writes a program of several modules, in the order `clc` reads them.
+    fn of_modules(tag: &'static str, modules: &[(&str, &str)]) -> Self {
+        let scratch = ScratchDir::new(tag);
+        for (name, program) in modules {
+            std::fs::write(scratch.path().join(name), program).unwrap_or_else(|error| panic!("{tag}: cannot write {name}: {error}"));
+        }
+        Self { tag, scratch, sources: modules.iter().map(|(name, _)| (*name).to_owned()).collect() }
+    }
+
+    /// Runs `clc` on the case with `args`, bounded in time.
+    fn clc(&self, args: &[&str]) -> Output {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+        command.args(args).args(&self.sources);
+        run_bounded(self.tag, &mut command, self.scratch.path(), COMPILER_TIMEOUT)
+    }
+
+    /// Emits the case for `profile` into `file` and returns the C. The front
+    /// end must accept the program; warnings are allowed.
+    fn emit(&self, profile: &str, file: &str) -> String {
+        let output = self.clc(&["--profile", profile, "-o", file]);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}: clc rejected the program for {profile}; stderr:\n{}",
+            self.tag,
+            excerpt(&text(&output.stderr))
+        );
+        std::fs::read_to_string(self.scratch.path().join(file)).unwrap_or_else(|error| panic!("{}: cannot read {file}: {error}", self.tag))
+    }
+
+    /// Runs one C compiler command and fails with its report when it rejects
+    /// the unit.
+    fn build(&self, leg: &str, command: &mut Command, limit: Duration) {
+        let built = run_bounded(self.tag, command, self.scratch.path(), limit);
+        assert!(
+            built.status.success(),
+            "{}: {leg} rejected the emitted C:\n{}",
+            self.tag,
+            excerpt(&format!("{}{}", text(&built.stdout), text(&built.stderr)))
+        );
+    }
+
+    /// Checks one finished run: exactly `stdout`, then exit status 0.
+    fn check_run(&self, leg: &str, run: &Output, stdout: &str) {
+        let stderr = excerpt(&text(&run.stderr));
+        assert_eq!(text(&run.stdout), stdout, "{}: {leg}: standard output; stderr:\n{stderr}", self.tag);
+        assert_eq!(run.status.code(), Some(0), "{}: {leg}: exit status; stderr:\n{stderr}", self.tag);
+    }
+
+    /// Builds the case for the host under the strict flags and runs it; under
+    /// `RDC_ASAN` a second, sanitized build must give the same run.
+    fn runs_on_the_host(&self, stdout: &str) {
+        self.emit("host", "host.c");
+        self.build(
+            "host GCC",
+            Command::new("cc").args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o", "host-program", "host.c"]),
+            TOOL_TIMEOUT,
+        );
+        let program = self.scratch.path().join("host-program");
+        let run = run_bounded(self.tag, &mut Command::new(program), self.scratch.path(), RUN_TIMEOUT);
+        self.check_run("host", &run, stdout);
+        if std::env::var_os(ASAN_VARIABLE).is_some() {
+            self.build(
+                "host GCC with AddressSanitizer",
+                Command::new("cc").args(["-std=c99", "-O0", "-g", "-fsanitize=address", "-no-pie", "-o", "asan-program", "host.c"]),
+                TOOL_TIMEOUT,
+            );
+            let program = self.scratch.path().join("asan-program");
+            let run = run_bounded(self.tag, Command::new(program).env("ASAN_OPTIONS", "detect_leaks=1"), self.scratch.path(), RUN_TIMEOUT);
+            self.check_run("asan", &run, stdout);
+        }
+    }
+
+    /// Builds the case for `hosted-amiga` with m68k GCC under the strict
+    /// warnings and runs it under `vamos`.
+    fn runs_on_hosted_amiga(&self, stdout: &str) {
+        if !tool_available("m68k-amigaos-gcc") || !tool_available("vamos") {
+            eprintln!("skip: {}: m68k-amigaos-gcc or vamos is absent; the m68k leg did not run", self.tag);
+            return;
+        }
+        self.emit("hosted-amiga", "amiga.c");
+        self.build(
+            "m68k GCC",
+            m68k_gcc().args(["-o", "amiga-program", "amiga.c", "-lamiga", "-lm"]),
+            TOOL_TIMEOUT,
+        );
+        let run = run_bounded(self.tag, Command::new("vamos").arg("amiga-program"), self.scratch.path(), TOOL_TIMEOUT);
+        self.check_run("hosted-amiga", &run, stdout);
+    }
+
+    /// Compiles the case for `hosted-amiga` with m68k GCC under the strict
+    /// warnings, without linking: for a unit that names a C function no
+    /// library has.
+    fn compiles_on_hosted_amiga(&self) {
+        if !tool_available("m68k-amigaos-gcc") {
+            eprintln!("skip: {}: m68k-amigaos-gcc is absent; the m68k leg did not run", self.tag);
+            return;
+        }
+        self.emit("hosted-amiga", "amiga.c");
+        self.build("m68k GCC", m68k_gcc().args(["-c", "-o", "amiga.o", "amiga.c"]), TOOL_TIMEOUT);
+    }
+
+    /// Builds the case for `hosted-amiga` with vbcc.
+    fn builds_with_vbcc(&self) {
+        if !tool_available("vc") {
+            eprintln!("skip: {}: vc is absent; the vbcc leg did not run", self.tag);
+            return;
+        }
+        self.emit("hosted-amiga", "vbcc.c");
+        let config = if Path::new(VBCC_CONFIG).is_file() { VBCC_CONFIG } else { "aos68k" };
+        self.build(
+            "vbcc",
+            Command::new("vc").arg(format!("+{config}")).args([
+                "-c99",
+                "-O2",
+                "-cpu=68000",
+                "-I/opt/amiga/m68k-amigaos/ndk-include",
+                "-o",
+                "vbcc-program",
+                "vbcc.c",
+                "-lamiga",
+                "-lmieee",
+            ]),
+            TOOL_TIMEOUT,
+        );
+    }
+
+    /// Builds and runs the case on the host and on `hosted-amiga`: exactly
+    /// `stdout`, then exit status 0.
+    fn runs(&self, stdout: &str) {
+        self.runs_on_the_host(stdout);
+        self.runs_on_hosted_amiga(stdout);
+    }
+}
+
+/// m68k GCC with the strict warnings the driver's debug line uses.
+fn m68k_gcc() -> Command {
+    let mut command = Command::new("m68k-amigaos-gcc");
+    command.args(["-std=c99", "-mcrt=nix20", "-m68000", "-fwrapv", "-O0", "-g", "-Wall", "-Wextra", "-Werror"]);
+    command
+}
+
+/// The lines of the body of the function whose definition starts with
+/// `header`, without its braces.
+fn body_of<'a>(tag: &str, c: &'a str, header: &str) -> Vec<&'a str> {
+    let definition = format!("{header}\n{{\n");
+    let start = c.find(&definition).unwrap_or_else(|| panic!("{tag}: no definition of `{header}`")) + definition.len();
+    let length = c[start..].find("\n}\n").unwrap_or_else(|| panic!("{tag}: `{header}` has no end"));
+    c[start..start + length].lines().collect()
+}
+
+/// The line number a `#line` directive names, or `None` for any other line.
+fn directive(line: &str) -> Option<u32> {
+    line.strip_prefix("#line ")?.split(' ').next()?.parse().ok()
+}
+
+// ---------------------------------------------------------------------------
+// Deep trees
+// ---------------------------------------------------------------------------
+
+/// The parser accepts 1,021 chained `~` in one expression. Each one costs
+/// several levels of C, and the unit must still compile and build. An odd
+/// number of complements is one complement: `~255` is 0 in a `u8`.
+#[test]
+fn should_build_the_deepest_complement_chain_the_parser_accepts() {
+    let program = format!(
+        "module m;\nfunc f(x: u8): u8 {{\n    return {}x;\n}}\nfunc main(): i32 {{\n    return i32(f(255));\n}}\n",
+        "~".repeat(1021)
+    );
+    Case::new("deep-complement", &program).runs("");
+}
+
+// ---------------------------------------------------------------------------
+// Declaration order
+// ---------------------------------------------------------------------------
+
+/// A slice of fixed-array rows that appears only in a function-pointer field
+/// is declared before the struct that names it.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_declare_a_row_slice_before_the_struct_whose_function_field_names_it() {
+    Case::new(
+        "row-slice-field",
+        "module m;\nstruct P { x: u8; }\nstruct S { f: func(P[][2]): u8; }\nfunc use(take s: S): u8 { return 1; }\nfunc main(): i32 { return 0; }\n",
+    )
+    .runs("");
+}
+
+/// A struct whose function-pointer field takes rows of the struct itself: the
+/// row slice needs the struct complete, and the struct needs the slice's name.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_declare_a_row_slice_of_a_struct_that_names_the_slice() {
+    let case = Case::new(
+        "row-slice-cycle",
+        "module m;\nstruct S { x: u8; f: func(S[][2]): u8; }\nfunc main(): i32 { return 0; }\n",
+    );
+    case.runs("");
+    case.builds_with_vbcc();
+}
+
+/// The same cycle through two structs: `B` holds `A` by value, and `A` names
+/// rows of `B`.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_declare_a_row_slice_cycle_through_two_structs() {
+    let case = Case::new(
+        "row-slice-long-cycle",
+        "module m;\nstruct A { x: u8; f: func(B[][2]): u8; }\nstruct B { a: A; }\nfunc main(): i32 { return 0; }\n",
+    );
+    case.runs("");
+    case.builds_with_vbcc();
+}
+
+/// A slice of slices is declared after the slice it holds.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_declare_a_slice_before_the_slice_that_holds_it() {
+    Case::new(
+        "slice-of-slices",
+        r#"module Probe.Main;
+import { println } from std.io;
+import { String, stringOf, bytes } from std.text;
+import { Array, arrayNew, push, get } from std.mem;
+func main(): i32 {
+    let s: String = stringOf("abc");
+    let xs: Array<u8[]> = arrayNew<u8[]>();
+    xs.push(bytes(s));
+    println($"{xs.get(0)[0][1]}");
+    return 0;
+}
+"#,
+    )
+    .runs("98\n");
+}
+
+/// A slice of function pointers is declared after the slice its functions
+/// take, with no struct in the program.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_declare_a_slice_before_the_function_pointer_slice_that_takes_it() {
+    Case::new(
+        "function-slice",
+        "module m;\nfunc f(fs: (func(i32[]): i32)[]): i32 { return i32(len(fs)); }\nfunc main(): i32 { return 0; }\n",
+    )
+    .runs("");
+}
+
+/// C needs the element of a fixed array complete even inside a function
+/// pointer's parameter, so the element struct is defined first.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_define_a_struct_before_the_function_field_that_takes_an_array_of_it() {
+    Case::new(
+        "array-parameter-field",
+        "module m;\nstruct A { f: func(B[2]): u8; }\nstruct B { x: u8; }\nfunc main(): i32 { return 0; }\n",
+    )
+    .runs("");
+}
+
+/// A generic instance named only by a constant is declared.
+#[test]
+#[ignore = "needs the structs that only a constant or an initializer names"]
+fn should_declare_a_generic_instance_that_only_a_constant_names() {
+    Case::new(
+        "constant-instance",
+        r#"module m;
+import { println } from std.io;
+struct W<T> { v: T; }
+const N: usize = sizeof(W<u8>);
+func main(): i32 { println($"{N}"); return 0; }
+"#,
+    )
+    .runs("1\n");
+}
+
+/// A generic instance named only by a module initializer is declared.
+#[test]
+#[ignore = "needs the structs that only a constant or an initializer names"]
+fn should_declare_a_generic_instance_that_only_an_initializer_names() {
+    Case::new(
+        "initializer-instance",
+        r#"module m;
+import { println } from std.io;
+struct W<T> { v: T; }
+let n: usize = sizeof(W<u8>);
+func main(): i32 { println($"{n}"); return 0; }
+"#,
+    )
+    .runs("1\n");
+}
+
+/// An instance that only a constant names brings the instances it needs
+/// complete: a by-value field, a pointer to a type that grows without end
+/// (which needs no definition), and the element of a row slice.
+#[test]
+#[ignore = "needs the structs that only a constant or an initializer names"]
+fn should_declare_what_a_constant_instance_needs_complete() {
+    for (tag, program) in [
+        (
+            "constant-by-value",
+            "module m;\nstruct P<T> { v: T; }\nstruct B<T> { p: P<T>; }\nconst N: usize = sizeof(B<u8>);\nfunc main(): i32 { return i32(N) - 1; }\n",
+        ),
+        (
+            "constant-growing-pointer",
+            "module m;\nstruct L<T> { v: T; next: raw L<L<T>>; }\nconst N: usize = sizeof(L<u8>);\nfunc main(): i32 { return i32(N) - i32(N); }\n",
+        ),
+        (
+            "constant-row-slice",
+            "module m;\nstruct M<T> { v: T; }\nstruct G<T> { v: T; f: func(M<T>[][2]): u8; }\nconst N: usize = sizeof(G<u8>);\nfunc main(): i32 { return i32(N) - i32(N); }\n",
+        ),
+    ] {
+        Case::new(tag, program).runs("");
+    }
+}
+
+/// An instance whose complete types grow without end is accepted, and the
+/// compiler must still end: `clc` exits 0 within its limit.
+#[test]
+fn should_end_when_a_constant_instance_grows_without_end() {
+    let case = Case::new(
+        "constant-growing-array",
+        "module m;\nstruct F<T> { v: T; f: func(F<F<T>>[2]): u8; }\nconst N: usize = sizeof(F<u8>);\nfunc main(): i32 { return i32(N) - i32(N); }\n",
+    );
+    case.emit("host", "host.c");
+}
+
+// ---------------------------------------------------------------------------
+// Names
+// ---------------------------------------------------------------------------
+
+/// The standard library's own call to its C function `Write` is not captured
+/// by a user function of that name.
+#[test]
+#[ignore = "needs a call's own module searched before any other"]
+fn should_keep_the_library_call_when_a_user_function_has_its_name() {
+    Case::new(
+        "library-name",
+        r#"module app;
+import { println } from std.io;
+func Write(n: i32): i32 { return n + 1; }
+func main(): i32 {
+    println($"v: {Write(1)}");
+    return 0;
+}
+"#,
+    )
+    .runs("v: 2\n");
+}
+
+/// The entry stub calls the program's checked `main`, not a function that the
+/// last module imports under that name.
+#[test]
+#[ignore = "needs the entry stub to call the checked main"]
+fn should_enter_the_checked_main_when_another_module_imports_a_function_as_main() {
+    Case::of_modules(
+        "entry-alias",
+        &[
+            ("app.clo", "module app;\nimport { z } from zlast;\nfunc main(): i32 { return z() - 3; }\n"),
+            ("zlast.clo", "module zlast;\nimport { helper as main } from other;\nexport func z(): i32 { return main(); }\n"),
+            ("other.clo", "module other;\nexport func helper(): i32 { return 3; }\n"),
+        ],
+    )
+    .runs("");
+}
+
+/// A user function named like the generated allocation helper of a box does
+/// not capture the allocation.
+#[test]
+#[ignore = "needs the box allocation outside the name lookup"]
+fn should_keep_the_box_allocation_when_a_user_function_has_its_name() {
+    Case::new(
+        "box-allocation-name",
+        r#"module m;
+import { println } from std.io;
+import { boxNew } from std.mem;
+func cl_box_alloc__i32(): raw u8 { println("captured"); return null; }
+func main(): i32 {
+    let b: Box<i32> = boxNew<i32>(41);
+    return 0;
+}
+"#,
+    )
+    .runs("");
+}
+
+// ---------------------------------------------------------------------------
+// Zero values, nulls and literals
+// ---------------------------------------------------------------------------
+
+/// A zero literal builds under the strict warnings whatever its fields hold:
+/// nested arrays, structs of structs, float pairs, and a struct that starts
+/// with a string; and every field reads zero.
+#[test]
+#[ignore = "needs zero values spelled from the C type"]
+fn should_spell_a_nested_zero_value_that_strict_compilers_accept() {
+    let case = Case::new(
+        "nested-zero",
+        r#"module m;
+struct S { m: u8[8][3]; }
+struct A { a: i32; b: i32; }
+struct B { a: A; b: A; }
+struct C { a: B; b: B; }
+struct P { x: f32; y: f32; }
+struct Line { a: P; b: P; }
+struct Named { name: static str; n: i32; }
+struct Holder { first: Named; k: i32; }
+func main(): i32 {
+    let s: S = S {};
+    let c: C = C {};
+    let l: Line = Line {};
+    let h: Holder = Holder {};
+    if (s.m[0][0] != 0 || s.m[7][2] != 0) { return 1; }
+    if (c.a.a.a != 0 || c.a.b.b != 0 || c.b.a.a != 0 || c.b.b.b != 0) { return 2; }
+    if (l.a.x != 0.0 || l.a.y != 0.0 || l.b.x != 0.0 || l.b.y != 0.0) { return 3; }
+    if (len(h.first.name) != 0 || h.first.n != 0 || h.k != 0) { return 4; }
+    return 0;
+}
+"#,
+    );
+    case.runs("");
+    case.builds_with_vbcc();
+}
+
+/// `T {}` in a generic body is the zero of the type the instance has for `T`:
+/// an enum, a scalar, a struct and a fixed array.
+#[test]
+#[ignore = "needs a literal of a type parameter spelled from its instance"]
+fn should_spell_the_zero_of_a_type_parameter_from_its_instance() {
+    Case::new(
+        "type-parameter-zero",
+        r#"module m;
+enum E: u8 { a, b }
+struct S { v: i32; }
+func make<T>(): i32 { let w: T = T {}; return 0; }
+func main(): i32 { return make<E>() + make<i32>() + make<S>() + make<i32[3]>(); }
+"#,
+    )
+    .runs("");
+}
+
+/// An inferred conditional with two null arms builds where the profile spells
+/// null as `0`.
+#[test]
+#[ignore = "needs a null arm typed by its destination"]
+fn should_build_a_conditional_of_two_nulls_on_hosted_amiga() {
+    let case = Case::new(
+        "null-conditional",
+        r#"module spec.tpriii.bothnull;
+import { println } from std.io;
+func main(): i32 {
+    let c: bool = true;
+    let z = c ? null : null;
+    if (z == null) { println("n"); }
+    return 0;
+}
+"#,
+    );
+    case.runs("n\n");
+    case.builds_with_vbcc();
+}
+
+/// The same conditional builds where its value goes to a pointer the program
+/// declares: a returned `String?` and `Box<i32>?`, an argument, and a struct
+/// field whether the literal lists its fields in order or not.
+#[test]
+#[ignore = "needs a null arm typed by its destination"]
+fn should_type_two_null_arms_by_the_declared_pointer_they_reach() {
+    let case = Case::new(
+        "null-conditional-destinations",
+        r#"module m;
+import { println } from std.io;
+import { String } from std.text;
+struct H { a: i32; f: String?; }
+func text(c: bool): String? { return c ? null : null; }
+func boxed(c: bool): Box<i32>? { return c ? null : null; }
+func empty(s: String?): i32 { if (s == null) { return 1; } return 0; }
+func main(): i32 {
+    let c: bool = true;
+    let t: String? = text(c);
+    let b: Box<i32>? = boxed(c);
+    let h: H = H { a: 1, f: c ? null : null };
+    let k: H = H { f: c ? null : null, a: 1 };
+    let n: i32 = empty(c ? null : null);
+    if (t == null && b == null && h.f == null && k.f == null) { println($"{n} {h.a} {k.a}"); }
+    return 0;
+}
+"#,
+    );
+    case.runs("1 1 1\n");
+    case.builds_with_vbcc();
+}
+
+/// A `File` is an integer on hosted-amiga, so its null stays `0` in a
+/// comparison and as an `ffi` argument.
+#[test]
+fn should_keep_an_integer_handles_null_in_comparisons_and_ffi_arguments() {
+    let case = Case::new(
+        "integer-handle-null",
+        r#"module m;
+import { File } from std.io;
+ffi amiga { func Probe(f: File?): i32; }
+func main(): i32 {
+    let f: File? = null;
+    if (f == null) { let r: i32 = unsafe Probe(null); return r; }
+    return 0;
+}
+"#,
+    );
+    let c = case.emit("hosted-amiga", "text.c");
+    let body = body_of(case.tag, &c, "static i32 cl_m_main(void)").join("\n");
+    assert!(body.contains("(f == 0)"), "the comparison with null:\n{body}");
+    assert!(body.contains("Probe(0)"), "the null argument:\n{body}");
+    case.compiles_on_hosted_amiga();
+}
+
+/// A conditional of two nulls whose destination is a `File` keeps `0` arms on
+/// hosted-amiga: as a returned value, as an argument, and as a field in both
+/// orders of a struct literal.
+#[test]
+fn should_keep_integer_null_arms_when_the_destination_is_an_integer_handle() {
+    let case = Case::new(
+        "integer-handle-conditional",
+        r#"module m;
+import { File } from std.io;
+struct H { a: i32; f: File?; }
+func back(c: bool): File? { return c ? null : null; }
+func eat(f: File?): i32 { if (f == null) { return 1; } return 0; }
+func main(): i32 {
+    let c: bool = true;
+    let r: File? = back(c);
+    let h: H = H { a: 1, f: c ? null : null };
+    let k: H = H { f: c ? null : null, a: 1 };
+    let n: i32 = eat(c ? null : null);
+    if (r == null && h.f == null && k.f == null) { return n - 1; }
+    return 1;
+}
+"#,
+    );
+    let c = case.emit("hosted-amiga", "text.c");
+    let back = body_of(case.tag, &c, "static BPTR cl_m_back(bool c)").join("\n");
+    assert!(back.contains("return (c ? 0 : 0);"), "the returned conditional:\n{back}");
+    let main = body_of(case.tag, &c, "static i32 cl_m_main(void)").join("\n");
+    for line in ["h = (ClH){ 1, (c ? 0 : 0) };", "k.f = (c ? 0 : 0);", "n = cl_m_eat((c ? 0 : 0));"] {
+        assert!(main.contains(line), "no `{line}` in:\n{main}");
+    }
+    case.runs_on_hosted_amiga("");
+}
+
+/// A trigraph in a program string or a template literal prints as written:
+/// every C compiler reads the unit with trigraphs enabled.
+#[test]
+#[ignore = "needs program literals that cannot form a trigraph"]
+fn should_print_a_trigraph_in_a_literal_as_written() {
+    Case::new(
+        "trigraph",
+        r#"module m;
+import { println } from std.io;
+func main(): i32 {
+    let n: i32 = 7;
+    println("a??=b");
+    println($"x??/{n}");
+    return 0;
+}
+"#,
+    )
+    .runs("a??=b\nx??/7\n");
+}
+
+/// An update through a dereferenced box reads and writes the boxed value.
+#[test]
+#[ignore = "needs a dereferenced box typed as its element"]
+fn should_update_the_value_a_box_holds() {
+    Case::new(
+        "box-update",
+        r#"module m;
+import { println } from std.io;
+import { boxNew } from std.mem;
+func main(): i32 {
+    let b: Box<i32> = boxNew<i32>(41);
+    let u: i32 = unsafe (*b)++;
+    println($"{u}");
+    return 0;
+}
+"#,
+    )
+    .runs("41\n");
+}
+
+// ---------------------------------------------------------------------------
+// Line directives
+// ---------------------------------------------------------------------------
+
+/// The implicit return of a function belongs to its last statement's line, so
+/// after the directive of the closing brace that line is named again.
+#[test]
+#[ignore = "needs a closing line to clear the remembered statement line"]
+fn should_name_a_statements_line_again_after_a_closing_line() {
+    let case = Case::new(
+        "line-after-close",
+        r#"module probe.line_attr;
+import { println } from std.io;
+func helper(): void {
+    println("hi");
+}
+func main(): i32 {
+    helper();
+    return 0;
+}
+"#,
+    );
+    let c = case.emit("host", "text.c");
+    let body = body_of(case.tag, &c, "static void cl_probe_line_attr_helper(void)");
+    let lines: Vec<u32> = body.iter().copied().filter_map(directive).collect();
+    assert_eq!(lines, [4, 5, 4], "the directives of the body:\n{}", body.join("\n"));
+    let last = body.iter().rposition(|line| directive(line).is_some()).expect("a directive");
+    assert_eq!(body.get(last + 1).map(|line| line.trim()), Some("return;"), "after the last directive:\n{}", body.join("\n"));
+}
+
+/// A statement on the line of a closing brace has its own directive after the
+/// block's cleanup, although the brace named the same line.
+#[test]
+fn should_name_the_line_of_a_statement_that_shares_a_closing_braces_line() {
+    let case = Case::new(
+        "line-shared-with-close",
+        r#"module m;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+func foo(): void { println("foo"); }
+func main(): i32 {
+    if (true) {
+        let s: String = stringOf("abc");
+        println(s);
+    } foo();
+    return 0;
+}
+"#,
+    );
+    let c = case.emit("host", "text.c");
+    let body = body_of(case.tag, &c, "static i32 cl_m_main(void)");
+    let shown = body.join("\n");
+    let call = body.iter().position(|line| line.trim() == "cl_m_foo();").unwrap_or_else(|| panic!("no call of foo:\n{shown}"));
+    assert_eq!(directive(body[call - 1]), Some(9), "directly before the call:\n{shown}");
+    let release = body.iter().rposition(|line| line.contains("FreeString(s)")).unwrap_or_else(|| panic!("no cleanup of s:\n{shown}"));
+    assert!(release < call - 1, "the block's cleanup comes before the directive:\n{shown}");
+    case.runs("abc\nfoo\n");
+}
+
+// ---------------------------------------------------------------------------
+// Controls for shapes that already build
+// ---------------------------------------------------------------------------
+
+/// A fixed-array literal in a module initializer is stored before a call takes
+/// it or an index reads it.
+#[test]
+fn should_store_an_array_literal_a_module_initializer_passes_or_indexes() {
+    Case::new(
+        "initializer-literal",
+        r#"module Probe.Main;
+import { println } from std.io;
+func sum3(xs: i32[3]): i32 { return xs[0] * 100 + xs[1] * 10 + xs[2]; }
+let g: i32 = sum3([1, 2, 3]);
+let h: i32 = [1, 2, 3][1];
+func main(): i32 { println($"{g} {h}"); return 0; }
+"#,
+    )
+    .runs("123 2\n");
+}
+
+/// A member or an element read from a struct literal builds with vbcc, and the
+/// fields are evaluated in source order.
+#[test]
+fn should_read_a_member_of_a_struct_literal_on_every_compiler() {
+    let member = Case::new(
+        "literal-member",
+        r#"module Probe.Main;
+import { println } from std.io;
+struct P { a: i32; b: i32; }
+let counter: i32 = 0;
+func next(): i32 { counter = counter + 1; return counter; }
+func main(): i32 {
+    let x: i32 = P { a: counter, b: next() }.a;
+    println($"{x}");
+    return 0;
+}
+"#,
+    );
+    member.runs("0\n");
+    member.builds_with_vbcc();
+    let element = Case::new(
+        "literal-element",
+        r#"module Probe.Main;
+import { println } from std.io;
+struct Inner { row: i32[2]; }
+func main(): i32 {
+    let x: i32 = Inner { row: [3, 4] }.row[0];
+    println($"{x}");
+    return 0;
+}
+"#,
+    );
+    element.runs("3\n");
+    element.builds_with_vbcc();
+}
+
+/// A chain of 1,000 structs that only a `take` parameter uses has no zero
+/// helper per level, so the C builds in time close to linear in its size.
+#[test]
+fn should_build_a_deep_struct_chain_within_its_limit() {
+    let mut program = String::from("module m;\nimport { String } from std.text;\nstruct S0 { s: String; }\n");
+    for level in 1..=1000 {
+        program.push_str(&format!("struct S{level} {{ a: S{}; }}\n", level - 1));
+    }
+    program.push_str("func eat(take x: S1000): void { }\nfunc main(): i32 { return 0; }\n");
+    let case = Case::new("deep-chain", &program);
+    case.emit("host", "chain.c");
+    case.build(
+        "host GCC",
+        Command::new("cc").args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-c", "-o", "chain.o", "chain.c"]),
+        C_COMPILER_TIMEOUT,
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics the backend reports
+// ---------------------------------------------------------------------------
+
+/// The first file of the clashing program: two `ffi` names the unit already
+/// uses, written in the opposite of their name order, and a generic function.
+const CLASH_MAIN: &str = r#"module m;
+ffi c {
+    func cl_str(a: i32): i32;
+    func EOF(a: i32): i32;
+}
+func pick<T>(v: T): i32 { return 1; }
+func main(): i32 { return pick<i32>(2); }
+"#;
+
+/// The second file: a generic function of the same name as the first one's.
+const CLASH_OTHER: &str = r#"module other;
+func pick<T>(v: T): i32 { return 2; }
+export func second(): i32 { return pick<i32>(3); }
+"#;
+
+const CLASH_HUMAN_FIRST: &str = "\
+error E11101: duplicate declaration of 'EOF' in module 'm'
+  --> main.clo:4:10
+  help: the target's C headers define this name as a macro, so it cannot be bound with ffi; call it through a standard-library module or a runtime helper
+";
+
+const CLASH_HUMAN_REST: &str = "\
+error E11101: duplicate declaration of 'cl_str' in module 'm'
+  --> main.clo:3:10
+  help: the compiler generates a C symbol of this name for this program (a generic instance or a generated helper), so a C function of this name cannot be bound
+error E11101: duplicate declaration of 'pick' in module 'other'
+  --> other.clo:2:6
+  help: rename one declaration; generic instances share one symbol
+";
+
+const CLASH_JSON_FIRST: &str = r#"{"code":"E11101","severity":"error","message":"duplicate declaration of 'EOF' in module 'm'","help":"the target's C headers define this name as a macro, so it cannot be bound with ffi; call it through a standard-library module or a runtime helper","file":"main.clo","line":4,"column":10,"endLine":4,"endColumn":13}
+"#;
+
+const CLASH_JSON_REST: &str = r#"{"code":"E11101","severity":"error","message":"duplicate declaration of 'cl_str' in module 'm'","help":"the compiler generates a C symbol of this name for this program (a generic instance or a generated helper), so a C function of this name cannot be bound","file":"main.clo","line":3,"column":10,"endLine":3,"endColumn":16}
+{"code":"E11101","severity":"error","message":"duplicate declaration of 'pick' in module 'other'","help":"rename one declaration; generic instances share one symbol","file":"other.clo","line":2,"column":6,"endLine":2,"endColumn":10}
+"#;
+
+/// The backend reports every clash of the program, in a fixed order and with
+/// fixed text, as text and as JSON; `--max-errors=1` keeps the first. No form
+/// writes a C file.
+#[test]
+fn should_report_every_name_clash_in_order_and_write_no_c() {
+    let case = Case::of_modules("name-clashes", &[("main.clo", CLASH_MAIN), ("other.clo", CLASH_OTHER)]);
+    let human = format!("{CLASH_HUMAN_FIRST}{CLASH_HUMAN_REST}");
+    let json = format!("{CLASH_JSON_FIRST}{CLASH_JSON_REST}");
+    let forms: [(&[&str], &str); 4] = [
+        (&[], &human),
+        (&["--diagnostics=json"], &json),
+        (&["--max-errors=1"], CLASH_HUMAN_FIRST),
+        (&["--diagnostics=json", "--max-errors=1"], CLASH_JSON_FIRST),
+    ];
+    for (form, expected) in forms {
+        let mut args = vec!["--profile", "host", "-o", "clash.c"];
+        args.extend(form);
+        let output = case.clc(&args);
+        assert_eq!(text(&output.stderr), expected, "{form:?}: standard error");
+        assert_eq!(text(&output.stdout), "", "{form:?}: standard output");
+        assert_eq!(output.status.code(), Some(1), "{form:?}: exit status");
+        assert!(!case.scratch.path().join("clash.c").exists(), "{form:?}: a C file was written");
+    }
+}

@@ -1,6 +1,6 @@
 # Ambiguity Register: Typed C emission and `clc-ir` (G4, RD-04)
 
-> **Status**: ✅ GATE PASSED — all 42 items resolved (4 owner rulings, 34 delegated technical decisions, 4 project rules)
+> **Status**: ✅ GATE PASSED — all 43 items resolved (4 owner rulings, 35 delegated technical decisions, 4 project rules); AR-43 was added during execution
 > **Mode**: auto-design (`ad-20261222-rd04`) · **Policy version**: 1 · **Scope**: strict
 > **Last Updated**: 2026-12-22, amended by the [preflight](00-preflight-report.md) (PF references in the rows)
 > **CodeOps Artifact Schema**: 1
@@ -51,6 +51,7 @@
 | AR-40 | Scope | #218, #148 and #348 | Re-batched to the correctness batch: #218 needs a lowering change, a partial #148 would make one module disagree with itself, and #348 is outside the batch, with no RD-04 requirement behind it (PF-012, PF-013, PF-020) | AI (RD-04 triage, AR-04) | ✅ Resolved |
 | AR-41 | Behavioral | Where an untyped null becomes `(void *)0` | In an arm of a conditional whose destination has a declared type that is a pointer in C on the profile: a local of the null shape, a return, a struct-literal field in both forms, or an argument that is not an `ffi` one. `BPTR` is an integer on the hosted-amiga profiles and rejects a pointer (PF-011) | AI | ✅ Resolved |
 | AR-42 | Testing | How a fixture proves anything | An implementation test compiles every fixture entry on all four profiles with exit 0; an entry of several modules names the others, kept in `modules/`, in its `// cli:` line (PF-016) | AI | ✅ Resolved |
+| AR-43 | Testing (runtime) | The plan names a gate per phase but no command per task. The gate takes 45 minutes for a test-only change and longer for a backend change | **Task verify**: the workspace builds without warnings, the suites that read or pin what the task changes pass, and, from phase 2 on, `make emission-diff BASE=<G4 baseline commit>` shows 0 differences. `make gate BASE=<phase baseline>` runs in full at every phase end, before the review, and at once when a task leaves its phase's modification set or changes shared test or build infrastructure | AI | ✅ Resolved |
 
 ## Coverage Map
 
@@ -86,3 +87,5 @@ Challenger: converged on all four, and on 65,536 for AR-02; whole direction `Jus
 - AR-15 rejected: structural equality, first only from the start, now for good: `a - b - c` built right-nested without a group prints like the left-nested tree, and `target_object_text` peels unmatched parentheses. Reopen if printing for comparison costs measurable compile time.
 
 **AR-23.** The first draft used the by-value zero helper. C11 showed it could add a full struct copy to a small Amiga stack without `W10004` seeing it, so the spelled form replaced it. The preflight then bounded the spelled form: written out for every field it is exponential on programs `deep_type_walks_spec_test.rs` compiles in 10 seconds.
+
+**AR-43 (runtime).** Eligibility: test strategy and sequencing inside RD-04. Objective: RD-04. Evidence: `make gate` on the phase 1 test file took 45 min 34 s (`check` 23, `ubsan` 22); 60 tasks change the backend or the IR, where `asan`, `corpus-amiga` and `differential` join. Rejected: the full gate after every task, which repeats legs the byte-identity proof already covers; no check beyond the diff, because the diff does not run the internals suites. Strongest counterargument: a defect outside the compared programs is found only at the phase end. Confidence: High. Policy version 1; root invocation `exec-typed-c-emission-20261222`. Reopen if a phase gate finds a defect that a task's own check should have caught.

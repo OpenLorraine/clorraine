@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 (preflight)
-> **Progress**: 0/89 tasks (0%)
+> **Last Updated**: 2026-12-22 16:07
+> **Progress**: 3/89 tasks (3%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -50,6 +50,12 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ---
 
+## Verification
+
+> **Task verify** (AR-43): the workspace builds without warnings, the suites that read or pin what the task changes pass, and from phase 2 on the phase's **Emission** line holds. The **Verify (gate)** command of a phase runs in full at the phase end.
+
+---
+
 ## Dispatch
 
 > Owner's choice, 2026-12-22. The `executor` role runs on a cheaper model (`codeops/codeops.json`). It takes only the units below, one packet each, with the marker `[codeops-effort: max]`. The lead session runs on a stronger model and does everything else.
@@ -71,7 +77,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 1: Baseline, red specifications and proof tools
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: e49f65dc32323e999884d72ac59e3399cab34267
 > **Reasoning**: high — fixes the oracle and the baseline every later step is measured against
 
 ### Step 1.1: Specification tests
@@ -79,9 +85,9 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07 §Specification Test Cases · AR-03, AR-19, AR-25, AR-42
 **Objective**: Pin the end state before anything moves
 
-- [ ] 1.1.1 [spec-author] Write ST-07, ST-09–ST-12, ST-14, ST-15, ST-19–ST-28, ST-37–ST-40, ST-43 and ST-44; hold those that need phase 8 — `compiler/tests/typed_c_emission_spec_test.rs`
-- [ ] 1.1.2 [spec-author] Write ST-32 with the baseline's exact diagnostics — `compiler/tests/typed_c_emission_spec_test.rs`
-- [ ] 1.1.3 Run the held cases with `--ignored`; record red, and the green controls ST-07, ST-26–ST-28, ST-32, ST-39, ST-40, ST-44 — `05-findings.md`
+- [x] 1.1.1 [spec-author] Write ST-07, ST-09–ST-12, ST-14, ST-15, ST-19–ST-28, ST-37–ST-40, ST-43 and ST-44; hold those that need phase 8 — `compiler/tests/typed_c_emission_spec_test.rs` ✅ (completed: 2026-12-22 16:07; 19 held, gate passed)
+- [x] 1.1.2 [spec-author] Write ST-32 with the baseline's exact diagnostics — `compiler/tests/typed_c_emission_spec_test.rs` ✅ (completed: 2026-12-22 16:07)
+- [x] 1.1.3 Run the held cases with `--ignored`; record red, and the green controls ST-07, ST-26–ST-28, ST-32, ST-39, ST-40, ST-44 — `05-findings.md` ✅ (completed: 2026-12-22 16:07)
 
 ### Step 1.2: Baseline and tools
 
