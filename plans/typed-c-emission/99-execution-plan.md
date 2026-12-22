@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 17:55
-> **Progress**: 15/89 tasks (17%)
+> **Last Updated**: 2026-12-22 19:58
+> **Progress**: 16/89 tasks (18%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -112,7 +112,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 2: Records and resolutions
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: 97b7d72bf11bd96f35ca2859ad2a45e48f0a5757
 > **Reasoning**: xhigh — copies five lookup orders and several resolvers exactly
 
 ### Step 2.1: Specification tests
@@ -182,7 +182,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Cover every node
 
 - [x] 3.3.1 Unit tests for every node kind and layout form — `codegen/ctree/*` ✅ (completed: 2026-12-22 17:55)
-- [ ] 3.3.2 Run ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 green, then the phase gate and review — `05-findings.md`
+- [x] 3.3.2 Run ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 green, then the phase gate and review — `05-findings.md` ✅ (completed: 2026-12-22 19:58)
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
 **Verify (gate)**: `make gate BASE=<phase 3 baseline>`
