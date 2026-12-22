@@ -3,8 +3,11 @@
 
 A behavior-preserving compiler change must leave every output alone. This
 tool runs two compilers on every program of the spec trees, the examples,
-the benchmarks and the fuzzer seeds, on every profile, and compares the
-emitted C, the exit status and standard error byte for byte.
+the benchmarks, the fuzzer seeds and the typed-C emission fixtures, on every
+profile, and compares the emitted C, the exit status, standard output and
+standard error byte for byte. Fixture inputs are only the `.clo` files
+directly inside the fixture directory; its subdirectories hold side modules
+an entry names in its `// cli:` line and are not inputs of their own.
 
 Both compilers run from the head repository root on the same relative input
 path, so `#line` directives match, and with a cleaned environment, so a
@@ -13,10 +16,16 @@ runs in three modes: the default, with `CLORRAINE_FORCE_DROP_HELPERS=1`
 (every droppable type released through a generated helper), and, on `host`,
 with `--diagnostics=json`. A `// cli:` line in an input adds its arguments.
 
+With `--ignore-line-directives`, the emitted C is compared after dropping
+every line that starts with `#line ` from both sides; status, standard
+output and standard error are still compared exactly, and the printed report
+says that line directives were ignored.
+
 Usage (inside the SDK container, from the repository root):
 
     emission_diff.py run --base <commit> [--head-clc target/debug/clc]
     emission_diff.py run --base-clc <path> --head-clc <path>
+    emission_diff.py run --base <commit> --ignore-line-directives
 
 The base compiler is built from the commit in a scratch worktree. The exit
 status is 0 when nothing differs, 1 on any difference or compiler panic, and
@@ -38,6 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 PROFILES = ("host", "hosted-amiga", "hosted-amiga-13", "freestanding")
+# Compared trees that are searched recursively for `.clo` inputs.
 INPUT_DIRS = (
     "spec/tests/corpus",
     "spec/tests/run",
@@ -46,6 +56,12 @@ INPUT_DIRS = (
     "examples",
     "benchmarks",
     "tools/fuzz/seeds",
+)
+# Fixture trees compared on their direct `.clo` files only: subdirectories
+# hold side modules that an entry names in a `// cli:` line, so those modules
+# are never enumerated as inputs of their own.
+DIRECT_INPUT_DIRS = (
+    "compiler/tests/fixtures/typed_c_emission",
 )
 PANIC_STATUS = 101
 # A job that ran out of time; a negative status is a signal death.
@@ -102,12 +118,24 @@ class Report:
 
 
 def enumerate_inputs(root: Path) -> list[str]:
-    """Every `.clo` input under the compared trees, as sorted relative paths."""
+    """Every `.clo` input under the compared trees, as sorted relative paths.
+
+    The regular directories are searched recursively. The fixture directories
+    contribute only the `.clo` files directly inside them: their subdirectories
+    hold side modules named by an entry's `// cli:` line, so those modules are
+    never inputs of their own. A missing directory is skipped, not an error.
+    """
     found = set()
     for directory in INPUT_DIRS:
         base = root / directory
         if base.is_dir():
             for path in base.rglob("*.clo"):
+                if path.is_file():
+                    found.add(path.relative_to(root).as_posix())
+    for directory in DIRECT_INPUT_DIRS:
+        base = root / directory
+        if base.is_dir():
+            for path in base.glob("*.clo"):
                 if path.is_file():
                     found.add(path.relative_to(root).as_posix())
     return sorted(found)
@@ -184,14 +212,34 @@ def first_difference(base: bytes, head: bytes) -> str:
     return f"line {number}: one output ends ({len(base_lines)} vs {len(head_lines)} lines)"
 
 
-def compare(job: Job, base: Outcome, head: Outcome) -> list[Difference]:
-    """Every way the head outcome differs from the base outcome."""
+def drop_line_directives(data: bytes) -> bytes:
+    """Return `data` without its `#line ` directive lines, all other bytes unchanged.
+
+    A line is dropped when it starts with `#line `. The remaining lines keep
+    their original bytes and line endings, so a difference reports the first
+    differing line of what was actually compared.
+    """
+    return b"".join(line for line in data.splitlines(keepends=True) if not line.startswith(b"#line "))
+
+
+def compare(job: Job, base: Outcome, head: Outcome, ignore_line_directives: bool = False) -> list[Difference]:
+    """Every way the head outcome differs from the base outcome.
+
+    With `ignore_line_directives`, the emitted C is compared after dropping
+    its `#line ` directive lines from both sides. A C file missing on one side
+    is still reported, and the status, standard output and standard error are
+    compared byte for byte as always.
+    """
     found = []
-    if base.c != head.c:
-        if base.c is None or head.c is None:
-            detail = f"C written: base {base.c is not None}, head {head.c is not None}"
+    base_c, head_c = base.c, head.c
+    if ignore_line_directives and base_c is not None and head_c is not None:
+        base_c = drop_line_directives(base_c)
+        head_c = drop_line_directives(head_c)
+    if base_c != head_c:
+        if base_c is None or head_c is None:
+            detail = f"C written: base {base_c is not None}, head {head_c is not None}"
         else:
-            detail = first_difference(base.c, head.c)
+            detail = first_difference(base_c, head_c)
         found.append(Difference(job, "c", detail))
     if base.status != head.status:
         found.append(Difference(job, "status", f"base {base.status}, head {head.status}"))
@@ -202,8 +250,19 @@ def compare(job: Job, base: Outcome, head: Outcome) -> list[Difference]:
     return found
 
 
-def diff_all(base_clc: Path, head_clc: Path, root: Path, jobs: list[Job], work: Path) -> Report:
-    """Run every job with both compilers and compare the outcomes."""
+def diff_all(
+    base_clc: Path,
+    head_clc: Path,
+    root: Path,
+    jobs: list[Job],
+    work: Path,
+    ignore_line_directives: bool = False,
+) -> Report:
+    """Run every job with both compilers and compare the outcomes.
+
+    `ignore_line_directives` is passed to every comparison, so `#line `
+    directives in the emitted C are dropped on both sides when it is set.
+    """
     report = Report()
     for job in jobs:
         base = run_job(base_clc, root, job, work / "base")
@@ -216,7 +275,7 @@ def diff_all(base_clc: Path, head_clc: Path, root: Path, jobs: list[Job], work: 
             # A signal death or a timeout is no compiler verdict, even when
             # both sides agree on it.
             report.failures.append(job)
-        report.differences.extend(compare(job, base, head))
+        report.differences.extend(compare(job, base, head, ignore_line_directives))
     return report
 
 
@@ -262,11 +321,26 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def print_report(report: Report, base_clc: Path, head_clc: Path, base_label: str, head_label: str) -> None:
+def print_report(
+    report: Report,
+    base_clc: Path,
+    head_clc: Path,
+    base_label: str,
+    head_label: str,
+    ignore_line_directives: bool = False,
+) -> None:
+    """Print the run header, every difference and the summary line.
+
+    When `ignore_line_directives` is set, print a line stating that line
+    directives were ignored, so a saved log cannot be read as an exact
+    comparison.
+    """
     modes = ", ".join(f"{mode} {count}" for mode, count in sorted(report.per_mode.items()))
     print(f"emission-diff: base {base_label} sha256 {digest(base_clc)}")
     print(f"emission-diff: head {head_label} sha256 {digest(head_clc)}")
     print(f"emission-diff: {report.jobs} jobs ({modes})")
+    if ignore_line_directives:
+        print("emission-diff: emitted C compared with line directives ignored")
     for difference in report.differences:
         job = difference.job
         print(f"DIFF {difference.kind} {job.input} [{job.profile}, {job.mode}]\n  {difference.detail}")
@@ -288,6 +362,7 @@ def head_label(root: Path) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse the command line, run the emission diff and return its exit code."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
     run = sub.add_parser("run", help="compare a base and a head compiler")
@@ -297,6 +372,11 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--root", type=Path, default=Path.cwd())
     run.add_argument("--work", type=Path, default=Path("build/tmp/emission"))
     run.add_argument("--profiles", nargs="+", default=list(PROFILES), choices=PROFILES)
+    run.add_argument(
+        "--ignore-line-directives",
+        action="store_true",
+        help="ignore lines starting with '#line ' when comparing emitted C",
+    )
     args = parser.parse_args(argv)
 
     root = args.root.resolve()
@@ -326,10 +406,19 @@ def main(argv: list[str] | None = None) -> int:
     # read each other's files.
     outputs = Path(tempfile.mkdtemp(prefix="outputs-", dir=work))
     try:
-        report = diff_all(base_clc, head_clc, root, jobs, outputs)
+        report = diff_all(
+            base_clc, head_clc, root, jobs, outputs, ignore_line_directives=args.ignore_line_directives
+        )
     finally:
         shutil.rmtree(outputs, ignore_errors=True)
-    print_report(report, base_clc, head_clc, base_label, head_label(root))
+    print_report(
+        report,
+        base_clc,
+        head_clc,
+        base_label,
+        head_label(root),
+        ignore_line_directives=args.ignore_line_directives,
+    )
     return report.exit_code()
 
 

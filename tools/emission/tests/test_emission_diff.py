@@ -33,6 +33,7 @@ src = args[-1]
 behavior = {behavior!r}
 text = "C for " + src + "\\n"
 status = 0
+write = True
 err = "warning W10000: note\\n"
 if "argv" in behavior:
     text += "argv " + " ".join(a for a in args if a != out) + "\\n"
@@ -41,6 +42,10 @@ if "env" in behavior:
     text += "leak " + os.environ.get("EMISSION_DIFF_SENTINEL", "absent") + "\\n"
 if "c-byte" in behavior and src.endswith("b.clo"):
     text = text.replace("C for", "C fer")
+if "line-directive" in behavior and src.endswith("b.clo"):
+    text = '#line 7 "b.clo"\\n' + text
+if "no-c" in behavior and src.endswith("b.clo"):
+    write = False
 if "drop-only" in behavior and os.environ.get("CLORRAINE_FORCE_DROP_HELPERS") == "1":
     text += "extra helper\\n"
 if "json-only" in behavior and "--diagnostics=json" in args:
@@ -60,7 +65,7 @@ if "panic" in behavior and src.endswith("b.clo"):
     sys.stderr.write("thread 'main' panicked at src/x.rs:1:1\\n")
     sys.exit(101)
 sys.stderr.write(err)
-if out and status == 0:
+if out and status == 0 and write:
     open(out, "w").write(text)
 sys.exit(status)
 """
@@ -97,12 +102,25 @@ class DiffTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def run_diff(self, base: tuple[str, ...], head: tuple[str, ...], profiles=("host",)):
+    def run_diff(
+        self,
+        base: tuple[str, ...],
+        head: tuple[str, ...],
+        profiles=("host",),
+        ignore_line_directives: bool = False,
+    ):
         base_clc = write_fake(self.dir, "base-clc", base)
         head_clc = write_fake(self.dir, "head-clc", head)
         inputs = emission_diff.enumerate_inputs(self.root)
         jobs = emission_diff.plan_jobs(self.root, inputs, profiles)
-        return emission_diff.diff_all(base_clc, head_clc, self.root, jobs, self.dir / "work")
+        return emission_diff.diff_all(
+            base_clc,
+            head_clc,
+            self.root,
+            jobs,
+            self.dir / "work",
+            ignore_line_directives=ignore_line_directives,
+        )
 
     def test_agreeing_compilers_report_no_difference(self) -> None:
         report = self.run_diff((), ())
@@ -205,6 +223,68 @@ class DiffTests(unittest.TestCase):
             self.assertIn((profile, "drop-helpers"), keys)
         self.assertEqual({p for p, m in keys if m == "json"}, {"host"})
 
+    def test_line_directive_differences_are_reported_without_the_flag_and_ignored_with_it(self) -> None:
+        without = self.run_diff((), ("line-directive",))
+        self.assertIn("c", {d.kind for d in without.differences})
+        self.assertIn("#line 7", without.differences[0].detail)
+        self.assertEqual(without.exit_code(), 1)
+        with_flag = self.run_diff((), ("line-directive",), ignore_line_directives=True)
+        self.assertEqual(with_flag.differences, [])
+        self.assertEqual(with_flag.exit_code(), 0)
+
+    def test_with_ignored_line_directives_another_differing_line_is_reported(self) -> None:
+        report = self.run_diff((), ("line-directive", "c-byte"), ignore_line_directives=True)
+        c_differences = [d for d in report.differences if d.kind == "c"]
+        self.assertTrue(c_differences)
+        detail = c_differences[0].detail
+        self.assertIn("C for spec/tests/run/b.clo", detail)
+        self.assertIn("C fer spec/tests/run/b.clo", detail)
+        self.assertNotIn("#line", detail)
+        self.assertEqual(report.exit_code(), 1)
+
+    def test_with_ignored_line_directives_missing_c_status_and_stderr_are_still_reported(self) -> None:
+        missing = self.run_diff((), ("line-directive", "no-c"), ignore_line_directives=True)
+        missing_c = [d for d in missing.differences if d.kind == "c"]
+        self.assertTrue(missing_c)
+        self.assertIn("C written: base True, head False", missing_c[0].detail)
+
+        status = self.run_diff((), ("line-directive", "status"), ignore_line_directives=True)
+        self.assertIn("status", {d.kind for d in status.differences})
+
+        stderr = self.run_diff((), ("line-directive", "stderr"), ignore_line_directives=True)
+        self.assertIn("stderr", {d.kind for d in stderr.differences})
+
+    def test_main_ignores_line_directives_only_with_the_flag_and_reports_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            root = make_root(directory, INPUTS)
+            git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
+            subprocess.run(["git", "init", "-q", str(root)], check=True)
+            subprocess.run(git + ["add", "."], check=True)
+            subprocess.run(git + ["commit", "-q", "-m", "c"], check=True)
+            base = write_fake(directory, "base-clc", ())
+            head = write_fake(directory, "head-clc", ("line-directive",))
+            argv = [
+                "run",
+                "--base-clc", str(base),
+                "--head-clc", str(head),
+                "--root", str(root),
+                "--work", str(directory / "work"),
+                "--profiles", "host",
+            ]
+            exact_output = io.StringIO()
+            with contextlib.redirect_stdout(exact_output):
+                exact_code = emission_diff.main(argv)
+            self.assertEqual(exact_code, 1)
+            self.assertNotIn("line directives ignored", exact_output.getvalue())
+            ignored_output = io.StringIO()
+            with contextlib.redirect_stdout(ignored_output):
+                ignored_code = emission_diff.main(argv + ["--ignore-line-directives"])
+            self.assertEqual(ignored_code, 0)
+            text = ignored_output.getvalue()
+            self.assertNotIn("DIFF", text)
+            self.assertIn("emitted C compared with line directives ignored", text)
+
 
 class InputTests(unittest.TestCase):
     def test_inputs_cover_the_spec_trees_examples_benchmarks_and_seeds_sorted(self) -> None:
@@ -232,6 +312,31 @@ class InputTests(unittest.TestCase):
             "benchmarks/b.clo",
             "tools/fuzz/seeds/s.clo",
         })
+
+    def test_fixture_entries_are_direct_clo_files_only_while_other_directories_recurse(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(Path(tmp), {
+                "compiler/tests/fixtures/typed_c_emission/entry.clo": "",
+                "compiler/tests/fixtures/typed_c_emission/notes.txt": "",
+                "compiler/tests/fixtures/typed_c_emission/modules/side.clo": "",
+                "compiler/tests/fixtures/typed_c_emission/nested/deeper.clo": "",
+                "spec/tests/run/r.clo": "",
+                "spec/tests/run/nested/inner.clo": "",
+                "tools/fuzz/seeds/deep/seed.clo": "",
+            })
+            inputs = emission_diff.enumerate_inputs(root)
+        self.assertEqual(inputs, sorted(inputs))
+        self.assertEqual(set(inputs), {
+            "compiler/tests/fixtures/typed_c_emission/entry.clo",
+            "spec/tests/run/r.clo",
+            "spec/tests/run/nested/inner.clo",
+            "tools/fuzz/seeds/deep/seed.clo",
+        })
+
+    def test_a_missing_fixture_directory_is_not_an_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = make_root(Path(tmp), {"examples/hello.clo": ""})
+            self.assertEqual(emission_diff.enumerate_inputs(root), ["examples/hello.clo"])
 
     def test_cli_flags_are_read_from_cli_lines(self) -> None:
         self.assertEqual(emission_diff.cli_flags("// cli: --deny-warnings\nmodule m;\n"), ["--deny-warnings"])

@@ -90,11 +90,13 @@ gate-test:
 
 # Base/head emission diff: build clc at BASE (a commit) in a scratch worktree
 # and the head clc, then compare the emitted C, exit status and stderr of both
-# for every spec, example, benchmark and fuzzer-seed program on every profile.
+# for every spec, example, benchmark, fuzzer-seed and typed-C fixture program
+# on every profile. ARGS passes extra arguments to the tool, for example
+# ARGS='--ignore-line-directives'.
 emission-diff:
 	@test -n "$(BASE)" || { echo 'usage: make emission-diff BASE=<commit>'; exit 2; }
 	@mkdir -p "$(CURDIR)/build/tmp"
-	TMPDIR="$(CURDIR)/build/tmp" $(DOCKER_MAKE) exec CMD="cargo build --bin clc --quiet && python3 tools/emission/emission_diff.py run --base $(BASE)"
+	TMPDIR="$(CURDIR)/build/tmp" $(DOCKER_MAKE) exec CMD="cargo build --bin clc --quiet && python3 tools/emission/emission_diff.py run --base $(BASE)$(if $(ARGS), $(ARGS),)"
 
 emission-diff-test:
 	$(DOCKER_MAKE) exec CMD="python3 -m unittest discover -s tools/emission/tests -t tools/emission -v"
