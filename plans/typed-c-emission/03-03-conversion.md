@@ -9,16 +9,17 @@ Phases 4 to 6 replace `String` results by tree nodes, one module at a time. Ever
 
 ## 1. Bridges (AR-14)
 
-- `CExpr::Verbatim(String)` and `CStmt::Verbatim(String)`: text from an unconverted callee inside a tree.
-- `render(&CExpr) -> String`: a converted callee used by an unconverted caller.
+- **Text → tree**: `CExpr::Verbatim(String)` and `CStmt::Verbatim(String)`, for text from an unconverted callee.
+- **Tree → text**: `bridge_text` for an expression, a type or declarator, and an identifier, for an unconverted caller.
 
-A source test holds the number of uses of each and fails when it grows. Phase 6 deletes both.
+Conversion runs bottom-up, so the number of bridge uses rises before it falls. The rule is therefore by file. A fixture lists the converted files and only grows; a file joins it at its last step in §2. An implementation test checks at every step that `bridge_text` appears only in files not on the list and `Verbatim` only in files on it. A converted function that still has unconverted callers keeps a text entry point beside its tree form, which wraps the text in `Verbatim` itself. Phase 6 deletes the bridges and these entry points.
 
 ## 2. Order
 
 | Phase | Step | Files under `codegen/` |
 |---|---|---|
-| 4 | names and types | `types.rs`, `names.rs` |
+| 4 | statement sink, line nodes, bridges | `helpers.rs`, `codegen.rs`, `setup.rs`, `checks.rs`, `cleanup.rs` (their `push` and `#line` paths only) |
+| 4 | names, symbols and types | `types.rs`, `names.rs`, `helpers.rs`, `codegen.rs`, `../abi.rs` |
 | 4 | literals, updates, checks | `render.rs`, `updates.rs`, `checks.rs`, `expr/constants.rs` |
 | 4 | the expression cycle, entry by entry | `expr.rs`, `expr/operators.rs`, `function/views.rs`, `calls.rs`, `expr/calls.rs` |
 | 5 | releases | `drop.rs` |
@@ -31,28 +32,30 @@ A source test holds the number of uses of each and fails when it grows. Phase 6 
 | 6 | declarations | `program/{typedefs,struct_units,declarations}.rs` |
 | 6 | helpers, hooks, entry, driver | `program.rs`, `program/bodies.rs`, `setup.rs`, `test_support.rs` |
 
+The sink comes first. Statement emitters return nothing: they append through `push`, blocks span modules, and `#line` skips a repeated line at emission time. The first step replaces `out` and `push` by a sink of nodes, with a nested form and a discarding form for the first walk. An unconverted `push` adds a `CStmt::Verbatim` line; the wrapping happens inside `ctree`. Both line-directive helpers add line nodes, so one memory owns every directive from that step on.
+
 Files that only query (`plan.rs`, `init.rs`, `function/unread.rs`, `program/init_helpers.rs`) change only their inputs in phase 2.
 
 ## 3. Rules for every step
 
-1. The two walks stay (AR-16). `push` becomes a statement sink; the first walk's sink discards.
-2. A text comparison becomes `same_c` or `same_object` with the same sides (AR-15).
-3. A text-shape test becomes a node test: `suffix_base` asks for a dereference or address node, the trailing-`*` test asks the declarator.
+1. The two walks stay (AR-16), and so does the flag that `cleanup/returns.rs` reads to tell them apart.
+2. A text comparison becomes the operation listed for it in [03-02](03-02-c-tree.md) §6.
+3. A text-shape test becomes a node test: `suffix_base` asks for a dereference or address node, the trailing-`*` test asks the declarator. On a `Verbatim` node it keeps today's text test until the bridges are gone.
 4. Emitted-C pins do not change.
-5. The step ends with `make emission-diff BASE=<G4 baseline commit>` at 0 differences, also with `--inputs` on the fixture set, and its own commit.
+5. The step ends with `make emission-diff BASE=<G4 baseline commit>` at 0 differences, which includes the fixture set, and its own commit.
 
 ## 4. End state (RD-04 AC2)
 
-`format!`, `write!` and `push_str` appear in `clc-cbackend` only in `ctree/print.rs`, `ctree/ident.rs`, and these non-C uses, which the source test lists:
+`format!`, `write!`, `writeln!` and `push_str` appear in the non-test code of `clc-cbackend` only in `ctree/print.rs`, `ctree/ident.rs`, and these uses, which the source test lists by function:
 
 | Site | Text |
 |---|---|
 | `setup.rs`, `program/typedefs.rs` | `E11101` message |
 | `function/entry.rs` | `W10004` message |
-| `cleanup.rs` and other panics | internal error text |
-| `setup.rs` | joined shim text for the reserved-name scan |
+| `names.rs` (`spelled_type`) | the lookup key for the committed built-in table |
+| `setup.rs` | joined shim text for the reserved-name scan; the runtime file name of a suffix piece |
 
-`abi.rs` returns fixed type names, which `ident` wraps.
+A `panic!` that formats an internal error is allowed anywhere, because its text never reaches C.
 
 ## Error Handling
 

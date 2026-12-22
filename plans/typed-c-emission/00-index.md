@@ -1,7 +1,7 @@
 # Typed C emission and `clc-ir` (G4, RD-04) Implementation Plan
 
 > **Feature**: The C backend reads only the IR and prints through one typed C tree; the IR becomes the crate `clc-ir`
-> **Status**: Planning Complete
+> **Status**: Planning Complete, preflighted ([report](00-preflight-report.md))
 > **Created**: 2026-12-22
 > **Implements**: RD-04
 > **Tracking issue**: gh:147
@@ -12,7 +12,7 @@
 
 G1 put the C backend behind a facade, G2 moved drops into the plan, and G3 moved order and runtime checks into the IR. The backend still builds C from strings at 622 `format!` sites, still looks up names, types and declarations in the front end, and in ten places compares rendered text to decide ownership work.
 
-This plan replaces those lookups by records, then the strings by a small C tree with one printer, then the facade by the crate `clc-ir`. The emitted C stays byte-identical through all of that. One switch phase then makes nine listed changes: declaration order (#198, #125), names, zero values, nulls, trigraphs and `#line`.
+This plan replaces those lookups by records, then the strings by a small C tree with one printer, then the facade by the crate `clc-ir`. The emitted C stays byte-identical through all of that. One switch phase then makes eight listed changes: declaration order (#198, #125), names, zero values, nulls, trigraphs and `#line`.
 
 It closes #45 and phase 4 of #147, and unblocks #50.
 
@@ -20,7 +20,7 @@ It closes #45 and phase 4 of #147, and unblocks #50.
 
 **Original goal:** RD-04: the backend reads only the IR and prints C through a typed tree; `clc-cbackend` depends only on `clc-ir`.
 **Smallest viable design:** move the existing vocabulary and IR data into `clc-ir`, project the facts the emitter still looks up into records, and convert the existing emitter module by module to one small tree and printer.
-**Excluded machinery:** a parallel second emitter, a builders crate, per-operand target records (AR-34).
+**Excluded machinery:** a parallel second emitter, a builders crate, per-operand target records, a Cargo feature for plan construction, a precedence validator (AR-34).
 **Approved complexity:** None beyond RD-04 (the crate, tree and printer are its requirements).
 
 ## Planning Coverage
@@ -56,9 +56,10 @@ It closes #45 and phase 4 of #147, and unblocks #50.
 | 03-01 | [IR records](03-01-ir-records.md) | Declarations, resolutions, emitter input |
 | 03-02 | [C tree](03-02-c-tree.md) | Nodes, identifiers, printer, bound |
 | 03-03 | [Conversion](03-03-conversion.md) | Bridges, order, rules, end state |
-| 03-04 | [Crate split and switch](03-04-crate-split-and-switch.md) | `clc-ir`, `build`, S1–S9, declaration order |
+| 03-04 | [Crate split and switch](03-04-crate-split-and-switch.md) | `clc-ir`, `build`, S1–S8, declaration order, zero values |
 | 07 | [Testing Strategy](07-testing-strategy.md) | Specification cases and test files |
 | 99 | [Execution Plan](99-execution-plan.md) | Phases and task checklist |
+| PF | [Preflight report](00-preflight-report.md) | Findings and their resolutions |
 
 ## Quick Reference
 
@@ -66,9 +67,9 @@ It closes #45 and phase 4 of #147, and unblocks #50.
 
 ```c
 /* struct S { x: u8; f: func(S[][2]): u8; } after the switch */
-typedef struct ClSlice_S__2 ClSlice_S__2;
-struct ClS { u8 x; u8 (*f)(ClSlice_S__2); };
-struct ClSlice_S__2 { ClS (*ptr)[2]; usize len; };
+typedef struct ClSlice_arr2_S ClSlice_arr2_S;
+struct ClS { u8 x; u8 (*f)(ClSlice_arr2_S); };
+struct ClSlice_arr2_S { ClS (*ptr)[2]; usize len; };
 ```
 
 ### Key Decisions
@@ -79,17 +80,18 @@ struct ClSlice_S__2 { ClS (*ptr)[2]; usize len; };
 | Spec tests (owner) | five files may change, named in AR-03 |
 | Re-batched wrong results (owner) | correctness batch before B2 (AR-04) |
 | Names | per-module callee and value resolutions (AR-05) |
-| Conversion | bottom-up, two counted bridges (AR-14) |
-| Equality | "prints the same", never derived (AR-15) |
-| Plan construction | hidden behind a feature-gated `clc_ir::build` (AR-12) |
+| Conversion | bottom-up; bridges allowed by a list of converted files (AR-14) |
+| Equality | "prints the same", for good; never derived (AR-15) |
+| Plan construction | in `clc_ir::build`, which the boundary test bans in the backend (AR-12) |
+| Re-batched | #148, #218 and #348 go to the correctness batch (AR-40) |
 
 ## Specialist Agents
 
 | Role | Kind | Use | AR Ref |
 |---|---|---|---|
 | correctness-reviewer | reviewer | every phase | AR-33 |
-| memory-safety-auditor | reviewer | phases 2 and 4–8 | AR-33 |
-| emission-integrity-auditor | reviewer | phases 2 and 4–8 | AR-33 |
+| memory-safety-auditor | reviewer | phases 2–8 | AR-33 |
+| emission-integrity-auditor | reviewer | phases 2–8 | AR-33 |
 | semantics-reviewer | reviewer | phase 8 | AR-33 |
 
 No new specialist: the four installed roles cover the IR, emission, ownership and language surfaces. `amiga-platform-reviewer` is not triggered.
@@ -99,5 +101,6 @@ _Detection evidence: `AGENTS.md` review dispatch; the modification set holds no 
 ## Related Files
 
 - New: `compiler/ir/`, `compiler/cbackend/src/codegen/ctree/`, `compiler/front/src/ops.rs`, `compiler/front/src/ir/{decls,declarations,resolutions}.rs`, four test files
-- Changed: `compiler/cbackend/src/codegen*`, `compiler/front/src/{ir*,types*}`, `compiler/src/{lib,driver}.rs`, `tools/emission/`, `tools/gate/`, `Makefile`
+- Moved to `compiler/ir/`: `compiler/front/src/{span,diag,profile}.rs`, `diag/registry.rs`, the IR and plan data, the type vocabulary
+- Changed: `compiler/cbackend/src/{codegen*,abi.rs}`, `compiler/front/src/{ir*,types*,ast/,token.rs,borrow.rs,own/call.rs}`, `compiler/src/{lib,driver}.rs`, the four manifests, `tools/{emission,gate,assessment}/`, `Makefile`, the tests named in [99](99-execution-plan.md), the documents in [03-04](03-04-crate-split-and-switch.md) §3
 - Deleted: `compiler/front/src/backend.rs`, `compiler/front/src/backend/ALLOWLIST`
