@@ -45,6 +45,20 @@ Never run them during plan execution, and never act on a report without the
 owner choosing the proposals. When the plain word `advise` arrives in chat,
 follow `.opencode/commands/advise.md`.
 
+## Engineering estimates
+
+Always include an engineering effort estimate when proposing, planning,
+triaging, or summarizing work. Use the roadmap scale:
+
+- **S** — trivial task or mini-plan (up to about 5 tasks)
+- **M** — one small plan (about 10–15 tasks)
+- **L** — one full plan (about 20–40 tasks)
+- **X** — two or three plans or a multi-phase plan
+- **XL** — a program of several plans with its own release
+
+If an item sits between sizes, state the larger size and why. Estimate scope,
+not calendar time.
+
 <!-- CODEOPS-PROJECT:START -->
 ## Project
 
