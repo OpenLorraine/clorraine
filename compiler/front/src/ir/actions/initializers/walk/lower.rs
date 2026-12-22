@@ -8,7 +8,8 @@
 use super::super::{InitSlot, SlotId, SlotKind, SlotOrigin};
 use super::value::{intrinsic_name, At, Role, K, V};
 use super::Walker;
-use crate::ast::{Expr, ExprKind, IntrinsicArg, Mode, TemplatePiece};
+use crate::ast::{Expr, ExprKind, IntrinsicArg, TemplatePiece};
+use crate::ops::Mode;
 use crate::own::OperandClass;
 use crate::span::Span;
 use crate::types::{Ty, TyKind};

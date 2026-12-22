@@ -21,7 +21,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use self::value::{collect_fill_rows, fills_element_wise, pinned, pure, view_select, Local, Role, Select, K, V};
 use super::{InitClear, InitEmptying, InitPin, InitSave, InitSlot, SlotId, SlotKind, SlotOrigin};
-use crate::ast::{BinaryOp, Expr, Mode};
+use crate::ast::Expr;
+use crate::ops::{BinaryOp, Mode};
 use crate::load::{Loaded, Module};
 use crate::own::OperandClass;
 use crate::sema::SemaOutput;

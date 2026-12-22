@@ -28,7 +28,7 @@
 //! is also the unit-test surface: a test can build a small function and pin
 //! its block and statement shape without involving the C emitter.
 
-use crate::ast::{BinaryOp, Mode, ScalarType, UnaryOp};
+use crate::ops::{BinaryOp, Mode, ScalarType, UnaryOp};
 use crate::span::Span;
 use crate::types::{Ty, TyKind};
 

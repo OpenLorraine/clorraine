@@ -16,7 +16,7 @@ use super::ops::{saved, Fill, Step};
 use super::recipes::Coverage;
 use super::state::{Key, Places, LIVE, MOVED};
 use super::{Invariant, Violation};
-use crate::ast::BinaryOp;
+use crate::ops::BinaryOp;
 use crate::ir::actions::{ArmEntry, ArmPlan, Operation, Target};
 use crate::ir::concrete::OperandSite;
 use crate::ir::ValueKind;

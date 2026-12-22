@@ -3,7 +3,7 @@
 
 use super::value::{float_to_integer, index_in_range, pure, safe_divisor, K, V};
 use super::Walker;
-use crate::ast::{BinaryOp, UnaryOp};
+use crate::ops::{BinaryOp, UnaryOp};
 use crate::own::{pin_positions, OperandClass};
 use crate::types::TyKind;
 

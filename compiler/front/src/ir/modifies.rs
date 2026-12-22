@@ -9,7 +9,7 @@
 //! store (#324, #325). The planner and the C emitter ask the same question
 //! through [`arm_may_modify`], each with its own type and signature facts.
 
-use crate::ast::{Mode, UnaryOp};
+use crate::ops::{Mode, UnaryOp};
 use crate::types::TyKind;
 
 use super::{Place, Projection, Value, ValueKind};

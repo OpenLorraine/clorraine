@@ -13,7 +13,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::ast::{Expr, ExprKind, Mode, ScalarType};
+use crate::ast::{Expr, ExprKind};
+use crate::ops::{Mode, ScalarType};
 
 pub(crate) mod facts;
 mod keys;
@@ -1179,7 +1180,7 @@ pub fn int_literal_value(expr: &Expr) -> Option<i128> {
     match &expr.kind {
         ExprKind::Int(value, _) => Some(*value as i128),
         ExprKind::Unary {
-            op: crate::ast::UnaryOp::Neg,
+            op: crate::ops::UnaryOp::Neg,
             operand,
         } => match &operand.kind {
             ExprKind::Int(value, _) => Some(-(*value as i128)),

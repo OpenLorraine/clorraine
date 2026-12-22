@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use super::super::SlotOrigin;
-use crate::ast::{BinaryOp, Expr, ExprKind, Mode, UnaryOp};
+use crate::ast::{Expr, ExprKind};
+use crate::ops::{BinaryOp, Mode, UnaryOp};
 use crate::own::{pin_positions, OperandClass};
 use crate::span::Span;
 use crate::types::{Ty, TyKind};

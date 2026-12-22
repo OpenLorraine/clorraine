@@ -321,7 +321,7 @@ impl Planner<'_, '_, '_> {
                 self.consumes_saved(base, saved, materialized) || self.consumes_saved(index, saved, materialized)
             }
             ValueKind::Unary { op, operand } => {
-                (matches!(op, crate::ast::UnaryOp::Deref) && self.owns(&self.value_type(value)))
+                (matches!(op, crate::ops::UnaryOp::Deref) && self.owns(&self.value_type(value)))
                     || self.consumes_saved(operand, saved, materialized)
             }
             ValueKind::Len { value: inner, .. } => {
@@ -726,7 +726,7 @@ fn is_addressable(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Aggregate => true,
         ValueKind::Unary {
-            op: crate::ast::UnaryOp::Deref,
+            op: crate::ops::UnaryOp::Deref,
             ..
         } => true,
         ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => is_addressable(base),
@@ -757,14 +757,14 @@ fn raw_alias_targets(value: &Value, aliases: &[(Place, Place)]) -> Vec<Place> {
             targets
         }
         ValueKind::Unary {
-            op: crate::ast::UnaryOp::AddressOf,
+            op: crate::ops::UnaryOp::AddressOf,
             operand,
         } => {
             if let Some(place) = super::exits::projected_place(operand) {
                 return vec![place];
             }
             if let ValueKind::Unary {
-                op: crate::ast::UnaryOp::Deref,
+                op: crate::ops::UnaryOp::Deref,
                 operand: pointer,
             } = &operand.kind
             {

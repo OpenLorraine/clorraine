@@ -31,7 +31,8 @@ mod walk;
 
 use super::moves::{InitMove, MoveSource, MoveStrategy};
 use super::recipes::{self, RecipeId, RecipeTable};
-use crate::ast::{Expr, ExprKind, Item, Mode};
+use crate::ast::{Expr, ExprKind, Item};
+use crate::ops::Mode;
 use crate::load::{Loaded, Module};
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;

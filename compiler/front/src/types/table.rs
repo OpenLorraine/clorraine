@@ -10,9 +10,8 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::ast::{
-    CallableBound, Expr, Item, Mode, QualifiedName, ScalarType, Type, TypeKind, TypeParam,
-};
+use crate::ast::{CallableBound, Expr, Item, QualifiedName, Type, TypeKind, TypeParam};
+use crate::ops::{Mode, ScalarType};
 use crate::consts::ConstFolder;
 use crate::load::Loaded;
 use crate::span::Span;
@@ -43,7 +42,7 @@ pub struct FuncSig {
     /// The checker keeps the modes so a call can tell a `take` argument, which
     /// moves its value, from a lend. A signature rebuilt from a function
     /// pointer type has no declaration, so its mode list is empty.
-    pub modes: Vec<crate::ast::Mode>,
+    pub modes: Vec<crate::ops::Mode>,
     /// Return type.
     pub returns: Ty,
     /// The function's generic parameters, each with its optional callable bound.
@@ -925,8 +924,8 @@ fn resolve_pending(ty: &Type, type_params: &[String], table: &TypeTable, module:
 }
 
 /// The byte width of a scalar.
-pub(super) fn scalar_size(scalar: crate::ast::ScalarType) -> Option<usize> {
-    use crate::ast::ScalarType;
+pub(super) fn scalar_size(scalar: crate::ops::ScalarType) -> Option<usize> {
+    use crate::ops::ScalarType;
     match scalar {
         ScalarType::I8 | ScalarType::U8 | ScalarType::Bool => Some(1),
         ScalarType::I16 | ScalarType::U16 => Some(2),
@@ -1188,7 +1187,7 @@ fn resolve_named(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ast::ScalarType;
+    use crate::ops::ScalarType;
     use crate::diag::Diagnostics;
     use crate::parse::Parser;
     use crate::span::SourceMap;

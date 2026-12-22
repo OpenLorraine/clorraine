@@ -12,7 +12,7 @@
 use super::flow::{projected_place, Checker};
 use super::state::{Places, Root, MOVED, RELEASED, TRANSFERRED};
 use super::{Invariant, Violation};
-use crate::ast::{BinaryOp, UnaryOp};
+use crate::ops::{BinaryOp, UnaryOp};
 use crate::ir::concrete::{statement_operands, terminator_operands, value_children, OperandSite, Position};
 use crate::ir::{BlockId, Place, PlaceBase, Projection, Statement, Value, ValueKind};
 

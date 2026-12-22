@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::UnaryOp;
+use crate::ops::UnaryOp;
 use crate::ir::concrete::{for_each_operand, OperandSite, Position};
 use crate::ir::{Function, Place, PlaceBase, Projection, Statement, TempId, Terminator, Value, ValueKind};
 

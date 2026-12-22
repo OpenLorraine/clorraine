@@ -46,7 +46,7 @@ impl Checker<'_> {
             Target::Pointee(site) => {
                 let value = self.value_at(site.block, site.position, &site.path)?;
                 match &value.kind {
-                    ValueKind::Unary { op: crate::ast::UnaryOp::AddressOf, operand } => {
+                    ValueKind::Unary { op: crate::ops::UnaryOp::AddressOf, operand } => {
                         projected_place(operand).map(|place| self.slots.place_type(&place))
                     }
                     // Built storage has the type of the literal or field
@@ -234,7 +234,7 @@ impl SiteRun<'_, '_> {
                 Statement::Move { target, source } if target != source => Some(target.clone()),
                 Statement::Call { result: Some(target), .. } => Some(target.clone()),
                 Statement::StorePointer { pointer, .. } => match &pointer.kind {
-                    ValueKind::Unary { op: crate::ast::UnaryOp::AddressOf, operand } => projected_place(operand),
+                    ValueKind::Unary { op: crate::ops::UnaryOp::AddressOf, operand } => projected_place(operand),
                     _ => None,
                 },
                 _ => None,

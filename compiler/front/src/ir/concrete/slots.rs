@@ -305,11 +305,11 @@ impl Slots<'_, '_> {
         match &value.kind {
             ValueKind::Member { base, name } => known(self.field_type(&self.value_type(base), name)),
             ValueKind::Unary {
-                op: crate::ast::UnaryOp::AddressOf,
+                op: crate::ops::UnaryOp::AddressOf,
                 operand,
             } => self.value_type(operand),
             ValueKind::Unary {
-                op: crate::ast::UnaryOp::Deref,
+                op: crate::ops::UnaryOp::Deref,
                 operand,
             } => match self.value_type(operand).kind {
                 TyKind::Raw(inner) => (*inner).clone(),

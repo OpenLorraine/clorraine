@@ -12,7 +12,7 @@
 //! cloned builder discards its records with it, and a lifted lambda's builder
 //! carries its own records.
 
-use crate::ast::Mode;
+use crate::ops::Mode;
 use crate::ir::{BlockId, Function, Place, Release, ScopeId, TempId};
 use crate::types::Ty;
 

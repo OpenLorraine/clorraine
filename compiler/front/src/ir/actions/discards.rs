@@ -12,7 +12,7 @@
 //! the caller's storage.
 
 use super::{Operation, Planner, PlanningError, Target};
-use crate::ast::UnaryOp;
+use crate::ops::UnaryOp;
 use crate::ir::concrete::OperandSite;
 use crate::ir::{Value, ValueKind};
 use crate::types::TyKind;

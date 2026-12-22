@@ -6,7 +6,7 @@
 //! placeholder expressions parsed so later stages can type and lower them.
 
 use crate::span::Span;
-pub use crate::token::Radix;
+pub use crate::ops::{AssignOp, BinaryOp, Mode, Radix, ScalarType, UnaryOp};
 
 mod expr;
 
@@ -118,19 +118,6 @@ pub struct FuncDecl {
     pub body: Block,
     /// Span of the whole declaration.
     pub span: Span,
-}
-
-/// A parameter or a call-site marker.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Mode {
-    /// No mode written.
-    None,
-    /// `const` read-only lend.
-    Const,
-    /// `borrow` writable lend.
-    Borrow,
-    /// `take` ownership transfer.
-    Take,
 }
 
 /// One function parameter.
@@ -353,33 +340,6 @@ pub enum TypeKind {
     },
     /// Placeholder for a failed parse; the parser already recorded an error.
     Error,
-}
-
-/// The fixed-width scalar types.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ScalarType {
-    /// `i8`
-    I8,
-    /// `i16`
-    I16,
-    /// `i32`
-    I32,
-    /// `u8`
-    U8,
-    /// `u16`
-    U16,
-    /// `u32`
-    U32,
-    /// `f32`
-    F32,
-    /// `f64`
-    F64,
-    /// `bool`
-    Bool,
-    /// `usize`
-    Usize,
-    /// `isize`
-    Isize,
 }
 
 /// One bracketed extent; the size is absent for a slice view.

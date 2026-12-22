@@ -7,7 +7,7 @@
 //! The front end decides the wrapper and trampoline facts here, so the emitter
 //! only spells the C declarations and bodies the plan names.
 
-use crate::ast::Mode;
+use crate::ops::Mode;
 use crate::types::{ClosureTy, Ty};
 
 /// One capturing callback a hook wrapper installs for a call.

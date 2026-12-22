@@ -257,7 +257,7 @@ fn an_update_operator_in_a_value_is_nested() {
             **left = Value::new(
                 ty,
                 ValueKind::Unary {
-                    op: crate::ast::UnaryOp::PostIncrement,
+                    op: crate::ops::UnaryOp::PostIncrement,
                     operand,
                 },
             );

@@ -159,7 +159,7 @@ impl ParameterForms {
 
     /// How a formal of concrete type `ty` and mode `mode` is passed; the same
     /// answer [`parameter_form`] gives for a type the program spells.
-    pub fn form(&self, ty: &Ty, mode: crate::ast::Mode) -> ParameterForm {
+    pub fn form(&self, ty: &Ty, mode: crate::ops::Mode) -> ParameterForm {
         form_of(ty, mode, |ty| self.lent_in_place.contains(&types::type_key(ty)))
     }
 }
@@ -1169,13 +1169,13 @@ fn collect_structs(ty: &Ty, found: &mut BTreeMap<String, Ty>) {
 /// and a `borrow` of a struct that cannot be copied is lent in place; both
 /// pass the caller's address. Every other formal is passed by value, and a
 /// fixed array decays to its address in C either way.
-pub fn parameter_form(types: &TypeTable, ty: &Ty, mode: crate::ast::Mode) -> ParameterForm {
+pub fn parameter_form(types: &TypeTable, ty: &Ty, mode: crate::ops::Mode) -> ParameterForm {
     form_of(ty, mode, |ty| !types.duplicable(ty))
 }
 
 /// The passing form of a formal, given which struct types are lent in place.
-fn form_of(ty: &Ty, mode: crate::ast::Mode, lent_in_place: impl Fn(&Ty) -> bool) -> ParameterForm {
-    let pointer = mode == crate::ast::Mode::Borrow
+fn form_of(ty: &Ty, mode: crate::ops::Mode, lent_in_place: impl Fn(&Ty) -> bool) -> ParameterForm {
+    let pointer = mode == crate::ops::Mode::Borrow
         && (ty.nullable || (matches!(ty.kind, crate::types::TyKind::Struct(..)) && lent_in_place(ty)));
     if pointer {
         ParameterForm::ByPointer

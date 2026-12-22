@@ -215,8 +215,8 @@ impl<'a> Types<'a> {
 /// Syntax the backend reads from declarations and initializers.
 pub mod ast {
     pub use crate::ast::Arg;
-    pub use crate::ast::AssignOp;
-    pub use crate::ast::BinaryOp;
+    pub use crate::ops::AssignOp;
+    pub use crate::ops::BinaryOp;
     pub use crate::ast::Block;
     pub use crate::ast::CallableBound;
     pub use crate::ast::Capture;
@@ -245,10 +245,10 @@ pub mod ast {
     pub use crate::ast::LambdaBody;
     pub use crate::ast::LambdaParam;
     pub use crate::ast::LetStmt;
-    pub use crate::ast::Mode;
+    pub use crate::ops::Mode;
     pub use crate::ast::Param;
     pub use crate::ast::QualifiedName;
-    pub use crate::ast::ScalarType;
+    pub use crate::ops::ScalarType;
     pub use crate::ast::Stmt;
     pub use crate::ast::StructDecl;
     pub use crate::ast::StructField;
@@ -259,7 +259,7 @@ pub mod ast {
     pub use crate::ast::Type;
     pub use crate::ast::TypeKind;
     pub use crate::ast::TypeParam;
-    pub use crate::ast::UnaryOp;
+    pub use crate::ops::UnaryOp;
     pub use crate::ast::WhileStmt;
 }
 
@@ -457,7 +457,7 @@ pub mod profile {
 
 /// Lexical facts the syntax tree carries.
 pub mod token {
-    pub use crate::token::Radix;
+    pub use crate::ops::Radix;
 }
 
 /// View and lend classification.

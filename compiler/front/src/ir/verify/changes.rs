@@ -17,7 +17,7 @@
 
 use super::flow::Checker;
 use super::recipes::owns;
-use crate::ast::{Mode, UnaryOp};
+use crate::ops::{Mode, UnaryOp};
 use crate::ir::{Place, Projection, Value, ValueKind};
 use crate::types::{CaptureMode, TyKind};
 

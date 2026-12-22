@@ -13,7 +13,7 @@
 //! from a bottom-up pass over a generic instance, so no measure recurses
 //! through a chain of struct declarations.
 
-use crate::ast::ScalarType;
+use crate::ops::ScalarType;
 use crate::profile::Profile;
 
 use super::table::{scalar_size, TypeTable};

@@ -5,7 +5,7 @@
 //! whether a value names storage that a runtime alias comparison can address.
 //! They read the graph only, never a concrete type.
 
-use crate::ast::UnaryOp;
+use crate::ops::UnaryOp;
 use crate::ir::{Place, PlaceBase, Value, ValueKind};
 use crate::types::TyKind;
 

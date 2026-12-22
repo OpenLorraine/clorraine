@@ -177,7 +177,7 @@ fn instances_deduplicate_by_function_and_type_arguments() {
     assert!(!mono.record(first.clone()));
     assert!(mono.record(Instance {
         function: "identity".to_owned(),
-        args: vec![crate::types::Ty::scalar(crate::ast::ScalarType::U8)],
+        args: vec![crate::types::Ty::scalar(crate::ops::ScalarType::U8)],
     }));
     assert_eq!(mono.instances().len(), 2);
     assert_eq!(first.dedupe_key(), "identity<i32>");

@@ -7,7 +7,7 @@
 //! and the emitter builds the matching callable and symbol names from it.
 
 use super::{ClosureTy, Ty, TyKind};
-use crate::ast::Mode;
+use crate::ops::Mode;
 
 /// The stable key of a closure type.
 ///

@@ -3,6 +3,7 @@
 //! These types are the interface between the lexer and the parser. They carry
 //! no scanning logic; see [`crate::lex`] for the scanner that produces them.
 
+pub use crate::ops::Radix;
 use crate::span::Span;
 
 /// The 50 reserved keywords.
@@ -200,21 +201,6 @@ pub enum TemplatePart {
     Literal(Vec<u8>),
     /// Source span of a placeholder expression, between its braces.
     Placeholder(Span),
-}
-
-/// The radix an integer literal was written in.
-///
-/// The value alone cannot say: `0xFFFFFFFF` and `4294967295` are the same
-/// number, but only a decimal literal is held to its default `i32` type, while
-/// a hex or binary literal keeps its full-width bit pattern.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Radix {
-    /// Written in decimal, or built by the compiler.
-    Decimal,
-    /// Written with a `0x` prefix.
-    Hex,
-    /// Written with a `0b` prefix.
-    Binary,
 }
 
 /// Token classification.

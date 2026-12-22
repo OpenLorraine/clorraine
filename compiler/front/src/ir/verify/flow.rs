@@ -16,7 +16,7 @@ use super::sites::SiteRun;
 use super::state::{Key, Places, Root, LENT, LIVE};
 use super::work::Work;
 use super::{Invariant, Violation};
-use crate::ast::{Mode, UnaryOp};
+use crate::ops::{Mode, UnaryOp};
 use crate::ir::actions::{BodyPlan, Target};
 use crate::ir::concrete::{statement_operands, terminator_operands, value_children, ConcreteBody, OperandSite, Position, Slots};
 use crate::ir::origins::{self, Lifetime, Owner, Role};

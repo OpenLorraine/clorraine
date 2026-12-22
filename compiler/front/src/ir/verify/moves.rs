@@ -67,7 +67,7 @@ fn expected_source(value: &Value, site: &OperandSite) -> MoveSource {
             ValueKind::Place(place) => MoveSource::Place(place.clone()),
             ValueKind::Temp(temp) => MoveSource::Temp(*temp),
             ValueKind::Unary {
-                op: crate::ast::UnaryOp::Deref,
+                op: crate::ops::UnaryOp::Deref,
                 ..
             } => {
                 let mut operand = site.clone();
@@ -108,11 +108,11 @@ fn pointer_root_place(value: &Value) -> Option<&crate::ir::Place> {
         ValueKind::Place(place) => Some(place),
         ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => pointer_root_place(base),
         ValueKind::Unary {
-            op: crate::ast::UnaryOp::Deref,
+            op: crate::ops::UnaryOp::Deref,
             operand,
         }
         | ValueKind::Unary {
-            op: crate::ast::UnaryOp::AddressOf,
+            op: crate::ops::UnaryOp::AddressOf,
             operand,
         } => pointer_root_place(operand),
         _ => None,

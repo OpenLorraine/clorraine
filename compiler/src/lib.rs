@@ -10,7 +10,7 @@
 
 pub use clc_cbackend::{abi, codegen, shim};
 pub use clc_front::{
-    analysis, ast, backend, borrow, consts, diag, ffi, init_graph, ir, lex, load, own, parse, profile, resolve, sema, span,
+    analysis, ast, backend, borrow, consts, diag, ffi, init_graph, ir, lex, load, ops, own, parse, profile, resolve, sema, span,
     stack, stdlib, token, types,
 };
 

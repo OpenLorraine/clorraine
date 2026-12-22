@@ -297,7 +297,7 @@ fn check_pure(
             check_pure(function, at, operand, &ctx.child(0))
         }
         ValueKind::Binary { op, left, right } => {
-            if matches!(op, crate::ast::BinaryOp::Div | crate::ast::BinaryOp::Rem) {
+            if matches!(op, crate::ops::BinaryOp::Div | crate::ops::BinaryOp::Rem) {
                 return Err(nested(function, at));
             }
             check_pure(function, at, left, &ctx.child(0))?;

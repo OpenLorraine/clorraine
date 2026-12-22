@@ -19,7 +19,7 @@ fn int_literal(value: u64) -> Expr {
 fn negated(operand: Expr) -> Expr {
     Expr {
         kind: ExprKind::Unary {
-            op: crate::ast::UnaryOp::Neg,
+            op: crate::ops::UnaryOp::Neg,
             operand: Box::new(operand),
         },
         span: span(),

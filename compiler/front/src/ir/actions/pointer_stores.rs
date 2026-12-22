@@ -168,7 +168,7 @@ impl Planner<'_, '_, '_> {
 fn pointee_place(pointer: &Value) -> Option<Place> {
     match &pointer.kind {
         ValueKind::Unary {
-            op: crate::ast::UnaryOp::AddressOf,
+            op: crate::ops::UnaryOp::AddressOf,
             operand,
         } => super::exits::projected_place(operand),
         _ => None,

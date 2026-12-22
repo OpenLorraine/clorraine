@@ -34,7 +34,8 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{EnumDecl, Expr, ExprKind, IntrinsicArg, Item, ScalarType, StructDecl, Type, TypeKind};
+use crate::ast::{EnumDecl, Expr, ExprKind, IntrinsicArg, Item, StructDecl, Type, TypeKind};
+use crate::ops::ScalarType;
 use crate::consts::ConstFolder;
 use crate::load::{DeclKind, Loaded, Module};
 

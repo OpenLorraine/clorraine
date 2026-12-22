@@ -13,7 +13,7 @@
 
 use super::recipes::{owns, same_type, Coverage};
 use super::{Invariant, Violation};
-use crate::ast::Mode;
+use crate::ops::Mode;
 use crate::ir::actions::{ActionPlan, InitializerPlan, SlotId, SlotKind};
 use crate::types::TypeTable;
 

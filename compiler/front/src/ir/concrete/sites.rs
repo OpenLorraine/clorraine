@@ -169,7 +169,7 @@ pub fn address_taken_roots(function: &Function) -> Vec<crate::ir::PlaceBase> {
             return;
         }
         if let ValueKind::Unary {
-            op: crate::ast::UnaryOp::AddressOf,
+            op: crate::ops::UnaryOp::AddressOf,
             operand,
         } = &value.kind
         {
