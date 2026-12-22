@@ -129,7 +129,7 @@ Examples include:
   that each wrap the previous binding's inferred type grows compile time and
   output size faster than the source (issue #159).
 - A local or zero literal of a chain of a few thousand nested structs is
-  slow for GCC to build and fails the strict build (issue #190); the chain's
+  slow for GCC to build and fails the strict build (issue #355); the chain's
   definitions alone build in close to linear time.
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
@@ -271,6 +271,20 @@ Examples include:
   build (issue #221).
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared
   `cl_text_unknown`; `c.v + 2` works (issue #223).
+- A string literal loses some bytes: `\xE9` and other bytes that are not
+  UTF-8 become U+FFFD, and the text ends at a `\0` (issue #347); a C
+  trigraph such as `"a??=b"` fails the strict C build (issue #346).
+- A user function named like a runtime helper can receive the compiler's own
+  call: a `cl_assert_fail()` without parameters silently disables `assert`.
+  Do not start a function name with `cl_` (issue #348).
+- A function imported as `main` can be taken for the program's entry point
+  (issue #349), and `1e400` is accepted although it does not fit an `f64`
+  (issue #350); the C does not build.
+- A struct literal through an import alias (`import { N as M }`, then
+  `M { … }`) names an undeclared C type (issue #352).
+- A fixed array inside a function-pointer field needs its element struct
+  declared earlier (issue #353), and a fixed array of `raw T` where `T` is
+  itself an array emits a declarator that is not C (issue #354).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.
