@@ -165,7 +165,7 @@ impl Emitter<'_> {
                 type_args,
                 args,
                 receiver,
-            } => {
+            } if callee != "$cl_closure_call__" => {
                 let temp = self.unique_local("__cl_arm");
                 self.push(&format!(
                     "                {} = {};",
@@ -187,21 +187,28 @@ impl Emitter<'_> {
                 ));
                 self.emit_move_zero(&temp, ty);
             }
-            ValueKind::ClosureCall { callable, args } => {
-                let temp = self.unique_local("__cl_arm");
-                self.push(&format!(
-                    "                {} = {};",
-                    declarator(ty, &temp, self.types),
-                    self.empty_state(ty)
-                ));
-                let call = self.closure_call_with_destination(arm, callable, args, Some(&temp));
-                self.push(&format!("                {call};"));
-                self.refresh_array_save(arm, target, save);
-                self.push(&format!(
-                    "                memcpy({}, &({temp}), {});",
-                    target.address, target.bytes
-                ));
-                self.emit_move_zero(&temp, ty);
+            ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
+                if let Some((callable, call_args)) = args.split_first() {
+                    let temp = self.unique_local("__cl_arm");
+                    self.push(&format!(
+                        "                {} = {};",
+                        declarator(ty, &temp, self.types),
+                        self.empty_state(ty)
+                    ));
+                    let call = self.closure_call_with_destination(
+                        self.call_form(arm),
+                        callable,
+                        call_args,
+                        Some(&temp),
+                    );
+                    self.push(&format!("                {call};"));
+                    self.refresh_array_save(arm, target, save);
+                    self.push(&format!(
+                        "                memcpy({}, &({temp}), {});",
+                        target.address, target.bytes
+                    ));
+                    self.emit_move_zero(&temp, ty);
+                }
             }
             _ => {
                 self.refresh_array_save(arm, target, save);

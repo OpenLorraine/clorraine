@@ -71,7 +71,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // structural `len` operand, and a discarded template result.
         if matches!(
             &value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::TemplateBuild(_)
+            ValueKind::Call { .. }
         ) && self.discard_binds_owner(&value.ty)
         {
             self.bind_discarded_owner(value);
@@ -173,7 +173,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .is_some_and(|receiver| self.contains_discard_then(receiver))
                     || args.iter().any(|arg| self.contains_discard_then(arg))
             }
-            ValueKind::Text { value: inner, .. } => self.contains_discard_then(inner),
             ValueKind::IsNaN(inner) => self.contains_discard_then(inner),
             ValueKind::Len { value: inner, form: crate::ir::LenForm::Extent(_) }
                 if Self::value_has_effect_form(inner) =>
@@ -198,10 +197,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_some_and(|fill| self.contains_discard_then(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Literal(_) => false,
-                TemplatePart::Placeholder { value: inner, .. } => self.contains_discard_then(inner),
-            }),
             _ => false,
         }
     }
@@ -245,7 +240,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
                 self.materialize_discard_projection_root(value)
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
             | ValueKind::StructLit { .. }
             | ValueKind::ArrayLit { .. }
             | ValueKind::Conditional { .. } => self.materialize_guard_operand(value),
@@ -332,7 +327,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             TemplatePart::Placeholder {
                                 value: self.lower_len_operand_effects_value(inner),
                                 owned: false,
-                                form: crate::ir::TextForm::for_type(&self.ty(inner)),
                             }
                         }
                     })
@@ -340,7 +334,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 Value {
                     ty: self.ty(expr),
                     occurrence: None,
-                    kind: ValueKind::TemplateBuild(pieces),
+                    kind: self.template_call_value(pieces),
                 }
             }
             ExprKind::Member { .. } | ExprKind::Index { .. } => {
@@ -431,7 +425,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !self.discard_binds_owner(&value.ty)
             || !matches!(
                 &value.kind,
-                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+                ValueKind::Call { .. }
                     | ValueKind::StructLit { .. }
                     | ValueKind::Member { .. }
                     | ValueKind::Index { .. }
@@ -802,11 +796,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
             ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::Closure { .. } => {
+            => {
                 let settled = self.settle_branch_expression(Value::new(ty, value.kind), true, true);
                 match settled.kind {
+                    ValueKind::Call { ref callee, .. } if callee == "$cl_closure_call__" => {
+                        let result_ty = settled.ty.clone();
+                        if self.discard_binds_owner(&result_ty) {
+                            self.bind_discarded_owner(settled);
+                        } else {
+                            self.emit(Statement::Discard { value: settled });
+                        }
+                    }
                     ValueKind::Call {
                         callee,
                         type_args,
@@ -851,18 +851,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             });
                         }
                     }
-                    ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
-                    | ValueKind::Closure { .. } => {
-                        let result_ty = settled.ty.clone();
-                        if self.discard_binds_owner(&result_ty) {
-                            self.bind_discarded_owner(settled);
-                        } else if super::checks::value_has_runtime_check(&settled) {
-                            self.emit(Statement::Discard { value: settled });
-                        } else {
-                            self.emit(Statement::Discard { value: settled });
-                        }
-                    }
                     _ => self.emit_discarded_value(settled),
                 }
             }
@@ -876,9 +864,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if matches!(
                     settled.kind,
                     ValueKind::Call { .. }
-                        | ValueKind::ClosureCall { .. }
-                        | ValueKind::Text { .. }
-                        | ValueKind::Closure { .. }
                         | ValueKind::Conditional { .. }
                 ) || matches!(&settled.kind, ValueKind::Unary { op, .. } if op.is_update())
                 {

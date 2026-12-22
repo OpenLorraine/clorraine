@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use super::{instance_key, Context};
-use crate::ir::{Function, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind, TemplatePart};
+use crate::ir::{Function, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind};
 use crate::types::{self, Ty, TyKind};
 
 /// The type resolution of one body under one set of bindings.
@@ -189,13 +189,6 @@ impl Slots<'_, '_> {
                     self.collect_materialized(fill);
                 }
             }
-            ValueKind::TemplateBuild(pieces) => {
-                for piece in pieces {
-                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
-                        self.collect_materialized(inner);
-                    }
-                }
-            }
             ValueKind::Call { args, receiver, .. } => {
                 for arg in args {
                     self.collect_materialized(arg);
@@ -204,18 +197,7 @@ impl Slots<'_, '_> {
                     self.collect_materialized(receiver);
                 }
             }
-            ValueKind::Closure { captures, .. } => {
-                for capture in captures {
-                    self.collect_materialized(capture);
-                }
-            }
-            ValueKind::ClosureCall { callable, args } => {
-                self.collect_materialized(callable);
-                for arg in args {
-                    self.collect_materialized(arg);
-                }
-            }
-            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.collect_materialized(inner),
+            ValueKind::Len { value: inner, .. } => self.collect_materialized(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.collect_materialized(pointer);
                 self.collect_materialized(length);

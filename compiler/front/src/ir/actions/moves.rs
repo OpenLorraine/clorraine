@@ -125,8 +125,6 @@ pub struct InitMove {
     pub strategy: MoveStrategy,
 }
 
-
-
 /// One source leaf of a value, with fresh markers pointing at the value's own
 /// operand site so a fresh projection cannot be mistaken for a raw pointee.
 fn source_of(value: &Value, site: &OperandSite) -> MoveSource {
@@ -325,8 +323,6 @@ fn value_move_fact(
                 MoveStrategy::ArmLocal { literal: true }
             }
             ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
             | ValueKind::Conditional { .. } => MoveStrategy::ArmLocal { literal: false },
             _ if source.is_storage_at(site) || source.moves_pointee_at(site) => {
                 MoveStrategy::CopyThenEmpty

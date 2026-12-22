@@ -263,6 +263,7 @@ impl<'a> Emitter<'a> {
         span: clc_front::backend::span::Span,
         target: &Place,
         ty: &Ty,
+        form: Option<&ir::CallForm>,
         callee: &str,
         type_args: &[Ty],
         args: &[ir::Value],
@@ -280,7 +281,15 @@ impl<'a> Emitter<'a> {
             declarator(ty, &temp, self.types),
             self.empty_state(ty)
         ));
-        let call = self.call_with_destination(callee, type_args, args, receiver, &temp);
+        let call = if callee == "$cl_closure_call__" && receiver.is_none() {
+            if let Some((callable, call_args)) = args.split_first() {
+                self.closure_call_with_destination(form, callable, call_args, Some(&temp))
+            } else {
+                self.call_with_destination(callee, type_args, args, receiver, &temp)
+            }
+        } else {
+            self.call_with_destination(callee, type_args, args, receiver, &temp)
+        };
         self.push(&format!("        {call};"));
         if !fresh_temp {
             self.emit_reassigned_target_drop(target);

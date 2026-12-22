@@ -173,6 +173,7 @@ impl<'a> Emitter<'a> {
                             span,
                             target,
                             &ty,
+                            self.call_form(value),
                             callee,
                             &self.value_call_type_args(value, type_args),
                             args,
@@ -338,6 +339,30 @@ impl<'a> Emitter<'a> {
                         receiver,
                     } = &value.kind
                     {
+                        if callee == "$cl_closure_call__" {
+                            if let Some((callable, call_args)) = args.split_first() {
+                                let ty = self.substitute(&value.ty);
+                                let dest = self.unique_local("__cl_discard");
+                                self.push("    {");
+                                self.push(&format!(
+                                    "        {} = {};",
+                                    declarator(&ty, &dest, self.types),
+                                    self.empty_state(&ty)
+                                ));
+                                let call = self.closure_call_with_destination(
+                                    self.call_form(value),
+                                    callable,
+                                    call_args,
+                                    Some(&dest),
+                                );
+                                self.push(&format!("        {call};"));
+                                if let Some(recipe) = self.discard_release_recipe() {
+                                    self.emit_typed_release(&dest, recipe, &ty);
+                                }
+                                self.push("    }");
+                                return;
+                            }
+                        }
                         let ty = self.substitute(&value.ty);
                         let dest = self.unique_local("__cl_discard");
                         self.push("    {");
@@ -355,24 +380,6 @@ impl<'a> Emitter<'a> {
                         );
                         self.push(&format!("        {call};"));
                         self.push(&format!("        (void)({dest});"));
-                        if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_typed_release(&dest, recipe, &ty);
-                        }
-                        self.push("    }");
-                        return;
-                    }
-                    if let ValueKind::ClosureCall { callable, args } = &value.kind {
-                        let ty = self.substitute(&value.ty);
-                        let dest = self.unique_local("__cl_discard");
-                        self.push("    {");
-                        self.push(&format!(
-                            "        {} = {};",
-                            declarator(&ty, &dest, self.types),
-                            self.empty_state(&ty)
-                        ));
-                        let call =
-                            self.closure_call_with_destination(value, callable, args, Some(&dest));
-                        self.push(&format!("        {call};"));
                         if let Some(recipe) = self.discard_release_recipe() {
                             self.emit_typed_release(&dest, recipe, &ty);
                         }

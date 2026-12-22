@@ -28,9 +28,9 @@
 # count raw printer 49
 # count raw ir 102
 # count variant printer 93
-# count variant ir 230
+# count variant ir 228
 # count member printer 200
-# count member ir 471
+# count member ir 464
 
 view printer backend::Consts
 view ir backend::Lowered
@@ -470,7 +470,6 @@ raw ir backend::ir::Terminator
 raw ir backend::ir::TextForm
 raw ir backend::ir::Value
 raw ir backend::ir::ValueKind
-raw ir backend::ir::TemplatePart
 variant ir backend::ir::MoveStrategy::Saved
 variant ir backend::ir::MoveStrategy::Direct
 variant ir backend::ir::MoveStrategy::CopyThenEmpty
@@ -561,8 +560,6 @@ variant ir backend::ir::ValueKind::Bool
 variant ir backend::ir::ValueKind::Call
 variant ir backend::ir::ValueKind::Cast
 variant ir backend::ir::ValueKind::Char
-variant ir backend::ir::ValueKind::Closure
-variant ir backend::ir::ValueKind::ClosureCall
 variant ir backend::ir::ValueKind::Conditional
 variant ir backend::ir::ValueKind::Float
 variant ir backend::ir::ValueKind::Index
@@ -580,11 +577,7 @@ variant ir backend::ir::ValueKind::SliceView
 variant ir backend::ir::ValueKind::Str
 variant ir backend::ir::ValueKind::StructLit
 variant ir backend::ir::ValueKind::Temp
-variant ir backend::ir::ValueKind::TemplateBuild
-variant ir backend::ir::ValueKind::Text
 variant ir backend::ir::ValueKind::Unary
-variant ir backend::ir::TemplatePart::Literal
-variant ir backend::ir::TemplatePart::Placeholder
 variant ir backend::ir::CaptureKind::Copy
 variant ir backend::ir::CaptureKind::ReadOnlyBorrow
 variant ir backend::ir::CaptureKind::WriteBorrow
@@ -593,6 +586,10 @@ variant ir backend::ir::CallForm::FuncValue
 variant ir backend::ir::CallForm::ClosureParam
 variant ir backend::ir::CallForm::ClosureLiteral
 variant ir backend::ir::CallForm::ClosureValue
+variant ir backend::ir::PanicForm::CString
+variant ir backend::ir::PanicForm::None
+variant ir backend::ir::PanicForm::Str
+variant ir backend::ir::PanicForm::String
 member ir backend::ir::BasicBlock::id
 member ir backend::ir::BasicBlock::statements
 member ir backend::ir::BasicBlock::terminator
@@ -709,10 +706,6 @@ member ir backend::ir::ValueKind::Call::receiver
 member ir backend::ir::ValueKind::Call::type_args
 member ir backend::ir::ValueKind::Cast::to
 member ir backend::ir::ValueKind::Cast::value
-member ir backend::ir::ValueKind::Closure::captures
-member ir backend::ir::ValueKind::Closure::site
-member ir backend::ir::ValueKind::ClosureCall::args
-member ir backend::ir::ValueKind::ClosureCall::callable
 member ir backend::ir::ValueKind::Conditional::condition
 member ir backend::ir::ValueKind::Conditional::else_value
 member ir backend::ir::ValueKind::Conditional::then_value
@@ -736,15 +729,10 @@ member ir backend::ir::ValueKind::SliceView::form
 member ir backend::ir::ValueKind::SliceView::hi
 member ir backend::ir::ValueKind::SliceView::lo
 member ir backend::ir::ValueKind::SliceView::source
-member ir backend::ir::ValueKind::Text::value
-member ir backend::ir::ValueKind::Text::form
 member ir backend::ir::ValueKind::StructLit::fields
 member ir backend::ir::ValueKind::StructLit::name
 member ir backend::ir::ValueKind::Unary::op
 member ir backend::ir::ValueKind::Unary::operand
-member ir backend::ir::TemplatePart::Placeholder::owned
-member ir backend::ir::TemplatePart::Placeholder::value
-member ir backend::ir::TemplatePart::Placeholder::form
 
 raw printer backend::load::Decl
 raw printer backend::load::DeclKind
@@ -921,6 +909,7 @@ raw ir backend::ir::CallbackPlan
 raw ir backend::ir::ClosurePlan
 raw ir backend::ir::CapturePlan
 raw ir backend::ir::CallForm
+raw ir backend::ir::PanicForm
 raw ir backend::ir::ClosureForm
 raw ir backend::ir::CaptureKind
 
@@ -1139,6 +1128,7 @@ member ir backend::ir::BodyPlan::is_drop
 member ir backend::ir::BodyPlan::len_form
 member ir backend::ir::BodyPlan::slice_form
 member ir backend::ir::BodyPlan::template_form
+member ir backend::ir::BodyPlan::template_owned
 member ir backend::ir::BodyPlan::text_form
 
 member ir backend::ir::BodyPlan::operations
@@ -1146,6 +1136,8 @@ member ir backend::ir::BodyPlan::operations
 member ir backend::ir::BodyPlan::operations_mut
 
 member ir backend::ir::BodyPlan::parameter_forms
+
+member ir backend::ir::BodyPlan::panic_form
 
 member ir backend::ir::BodyPlan::part
 

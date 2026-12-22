@@ -235,8 +235,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !matches!(
             base.kind,
             ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
                 | ValueKind::StructLit { .. }
         ) {
             return base;
@@ -502,18 +500,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 resolved
             }
-            ValueKind::ClosureCall { callable, args } => {
-                let mut resolved = true;
-                if self.value_may_source_view(callable) {
-                    resolved &= self.retain_view_source_backings(callable, moves);
-                }
-                for arg in args {
-                    if self.value_may_source_view(arg) {
-                        resolved &= self.retain_view_source_backings(arg, moves);
-                    }
-                }
-                resolved
-            }
             ValueKind::Member { base, .. } => {
                 if self.value_may_source_view(base) {
                     self.retain_view_source_backings(base, moves)
@@ -532,7 +518,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 resolved
             }
             ValueKind::Cast { value: inner, .. }
-            | ValueKind::Text { value: inner, .. }
             | ValueKind::Len { value: inner, .. }
             | ValueKind::Unary { operand: inner, .. } => {
                 if self.value_may_source_view(inner) {
@@ -607,7 +592,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::SizeOf(_)
             | ValueKind::OffsetOf { .. }
             | ValueKind::IsNaN(_)
-            | ValueKind::Closure { .. }
             | ValueKind::Path(_) => true,
             _ => false,
         }

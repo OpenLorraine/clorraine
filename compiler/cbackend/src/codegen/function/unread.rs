@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, Place, Statement, Terminator, Value, ValueKind, TemplatePart};
+use clc_front::backend::ir::{self, Place, Statement, Terminator, Value, ValueKind};
 use clc_front::backend::types::Ty;
 
 
@@ -205,13 +205,6 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 }
             }
         }
-        ValueKind::TemplateBuild(pieces) => {
-            for piece in pieces {
-                if let TemplatePart::Placeholder { value: inner, .. } = piece {
-                    note_value(inner, read, null_shape);
-                }
-            }
-        }
         ValueKind::Call {
             args, receiver, ..
         } => {
@@ -233,7 +226,7 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 }
             }
         }
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => note_value(inner, read, null_shape),
+        ValueKind::Len { value: inner, .. } => note_value(inner, read, null_shape),
         ValueKind::RawView { pointer, length, .. } => {
             note_value(pointer, read, null_shape);
             note_value(length, read, null_shape);
@@ -244,17 +237,6 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
             note_value(hi, read, null_shape);
         }
         ValueKind::IsNaN(inner) => note_value(inner, read, null_shape),
-        ValueKind::Closure { captures, .. } => {
-            for capture in captures {
-                note_value(capture, read, null_shape);
-            }
-        }
-        ValueKind::ClosureCall { callable, args } => {
-            note_value(callable, read, null_shape);
-            for arg in args {
-                note_value(arg, read, null_shape);
-            }
-        }
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
         | ValueKind::Int(_)

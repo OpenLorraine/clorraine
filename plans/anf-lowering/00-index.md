@@ -1,7 +1,7 @@
 # A-normal-form lowering and runtime checks (G3, RD-03)
 
 > **Feature**: Make the IR the sole authority for effects, runtime checks and moves before C emission
-> **Status**: Executing — 36/38 tasks verified; #345 Slice 1 complete (retired `ValueKind::Materialize` and backend guard traversal; 5.2.1 done), leaving closure/closure-call/template/text/panic carriers for 5.2.2/6.3.1; covering gate legs passed (`make check`, `make ubsan`, `make asan`, `make corpus-amiga`, `make differential`); `make verify` passed at `7174df8f` (2026-12-21)
+> **Status**: ✅ Complete 2026-12-22 — 38/38 tasks verified; #345 Slice 2 retired the remaining `Closure`/`ClosureCall`/`Text`/`TemplateBuild` carriers and backend helpers into ordinary synthetic calls plus concrete plan facts; final emission diff 2,133 identical / 0 differing; covering gate legs (`check`, `ubsan`, `asan`, `corpus-amiga`, `differential`) and `make verify` passed; plan closed with #345
 > **Created**: 2026-12-17
 > **Implements**: RD-03, gh:337
 > **Tracking issue**: gh:147
@@ -101,7 +101,7 @@ names[j];                            // a discarded index still checks bounds (E
 | Generic concrete facts | Shared graph + concrete-instance check/effect planning in existing `ir/actions` (no whole-body clone, no new crate/layer) |
 | Runtime checks | Shared descriptors + concrete planner formulas including slice bounds and constant-zero placeholders; backend prints only planned conditions; structured loops carry check blocks without new `goto` |
 | Move authority (#337) | Canonical per-instance `MovePlan`/`InitMove`/`DiscardForm` facts in `BodyPlan`/`InitializerPlan`, exposed through `PlanView`; #323 planner concrete type fix; full backend predicate inventory |
-| High-level lowering | Concrete-instance templates (`TemplateBuild`), closures/hook plan facts, explicit IR/shims for every intrinsic, module initializers lowered into existing IR `Function`/`Builder` bodies |
+| High-level lowering | Concrete-instance plan facts for templates, text conversion, closures and generic panic (`TextForm`, `CallForm`/`ClosureForm`, `PanicForm`), hook plan facts, explicit IR/shims for every intrinsic, module initializers lowered into existing IR `Function`/`Builder` bodies |
 | Output rule | Goldens/spec-derived outputs unchanged; observable behavior/order changes only for listed spec-breaking issues (#128, #129, #130, #132, #133, #134, #331 and observable batch corrections with tests); #110 fixed with the owner's spec-test update; other spec tests preserved |
 | Size budget | AR-23 spike +0.08% m68k GCC / +0.22% vbcc total (lower bound); `make bench-base COMMIT=<plan baseline>` + `make bench` + `make bench-compare` per-benchmark 1% guard; totals advisory; early Phase 3 size signal |
 | Issue batch | 21 G3-table + #128/#132/#133 = 24 snapshot; Phase 3 owns 16, Phase 4 owns 7, #110 fixed by owner ruling; every disposition recorded in findings |

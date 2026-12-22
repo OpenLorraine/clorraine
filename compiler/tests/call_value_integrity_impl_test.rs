@@ -1618,6 +1618,23 @@ func main(): i32 {
     assert_contains("cviimpl-rr3boundguard", body, "__cl_tmp2 = (__cl_tmp3 == 5);");
 }
 
+/// A pure closure literal argument after a global read is not a writing
+/// call, so the argument-order verifier accepts the source.
+#[test]
+fn should_accept_a_global_read_before_a_closure_literal_argument() {
+    let source = r#"module impl.cvi.closureorder;
+let g: i32 = 5;
+func main(): i32 {
+    let x: i32 = 1;
+    return ([x] (a: i32, k: func(i32): i32) => k(a) + x)(g + 0, (y: i32) => y + 1);
+}
+"#;
+    let emitted = emit_host("cviimpl-closureorder", source);
+    assert_contains("cviimpl-closureorder", &emitted, "cl_lambda_0(");
+    assert_contains("cviimpl-closureorder", &emitted, "cl_lambda_1(");
+    build_strict_host("cviimpl-closureorder", &emitted);
+}
+
 /// A closure field spells a fixed-array parameter exactly as the lifted
 /// function does, so the two-word value initializes with a compatible pointer.
 #[test]

@@ -172,7 +172,7 @@ impl Planner<'_, '_, '_> {
             && (built
                 || matches!(
                     arm.kind,
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+                    ValueKind::Call { .. }
                 )
                 || (destination.fixed_array && matches!(arm.kind, ValueKind::ArrayLit { .. })))
             && destination.refresh.is_some_and(|place| self.arm_may_modify(arm, place));
@@ -193,7 +193,7 @@ impl Planner<'_, '_, '_> {
         let saved = std::mem::replace(&mut self.clear_temps, true);
         match &arm.kind {
             // A fresh call result has no source to empty.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {}
+            ValueKind::Call { .. } => {}
             // Each field is stored into the arm local as a literal statement
             // stores it; an owned conditional field keeps the field's old
             // value in a save as every owned conditional store does.
@@ -281,9 +281,6 @@ impl Planner<'_, '_, '_> {
                     .as_deref()
                     .is_some_and(|receiver| arg_aliases(receiver, destination, aliases))
                     || args.iter().any(|arg| arg_aliases(arg, destination, aliases)),
-                ValueKind::ClosureCall { args, .. } => {
-                    args.iter().any(|arg| arg_aliases(arg, destination, aliases))
-                }
                 _ => false,
             };
             call_modifies
@@ -298,7 +295,7 @@ impl Planner<'_, '_, '_> {
     /// the destination before it is stored (it lends the destination
     /// writably): the call runs before the save is taken anew (#325).
     pub(super) fn whole_call_may_modify(&self, value: &Value, destination: Option<&Place>) -> bool {
-        matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+        matches!(value.kind, ValueKind::Call { .. })
             && destination.is_some_and(|place| self.arm_may_modify(value, place))
     }
 
@@ -327,7 +324,7 @@ impl Planner<'_, '_, '_> {
                 (matches!(op, crate::ast::UnaryOp::Deref) && self.owns(&self.value_type(value)))
                     || self.consumes_saved(operand, saved, materialized)
             }
-            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
+            ValueKind::Len { value: inner, .. } => {
                 self.consumes_saved(inner, saved, materialized)
             }
             ValueKind::RawView { pointer, length, .. } => {
@@ -340,23 +337,12 @@ impl Planner<'_, '_, '_> {
                     || self.consumes_saved(hi, saved, materialized)
             }
             ValueKind::IsNaN(inner) => self.consumes_saved(inner, saved, materialized),
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                crate::ir::TemplatePart::Literal(_) => false,
-                crate::ir::TemplatePart::Placeholder { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
-            }),
-            ValueKind::Closure { captures, .. } => {
-                captures.iter().any(|capture| self.consumes_saved(capture, saved, materialized))
-            }
             ValueKind::Binary { left, right, .. } => {
                 self.consumes_saved(left, saved, materialized) || self.consumes_saved(right, saved, materialized)
             }
             ValueKind::Cast { value: inner, .. } => self.consumes_saved(inner, saved, materialized),
             ValueKind::Call { args, receiver, .. } => {
                 receiver.as_deref().is_some_and(|receiver| self.consumes_saved(receiver, saved, materialized))
-                    || args.iter().any(|arg| self.consumes_saved(arg, saved, materialized))
-            }
-            ValueKind::ClosureCall { callable, args } => {
-                self.consumes_saved(callable, saved, materialized)
                     || args.iter().any(|arg| self.consumes_saved(arg, saved, materialized))
             }
             ValueKind::StructLit { fields, .. } => {

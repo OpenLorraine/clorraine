@@ -72,7 +72,7 @@ impl Planner<'_, '_, '_> {
                 || value_reads_alias(value)
                 || value_reads_raw_deref(value)
                 || self.raw_read_may_reach(target, value);
-            if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }) {
+            if matches!(value.kind, ValueKind::Call { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });
                 ops.push(Operation::Store { target: place, transfer: true });
@@ -484,7 +484,7 @@ impl Planner<'_, '_, '_> {
                     ops.push(Operation::Store { target: destination, transfer: true });
                     ops.push(Operation::ReleaseSaved { slot, recipe });
                 }
-                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
+                ValueKind::Call { .. } => {
                     ops.push(Operation::Stage { slot });
                     ops.push(row_release(&row, recipe));
                     ops.push(Operation::Store { target: destination, transfer: true });

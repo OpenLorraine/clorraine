@@ -12,7 +12,7 @@
 use crate::ast::{Mode, UnaryOp};
 use crate::types::TyKind;
 
-use super::{Place, Projection, Value, ValueKind, TemplatePart};
+use super::{Place, Projection, Value, ValueKind};
 
 /// The facts [`arm_may_modify`] reads from its caller.
 pub struct ModifyFacts<'f> {
@@ -82,7 +82,9 @@ pub(crate) fn call_modes(
         _ => None,
     };
     match &call.kind {
-        ValueKind::ClosureCall { callable, .. } => from_type(callable),
+        ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
+            args.first().and_then(from_type)
+        }
         ValueKind::Call {
             receiver: Some(callable), ..
         } => from_type(callable),
@@ -187,12 +189,14 @@ fn moves_in(value: &Value, moving: bool, destination: &Place, facts: &ModifyFact
             then_value,
             else_value,
         } => within(condition, false) || within(then_value, moving) || within(else_value, moving),
+        ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__") => false,
+        ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
+            args.first().is_some_and(|callable| within(callable, false))
+                || arguments(value, args.get(1..).unwrap_or(&[]))
+        }
         ValueKind::Call { args, receiver, .. } => {
             receiver.as_deref().is_some_and(|receiver| within(receiver, false)) || arguments(value, args)
         }
-        ValueKind::ClosureCall { callable, args } => within(callable, false) || arguments(value, args),
-        // A closure's captures are copies or addresses, never moves.
-        ValueKind::Closure { .. } => false,
         _ => match named_place(value) {
             Some(place) => moving && overlaps(&place, destination) && (facts.owns)(value),
             None => children(value).into_iter().any(|child| within(child, false)),
@@ -212,7 +216,30 @@ fn lends_writably(value: &Value, destination: &Place, facts: &ModifyFacts<'_>) -
             op: UnaryOp::AddressOf,
             operand,
         } if names_destination(operand) => return true,
-        ValueKind::Call { args, .. } | ValueKind::ClosureCall { args, .. } => {
+        ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
+            let modes = (facts.modes)(value).unwrap_or_default();
+            if args
+                .get(1..)
+                .unwrap_or(&[])
+                .iter()
+                .enumerate()
+                .any(|(index, arg)| modes.get(index) == Some(&Mode::Borrow) && names_destination(arg))
+            {
+                return true;
+            }
+        }
+        ValueKind::Call { callee, args, .. } if callee.starts_with("$cl_closure__") => {
+            let site = callee.strip_prefix("$cl_closure__").and_then(|site| site.parse::<usize>().ok());
+            if let Some(site) = site {
+                let writable = (facts.writable_captures)(site);
+                return writable.len() == args.len()
+                    && args.iter().zip(writable).any(|(capture, writable)| {
+                        writable
+                            && matches!(&capture.kind, ValueKind::Unary { op: UnaryOp::AddressOf, operand } if names_destination(operand))
+                    });
+            }
+        }
+        ValueKind::Call { args, .. } => {
             let modes = (facts.modes)(value).unwrap_or_default();
             if args
                 .iter()
@@ -221,16 +248,6 @@ fn lends_writably(value: &Value, destination: &Place, facts: &ModifyFacts<'_>) -
             {
                 return true;
             }
-        }
-        // A borrow capture is the captured place's address; only a
-        // `[borrow]` capture lets the lambda write through it.
-        ValueKind::Closure { site, captures } => {
-            let writable = (facts.writable_captures)(*site);
-            return writable.len() == captures.len()
-                && captures.iter().zip(writable).any(|(capture, writable)| {
-                    writable
-                        && matches!(&capture.kind, ValueKind::Unary { op: UnaryOp::AddressOf, operand } if names_destination(operand))
-                });
         }
         _ => {}
     }
@@ -241,7 +258,6 @@ fn lends_writably(value: &Value, destination: &Place, facts: &ModifyFacts<'_>) -
 fn children(value: &Value) -> Vec<&Value> {
     match &value.kind {
         ValueKind::Call { args, receiver, .. } => receiver.as_deref().into_iter().chain(args).collect(),
-        ValueKind::ClosureCall { callable, args } => std::iter::once(callable.as_ref()).chain(args).collect(),
         ValueKind::Member { base, .. } => vec![base],
         ValueKind::Index { base, index } => vec![base, index],
         ValueKind::Unary { operand, .. } => vec![operand],
@@ -254,14 +270,7 @@ fn children(value: &Value) -> Vec<&Value> {
         } => vec![condition, then_value, else_value],
         ValueKind::StructLit { fields, .. } => fields.iter().map(|(_, field)| field).collect(),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).collect(),
-        ValueKind::TemplateBuild(pieces) => pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                TemplatePart::Literal(_) => None,
-                TemplatePart::Placeholder { value: inner, .. } => Some(inner),
-            })
-            .collect(),
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
+        ValueKind::Len { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
@@ -312,7 +321,7 @@ fn overlaps(one: &Place, two: &Place) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::{PlaceBase, TextForm};
+    use crate::ir::PlaceBase;
     use crate::types::Ty;
 
     #[test]
@@ -324,9 +333,11 @@ mod tests {
         };
         let text = Value::new(
             Ty::handle("String"),
-            ValueKind::Text {
-                value: Box::new(Value::new(Ty::handle("String"), ValueKind::Place(place.clone()))),
-                form: TextForm::StringCopy,
+            ValueKind::Call {
+                callee: "$cl_text__".to_owned(),
+                type_args: Vec::new(),
+                args: vec![Value::new(Ty::handle("String"), ValueKind::Place(place.clone()))],
+                receiver: None,
             },
         );
         let children = children(&text);

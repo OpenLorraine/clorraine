@@ -38,7 +38,7 @@ use std::fmt;
 pub use checks::PlannedCheck;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use moves::{AliasCapture, ConditionalForm, DiscardForm, InitMove, MovePlan, MoveSource, MoveStrategy};
-pub use calls::{CallForm, ClosureForm};
+pub use calls::{CallForm, ClosureForm, PanicForm};
 pub use closures::{CaptureKind, CapturePlan, ClosurePlan};
 pub use hooks::{CallbackPlan, HookPlan};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
@@ -285,6 +285,8 @@ pub struct BodyPlan {
     slice_forms: BTreeMap<OperandSite, crate::ir::SliceForm>,
     text_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
     template_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
+    template_owned: std::collections::BTreeSet<OperandSite>,
+    panic_forms: BTreeMap<OperandSite, PanicForm>,
     box_allocs: BTreeMap<OperandSite, String>,
     call_forms: BTreeMap<OperandSite, CallForm>,
     closure_forms: BTreeMap<OperandSite, ClosureForm>,
@@ -637,6 +639,27 @@ impl BodyPlan {
     /// Records the concrete part conversion form of a template placeholder.
     pub(crate) fn set_template_form(&mut self, site: OperandSite, form: crate::ir::TextForm) {
         self.template_forms.insert(site, form);
+    }
+
+    /// True when the template placeholder at `site` is an owned copy the
+    /// part builder adopts instead of copying again.
+    pub fn template_owned(&self, site: &OperandSite) -> bool {
+        self.template_owned.contains(site)
+    }
+
+    /// Records that a template placeholder is an owned copy.
+    pub(crate) fn set_template_owned(&mut self, site: OperandSite) {
+        self.template_owned.insert(site);
+    }
+
+    /// The planned message representation of a generic `panic` call at `site`.
+    pub fn panic_form(&self, site: &OperandSite) -> Option<PanicForm> {
+        self.panic_forms.get(site).copied()
+    }
+
+    /// Records the message representation of a generic `panic` call.
+    pub(crate) fn set_panic_form(&mut self, site: OperandSite, form: PanicForm) {
+        self.panic_forms.insert(site, form);
     }
 
     /// The concrete helper symbol of a `boxAlloc` call at `site`.
@@ -1371,6 +1394,8 @@ impl Planner<'_, '_, '_> {
             slice_forms: BTreeMap::new(),
             text_forms: BTreeMap::new(),
             template_forms: BTreeMap::new(),
+            template_owned: std::collections::BTreeSet::new(),
+            panic_forms: BTreeMap::new(),
             box_allocs: BTreeMap::new(),
             call_forms: BTreeMap::new(),
             closure_forms: BTreeMap::new(),
@@ -1593,7 +1618,7 @@ impl Planner<'_, '_, '_> {
                 else_value,
                 ..
             } => self.value_param_origin(then_value) || self.value_param_origin(else_value),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
+            ValueKind::Call { .. } => {
                 types::contains_param(&value.ty)
             }
             ValueKind::Len { value: inner, .. } => self.value_param_origin(inner),

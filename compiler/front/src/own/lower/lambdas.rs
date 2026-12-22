@@ -46,7 +46,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             Vec::new()
         };
-        Value::new(ty.clone(), ValueKind::Closure { site, captures })
+        Value::new(
+            ty.clone(),
+            ValueKind::Call {
+                callee: format!("$cl_closure__{site}"),
+                type_args: Vec::new(),
+                args: captures,
+                receiver: None,
+            },
+        )
     }
 
     /// Lifts every capture-less lambda a module initializer spells.

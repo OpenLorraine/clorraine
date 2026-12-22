@@ -108,7 +108,7 @@ impl Emitter<'_> {
             return;
         }
         match &arm.kind {
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
+            ValueKind::Call { .. } => {
                 let call = self.value(arm);
                 // A call that may change the destination runs before the
                 // save is taken anew, then its result is stored.

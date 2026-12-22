@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::ir::actions::{self, PlannedCheck};
 use clc::ir::concrete;
-use clc::ir::{Value, ValueKind, TemplatePart};
+use clc::ir::{Value, ValueKind};
 use clc::profile::Profile;
 
 /// A program with a runtime index, an integer division, and a float cast.
@@ -64,9 +64,7 @@ impl Drop for ScratchDir {
 /// A detail that would make a planned check condition impure.
 fn has_effect(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Call { .. }
-        | ValueKind::ClosureCall { .. }
-        | ValueKind::Text { .. } => true,
+        ValueKind::Call { .. } => true,
         ValueKind::Binary { left, right, .. } => has_effect(left) || has_effect(right),
         ValueKind::Index { base, index } => has_effect(base) || has_effect(index),
         ValueKind::Cast { value, .. }
@@ -82,10 +80,6 @@ fn has_effect(value: &Value) -> bool {
         ValueKind::ArrayLit { elements, fill } => {
             elements.iter().any(has_effect) || fill.as_deref().is_some_and(has_effect)
         }
-        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-            TemplatePart::Literal(_) => false,
-            TemplatePart::Placeholder { value, .. } => has_effect(value),
-        }),
         ValueKind::Len { value, .. } => has_effect(value),
         ValueKind::RawView { pointer, length, .. } => {
             has_effect(pointer) || has_effect(length)
@@ -93,7 +87,6 @@ fn has_effect(value: &Value) -> bool {
         ValueKind::SliceView { source, lo, hi, .. } => {
             has_effect(source) || has_effect(lo) || has_effect(hi)
         }
-        ValueKind::Closure { captures, .. } => captures.iter().any(has_effect),
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
         | ValueKind::Place(_)
@@ -600,7 +593,7 @@ func main(): i32 {
                     clc::ir::ValueKind::Call { callee, .. } if callee == "$text" => {
                         sentinels += 1;
                     }
-                    clc::ir::ValueKind::Text { .. } => {
+                    clc::ir::ValueKind::Call { callee, .. } if callee == "$cl_text__" => {
                         if graph.module == "impl.anftext" {
                             assert_eq!(
                                 body_plan.text_form(site),
@@ -619,10 +612,82 @@ func main(): i32 {
     });
 }
 
-/// Templates lower to explicit `TemplateBuild` parts whose placeholder
-/// conversion forms are planned per concrete instance.
+/// A planned text conversion keeps the original operand node available to
+/// nested plan lookups such as a structural `len`.
 #[test]
-fn should_lower_templates_to_planned_template_build_parts() {
+fn should_keep_planned_operand_identity_in_text_conversion() {
+    let source = r#"module impl.anftextoperand;
+import { text } from std.fmt;
+func show<T>(x: T): String { return text(len(x)); }
+func main(): i32 { return i32(len(show<str>("abc"))) - 3; }
+"#;
+    let scratch = ScratchDir::new("textoperand");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    assert!(c.contains("cl_text_u32((u32)((x).len))"), "{c}");
+    assert!(!c.contains("cl_text_u32((u32)(0))"), "{c}");
+}
+
+/// User functions whose names match old synthetic spellings are ordinary
+/// resolved calls; internal synthetic callees use `$` and cannot collide with
+/// source identifiers.
+#[test]
+fn should_keep_user_functions_named_like_internal_synthetic_callees() {
+    let source = r#"module impl.anfcollide;
+import { String, stringOf } from std.text;
+func cl_template__(): String { return stringOf("ok"); }
+func cl_box_alloc__(): String { return stringOf("ok"); }
+func main(): i32 {
+    return i32(len(cl_template__())) + i32(len(cl_box_alloc__())) - 4;
+}
+"#;
+    let scratch = ScratchDir::new("collide");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    assert!(c.contains("cl_impl_anfcollide_cl_template__()"), "{c}");
+    assert!(c.contains("cl_impl_anfcollide_cl_box_alloc__()"), "{c}");
+    assert!(!c.contains("cl_string_concat((ClStrPart[])"), "{c}");
+    assert!(!c.contains("cl_box_alloc__unknown"), "{c}");
+}
+
+/// Templates lower to ordinary planned calls whose placeholder conversion
+/// forms are recorded per concrete instance.
+#[test]
+fn should_lower_templates_to_planned_template_calls() {
     let source = r#"module impl.anftemplatebuild;
 import { String } from std.text;
 func describe<T>(x: T): String { return $"{x}"; }
@@ -652,73 +717,64 @@ func main(): i32 {
             .iter()
             .find(|function| function.name == "describe")
             .expect("the generic body is lowered");
-        let mut generic_form = None;
-        clc::ir::concrete::for_each_operand(describe, |_, value| {
-            if let ValueKind::TemplateBuild(parts) = &value.kind {
-                for part in parts {
-                    if let clc::ir::TemplatePart::Placeholder { form, .. } = part {
-                        generic_form = Some(form.clone());
+        let mut describe_placeholder = None;
+        clc::ir::concrete::for_each_operand(describe, |site, value| {
+            if let ValueKind::Call { callee, args, .. } = &value.kind {
+                if callee == "$cl_template__" {
+                    for (index, arg) in args.iter().enumerate() {
+                        if let ValueKind::Cast { to, value: inner } = &arg.kind {
+                            if to.starts_with("__cl_template_") {
+                                let mut placeholder_site = site.clone();
+                                placeholder_site.path.push(index as u32);
+                                describe_placeholder = Some((placeholder_site, inner.ty.clone()));
+                            }
+                        }
                     }
                 }
             }
         });
-        assert_eq!(
-            generic_form,
-            Some(clc::ir::TextForm::Unresolved),
-            "the shared generic body keeps the placeholder unresolved"
-        );
+        let (describe_placeholder, _) = describe_placeholder.expect("the generic template call carries a placeholder");
         let plain = ownership
             .functions
             .iter()
             .find(|function| function.name == "plain")
             .expect("the plain body is lowered");
-        let mut plain_parts = Vec::new();
+        let mut plain_placeholder = None;
         clc::ir::concrete::for_each_operand(plain, |site, value| {
-            if let ValueKind::TemplateBuild(parts) = &value.kind {
-                assert_eq!(parts.len(), 2, "literal and placeholder parts");
-                assert!(matches!(&parts[0], clc::ir::TemplatePart::Literal(text) if text == "n="));
-                match &parts[1] {
-                    clc::ir::TemplatePart::Placeholder { form, .. } => {
-                        assert_eq!(*form, clc::ir::TextForm::I32);
-                    }
-                    other => panic!("expected a placeholder, got {other:?}"),
+            if let ValueKind::Call { callee, args, .. } = &value.kind {
+                if callee == "$cl_template__" {
+                    assert_eq!(args.len(), 2, "literal and placeholder arguments");
+                    assert!(matches!(&args[0].kind, ValueKind::Str(text) if text == "n="));
+                    assert!(matches!(&args[1].kind, ValueKind::Cast { to, .. } if to.starts_with("__cl_template_")));
+                    let mut placeholder_site = site.clone();
+                    placeholder_site.path.push(1);
+                    plain_placeholder = Some(placeholder_site);
                 }
-                let mut placeholder_site = site.clone();
-                placeholder_site.path.push(0);
-                plain_parts.push(placeholder_site);
             }
         });
-        assert_eq!(plain_parts.len(), 1, "one template in plain");
+        let plain_placeholder = plain_placeholder.expect("one template in plain");
         let body = program
             .bodies()
             .iter()
             .position(|body| matches!(body.origin(), clc::ir::concrete::Origin::Declared { name, .. } if name == "plain"))
             .expect("the plain body is emitted");
         assert_eq!(
-            plan.bodies()[body].template_form(&plain_parts[0]),
+            plan.bodies()[body].template_form(&plain_placeholder),
             Some(&clc::ir::TextForm::I32),
             "the body plan records the concrete placeholder form"
         );
+        assert!(!plan.bodies()[body].template_owned(&plain_placeholder));
         let instance = program
             .bodies()
             .iter()
             .position(|body| matches!(body.origin(), clc::ir::concrete::Origin::Instance { name, .. } if name == "describe"))
             .expect("the generic instance is emitted");
-        let mut instance_forms = 0usize;
-        clc::ir::concrete::for_each_operand(describe, |site, value| {
-            if let ValueKind::TemplateBuild(parts) = &value.kind {
-                let mut placeholder_site = site.clone();
-                placeholder_site.path.push(0);
-                assert!(parts.iter().any(|part| matches!(part, clc::ir::TemplatePart::Placeholder { .. })));
-                assert_eq!(
-                    plan.bodies()[instance].template_form(&placeholder_site),
-                    Some(&clc::ir::TextForm::StringCopy),
-                    "the generic placeholder copies its text conversion"
-                );
-                instance_forms += 1;
-            }
-        });
-        assert_eq!(instance_forms, 1, "one generic template body");
+        assert_eq!(
+            plan.bodies()[instance].template_form(&describe_placeholder),
+            Some(&clc::ir::TextForm::StringCopy),
+            "the generic placeholder copies its text conversion"
+        );
+        assert!(plan.bodies()[instance].template_owned(&describe_placeholder));
     });
 }
 
@@ -1503,7 +1559,7 @@ func main(): i32 { return i32(len(text)); }
         assert!(entry.statements.iter().any(|instr| matches!(
             &instr.statement,
             clc::ir::Statement::Assign { value, .. }
-                if matches!(value.kind, ValueKind::TemplateBuild(_))
+                if matches!(&value.kind, ValueKind::Call { callee, .. } if callee == "$cl_template__")
         )));
     });
     let scratch = ScratchDir::new("initplaceholder");
@@ -1685,7 +1741,7 @@ func main(): i32 { return i32(len(label)); }
         assert!(all.iter().any(|statement| matches!(
             statement,
             clc::ir::Statement::Assign { value, .. }
-                if matches!(value.kind, ValueKind::TemplateBuild(_))
+                if matches!(&value.kind, ValueKind::Call { callee, .. } if callee == "$cl_template__")
         )));
         assert!(all.iter().any(|statement| matches!(
             statement,
@@ -2583,7 +2639,7 @@ func main(): i32 { return g - 7; }
 }
 
 /// A scalar call placeholder inside a module-level template lowers through the
-/// IR initializer path, binding the call once before the template build.
+/// IR initializer path, binding the call once before the template call.
 #[test]
 fn should_lower_call_placeholder_template_module_initializer_to_ir() {
     let source = r#"module impl.anfinittmplcall;
@@ -3749,6 +3805,115 @@ func main(): i32 { return 0; }
     });
 }
 
+/// A template placeholder's runtime checks are emitted in a loop condition,
+/// even when the template result is bound to an evaluation owner.
+#[test]
+fn should_keep_template_placeholder_checks_in_loop_conditions() {
+    let source = r#"module impl.anflooptemplatecheck;
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let i: usize = 5;
+    let z: i32 = 0;
+    let n: i32 = 0;
+    while (len($"x{xs[i]}") > 0 && n < 1) { n = n + 1; }
+    while (len($"{10 / z}") > 0 && n < 2) { n = n + 1; }
+    return n;
+}
+"#;
+    let scratch = ScratchDir::new("looptemplatecheck");
+    let source_path = scratch.path().join("main.clo");
+    std::fs::write(&source_path, source).expect("write the program");
+    let c_path = scratch.path().join("out.c");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args([
+            "--profile",
+            "host",
+            "-o",
+            &c_path.display().to_string(),
+            &source_path.display().to_string(),
+        ])
+        .output()
+        .expect("spawn clc");
+    assert!(
+        output.status.success(),
+        "clc failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let c = std::fs::read_to_string(&c_path).expect("read emitted C");
+    let main = function_body(&c, "static i32 cl_impl_anflooptemplatecheck_main(void)");
+    assert_eq!(main.matches("cl_trap(\"E11211\"").count(), 1, "{main}");
+    assert_eq!(main.matches("cl_trap(\"E11210\"").count(), 1, "{main}");
+}
+
+/// A generic `panic` keeps one message operand in the shared graph; each
+/// concrete instance plans how its pointer and length are read.
+#[test]
+fn should_plan_generic_panic_message_forms_per_instance() {
+    let source = r#"module impl.anfpanicplan;
+import { String, stringOf } from std.text;
+func stop<T>(message: T): void { panic(message); }
+func main(): i32 {
+    stop("boom");
+    stop(stringOf("boom"));
+    return 0;
+}
+"#;
+    clc::stack::run_on_compiler_stack(move || {
+        let analysis = analyze(
+            Profile::Host,
+            vec![SourceFile {
+                path: "main.clo".to_owned(),
+                text: source.to_owned(),
+            }],
+            Mode::Full,
+            true,
+        );
+        let (sema, ownership) = analysis.typed.as_ref().expect("the program type-checks");
+        let loaded = analysis.loaded.as_ref().expect("a loaded program");
+        let program = concrete::prepare(loaded, sema, ownership).expect("prepared");
+        let plan = actions::plan(loaded, sema, ownership, &program, false).expect("planned");
+        let mut forms = Vec::new();
+        for (index, body) in program.bodies().iter().enumerate() {
+            if !matches!(body.origin(), clc::ir::concrete::Origin::Instance { name, .. } if name == "stop") {
+                continue;
+            }
+            let graph = &ownership.functions[body.function()];
+            let (block, statement) = graph
+                .blocks
+                .iter()
+                .enumerate()
+                .find_map(|(block, block_data)| {
+                    block_data
+                        .statements
+                        .iter()
+                        .enumerate()
+                        .find_map(|(statement, instr)| match &instr.statement {
+                            clc::ir::Statement::Call { callee, args, receiver, .. }
+                                if callee == "panic" && receiver.is_none() && args.len() == 1 =>
+                            {
+                                Some((block, statement))
+                            }
+                            _ => None,
+                        })
+                })
+                .expect("the generic body calls panic with one message operand");
+            let site = clc::ir::concrete::OperandSite {
+                block,
+                position: clc::ir::concrete::Position::Statement(statement),
+                path: Vec::new(),
+            };
+            forms.push(
+                plan.bodies()[index]
+                    .panic_form(&site)
+                    .expect("the instance plans its panic message form"),
+            );
+        }
+        assert_eq!(forms.len(), 2, "one body per concrete instance");
+        assert!(forms.contains(&clc::ir::actions::PanicForm::Str), "{forms:?}");
+        assert!(forms.contains(&clc::ir::actions::PanicForm::String), "{forms:?}");
+    });
+}
+
 /// Capturing lambda sites plan their signature, captures, capture modes and
 /// source span for the backend's environment and call rendering.
 #[test]
@@ -3849,7 +4014,31 @@ func main(): i32 {
                 }
             }
             clc::ir::concrete::for_each_operand(graph, |site, value| {
-                if matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. }) {
+                if let ValueKind::Call { callee, .. } = &value.kind {
+                    if callee == "$cl_closure__" || callee == "$cl_closure_call__" || callee.starts_with("$cl_closure__") {
+                        let is_value = callee.starts_with("$cl_closure__") && callee != "$cl_closure_call__";
+                        if is_value {
+                            let form = body_plan
+                                .closure_form(site)
+                                .expect("the closure value has a planned form");
+                            assert!(form.symbol.starts_with("cl_lambda_"), "{form:?}");
+                            assert!(!form.params.is_empty(), "the closure parameter types are planned");
+                            if form.closure_type.is_some() {
+                                assert!(form.environment_type.is_some());
+                                capturing_form = true;
+                            }
+                            closure_symbols += 1;
+                        } else if let Some(form) = body_plan.call_form(site) {
+                            match form {
+                                clc::ir::actions::CallForm::ClosureLiteral => closure_literal += 1,
+                                clc::ir::actions::CallForm::ClosureValue => {}
+                                _ => panic!("a closure call has a closure form"),
+                            }
+                        }
+                        return;
+                    }
+                }
+                if matches!(value.kind, ValueKind::Call { .. }) {
                     match body_plan.call_form(site) {
                         Some(clc::ir::actions::CallForm::Named) => named += 1,
                         Some(clc::ir::actions::CallForm::FuncValue) => func_value += 1,
@@ -3858,18 +4047,6 @@ func main(): i32 {
                         Some(clc::ir::actions::CallForm::ClosureValue) => {}
                         None => panic!("the call at {site:?} has no planned form"),
                     }
-                }
-                if let ValueKind::Closure { .. } = &value.kind {
-                    let form = body_plan
-                        .closure_form(site)
-                        .expect("the closure value has a planned form");
-                    assert!(form.symbol.starts_with("cl_lambda_"), "{form:?}");
-                    assert!(!form.params.is_empty(), "the closure parameter types are planned");
-                    if form.closure_type.is_some() {
-                        assert!(form.environment_type.is_some());
-                        capturing_form = true;
-                    }
-                    closure_symbols += 1;
                 }
             });
         }

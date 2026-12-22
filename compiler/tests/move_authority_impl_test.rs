@@ -131,6 +131,10 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
             "hook_wrappers",
             "pin_positions",
             "ValueKind::Materialize",
+            "ValueKind::Closure",
+            "ValueKind::ClosureCall",
+            "ValueKind::TemplateBuild",
+            "ValueKind::Text",
             "ValueKind::Intrinsic",
             "ValueKind::DiscardThen",
             "Statement::Guards",
@@ -153,9 +157,9 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         "# count raw printer 49",
         "# count raw ir 102",
         "# count variant printer 93",
-        "# count variant ir 230",
+        "# count variant ir 228",
         "# count member printer 200",
-        "# count member ir 471",
+        "# count member ir 464",
     ] {
         assert!(record.lines().any(|line| line == count), "missing facade count `{count}`");
     }
@@ -173,11 +177,22 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         "raw ir backend::ir::CapturePlan",
         "raw ir backend::ir::CallForm",
         "raw ir backend::ir::ClosureForm",
+        "raw ir backend::ir::PanicForm",
+        "member ir backend::ir::BodyPlan::panic_form",
     ] {
         assert!(record.lines().any(|line| line == row), "the record lists {row}");
     }
     let ir = read("compiler/front/src/ir.rs");
-    for retired in ["Statement::Guards", "ValueKind::Materialize", "ValueKind::Intrinsic", "ValueKind::DiscardThen"] {
+    for retired in [
+        "Statement::Guards",
+        "ValueKind::Materialize",
+        "ValueKind::Closure",
+        "ValueKind::ClosureCall",
+        "ValueKind::TemplateBuild",
+        "ValueKind::Text",
+        "ValueKind::Intrinsic",
+        "ValueKind::DiscardThen",
+    ] {
         assert!(!ir.contains(retired), "the IR still names the retired form {retired}");
     }
     let facade = read("compiler/front/src/backend.rs");
@@ -218,6 +233,13 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         "fn guarded_value",
         "fn value_plan",
         "fn conditional_plan",
+        "fn template(",
+        "fn text_call",
+        "fn scalar_text",
+        "fn closure_call(",
+        "fn emit_panic",
+        "fn intrinsic(",
+        "TextForm::for_type",
     ];
     let mut sources = Vec::new();
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {

@@ -459,8 +459,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let message = self.bind_panic_value(message);
         let raw_u8 = Ty::raw(Ty::scalar(ScalarType::U8));
         if ty.is_unknown() || crate::types::contains_param(&ty) {
-            // A generic message's concrete text form is chosen per instance
-            // when the body is rendered.
+            // A generic message's concrete text form is recorded per
+            // instance in the concrete body plan.
             self.emit(Statement::Call {
                 callee: "panic".to_owned(),
                 type_args: Vec::new(),

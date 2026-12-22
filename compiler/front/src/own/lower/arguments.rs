@@ -41,7 +41,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
+        let saved_force = self.force_checks;
+        if self.in_loop_condition {
+            self.force_checks = true;
+        }
         self.emit_value_into_target(target, value, false);
+        self.force_checks = saved_force;
         Value::new(ty, ValueKind::Temp(temp))
     }
 
@@ -324,7 +329,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // owner its view loan needs.
         if matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
                 | ValueKind::StructLit { .. }
         ) && !self.may_carry_view(&value.ty)
             && !self.sema.table.viewable(&value.ty)
@@ -364,7 +369,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             BTreeSet::new()
         };
+        let saved_force = self.force_checks;
+        if self.in_loop_condition {
+            self.force_checks = true;
+        }
         self.emit_value_into_target(place.clone(), value, false);
+        self.force_checks = saved_force;
         let mut loans = BTreeSet::new();
         for owner in owners {
             if let Some(loan) = self.record_view_loan(owner, LoanKind::Shared, self.current_span) {
@@ -411,7 +421,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         );
         self.bindings[id].used = true;
         let place = self.binding_place(id);
+        let saved_force = self.force_checks;
+        if self.in_loop_condition {
+            self.force_checks = true;
+        }
         self.emit_value_into_target(place.clone(), value, false);
+        self.force_checks = saved_force;
         Value::new(place.ty.clone(), ValueKind::Place(place))
     }
 

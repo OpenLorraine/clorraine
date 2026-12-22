@@ -184,8 +184,6 @@ fn expected_strategy(
                 MoveStrategy::ArmLocal { literal: true }
             }
             ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
             | ValueKind::Conditional { .. } => MoveStrategy::ArmLocal { literal: false },
             _ if source.is_storage_at(site) || source.moves_pointee_at(site) => {
                 MoveStrategy::CopyThenEmpty
@@ -341,7 +339,7 @@ fn expected_discard(value: &Value, ty: &crate::types::Ty, plan: &BodyPlan, site:
     let fixed_call = ty.is_fixed_array()
         && matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
         );
     if fixed_call || (destination_ops && ty.is_fixed_array()) {
         DiscardForm::FixedArrayDestination

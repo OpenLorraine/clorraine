@@ -4,12 +4,15 @@
 
 ### Changed
 
-- The IR and C backend no longer carry deferred `Materialize` value fills or the
-  backend guard traversal: conditional, short-circuit and store-target checks
-  lower to explicit planned statements and branch blocks before C emission.
-  Loop conditions likewise keep their checks and effects in explicit statements,
-  so the compiler no longer needs the GCC 15 loop-condition sequence-point split
-  workaround (#345).
+- The IR and C backend no longer carry deferred `Materialize` value fills,
+  `Closure`/`ClosureCall`/`Text`/`TemplateBuild` value carriers, or the backend
+  guard traversal: conditional, short-circuit and store-target checks lower to
+  explicit planned statements and branch blocks before C emission, and
+  templates, text conversions, closure values/calls and generic panic messages
+  lower to ordinary calls with concrete plan facts. Loop conditions likewise
+  keep their checks and effects in explicit statements, so the compiler no
+  longer needs the GCC 15 loop-condition sequence-point split workaround
+  (#345).
 - Evaluation order, runtime checks and owned-value placement now follow source
   order in the IR for the G3 issue batch (#128, #130, #132, #133, #134):
   effectful operands are sequenced into statements in source order, lazy paths
@@ -21,6 +24,9 @@
 
 ### Fixed
 
+- A template placeholder inside a loop condition now keeps its bounds and
+  division checks, so an out-of-range index or zero divisor reports E11211 or
+  E11210 instead of being skipped.
 - A fresh owning aggregate whose field is projected through a nested chain
   (`mk1(i).a.s`) releases the owning fields the projection does not select,
   including when the projection is a loop condition (#117).

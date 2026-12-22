@@ -15,7 +15,7 @@
 //! longer the one the source reads.
 
 use super::{Invariant, Violation};
-use crate::ir::{Function, PlaceBase, Statement, Terminator, Value, ValueKind, TemplatePart};
+use crate::ir::{Function, PlaceBase, Statement, Terminator, Value, ValueKind};
 
 /// Checks the argument order of every call in one body.
 pub(super) fn check(function: &str, graph: &Function) -> Result<(), Violation> {
@@ -51,10 +51,6 @@ fn calls(value: &Value, function: &str, at: &dyn Fn() -> String) -> Result<(), V
             let operands: Vec<&Value> = receiver.as_deref().into_iter().chain(args).collect();
             arguments(&operands, function, at)?;
         }
-        ValueKind::ClosureCall { callable, args } => {
-            let operands: Vec<&Value> = std::iter::once(callable.as_ref()).chain(args).collect();
-            arguments(&operands, function, at)?;
-        }
         _ => {}
     }
     for child in children(value) {
@@ -78,7 +74,12 @@ fn arguments(operands: &[&Value], function: &str, at: &dyn Fn() -> String) -> Re
 /// fills a temporary with a value that does.
 fn writes(value: &Value) -> bool {
     let here = match &value.kind {
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => true,
+        ValueKind::Call { callee, .. }
+            if callee.starts_with("$cl_closure__") && callee != "$cl_closure_call__" =>
+        {
+            false
+        }
+        ValueKind::Call { .. } => true,
         ValueKind::Unary { op, .. } => op.is_update(),
         _ => false,
     };
@@ -90,7 +91,7 @@ fn writes(value: &Value) -> bool {
 /// statement.
 fn reads_global_inline(value: &Value) -> bool {
     match &value.kind {
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => false,
+        ValueKind::Call { .. } => false,
         ValueKind::Place(place) => matches!(place.base, PlaceBase::Global(_)),
         _ => children(value).into_iter().any(reads_global_inline),
     }
@@ -100,7 +101,6 @@ fn reads_global_inline(value: &Value) -> bool {
 fn children(value: &Value) -> Vec<&Value> {
     match &value.kind {
         ValueKind::Call { args, receiver, .. } => receiver.as_deref().into_iter().chain(args).collect(),
-        ValueKind::ClosureCall { callable, args } => std::iter::once(callable.as_ref()).chain(args).collect(),
         ValueKind::Member { base, .. } => vec![base],
         ValueKind::Index { base, index } => vec![base, index],
         ValueKind::Unary { operand, .. } => vec![operand],
@@ -109,14 +109,7 @@ fn children(value: &Value) -> Vec<&Value> {
         ValueKind::Conditional { condition, then_value, else_value } => vec![condition, then_value, else_value],
         ValueKind::StructLit { fields, .. } => fields.iter().map(|(_, field)| field).collect(),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).collect(),
-        ValueKind::TemplateBuild(pieces) => pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                TemplatePart::Literal(_) => None,
-                TemplatePart::Placeholder { value: inner, .. } => Some(inner),
-            })
-            .collect(),
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
+        ValueKind::Len { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],

@@ -10,7 +10,6 @@
 //! without checkable operations keep their compact expression form.
 
 use super::*;
-use crate::ir::TemplatePart;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Emits explicit planned checks for every checked operation inside a
@@ -90,7 +89,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             _ => {}
         }
     }
-
 
     /// Returns a pure check operand for a store-target guard.
     ///
@@ -354,6 +352,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 args,
                 receiver,
             } => {
+                if callee == "$cl_closure_call__" {
+                    let mut args = args.into_iter();
+                    let callable = args.next().map(|callable| {
+                        let callable = self.settle_deferred_value(callable);
+                        if matches!(&callable.kind, ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__")) {
+                            callable
+                        } else {
+                            self.ensure_pure_operand(callable)
+                        }
+                    });
+                    let rest: Vec<Value> = args.map(|arg| self.settle_call_operand(arg)).collect();
+                    let mut settled = Vec::with_capacity(rest.len() + 1);
+                    if let Some(callable) = callable {
+                        settled.push(callable);
+                    }
+                    settled.extend(rest);
+                    return Value::new(
+                        ty,
+                        ValueKind::Call {
+                            callee,
+                            type_args,
+                            args: settled,
+                            receiver,
+                        },
+                    );
+                }
                 let receiver =
                     receiver.map(|receiver| Box::new(self.settle_call_operand(*receiver)));
                 let args = args
@@ -370,42 +394,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::ClosureCall { callable, args } => {
-                let callable = self.settle_deferred_value(*callable);
-                let callable = if matches!(callable.kind, ValueKind::Closure { .. }) {
-                    callable
-                } else {
-                    self.ensure_pure_operand(callable)
-                };
-                let args = args
-                    .into_iter()
-                    .map(|arg| self.settle_call_operand(arg))
-                    .collect();
-                Value::new(
-                    ty,
-                    ValueKind::ClosureCall {
-                        callable: Box::new(callable),
-                        args,
-                    },
-                )
-            }
-            ValueKind::Closure { site, captures } => {
-                let captures = captures
-                    .into_iter()
-                    .map(|capture| self.settle_operand_effect(capture))
-                    .collect();
-                Value::new(ty, ValueKind::Closure { site, captures })
-            }
             ValueKind::StructLit { name, fields } => {
                 let value = Value::new(ty, ValueKind::StructLit { name, fields });
                 self.settle_branch_expression(value, false, true)
             }
             ValueKind::ArrayLit { elements, fill } => {
                 let value = Value::new(ty, ValueKind::ArrayLit { elements, fill });
-                self.settle_branch_expression(value, false, true)
-            }
-            ValueKind::TemplateBuild(pieces) => {
-                let value = Value::new(ty, ValueKind::TemplateBuild(pieces));
                 self.settle_branch_expression(value, false, true)
             }
             ValueKind::SliceView {
@@ -472,16 +466,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     ty,
                     ValueKind::Len {
                         value: inner,
-                        form,
-                    },
-                )
-            }
-            ValueKind::Text { value: inner, form } => {
-                let inner = self.settle_operand_effect(*inner);
-                Value::new(
-                    ty,
-                    ValueKind::Text {
-                        value: Box::new(inner),
                         form,
                     },
                 )
@@ -904,10 +888,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ValueKind::Index { .. }
             | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::TemplateBuild(_)
-            | ValueKind::Closure { .. }
             | ValueKind::SliceView { .. } => false,
         }
     }
@@ -966,9 +946,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if matches!(
             value.kind,
             ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Closure { .. }
-                | ValueKind::Text { .. }
         ) {
             return value;
         }
@@ -1116,26 +1093,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(ty, ValueKind::Temp(result_id))
     }
 
-
     /// True when a loop condition carries a guarded materialization in a
     /// direct `len` operand position, which the planned refill path must keep.
     fn loop_condition_keeps_materialize(&self, value: &Value) -> bool {
         if let Some(fill) = self.pending_fill_at(value) {
             return matches!(
-                fill.value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
+                &fill.value.kind,
+                ValueKind::Call { callee, .. } if callee != "$cl_template__"
             ) && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty));
         }
         match &value.kind {
             ValueKind::Conditional { .. }
             | ValueKind::StructLit { .. }
             | ValueKind::ArrayLit { .. }
-            | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::Closure { .. } => false,
+            | ValueKind::Call { .. } => false,
             ValueKind::Binary { left, right, .. } => {
                 self.loop_condition_keeps_materialize(left)
                     || self.loop_condition_keeps_materialize(right)
@@ -1267,13 +1238,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .is_some_and(|receiver| self.check_work_needs_branch(receiver))
                     || args.iter().any(|arg| self.check_work_needs_branch(arg))
             }
-            ValueKind::ClosureCall { callable, args } => {
-                self.check_work_needs_branch(callable)
-                    || args.iter().any(|arg| self.check_work_needs_branch(arg))
-            }
-            ValueKind::Closure { captures, .. } => {
-                captures.iter().any(|capture| self.check_work_needs_branch(capture))
-            }
             ValueKind::StructLit { fields, .. } => {
                 fields.iter().any(|(_, field)| self.check_work_needs_branch(field))
             }
@@ -1281,11 +1245,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().any(|element| self.check_work_needs_branch(element))
                     || fill.as_deref().is_some_and(|fill| self.check_work_needs_branch(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Literal(_) => false,
-                TemplatePart::Placeholder { value, .. } => self.check_work_needs_branch(value),
-            }),
-            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.check_work_needs_branch(inner),
+            ValueKind::Len { value: inner, .. } => self.check_work_needs_branch(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.check_work_needs_branch(pointer) || self.check_work_needs_branch(length)
             }
@@ -1421,6 +1381,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && self.branch_work_owner_free(then_value)
                     && self.branch_work_owner_free(else_value)
             }
+            ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__") => false,
             ValueKind::Call { args, receiver, .. } => {
                 receiver
                     .as_deref()
@@ -1429,11 +1390,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .iter()
                         .all(|arg| self.branch_work_owner_free(arg))
             }
-            ValueKind::ClosureCall { callable, args } => {
-                self.branch_work_owner_free(callable)
-                    && args.iter().all(|arg| self.branch_work_owner_free(arg))
-            }
-            ValueKind::Text { value: inner, .. } => self.branch_work_owner_free(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.owner_free_result(&value.ty)
                     && self.branch_work_owner_free(pointer)
@@ -1455,13 +1411,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_none_or(|fill| self.branch_work_owner_free(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().all(|piece| match piece {
-                TemplatePart::Literal(_) => true,
-                TemplatePart::Placeholder { value: inner, .. } => {
-                    self.branch_work_owner_free(inner)
-                }
-            }),
-            _ => false,
         }
     }
 
@@ -1492,16 +1441,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 && self.effect_without_owners(&fill.value);
         }
         match &value.kind {
-            ValueKind::Closure { .. } => false,
+            ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__") => false,
             ValueKind::Call { args, receiver, .. } => {
                 receiver.as_deref().is_none_or(|r| self.effect_without_owners(r))
                     && args.iter().all(|arg| self.effect_without_owners(arg))
             }
-            ValueKind::ClosureCall { callable, args } => {
-                self.effect_without_owners(callable)
-                    && args.iter().all(|arg| self.effect_without_owners(arg))
-            }
-            ValueKind::Text { value: inner, .. } | ValueKind::Len { value: inner, .. } => {
+            ValueKind::Len { value: inner, .. } => {
                 self.effect_without_owners(inner)
             }
             ValueKind::Unary { op, operand } => {
@@ -1536,10 +1481,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().all(|element| self.effect_without_owners(element))
                     && fill.as_deref().is_none_or(|fill| self.effect_without_owners(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().all(|piece| match piece {
-                TemplatePart::Literal(_) => true,
-                TemplatePart::Placeholder { value: inner, .. } => self.effect_without_owners(inner),
-            }),
             ValueKind::IsNaN(inner) => self.effect_without_owners(inner),
             ValueKind::SizeOf(_)
             | ValueKind::OffsetOf { .. }
@@ -1562,9 +1503,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return true;
         }
         match &value.kind {
-            ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. } => true,
+            ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__") => false,
+            ValueKind::Call { callee, args, .. } if callee == "$cl_template__" => {
+                args.iter().any(|arg| match &arg.kind {
+                    ValueKind::Cast { value: inner, .. } => self.has_effect_value(inner),
+                    _ => false,
+                })
+            }
+            ValueKind::Call { .. } => true,
             ValueKind::Unary { op, operand } => op.is_update() || self.has_effect_value(operand),
             ValueKind::Binary { left, right, .. } => {
                 self.has_effect_value(left) || self.has_effect_value(right)
@@ -1596,10 +1542,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().any(|element| self.has_effect_value(element))
                     || fill.as_deref().is_some_and(|fill| self.has_effect_value(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Literal(_) => false,
-                TemplatePart::Placeholder { value: inner, .. } => self.has_effect_value(inner),
-            }),
             _ => false,
         }
     }
@@ -1641,7 +1583,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let range = super::checks::cast_may_need_float_check(target, source);
                 range || self.split_safe_check_work(inner)
             }
-            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => self.split_safe_check_work(inner),
+            ValueKind::Len { value: inner, .. } => self.split_safe_check_work(inner),
             ValueKind::RawView { pointer, length, .. } => {
                 self.split_safe_check_work(pointer) || self.split_safe_check_work(length)
             }
@@ -1668,13 +1610,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 receiver.as_deref().is_some_and(|receiver| self.split_safe_check_work(receiver))
                     || args.iter().any(|arg| self.split_safe_check_work(arg))
             }
-            ValueKind::ClosureCall { callable, args } => {
-                self.split_safe_check_work(callable)
-                    || args.iter().any(|arg| self.split_safe_check_work(arg))
-            }
-            ValueKind::Closure { captures, .. } => {
-                captures.iter().any(|capture| self.split_safe_check_work(capture))
-            }
             ValueKind::StructLit { fields, .. } => {
                 fields.iter().any(|(_, field)| self.split_safe_check_work(field))
             }
@@ -1682,10 +1617,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().any(|element| self.split_safe_check_work(element))
                     || fill.as_deref().is_some_and(|fill| self.split_safe_check_work(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Literal(_) => false,
-                TemplatePart::Placeholder { value, .. } => self.split_safe_check_work(value),
-            }),
             ValueKind::IsNaN(inner) => self.split_safe_check_work(inner),
             ValueKind::SizeOf(_)
             | ValueKind::OffsetOf { .. }

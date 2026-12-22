@@ -7,7 +7,7 @@ use clc_front::backend::ast::{
     TemplatePiece,
 };
 use clc_front::backend::ir::{
-    Origin, Statement, Terminator, Value, ValueKind, TemplatePart,
+    Origin, Statement, Terminator, Value, ValueKind,
 };
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::{resolve_ty_folded, Ty};
@@ -467,15 +467,6 @@ impl<'a> Emitter<'a> {
                     self.collect_value_slice_types(receiver, subst, found);
                 }
             }
-            ValueKind::ClosureCall { callable, args } => {
-                self.collect_value_slice_types(callable, subst, found);
-                for arg in args {
-                    self.collect_value_slice_types(arg, subst, found);
-                }
-            }
-            ValueKind::Text { value: inner, .. } => {
-                self.collect_value_slice_types(inner, subst, found);
-            }
             ValueKind::Member { base, .. } => self.collect_value_slice_types(base, subst, found),
             ValueKind::Index { base, index } => {
                 self.collect_value_slice_types(base, subst, found);
@@ -509,18 +500,6 @@ impl<'a> Emitter<'a> {
                 }
                 if let Some(fill) = fill {
                     self.collect_value_slice_types(fill, subst, found);
-                }
-            }
-            ValueKind::TemplateBuild(pieces) => {
-                for piece in pieces {
-                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
-                        self.collect_value_slice_types(inner, subst, found);
-                    }
-                }
-            }
-            ValueKind::Closure { captures, .. } => {
-                for capture in captures {
-                    self.collect_value_slice_types(capture, subst, found);
                 }
             }
             _ => {}

@@ -35,22 +35,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.emit_update_statements(op, place, ty)
     }
 
-
     /// Settles a non-owning effect-form argument value at its own position.
     ///
     /// A call argument must be pure in the final graph. Scalar and view
     /// results are stored in a statement temporary at the argument's source
     /// position; owning calls keep the existing argument-owner binding.
     pub(in crate::own) fn settle_argument_effect(&mut self, value: Value) -> Value {
-        if value.ty.is_fixed_array() || matches!(value.kind, ValueKind::Closure { .. }) {
+        if value.ty.is_fixed_array()
+            || matches!(&value.kind, ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__"))
+        {
             return value;
         }
         if !matches!(
             value.kind,
             ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::TemplateBuild(_)
         ) {
             return value;
         }
@@ -84,13 +82,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let settled = self.settle_deferred_value(value);
             return self.purify_return_value(settled);
         }
-        if matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Closure { .. }
-        ) {
+        if matches!(value.kind, ValueKind::Call { .. }) && !is_template_call(&value) {
             return self.store_return_temp(value);
         }
         self.purify_return_value(value)
@@ -103,10 +95,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return true;
         }
         match &value.kind {
-            ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::Closure { .. } => true,
+            ValueKind::Call { callee, args, .. } if callee == "$cl_template__" => args.iter().any(
+                |arg| match &arg.kind {
+                    ValueKind::Cast { value: inner, .. } => Self::switch_scrutinee_needs_settle(inner),
+                    _ => false,
+                },
+            ),
+            ValueKind::Call { .. } => true,
             ValueKind::Unary { op, operand } => {
                 op.is_update() || Self::switch_scrutinee_needs_settle(operand)
             }
@@ -157,12 +152,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_some_and(Self::switch_scrutinee_needs_settle)
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Literal(_) => false,
-                TemplatePart::Placeholder { value, .. } => {
-                    Self::switch_scrutinee_needs_settle(value)
-                }
-            }),
             _ => false,
         }
     }
@@ -396,10 +385,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn len_folded_operand_has_effect(value: &Value) -> bool {
         pending_marker_id(value).is_some()
             || matches!(
-                value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
+                &value.kind,
+                ValueKind::Call { callee, .. } if callee != "$cl_template__"
             )
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
     }
@@ -475,9 +462,63 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 args,
                 receiver,
             } => {
+                if callee == "$cl_template__" {
+                    let args = args
+                        .into_iter()
+                        .map(|arg| {
+                            let arg_ty = arg.ty.clone();
+                            match arg.kind {
+                                ValueKind::Cast { to, value: inner } if to.starts_with("__cl_template_") => {
+                                    let settled = self.settle_branch_literal_operand(*inner, emit_checks, true);
+                                    Value::new(arg_ty, ValueKind::Cast { to, value: Box::new(settled) })
+                                }
+                                other => Value::new(arg_ty, other),
+                            }
+                        })
+                        .collect();
+                    return Value::new(ty, ValueKind::Call { callee, type_args, args, receiver });
+                }
+                if callee.starts_with("$cl_closure__") {
+                    let args = args
+                        .into_iter()
+                        .map(|capture| self.settle_branch_expression(capture, false, emit_checks))
+                        .collect();
+                    return Value::new(
+                        ty,
+                        ValueKind::Call { callee, type_args, args, receiver },
+                    );
+                }
+                if callee == "$cl_closure_call__" {
+                    let mut args = args.into_iter();
+                    let Some(callable) = args.next() else {
+                        return Value::new(
+                            ty,
+                            ValueKind::Call { callee, type_args, args: Vec::new(), receiver },
+                        );
+                    };
+                    let callable = self.settle_branch_expression(callable, false, emit_checks);
+                    let rest: Vec<Value> = args
+                        .map(|arg| {
+                            let arg = self.settle_branch_expression(arg, false, emit_checks);
+                            if matches!(&arg.kind, ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__")) {
+                                self.materialize_check_result(arg)
+                            } else {
+                                arg
+                            }
+                        })
+                        .collect();
+                    let mut settled_args = Vec::with_capacity(rest.len() + 1);
+                    settled_args.push(callable);
+                    settled_args.extend(rest);
+                    let call = Value::new(
+                        ty,
+                        ValueKind::Call { callee, type_args, args: settled_args, receiver: None },
+                    );
+                    return if top_level { call } else { self.materialize_effect_operand(call) };
+                }
                 let receiver = receiver.map(|receiver| {
                     let receiver = self.settle_branch_expression(*receiver, false, emit_checks);
-                    Box::new(if matches!(receiver.kind, ValueKind::Closure { .. }) {
+                    Box::new(if matches!(&receiver.kind, ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__")) {
                         self.materialize_check_result(receiver)
                     } else {
                         receiver
@@ -487,7 +528,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .into_iter()
                     .map(|arg| {
                         let arg = self.settle_branch_expression(arg, false, emit_checks);
-                        if matches!(arg.kind, ValueKind::Closure { .. }) {
+                        if matches!(&arg.kind, ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__")) {
                             self.materialize_check_result(arg)
                         } else {
                             arg
@@ -507,55 +548,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     call
                 } else {
                     self.materialize_effect_operand(call)
-                }
-            }
-            ValueKind::ClosureCall { callable, args } => {
-                let callable = self.settle_branch_expression(*callable, false, emit_checks);
-                let args = args
-                    .into_iter()
-                    .map(|arg| {
-                        let arg = self.settle_branch_expression(arg, false, emit_checks);
-                        if matches!(arg.kind, ValueKind::Closure { .. }) {
-                            self.materialize_check_result(arg)
-                        } else {
-                            arg
-                        }
-                    })
-                    .collect();
-                let call = Value::new(
-                    ty,
-                    ValueKind::ClosureCall {
-                        callable: Box::new(callable),
-                        args,
-                    },
-                );
-                if top_level {
-                    call
-                } else {
-                    self.materialize_effect_operand(call)
-                }
-            }
-            ValueKind::Closure { site, captures } => {
-                let captures = captures
-                    .into_iter()
-                    .map(|capture| self.settle_branch_expression(capture, false, emit_checks))
-                    .collect();
-                let _ = top_level;
-                Value::new(ty, ValueKind::Closure { site, captures })
-            }
-            ValueKind::Text { value: inner, form } => {
-                let inner = self.settle_branch_expression(*inner, false, emit_checks);
-                let text = Value::new(
-                    ty,
-                    ValueKind::Text {
-                        value: Box::new(inner),
-                        form,
-                    },
-                );
-                if top_level {
-                    text
-                } else {
-                    self.materialize_effect_operand(text)
                 }
             }
             ValueKind::Index { base, index } => {
@@ -875,26 +867,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 });
                 Value::new(ty, ValueKind::ArrayLit { elements: settled, fill })
             }
-            ValueKind::TemplateBuild(pieces) => {
-                let pieces = pieces
-                    .into_iter()
-                    .map(|piece| match piece {
-                        TemplatePart::Literal(text) => TemplatePart::Literal(text),
-                        TemplatePart::Placeholder { value, owned, form } => {
-                            TemplatePart::Placeholder {
-                                value: self.settle_branch_literal_operand(
-                                    value,
-                                    emit_checks,
-                                    true,
-                                ),
-                                owned,
-                                form,
-                            }
-                        }
-                    })
-                    .collect();
-                Value::new(ty, ValueKind::TemplateBuild(pieces))
-            }
             other => Value::new(ty, other),
         }
     }
@@ -981,13 +953,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn settle_conditional_read_arm(&mut self, arm: Value, emit_checks: bool) -> Value {
         let arm = self.settle_branch_expression(arm, true, emit_checks);
         if pending_marker_id(&arm).is_some()
-            || matches!(
-                arm.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
-                    | ValueKind::Closure { .. }
-            )
+            || (matches!(arm.kind, ValueKind::Call { .. }) && !is_template_call(&arm))
             || matches!(&arm.kind, ValueKind::Unary { op, .. } if op.is_update())
         {
             return self.materialize_check_result(arm);
@@ -1040,10 +1006,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !matches!(
             root.kind,
             ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
                 | ValueKind::StructLit { .. }
-        ) || is_view_like(&root.ty)
+        ) || is_template_call(&root) || is_view_like(&root.ty)
             || !(self.owns_drop(&root.ty) || self.maybe_owns(&root.ty))
         {
             return value;
@@ -1135,10 +1099,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if matches!(
             value.kind,
             ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
                 | ValueKind::StructLit { .. }
-        ) && !is_view_like(&value.ty)
+        ) && !is_template_call(&value) && !is_view_like(&value.ty)
             && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
             && self.retain_view_backings
         {
@@ -1180,13 +1142,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Materializes a value that is an effect form in a position that must
     /// carry only pure operands.
     fn materialize_effect_operand(&mut self, value: Value) -> Value {
+        if is_template_call(&value) {
+            return value;
+        }
         if pending_marker_id(&value).is_some()
             || matches!(
                 value.kind,
                 ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
-                    | ValueKind::Closure { .. }
             )
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
         {
@@ -1194,8 +1156,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 && matches!(
                     value.kind,
                     ValueKind::Call { .. }
-                        | ValueKind::ClosureCall { .. }
-                        | ValueKind::Text { .. }
                 )
             {
                 return self.materialize_check_result(value);
@@ -1254,13 +1214,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// statements before it is snapshotted or stored.
     pub(super) fn value_has_effect_form(value: &Value) -> bool {
         pending_marker_id(value).is_some()
-            || matches!(
-                value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
-                    | ValueKind::Closure { .. }
-            )
+            || (!is_template_call(value) && matches!(value.kind, ValueKind::Call { .. }))
             || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
             || crate::ir::concrete::value_children(value)
                 .into_iter()
@@ -1282,10 +1236,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return true;
         }
         match &value.kind {
+            ValueKind::Call { callee, args, .. } if callee == "$cl_template__" => args.iter().any(|arg| match &arg.kind {
+                ValueKind::Cast { value: inner, .. } => Self::value_needs_effect_split(inner),
+                _ => false,
+            }),
             ValueKind::Call { .. } => true,
-            ValueKind::ClosureCall { .. }
-            | ValueKind::Closure { .. }
-            | ValueKind::Text { .. } => true,
             ValueKind::Unary { op, operand } => {
                 op.is_update() || Self::value_needs_effect_split(operand)
             }
@@ -1325,12 +1280,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 elements.iter().any(Self::value_needs_effect_split)
                     || fill.as_deref().is_some_and(Self::value_needs_effect_split)
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Literal(_) => false,
-                TemplatePart::Placeholder { value, .. } => {
-                    Self::value_needs_effect_split(value)
-                }
-            }),
             ValueKind::Place(_)
             | ValueKind::Int(_)
             | ValueKind::Float(_)
@@ -1397,13 +1346,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let settled = self.settle_deferred_value(value);
             return self.purify_return_value(settled);
         }
-        if matches!(
-            value.kind,
-            ValueKind::Call { .. }
-                | ValueKind::ClosureCall { .. }
-                | ValueKind::Text { .. }
-                | ValueKind::Closure { .. }
-        ) {
+        if matches!(value.kind, ValueKind::Call { .. }) && !is_template_call(&value) {
             return self.store_return_temp(value);
         }
         match value.kind {
@@ -1615,10 +1558,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         match &value.kind {
             ValueKind::Index { .. }
             | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::TemplateBuild(_)
-            | ValueKind::Closure { .. } => true,
+            => true,
             ValueKind::Binary { op, left, right } => {
                 matches!(op, BinaryOp::Div | BinaryOp::Rem)
                     || Self::division_operand_needs_temp(left)
@@ -1723,9 +1663,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ValueKind::Index { .. } => {
                 self.materialize_pure_operand(Value::new(ty, value.kind))
             }
-            ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. } => {
+            ValueKind::Call { callee, type_args, args, receiver }
+                if callee == "$cl_template__" =>
+            {
+                Value::new(ty, ValueKind::Call { callee, type_args, args, receiver })
+            }
+            ValueKind::Call { .. } => {
                 if self.can_split_type(&ty) {
                     self.materialize_pure_operand(Value::new(ty, value.kind))
                 } else {
@@ -1975,15 +1918,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_none_or(Self::is_check_pure_value)
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().all(|piece| match piece {
-                TemplatePart::Literal(_) => true,
-                TemplatePart::Placeholder { value, .. } => Self::is_check_pure_value(value),
-            }),
+            ValueKind::Call { callee, args, .. } if callee == "$cl_template__" => {
+                args.iter().all(Self::is_check_pure_value)
+            }
             ValueKind::Index { .. }
             | ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::Closure { .. } => false,
+            => false,
         }
     }
 
@@ -2029,12 +1969,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             self.store_return_snapshot(value)
         } else if pending_marker_id(&value).is_some()
-            || matches!(
-                value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
-            )
+            || matches!(&value.kind, ValueKind::Call { callee, .. } if callee != "$cl_template__")
         {
             self.settle_len_effect(value)
         } else {
@@ -2080,13 +2015,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return value;
         }
         if !pending_marker_id(&value).is_some()
-            && !matches!(
-                value.kind,
-                ValueKind::Call { .. }
-                    | ValueKind::ClosureCall { .. }
-                    | ValueKind::Text { .. }
-                    | ValueKind::Closure { .. }
-            )
+            && !matches!(&value.kind, ValueKind::Call { callee, .. } if callee != "$cl_template__")
         {
             return value;
         }
@@ -2120,8 +2049,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if value.ty.is_fixed_array() {
             return if matches!(
-                value.kind,
-                ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+                &value.kind,
+                ValueKind::Call { callee, .. } if callee != "$cl_template__"
             ) {
                 self.materialize_check_result(value)
             } else {
@@ -2133,10 +2062,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !scalar && !owning {
             return value;
         }
-        if matches!(
-            value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-        ) {
+        if matches!(&value.kind, ValueKind::Call { callee, .. } if callee != "$cl_template__") {
             if owning {
                 return self.materialize_adopted_operand(value);
             }
@@ -2179,6 +2105,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 args,
                 receiver,
             } => {
+                if callee.starts_with("$cl_closure__") || callee == "$cl_template__" {
+                    return Value::new(
+                        ty,
+                        ValueKind::Call { callee, type_args, args, receiver },
+                    );
+                }
                 let receiver = receiver.map(|receiver| {
                     Box::new(self.settle_scalar_effects(*receiver))
                 });
@@ -2196,32 +2128,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 );
                 self.materialize_check_result(call)
-            }
-            ValueKind::ClosureCall { callable, args } => {
-                let callable = self.settle_scalar_effects(*callable);
-                let args = args
-                    .into_iter()
-                    .map(|arg| self.settle_scalar_effects(arg))
-                    .collect();
-                let call = Value::new(
-                    ty,
-                    ValueKind::ClosureCall {
-                        callable: Box::new(callable),
-                        args,
-                    },
-                );
-                self.materialize_check_result(call)
-            }
-            ValueKind::Text { value: inner, form } => {
-                let inner = self.settle_scalar_effects(*inner);
-                let text = Value::new(
-                    ty,
-                    ValueKind::Text {
-                        value: Box::new(inner),
-                        form,
-                    },
-                );
-                self.materialize_check_result(text)
             }
             ValueKind::Binary {
                 op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
@@ -2300,8 +2206,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             || matches!(
                                 inner.kind,
                                 ValueKind::Call { .. }
-                                    | ValueKind::ClosureCall { .. }
-                                    | ValueKind::Text { .. }
                             )
                         {
                             self.settle_len_effect(*inner)

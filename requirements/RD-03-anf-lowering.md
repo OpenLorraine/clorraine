@@ -1,7 +1,7 @@
 # RD-03: A-normal-form lowering and runtime checks in the IR (G3)
 
 > **Document**: RD-03-anf-lowering.md
-> **Status**: Executing — plan `plans/anf-lowering` (36/38 tasks; #345 Slice 1 complete — `Materialize` and backend guard traversal retired; covering gate legs passed; residual closure/closure-call/template/text/panic carriers open; Phase 5 commit `7174df8f`; `make verify` passed)
+> **Status**: Complete — plan `plans/anf-lowering` (38/38 tasks; #345 closed after Slice 2 retired the remaining closure/closure-call/template/text carriers and backend helpers; covering gate legs and final `make verify` passed 2026-12-22)
 > **Created**: 2026-12-12
 > **Project**: Clorraine — IR as the backend contract (#147)
 > **Depends On**: RD-02

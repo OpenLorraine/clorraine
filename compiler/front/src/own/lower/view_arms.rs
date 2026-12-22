@@ -305,7 +305,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
+            ValueKind::Call { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) {
                     self.materialize_scoped_owner(value)
@@ -437,7 +437,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .lowered_lend_source(callee)
                 .and_then(|index| args.get(index))
                 .is_some_and(|source| self.view_position_ownerless(source)),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {
+            ValueKind::Call { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 owning && !is_view(&value.ty) && !value.ty.is_unknown()
             }

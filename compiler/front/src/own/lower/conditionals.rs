@@ -57,7 +57,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::StructLit { .. } => {
+            ValueKind::Call { .. } | ValueKind::StructLit { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
                     self.materialize_owned_argument(value, false)
@@ -567,7 +567,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // A deferred call that consumes `take` arguments fills its
             // temporary and empties what it consumed right after, as the
             // same call evaluated eagerly does.
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
+            ValueKind::Call { .. } => self.hoist_ownerless_arm(Value::new(ty, value.kind)),
             other => Value::new(ty, other),
         }
     }

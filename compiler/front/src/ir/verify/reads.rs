@@ -135,10 +135,6 @@ fn passed(statement: Option<&Statement>, roots: &[&Value]) -> Vec<Place> {
                 out.extend(receiver.as_deref().and_then(projected_place));
                 args.as_slice()
             }
-            ValueKind::ClosureCall { callable, args } => {
-                out.extend(projected_place(callable));
-                args.as_slice()
-            }
             _ => &[],
         };
         out.extend(args.iter().filter_map(projected_place));

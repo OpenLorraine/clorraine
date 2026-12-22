@@ -241,13 +241,13 @@ pub(in crate::own) fn is_pure_value(value: &Value) -> bool {
         return false;
     }
     match &value.kind {
+        ValueKind::Call { callee, args, .. } if callee.starts_with("$cl_closure__") => {
+            args.iter().all(is_pure_value)
+        }
         ValueKind::Call { .. }
         | ValueKind::Len { .. }
         | ValueKind::RawView { .. }
-        | ValueKind::SliceView { .. }
-        | ValueKind::TemplateBuild(_)
-        | ValueKind::ClosureCall { .. } => false,
-        ValueKind::Closure { captures, .. } => captures.iter().all(is_pure_value),
+        | ValueKind::SliceView { .. } => false,
         ValueKind::Unary { op, operand } => !op.is_update() && is_pure_value(operand),
         ValueKind::Binary { left, right, .. } => is_pure_value(left) && is_pure_value(right),
         ValueKind::Cast { value: inner, .. } => is_pure_value(inner),

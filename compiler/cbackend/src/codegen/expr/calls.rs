@@ -1,6 +1,6 @@
 //! Calls, closures, templates, and array and struct literal rendering.
 
-use clc_front::backend::ir::{CallForm, CaptureKind, ClosureForm, OperandSite, Place, Statement, TextForm, Value, ValueKind, TemplatePart};
+use clc_front::backend::ir::{CallForm, CaptureKind, ClosureForm, OperandSite, Place, Statement, TextForm, Value, ValueKind};
 use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
@@ -285,8 +285,9 @@ impl<'a> Emitter<'a> {
     /// function pointer and the address of a stack environment built inline; the
     /// environment is valid for the synchronous call that receives it. A lambda
     /// in a generic body names the active instance's specialization.
-    pub(super) fn closure_value(&self, value: &Value, site: usize, captures: &[Value]) -> String {
+    pub(super) fn closure_value(&self, value: &Value, captures: &[Value]) -> String {
         let planned = self.closure_form(value);
+        let site = self.closure_site_of(value);
         let suffix = || self.closure_instance_suffix(site);
         let symbol = planned
             .map(|form| form.symbol.clone())
@@ -301,6 +302,16 @@ impl<'a> Emitter<'a> {
         format!("(({closure_type}){{ {symbol}, &({environment}) }})")
     }
 
+    /// The lambda-site index encoded on a synthetic closure value callee.
+    pub(super) fn closure_site_of(&self, value: &Value) -> usize {
+        if let ValueKind::Call { callee, .. } = &value.kind {
+            if let Some(site) = callee.strip_prefix("$cl_closure__") {
+                return site.parse().unwrap_or(0);
+            }
+        }
+        0
+    }
+
     /// The instance suffix of a lifted lambda's C names.
     ///
     /// A lambda in a generic body that the active enclosing instance
@@ -313,16 +324,6 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Renders a call of a value that is an ephemeral closure.
-    ///
-    /// A literal closure is called through its lifted function directly, so the
-    /// environment expression is evaluated once. Any other callable renders its
-    /// two-word value once into a C temporary expression and calls through the
-    /// pointer with the environment as the first argument.
-    pub(super) fn closure_call(&self, call: &Value, callable: &Value, args: &[Value]) -> String {
-        self.closure_call_with_destination(call, callable, args, None)
-    }
-
     /// Renders a closure call, optionally passing a fixed-array destination.
     ///
     /// A lifted function with a by-value fixed-array return takes the caller's
@@ -331,7 +332,7 @@ impl<'a> Emitter<'a> {
     /// out-parameter.
     pub(in crate::codegen) fn closure_call_with_destination(
         &self,
-        call: &Value,
+        form: Option<&CallForm>,
         callable: &Value,
         args: &[Value],
         destination: Option<&str>,
@@ -360,22 +361,18 @@ impl<'a> Emitter<'a> {
             rendered.push(destination.to_owned());
         }
         let argument_list = rendered.join(", ");
-        let literal = match self.call_form(call) {
-            Some(CallForm::ClosureLiteral) => true,
-            Some(_) => false,
-            None => matches!(callable.kind, ValueKind::Closure { .. }),
-        };
-        if literal {
-            if let ValueKind::Closure { site, captures } = &callable.kind {
+        if matches!(form, Some(CallForm::ClosureLiteral)) {
+            if let ValueKind::Call { args: captures, .. } = &callable.kind {
                 let planned = self.closure_form(callable);
-                let suffix = || self.closure_instance_suffix(*site);
+                let site = self.closure_site_of(callable);
+                let suffix = || self.closure_instance_suffix(site);
                 let symbol = planned
                     .map(|form| form.symbol.clone())
                     .unwrap_or_else(|| format!("cl_lambda_{site}{}", suffix()));
                 if captures.is_empty() {
                     return format!("{symbol}({argument_list})");
                 }
-                let environment = self.environment_literal(*site, captures, planned);
+                let environment = self.environment_literal(site, captures, planned);
                 return if argument_list.is_empty() {
                     format!("{symbol}(&({environment}))")
                 } else {
@@ -451,43 +448,48 @@ impl<'a> Emitter<'a> {
         format!("{{ {} }}", parts.join(", "))
     }
 
-    /// Renders a template as a string builder call, or a plain literal.
+    /// Renders a planned template call as a string builder call.
     ///
-    /// A template with no placeholder is a `str` view of its literal bytes and
-    /// allocates nothing. A template with a placeholder is an owned `String`.
-    /// Integer placeholders become scalar pieces that the shim formats
-    /// directly into the result, so they allocate no temporary `String`; a
-    /// `bool` piece points at static text. A `str` or `String` placeholder is
-    /// copied when the piece is built, before a sibling placeholder can
-    /// release its source, which keeps the evaluation-order safety of the
-    /// previous lowering. A `float` keeps the documented `%g` conversion and
-    /// its one temporary. Any other formattable type falls back to the
-    /// explicit converter.
-    pub(super) fn template(&self, pieces: &[TemplatePart]) -> String {
+    /// Literal arguments render as byte parts; placeholder arguments carry
+    /// their conversion form in the concrete body plan and their ownership in
+    /// the cast marker. Integer placeholders become scalar pieces that the
+    /// shim formats directly into the result, so they allocate no temporary
+    /// `String`; a `bool` piece points at static text. A `str` or `String`
+    /// placeholder is copied when the piece is built, before a sibling
+    /// placeholder can release its source, which keeps the evaluation-order
+    /// safety of the previous lowering. A `float` keeps the documented `%g`
+    /// conversion and its one temporary. Any other formattable type falls
+    /// back to the explicit converter.
+    pub(super) fn template_call(&self, args: &[Value]) -> String {
         let mut parts: Vec<String> = Vec::new();
-        for piece in pieces {
-            match piece {
-                TemplatePart::Literal(text) if text.is_empty() => {}
-                TemplatePart::Literal(text) => parts.push(format!(
+        for arg in args {
+            match &arg.kind {
+                ValueKind::Str(text) if text.is_empty() => {}
+                ValueKind::Str(text) => parts.push(format!(
                     "cl_str_part_bytes((const u8 *){}, {}u)",
                     escape_c_string(text.as_bytes()),
                     text.len()
                 )),
-                TemplatePart::Placeholder { value: inner, owned, form } => {
+                ValueKind::Cast { to, value: inner } if to.starts_with("__cl_template_") => {
+                    let site = self.sites.site(arg);
+                    let owned = self
+                        .body_plan
+                        .zip(site)
+                        .is_some_and(|(plan, site)| plan.template_owned(site));
                     let form = self
                         .body_plan
                         .and_then(|plan| {
-                            let site = self.sites.site(inner)?;
+                            let site = self.sites.site(arg)?;
                             plan.template_form(site).cloned()
                         })
-                        .unwrap_or_else(|| form.clone());
+                        .unwrap_or(TextForm::Unresolved);
                     let value = self.value(inner);
                     let part = match form {
                         TextForm::Str => format!(
                             "cl_str_part_owned(cl_text_str(({value}).ptr, ({value}).len))"
                         ),
                         TextForm::StringCopy => {
-                            if *owned {
+                            if owned {
                                 format!("cl_str_part_owned({value})")
                             } else {
                                 format!("cl_str_part_owned(cl_string_copy({value}))")
@@ -503,6 +505,7 @@ impl<'a> Emitter<'a> {
                     };
                     parts.push(part);
                 }
+                _ => debug_assert!(false, "a template argument must be literal text or a placeholder marker"),
             }
         }
         format!(

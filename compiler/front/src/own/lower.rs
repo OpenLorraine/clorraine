@@ -30,3 +30,24 @@ mod value;
 mod view_arms;
 
 pub(super) use stability::{contains_update, fixed_array_extent, is_pure_value, mentions_type_param};
+
+/// True when `value` is the synthetic call that builds a template string.
+pub(super) fn is_template_call(value: &Value) -> bool {
+    matches!(&value.kind, ValueKind::Call { callee, .. } if callee == "$cl_template__")
+}
+
+/// One part of a template being lowered to an ordinary call.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum TemplatePart {
+    /// Literal text between placeholders.
+    Literal(String),
+    /// A placeholder value and whether it is an owned copy adopted by the
+    /// builder.
+    Placeholder {
+        /// The lowered placeholder value.
+        value: Value,
+        /// True when `value` is an owned `String` copy made at the
+        /// placeholder's source position.
+        owned: bool,
+    },
+}

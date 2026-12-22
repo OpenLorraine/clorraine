@@ -69,7 +69,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return None;
         };
         Some(ValueKind::Call {
-            callee: "cl_box_alloc__".to_owned(),
+            callee: "$cl_box_alloc__".to_owned(),
             type_args: vec![(**element).clone()],
             args: Vec::new(),
             receiver: None,
@@ -103,7 +103,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // elements is evaluated once, here, instead of with the
         // consuming statement's guards.
         let base = if pin_base {
-            if matches!(base.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+            if matches!(base.kind, ValueKind::Call { .. })
                 && self.sema.table.duplicable(&ty)
             {
                 let base = self.materialize_guard_operand(base);
@@ -346,9 +346,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         })
                         .collect();
                     ty = self.ty(expr);
-                    ValueKind::ClosureCall {
-                        callable: Box::new(callable),
-                        args: values,
+                    let mut closure_args = Vec::with_capacity(values.len() + 1);
+                    closure_args.push(callable);
+                    closure_args.extend(values);
+                    ValueKind::Call {
+                        callee: "$cl_closure_call__".to_owned(),
+                        type_args: Vec::new(),
+                        args: closure_args,
+                        receiver: None,
                     }
                 } else if let Some((intrinsic_ty, intrinsic_kind)) = self
                     .lower_volatile_dot_call(expr, callee, args)
@@ -391,10 +396,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         let value = call.args.into_iter().next().unwrap_or_else(|| {
                             Value::new(Ty::unknown(), ValueKind::Aggregate)
                         });
-                        let form = crate::ir::TextForm::for_type(&value.ty);
-                        ValueKind::Text {
-                            value: Box::new(value),
-                            form,
+                        ValueKind::Call {
+                            callee: "$cl_text__".to_owned(),
+                            type_args: Vec::new(),
+                            args: vec![value],
+                            receiver: None,
                         }
                     } else {
                         ValueKind::Call {
@@ -506,7 +512,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let left = self.own_conditional_operand_root(left);
                 let left = if !self.in_loop_condition
                     && null_right
-                    && matches!(left.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+                    && matches!(left.kind, ValueKind::Call { .. })
                     && (!self.sema.table.duplicable(&left.ty) || self.maybe_owns(&left.ty))
                 {
                     self.materialize_owned_argument(left, false)
@@ -546,7 +552,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let right = self.own_conditional_operand_root(right);
                 let right = if !self.in_loop_condition
                     && null_left
-                    && matches!(right.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+                    && matches!(right.kind, ValueKind::Call { .. })
                     && (!self.sema.table.duplicable(&right.ty) || self.maybe_owns(&right.ty))
                 {
                     self.materialize_owned_argument(right, false)
@@ -1322,7 +1328,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .collect();
                     ValueKind::Str(text)
                 } else {
-                    ValueKind::TemplateBuild(self.lower_template_pieces(pieces))
+                    let parts = self.lower_template_pieces(pieces);
+                    self.template_call_value(parts)
                 }
             }
             ExprKind::Lambda { params, body, .. } => {
@@ -1332,9 +1339,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 {
                     return Value::new(
                         ty,
-                        ValueKind::Closure {
-                            site,
-                            captures: Vec::new(),
+                        ValueKind::Call {
+                            callee: format!("$cl_closure__{site}"),
+                            type_args: Vec::new(),
+                            args: Vec::new(),
+                            receiver: None,
                         },
                     );
                 }
@@ -1641,10 +1650,7 @@ fn projection_roots_at_call(value: &Value) -> bool {
                 projected = true;
                 current = base;
             }
-            ValueKind::Call { .. }
-            | ValueKind::ClosureCall { .. }
-            | ValueKind::Text { .. }
-            | ValueKind::TemplateBuild(_) => return projected,
+            ValueKind::Call { .. } => return projected,
             _ => return false,
         }
     }

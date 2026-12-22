@@ -1167,7 +1167,7 @@ fn should_release_at_most_one_previous_occupant_per_refill_and_none_for_an_adopt
     let stores: Vec<OperandSite> = body.statements(|statement| {
         matches!(statement, Statement::Assign { target, value }
             if target.projections.is_empty()
-                && matches!(value.kind, clc::ir::ValueKind::Call { .. } | clc::ir::ValueKind::Text { .. } | clc::ir::ValueKind::ClosureCall { .. }))
+                && matches!(value.kind, clc::ir::ValueKind::Call { .. }))
     });
     assert!(!stores.is_empty(), "{tag}: the loop test refills a carrier");
     for site in stores {

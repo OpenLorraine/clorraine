@@ -113,7 +113,7 @@ impl Planner<'_, '_, '_> {
             if !self.roots_at_owning_place(arm) {
                 operations.push(Operation::Store { target: destination.clone(), transfer: owned });
                 match &arm.kind {
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => {}
+                    ValueKind::Call { .. } => {}
                     ValueKind::ArrayLit { elements, .. } => {
                         self.plan_array_elements(&arm_site, None, &destination, ty, elements, &mut operations)?
                     }
@@ -151,7 +151,7 @@ impl Planner<'_, '_, '_> {
         let fixed_array = ty.is_fixed_array();
         match &value.kind {
             ValueKind::StructLit { fields, .. } => self.field_needs_stores(fields),
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => fixed_array,
+            ValueKind::Call { .. } => fixed_array,
             ValueKind::Conditional {
                 then_value,
                 else_value,
@@ -177,7 +177,7 @@ impl Planner<'_, '_, '_> {
             if self.value_type(field).is_fixed_array()
                 && matches!(
                     field.kind,
-                    ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } | ValueKind::Conditional { .. }
+                    ValueKind::Call { .. } | ValueKind::Conditional { .. }
                 )
             {
                 return true;

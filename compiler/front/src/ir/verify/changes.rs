@@ -18,7 +18,7 @@
 use super::flow::Checker;
 use super::recipes::owns;
 use crate::ast::{Mode, UnaryOp};
-use crate::ir::{Place, Projection, Value, ValueKind, TemplatePart};
+use crate::ir::{Place, Projection, Value, ValueKind};
 use crate::types::{CaptureMode, TyKind};
 
 impl Checker<'_> {
@@ -49,6 +49,26 @@ impl Checker<'_> {
                     || self.changes_in(then_value, moving, destination)
                     || self.changes_in(else_value, moving, destination)
             }
+            ValueKind::Call { callee, args, .. } if callee.starts_with("$cl_closure__") => {
+                let Some(site) = callee.strip_prefix("$cl_closure__").and_then(|site| site.parse::<usize>().ok()) else {
+                    return false;
+                };
+                let Some(closure) = self.closures.and_then(|closures| closures.get(&site)) else {
+                    return false;
+                };
+                closure.captures.len() == args.len()
+                    && closure.captures.iter().zip(args).any(|(info, capture)| {
+                        info.mode == CaptureMode::WriteBorrow
+                            && matches!(&capture.kind, ValueKind::Unary { op: UnaryOp::AddressOf, operand } if names(operand))
+                    })
+            }
+            ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
+                let Some((callable, call_args)) = args.split_first() else {
+                    return false;
+                };
+                self.changes_in(callable, false, destination)
+                    || self.arguments_change(call_args, &function_modes(callable), destination, &names)
+            }
             ValueKind::Call { args, receiver, callee, .. } => {
                 let modes = match receiver.as_deref() {
                     Some(callable) => function_modes(callable),
@@ -57,24 +77,10 @@ impl Checker<'_> {
                 receiver.as_deref().is_some_and(|callable| self.changes_in(callable, false, destination))
                     || self.arguments_change(args, &modes, destination, &names)
             }
-            ValueKind::ClosureCall { callable, args } => {
-                self.changes_in(callable, false, destination)
-                    || self.arguments_change(args, &function_modes(callable), destination, &names)
-            }
             ValueKind::Unary {
                 op: UnaryOp::AddressOf,
                 operand,
             } => names(operand) || self.changes_in(operand, false, destination),
-            ValueKind::Closure { site, captures } => {
-                let Some(closure) = self.closures.and_then(|closures| closures.get(site)) else {
-                    return false;
-                };
-                closure.captures.len() == captures.len()
-                    && closure.captures.iter().zip(captures).any(|(info, capture)| {
-                        info.mode == CaptureMode::WriteBorrow
-                            && matches!(&capture.kind, ValueKind::Unary { op: UnaryOp::AddressOf, operand } if names(operand))
-                    })
-            }
             _ => {
                 if place_of(value).is_some() {
                     return moving && names(value);
@@ -213,43 +219,10 @@ fn parts_of(value: &Value) -> Vec<&Value> {
         ValueKind::Unary { operand, .. } => vec![operand],
         ValueKind::Binary { left, right, .. } => vec![left, right],
         ValueKind::Cast { value: inner, .. } => vec![inner],
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => vec![inner],
+        ValueKind::Len { value: inner, .. } => vec![inner],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
-        ValueKind::TemplateBuild(pieces) => pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                TemplatePart::Literal(_) => None,
-                TemplatePart::Placeholder { value: inner, .. } => Some(inner),
-            })
-            .collect(),
         _ => Vec::new(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ir::{PlaceBase, TextForm};
-    use crate::types::Ty;
-
-    #[test]
-    fn text_parts_include_the_converted_operand() {
-        let place = Place {
-            base: PlaceBase::Local("value".to_owned()),
-            projections: Vec::new(),
-            ty: Ty::handle("String"),
-        };
-        let text = Value::new(
-            Ty::handle("String"),
-            ValueKind::Text {
-                value: Box::new(Value::new(Ty::handle("String"), ValueKind::Place(place.clone()))),
-                form: TextForm::StringCopy,
-            },
-        );
-        let parts = parts_of(&text);
-        assert_eq!(parts.len(), 1);
-        assert!(matches!(&parts[0].kind, ValueKind::Place(found) if found == &place));
     }
 }

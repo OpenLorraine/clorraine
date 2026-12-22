@@ -137,12 +137,6 @@ fn replace_temp(value: &mut crate::ir::Value, temp: crate::ir::TempId, replaceme
                 found += replace_temp(arg, temp, replacement);
             }
         }
-        ValueKind::ClosureCall { callable, args } => {
-            found += replace_temp(callable, temp, replacement);
-            for arg in args {
-                found += replace_temp(arg, temp, replacement);
-            }
-        }
         ValueKind::Index { base, index } => {
             found += replace_temp(base, temp, replacement)
                 + replace_temp(index, temp, replacement);
@@ -172,15 +166,7 @@ fn replace_temp(value: &mut crate::ir::Value, temp: crate::ir::TempId, replaceme
                 found += replace_temp(fill, temp, replacement);
             }
         }
-        ValueKind::TemplateBuild(pieces) => {
-            for piece in pieces {
-                if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
-                    found += replace_temp(inner, temp, replacement);
-                }
-            }
-        }
         ValueKind::Len { value: inner, .. }
-        | ValueKind::Text { value: inner, .. }
         | ValueKind::IsNaN(inner) => found += replace_temp(inner, temp, replacement),
         ValueKind::RawView { pointer, length, .. } => {
             found += replace_temp(pointer, temp, replacement)

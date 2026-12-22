@@ -343,7 +343,10 @@ pub enum ValueKind {
     Path(Vec<String>),
     /// A call, with its arguments lowered in order.
     Call {
-        /// Name of the called function or intrinsic.
+        /// Name of the called function or intrinsic. Compiler-internal
+        /// synthetic calls use a `$`-prefixed callee that source identifiers
+        /// cannot spell: `$cl_text__`, `$cl_template__`, `$cl_closure__<site>`,
+        /// `$cl_closure_call__` and `$cl_box_alloc__`.
         callee: String,
         /// The concrete type arguments of a generic call, in order.
         type_args: Vec<Ty>,
@@ -386,7 +389,10 @@ pub enum ValueKind {
     },
     /// A conversion to the named type.
     Cast {
-        /// Display spelling of the target type.
+        /// Display spelling of the target type. Inside a `$cl_template__` call
+        /// the synthetic argument marker `__cl_template_owned` or
+        /// `__cl_template_copy` identifies a placeholder; the concrete body
+        /// plan records its conversion form and ownership.
         to: String,
         /// The converted value.
         value: Box<Value>,
@@ -414,8 +420,6 @@ pub enum ValueKind {
         /// The value every remaining element takes, when a fill is written.
         fill: Option<Box<Value>>,
     },
-    /// A planned template build with its literal and placeholder parts.
-    TemplateBuild(Vec<TemplatePart>),
     /// The length of a value, with the concrete C spelling decided by its form.
     Len {
         /// The operand whose length is read.
@@ -423,14 +427,6 @@ pub enum ValueKind {
         /// How the length is read; `Unresolved` for a generic operand until
         /// the concrete-instance pass records the form in the body plan.
         form: LenForm,
-    },
-    /// A text conversion of one value, with its concrete converter form.
-    Text {
-        /// The value converted to an owned `String`.
-        value: Box<Value>,
-        /// How the value is converted, or `Unresolved` until the concrete
-        /// instance chooses its converter.
-        form: TextForm,
     },
     /// The byte size of the named concrete type, spelled as a C `sizeof`.
     SizeOf(Ty),
@@ -466,54 +462,12 @@ pub enum ValueKind {
         /// How the source storage is read, or unresolved for a generic source.
         form: SliceForm,
     },
-    /// A lambda value: a capture-less function pointer or a two-word closure.
-    ///
-    /// A capture-less lambda is a plain C function pointer, so its only capture
-    /// list is empty and the emitter names the lifted function directly. A
-    /// capturing lambda carries one capture expression per environment field:
-    /// the copied value for a `Copy` capture, or the captured place's address
-    /// for a read-only or writable borrow.
-    Closure {
-        /// The lifted function's lambda-site index.
-        site: usize,
-        /// The capture expressions, in the environment's field order.
-        captures: Vec<Value>,
-    },
-    /// A call of a value whose callee is an ephemeral closure.
-    ///
-    /// The callable is either a two-word closure value or a lifted lambda
-    /// literal. The emitter passes the environment first, then the arguments,
-    /// so a direct literal call avoids materializing the closure struct.
-    ClosureCall {
-        /// The closure value being called.
-        callable: Box<Value>,
-        /// The call arguments in source order.
-        args: Vec<Value>,
-    },
     /// True when the float operand is NaN.
     IsNaN(Box<Value>),
     /// A struct or array literal the checker did not need to name explicitly.
     Aggregate,
     /// A reference to a compiler-created temporary.
     Temp(TempId),
-}
-
-/// One part of a planned template build.
-#[derive(Clone, Debug, PartialEq)]
-pub enum TemplatePart {
-    /// Literal text between placeholders.
-    Literal(String),
-    /// A `{...}` placeholder, its value, and its planned text conversion.
-    Placeholder {
-        /// The lowered placeholder value.
-        value: Value,
-        /// True when `value` is an owned `String` copy made at the
-        /// placeholder's source position. The part builder adopts such a
-        /// value; a raw `String`/`str` piece keeps the defensive copy.
-        owned: bool,
-        /// The concrete conversion form chosen for the placeholder.
-        form: TextForm,
-    },
 }
 
 /// The runtime-fault class a `check` statement guards.

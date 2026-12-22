@@ -710,7 +710,7 @@ pub(crate) fn value_has_runtime_check(value: &Value) -> bool {
                 .is_some_and(value_has_runtime_check)
                 || args.iter().any(value_has_runtime_check)
         }
-        ValueKind::Len { value, .. } | ValueKind::Text { value, .. } => {
+        ValueKind::Len { value, .. } => {
             value_has_runtime_check(value)
         }
         ValueKind::RawView { pointer, length, .. } => {
@@ -730,16 +730,6 @@ pub(crate) fn value_has_runtime_check(value: &Value) -> bool {
         ValueKind::ArrayLit { elements, fill } => {
             elements.iter().any(value_has_runtime_check)
                 || fill.as_deref().is_some_and(value_has_runtime_check)
-        }
-        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-            crate::ir::TemplatePart::Literal(_) => false,
-            crate::ir::TemplatePart::Placeholder { value: inner, .. } => {
-                value_has_runtime_check(inner)
-            }
-        }),
-        ValueKind::Closure { captures, .. } => captures.iter().any(value_has_runtime_check),
-        ValueKind::ClosureCall { callable, args } => {
-            value_has_runtime_check(callable) || args.iter().any(value_has_runtime_check)
         }
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }

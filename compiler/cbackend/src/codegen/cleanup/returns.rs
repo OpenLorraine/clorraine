@@ -460,7 +460,7 @@ impl<'a> Emitter<'a> {
                 type_args,
                 args,
                 receiver,
-            } => {
+            } if callee != "$cl_closure_call__" => {
                 // A returned fixed-array call writes straight into the same
                 // destination the enclosing function returns through. The
                 // callable field's receiver is checked exactly as an argument
@@ -474,12 +474,19 @@ impl<'a> Emitter<'a> {
                 );
                 self.push(&format!("    {call};"));
             }
-            ValueKind::ClosureCall { callable, args } => {
+            ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
                 // A returned fixed-array closure call writes straight into the
                 // caller's out-parameter, after the environment and the
                 // lambda's own arguments.
-                let call = self.closure_call_with_destination(value, callable, args, Some("__cl_ret"));
-                self.push(&format!("    {call};"));
+                if let Some((callable, call_args)) = args.split_first() {
+                    let call = self.closure_call_with_destination(
+                        self.call_form(value),
+                        callable,
+                        call_args,
+                        Some("__cl_ret"),
+                    );
+                    self.push(&format!("    {call};"));
+                }
             }
             _ => {
                 // A form other than a literal or a place has no C array value

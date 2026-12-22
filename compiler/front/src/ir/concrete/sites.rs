@@ -5,7 +5,7 @@
 //! name. The numbering is fixed by the order the functions below list a
 //! statement's, a terminator's and a value's operands.
 
-use crate::ir::{BlockId, Function, Statement, Terminator, Value, ValueKind, TemplatePart};
+use crate::ir::{BlockId, Function, Statement, Terminator, Value, ValueKind};
 
 /// Where an operand sits in a shared graph.
 ///
@@ -86,21 +86,10 @@ pub fn value_children(value: &Value) -> Vec<&Value> {
         } => vec![condition, then_value, else_value],
         ValueKind::StructLit { fields, .. } => fields.iter().map(|(_, field)| field).collect(),
         ValueKind::ArrayLit { elements, fill } => elements.iter().chain(fill.as_deref()).collect(),
-        ValueKind::TemplateBuild(pieces) => pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                TemplatePart::Placeholder { value, .. } => Some(value),
-                _ => None,
-            })
-            .collect(),
-        ValueKind::Len { value, .. } | ValueKind::Text { value, .. } => vec![value],
+        ValueKind::Len { value, .. } => vec![value],
         ValueKind::RawView { pointer, length, .. } => vec![pointer, length],
         ValueKind::SliceView { source, lo, hi, .. } => vec![source, lo, hi],
         ValueKind::IsNaN(inner) => vec![inner],
-        ValueKind::Closure { captures, .. } => captures.iter().collect(),
-        ValueKind::ClosureCall { callable, args } => {
-            std::iter::once(&**callable).chain(args.iter()).collect()
-        }
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
         | ValueKind::Place(_)

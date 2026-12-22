@@ -164,7 +164,6 @@ impl<'a> Emitter<'a> {
                 self.struct_literal(&self.substitute(&value.ty), name, fields)
             }
             ValueKind::ArrayLit { elements, fill } => self.array_literal(&self.substitute(&value.ty), elements, fill),
-            ValueKind::TemplateBuild(pieces) => self.template(pieces),
             ValueKind::SliceView {
                 source,
                 lo,
@@ -218,6 +217,41 @@ impl<'a> Emitter<'a> {
                 args,
                 receiver,
             } => {
+                if callee.starts_with("$cl_closure__") {
+                    return self.closure_value(value, args);
+                }
+                if callee == "$cl_closure_call__" {
+                    if let Some((callable, call_args)) = args.split_first() {
+                        return self.closure_call_with_destination(
+                            self.call_form(value),
+                            callable,
+                            call_args,
+                            None,
+                        );
+                    }
+                    return "0".to_owned();
+                }
+                if callee == "$cl_template__" {
+                    return self.template_call(args);
+                }
+                if callee == "$cl_text__" {
+                    let plan = self.body_plan;
+                    let form = self
+                        .sites
+                        .site(value)
+                        .and_then(|site| plan?.text_form(site))
+                        .cloned()
+                        .unwrap_or(TextForm::Unresolved);
+                    let missing;
+                    let inner = match args.first() {
+                        Some(arg) => arg,
+                        None => {
+                            missing = Value::new(Ty::unknown(), ValueKind::Aggregate);
+                            &missing
+                        }
+                    };
+                    return self.text_form_value(inner, &form);
+                }
                 let box_callee = self
                     .body_plan
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_alloc_callee(site)))
@@ -231,19 +265,6 @@ impl<'a> Emitter<'a> {
                     receiver.as_deref(),
                 )
             }
-            ValueKind::Text { value: inner, form } => {
-                let planned = self
-                    .body_plan
-                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.text_form(site)))
-                    .cloned();
-                let form = match planned {
-                    Some(form) if form != TextForm::Unresolved => form,
-                    _ => form.clone(),
-                };
-                self.text_form_value(inner, &form)
-            }
-            ValueKind::Closure { site, captures } => self.closure_value(value, *site, captures),
-            ValueKind::ClosureCall { callable, args } => self.closure_call(value, callable, args),
             // A staged-out form never reaches a valid compile; the fallback
             // keeps the renderer total.
             ValueKind::Aggregate => "0".to_owned(),

@@ -79,7 +79,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         match &value.kind {
             ValueKind::Place(_) | ValueKind::Temp(_) => false,
             ValueKind::ArrayLit { .. }
-            | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => value.ty.is_fixed_array(),
+            | ValueKind::Call { .. } => value.ty.is_fixed_array(),
             // A fixed-array conditional has no C value form. A struct
             // conditional does not either when an arm stores its fields,
             // because a C `?:` copies bytes and cannot name a fixed-array
@@ -367,10 +367,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_deref()
                         .is_some_and(|fill| self.arm_roots_in_storage(fill))
             }
-            ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePart::Placeholder { value: inner, .. } => self.arm_roots_in_storage(inner),
-                _ => false,
-            }),
+            ValueKind::Call { callee, args, .. } if callee == "$cl_template__" => {
+                args.iter().any(|arg| match &arg.kind {
+                    ValueKind::Cast { value: inner, .. } => self.arm_roots_in_storage(inner),
+                    _ => false,
+                })
+            }
             _ => false,
         }
     }
@@ -417,7 +419,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some)
         ) && !matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
         )
         {
             return value;
@@ -539,7 +541,7 @@ pub(super) fn pointer_capture_needed(&self, value: &Value) -> bool {
     match &value.kind {
         ValueKind::Index { .. }
         | ValueKind::Member { .. }
-        | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+        | ValueKind::Call { .. }
         | ValueKind::Binary { .. }
         | ValueKind::Cast { .. }
         | ValueKind::Conditional { .. } => true,

@@ -2,12 +2,13 @@
 //!
 //! An A-normal-form body keeps every effect at statement level. A call may
 //! appear only as the whole right-hand side of an assignment, adoption,
-//! pointer store or discard, or as a call statement; templates, closures,
-//! closure calls, intrinsics, expression-level fills, effects attached to a
-//! conditional value, and update operators are retired effect forms. Check
-//! statements carry pure operands, every check site has a planned decision,
-//! and a planned condition is itself pure. Terminator values and move-out
-//! values are pure too.
+//! pointer store or discard, or as a call statement. A template call carries
+//! only pure operands, and a closure value call is a pure value as pure as its
+//! captures; expression-level fills, effects attached to a conditional value,
+//! and update operators are rejected effect forms. Check statements carry
+//! pure operands, every check site has a planned decision, and a planned
+//! condition is itself pure. Terminator values and move-out values are pure
+//! too.
 
 use super::{Invariant, Violation};
 use crate::ir::actions::BodyPlan;
@@ -131,11 +132,7 @@ fn nested(function: &str, at: &dyn Fn() -> String) -> Violation {
 /// True when `kind` is an effect-bearing value form that must not stay nested
 /// or stand as an ordinary value.
 fn effect_form(kind: &ValueKind) -> bool {
-    matches!(
-        kind,
-        ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-            | ValueKind::Closure { .. }
-    )
+    matches!(kind, ValueKind::Call { callee, .. } if callee != "$cl_template__")
 }
 
 /// A whole statement right-hand side: a call is allowed only at the top
@@ -151,27 +148,6 @@ fn check_rhs(
             let operands: Vec<&Value> = args.iter().chain(receiver.as_deref()).collect();
             for (position, operand) in operands.into_iter().enumerate() {
                 check_no_effects(function, at, operand, &ctx.child(position as u32))?;
-            }
-            Ok(())
-        }
-        ValueKind::Text { value, .. } => check_no_effects(function, at, value, &ctx.child(0)),
-        ValueKind::Closure { captures, .. } => {
-            for (position, capture) in captures.iter().enumerate() {
-                check_no_effects(function, at, capture, &ctx.child(position as u32))?;
-            }
-            Ok(())
-        }
-        ValueKind::ClosureCall { callable, args } => {
-            match &callable.kind {
-                ValueKind::Closure { captures, .. } => {
-                    for (position, capture) in captures.iter().enumerate() {
-                        check_no_effects(function, at, capture, &ctx.child(position as u32))?;
-                    }
-                }
-                _ => check_no_effects(function, at, callable, &ctx.child(0))?,
-            }
-            for (position, arg) in args.iter().enumerate() {
-                check_no_effects(function, at, arg, &ctx.child(1 + position as u32))?;
             }
             Ok(())
         }
@@ -204,7 +180,12 @@ fn check_no_effects(
             return Ok(());
         }
     }
-    if effect_form(&value.kind)
+    let closure_value = matches!(
+        &value.kind,
+        ValueKind::Call { callee, .. }
+            if callee.starts_with("$cl_closure__") && callee != "$cl_closure_call__"
+    );
+    if (!closure_value && effect_form(&value.kind))
         || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
     {
         return Err(nested(function, at));
@@ -357,23 +338,18 @@ fn check_pure(
             }
             Ok(())
         }
-        ValueKind::TemplateBuild(pieces) => {
-            let mut position = 0u32;
-            for piece in pieces {
-                if let crate::ir::TemplatePart::Placeholder { value, .. } = piece {
-                    check_pure(function, at, value, &ctx.child(position))?;
-                    position += 1;
-                }
-            }
-            Ok(())
-        }
         ValueKind::Index { base, index } if matches!(ctx.site.position, Position::Terminator) => {
             check_pure(function, at, base, &ctx.child(0))?;
             check_pure(function, at, index, &ctx.child(1))
         }
+        ValueKind::Call { callee, args, .. } if callee == "$cl_template__" => {
+            for (position, arg) in args.iter().enumerate() {
+                check_pure(function, at, arg, &ctx.child(position as u32))?;
+            }
+            Ok(())
+        }
         ValueKind::Index { .. }
-        | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
-        | ValueKind::Closure { .. } => Err(nested(function, at)),
+        | ValueKind::Call { .. } => Err(nested(function, at)),
     }
 }
 

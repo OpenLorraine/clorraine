@@ -298,12 +298,12 @@ func main(): i32 {
 "#;
 
 #[test]
-fn a_template_build_with_pure_parts_verifies_clean() {
+fn a_template_call_with_pure_parts_verifies_clean() {
     assert_eq!(seeded_anf(TEMPLATE, |_| {}, |_, _| {}), Ok(()));
 }
 
 #[test]
-fn a_template_build_with_an_impure_placeholder_is_nested() {
+fn a_template_call_with_an_impure_placeholder_is_nested() {
     let result = seeded_anf(
         TEMPLATE,
         |ownership| {
@@ -311,13 +311,22 @@ fn a_template_build_with_an_impure_placeholder_is_nested() {
             let value = named_assign_value_mut(graph, "s");
             let planted = value.kind.clone();
             let ty = value.ty.clone();
+            let inner = nested_call(Ty::i32_ty());
+            let inner_ty = inner.ty.clone();
             *value = Value::new(
                 ty,
-                ValueKind::TemplateBuild(vec![crate::ir::TemplatePart::Placeholder {
-                    value: nested_call(Ty::i32_ty()),
-                    owned: false,
-                    form: crate::ir::TextForm::I32,
-                }]),
+                ValueKind::Call {
+                    callee: "$cl_template__".to_owned(),
+                    type_args: Vec::new(),
+                    args: vec![Value::new(
+                        inner_ty,
+                        ValueKind::Cast {
+                            to: "__cl_template_copy".to_owned(),
+                            value: Box::new(inner),
+                        },
+                    )],
+                    receiver: None,
+                },
             );
             let _ = planted;
         },
@@ -327,7 +336,7 @@ fn a_template_build_with_an_impure_placeholder_is_nested() {
 }
 
 #[test]
-fn a_retired_closure_value_is_nested() {
+fn a_captureless_closure_value_call_verifies_clean() {
     let result = seeded_anf(
         ANF,
         |ownership| {
@@ -337,16 +346,24 @@ fn a_retired_closure_value_is_nested() {
                 panic!("sum is a binary expression");
             };
             let ty = left.ty.clone();
-            **left = Value::new(ty, ValueKind::Closure { site: 0, captures: Vec::new() });
+            **left = Value::new(
+                ty,
+                ValueKind::Call {
+                    callee: "$cl_closure__0".to_owned(),
+                    type_args: Vec::new(),
+                    args: Vec::new(),
+                    receiver: None,
+                },
+            );
         },
         |_, _| {},
     );
-    expect_nested(result, "t::clean");
+    assert_eq!(result, Ok(()));
 }
 
 
 #[test]
-fn a_retired_closure_call_value_is_nested() {
+fn a_closure_call_value_is_nested() {
     let result = seeded_anf(
         ANF,
         |ownership| {
@@ -358,12 +375,19 @@ fn a_retired_closure_call_value_is_nested() {
             let ty = left.ty.clone();
             **left = Value::new(
                 ty.clone(),
-                ValueKind::ClosureCall {
-                    callable: Box::new(Value::new(
+                ValueKind::Call {
+                    callee: "$cl_closure_call__".to_owned(),
+                    type_args: Vec::new(),
+                    args: vec![Value::new(
                         ty,
-                        ValueKind::Closure { site: 0, captures: Vec::new() },
-                    )),
-                    args: Vec::new(),
+                        ValueKind::Call {
+                            callee: "$cl_closure__0".to_owned(),
+                            type_args: Vec::new(),
+                            args: Vec::new(),
+                            receiver: None,
+                        },
+                    )],
+                    receiver: None,
                 },
             );
         },

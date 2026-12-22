@@ -1766,14 +1766,7 @@ fn check_value_fills(
                 check_value_fills(fill, params, args, sema, span, diagnostics);
             }
         }
-        ValueKind::TemplateBuild(pieces) => {
-            for piece in pieces {
-                if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
-                    check_value_fills(inner, params, args, sema, span, diagnostics);
-                }
-            }
-        }
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
+        ValueKind::Len { value: inner, .. } => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
         }
         ValueKind::RawView { pointer, length, .. } => {
@@ -1787,17 +1780,6 @@ fn check_value_fills(
         }
         ValueKind::IsNaN(inner) => {
             check_value_fills(inner, params, args, sema, span, diagnostics);
-        }
-        ValueKind::Closure { captures, .. } => {
-            for capture in captures {
-                check_value_fills(capture, params, args, sema, span, diagnostics);
-            }
-        }
-        ValueKind::ClosureCall { callable, args: call_args } => {
-            check_value_fills(callable, params, args, sema, span, diagnostics);
-            for arg in call_args {
-                check_value_fills(arg, params, args, sema, span, diagnostics);
-            }
         }
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }

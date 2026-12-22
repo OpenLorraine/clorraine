@@ -546,7 +546,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         self.checker
             .value_at(self.root.block, self.root.position, &value_path)
             .is_some_and(|value| {
-                matches!(value.kind, ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. })
+                matches!(value.kind, ValueKind::Call { .. })
                     && self.checker.changes(value, &place)
             })
     }

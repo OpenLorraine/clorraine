@@ -24,7 +24,7 @@ const FILL_LOOP_THRESHOLD: usize = 64;
 use clc_front::backend::ir::{self, Operation, Place, Target, Statement, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 
-use clc_front::backend::types::{Ty, TyKind};
+use clc_front::backend::types::Ty;
 
 use super::types::declarator;
 use super::Emitter;
@@ -252,35 +252,55 @@ Statement::StorePointer { pointer, value } => {
         result: Option<&Place>,
     ) {
         self.emit_line_directive(span);
+        let call_form = self.statement_call_form();
         // A generic panic message keeps one operand until the concrete
         // instance chooses the text representation.
         if callee == "panic" && receiver.is_none() && args.len() == 1 {
+            let form = self
+                .body_plan
+                .and_then(|plan| self.stmt_site.as_ref().and_then(|site| plan.panic_form(site)))
+                .unwrap_or(clc_front::backend::ir::PanicForm::None);
             let message = &args[0];
-            let ty = self.resolved_value_ty(message);
             let value = self.value(message);
-            let (pointer, length) = match &ty.kind {
-                TyKind::Handle(name) if name == "String" => (
+            let (pointer, length) = match form {
+                clc_front::backend::ir::PanicForm::String => (
                     format!("cl_string_ptr({value})"),
                     format!("cl_string_len({value})"),
                 ),
-                TyKind::Str | TyKind::StaticStr => {
+                clc_front::backend::ir::PanicForm::Str => {
                     (format!("({value}).ptr"), format!("({value}).len"))
                 }
-                TyKind::CString | TyKind::Raw(_) => (
+                clc_front::backend::ir::PanicForm::CString => (
                     format!("(u8 *)({value})"),
                     format!("cl_cstring_len((char *)({value}))"),
                 ),
-                _ => ("0".to_owned(), "0u".to_owned()),
+                clc_front::backend::ir::PanicForm::None => ("0".to_owned(), "0u".to_owned()),
             };
             self.push(&format!("    cl_panic({pointer}, {length});"));
             return;
+        }
+        if callee == "$cl_closure_call__" && receiver.is_none() {
+            if let Some((callable, call_args)) = args.split_first() {
+                let destination = result.map(|place| self.place(place));
+                let call = self.closure_call_with_destination(
+                    call_form,
+                    callable,
+                    call_args,
+                    destination.as_deref(),
+                );
+                let prefix = match &destination {
+                    Some(place) => format!("{place} = "),
+                    None => String::new(),
+                };
+                self.push(&format!("    {prefix}{call};"));
+                return;
+            }
         }
         // A by-value fixed-array result is C's hidden out-parameter:
         // the call writes through the caller's destination instead of
         // assigning the (unassignable) array result. A discarded result
         // still needs storage, so it writes into a statement-local
         // destination that the cleanup releases.
-        let call_form = self.statement_call_form();
         let array_result = match result {
             Some(place) => self.substitute(&place.ty).is_fixed_array(),
             None => self

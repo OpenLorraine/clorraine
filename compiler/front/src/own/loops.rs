@@ -6,7 +6,6 @@
 //! walk lowers the loop into the typed control-flow IR.
 
 use super::*;
-use crate::ir::TemplatePart;
 
 mod for_in;
 mod shape;
@@ -518,7 +517,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// its root still needs its own owner and the walk descends it.
     fn materialize_stores_wholesale(value: &Value) -> bool {
         match &value.kind {
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
             | ValueKind::StructLit { .. }
             | ValueKind::ArrayLit { .. } => true,
             ValueKind::Conditional {
@@ -559,7 +558,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
         ) && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
         {
             let call = value.clone();
@@ -601,7 +600,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_owned_calls(arg);
                 }
             }
-            ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
+            ValueKind::Len { value: inner, .. } => {
                 self.materialize_owned_calls(inner);
             }
             ValueKind::RawView { pointer, length, .. } => {
@@ -627,24 +626,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 if let Some(fill) = fill {
                     self.materialize_owned_calls(fill);
-                }
-            }
-            ValueKind::TemplateBuild(pieces) => {
-                for piece in pieces {
-                    if let TemplatePart::Placeholder { value: inner, .. } = piece {
-                        self.materialize_owned_calls(inner);
-                    }
-                }
-            }
-            ValueKind::Closure { captures, .. } => {
-                for capture in captures {
-                    self.materialize_owned_calls(capture);
-                }
-            }
-            ValueKind::ClosureCall { callable, args } => {
-                self.materialize_owned_calls(callable);
-                for arg in args {
-                    self.materialize_owned_calls(arg);
                 }
             }
             ValueKind::SizeOf(_)

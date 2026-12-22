@@ -6,7 +6,7 @@
 //! They read the graph only, never a concrete type.
 
 use crate::ast::UnaryOp;
-use crate::ir::{Place, PlaceBase, Value, ValueKind, TemplatePart};
+use crate::ir::{Place, PlaceBase, Value, ValueKind};
 use crate::types::TyKind;
 
 /// True when a value is a projection chain rooted at a raw dereference, so a
@@ -69,7 +69,7 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
         ValueKind::Call { args, receiver, .. } => {
             receiver.as_deref().is_some_and(value_reads_raw_deref) || args.iter().any(value_reads_raw_deref)
         }
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => value_reads_raw_deref(inner),
+        ValueKind::Len { value: inner, .. } => value_reads_raw_deref(inner),
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_raw_deref(pointer) || value_reads_raw_deref(length)
         }
@@ -79,14 +79,6 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
                 || value_reads_raw_deref(hi)
         }
         ValueKind::IsNaN(inner) => value_reads_raw_deref(inner),
-        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-            TemplatePart::Literal(_) => false,
-            TemplatePart::Placeholder { value: inner, .. } => value_reads_raw_deref(inner),
-        }),
-        ValueKind::ClosureCall { callable, args } => {
-            value_reads_raw_deref(callable) || args.iter().any(value_reads_raw_deref)
-        }
-        ValueKind::Closure { captures, .. } => captures.iter().any(value_reads_raw_deref),
         _ => false,
     }
 }
@@ -240,17 +232,13 @@ pub(super) fn value_reads_with(
             elements.iter().any(|element| value_reads_with(element, matches, temps))
                 || fill.as_deref().is_some_and(|fill| value_reads_with(fill, matches, temps))
         }
-        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-            TemplatePart::Literal(_) => false,
-            TemplatePart::Placeholder { value: inner, .. } => value_reads_with(inner, matches, temps),
-        }),
         ValueKind::Call { args, receiver, .. } => {
             receiver
                 .as_deref()
                 .is_some_and(|receiver| value_reads_with(receiver, matches, temps))
                 || args.iter().any(|arg| value_reads_with(arg, matches, temps))
         }
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => value_reads_with(inner, matches, temps),
+        ValueKind::Len { value: inner, .. } => value_reads_with(inner, matches, temps),
         ValueKind::RawView { pointer, length, .. } => {
             value_reads_with(pointer, matches, temps) || value_reads_with(length, matches, temps)
         }
@@ -260,10 +248,6 @@ pub(super) fn value_reads_with(
                 || value_reads_with(hi, matches, temps)
         }
         ValueKind::IsNaN(inner) => value_reads_with(inner, matches, temps),
-        ValueKind::Closure { captures, .. } => captures.iter().any(|capture| value_reads_with(capture, matches, temps)),
-        ValueKind::ClosureCall { callable, args } => {
-            value_reads_with(callable, matches, temps) || args.iter().any(|arg| value_reads_with(arg, matches, temps))
-        }
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
         | ValueKind::Int(_)

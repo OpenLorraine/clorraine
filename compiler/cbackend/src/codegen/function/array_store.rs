@@ -178,6 +178,34 @@ impl<'a> Emitter<'a> {
             receiver,
         } = &value.kind
         {
+            if callee == "$cl_closure_call__" {
+                if let Some((callable, call_args)) = args.split_first() {
+                    let temp = self.unique_local("__cl_call");
+                    self.push("    {");
+                    self.push(&format!(
+                        "        {} = {};",
+                        declarator(ty, &temp, self.types),
+                        self.empty_state(ty)
+                    ));
+                    let call = self.closure_call_with_destination(
+                        self.call_form(value),
+                        callable,
+                        call_args,
+                        Some(&temp),
+                    );
+                    self.push(&format!("        {call};"));
+                    if self.planned_only(self.store_owned()) {
+                        self.emit_planned_release(&target.text, array_recipe, ty);
+                    }
+                    self.push(&format!(
+                        "        memcpy({}, &({temp}), {});",
+                        target.address, target.bytes
+                    ));
+                    self.emit_move_zero(&temp, ty);
+                    self.push("    }");
+                    return;
+                }
+            }
             // A by-value fixed-array call writes through a hidden out-parameter,
             // so it needs storage before the target is released. The call runs
             // into a fresh temporary first, because the callee may read the
@@ -197,30 +225,6 @@ impl<'a> Emitter<'a> {
                     receiver.as_deref(),
                     &temp,
                 );
-            self.push(&format!("        {call};"));
-            if self.planned_only(self.store_owned()) {
-                self.emit_planned_release(&target.text, array_recipe, ty);
-            }
-            self.push(&format!(
-                "        memcpy({}, &({temp}), {});",
-                target.address, target.bytes
-            ));
-            self.emit_move_zero(&temp, ty);
-            self.push("    }");
-            return;
-        }
-        if let ValueKind::ClosureCall { callable, args } = &value.kind {
-            // A lifted closure with a by-value fixed-array return uses the same
-            // hidden out-parameter ABI, with the destination after the
-            // environment and the lambda's own arguments.
-            let temp = self.unique_local("__cl_call");
-            self.push("    {");
-            self.push(&format!(
-                "        {} = {};",
-                declarator(ty, &temp, self.types),
-                self.empty_state(ty)
-            ));
-            let call = self.closure_call_with_destination(value, callable, args, Some(&temp));
             self.push(&format!("        {call};"));
             if self.planned_only(self.store_owned()) {
                 self.emit_planned_release(&target.text, array_recipe, ty);

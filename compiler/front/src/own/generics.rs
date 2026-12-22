@@ -21,7 +21,7 @@ use std::collections::BTreeMap;
 use crate::ast::{Arg, Block, Expr, ExprKind, Item, Mode, Stmt, StructDecl, Type, TypeParam};
 use crate::ir::{
     CopyObligation, Function, Instance, LiftedSpecialization, Monomorphization, Projection,
-    Statement, StructInstance, Terminator, Value, ValueKind, TemplatePart,
+    Statement, StructInstance, Terminator, Value, ValueKind,
 };
 use crate::load::Loaded;
 use crate::sema::SemaOutput;
@@ -1007,10 +1007,6 @@ fn value_mentions_type_param(value: &Value) -> bool {
                     .as_deref()
                     .is_some_and(value_mentions_type_param)
         }
-        ValueKind::TemplateBuild(pieces) => pieces.iter().any(|piece| match piece {
-            TemplatePart::Literal(_) => false,
-            TemplatePart::Placeholder { value, .. } => value_mentions_type_param(value),
-        }),
         ValueKind::Len { value, form } => {
             *form == crate::ir::LenForm::Unresolved || value_mentions_type_param(value)
         }
@@ -1027,10 +1023,6 @@ fn value_mentions_type_param(value: &Value) -> bool {
         }
         ValueKind::SizeOf(ty) | ValueKind::OffsetOf { ty, .. } => {
             super::lower::mentions_type_param(ty)
-        }
-        ValueKind::Closure { captures, .. } => captures.iter().any(value_mentions_type_param),
-        ValueKind::ClosureCall { callable, args } => {
-            value_mentions_type_param(callable) || args.iter().any(value_mentions_type_param)
         }
         _ => false,
     }
@@ -1540,14 +1532,7 @@ fn walk_value(
                 walk_value(fill, bindings, function, program, sema, mono, enclosing);
             }
         }
-        ValueKind::TemplateBuild(pieces) => {
-            for piece in pieces {
-                if let crate::ir::TemplatePart::Placeholder { value: inner, .. } = piece {
-                    walk_value(inner, bindings, function, program, sema, mono, enclosing);
-                }
-            }
-        }
-        ValueKind::Len { value: inner, .. } | ValueKind::Text { value: inner, .. } => {
+        ValueKind::Len { value: inner, .. } => {
             walk_value(inner, bindings, function, program, sema, mono, enclosing)
         }
         ValueKind::RawView { pointer, length, .. } => {
@@ -1560,17 +1545,6 @@ fn walk_value(
             walk_value(hi, bindings, function, program, sema, mono, enclosing);
         }
         ValueKind::IsNaN(inner) => walk_value(inner, bindings, function, program, sema, mono, enclosing),
-        ValueKind::Closure { captures, .. } => {
-            for capture in captures {
-                walk_value(capture, bindings, function, program, sema, mono, enclosing);
-            }
-        }
-        ValueKind::ClosureCall { callable, args } => {
-            walk_value(callable, bindings, function, program, sema, mono, enclosing);
-            for arg in args {
-                walk_value(arg, bindings, function, program, sema, mono, enclosing);
-            }
-        }
         ValueKind::SizeOf(_)
         | ValueKind::OffsetOf { .. }
         | ValueKind::Place(_)

@@ -40,17 +40,16 @@ pub(super) fn guard_free_constant(value: &Value) -> bool {
 ///
 /// Mirrors the checker's purity predicate: a call, template, closure call, or
 /// stored temporary runs effects or reads a name this phase cannot spell, so
-/// the init lowering stores it into an init local first; every other form is
-/// safe to render in place.
+/// the init lowering stores it into an init local first; a closure literal is
+/// as pure as its captures, and every other form is safe to render in place.
 pub(in crate::codegen) fn init_operand_is_pure(value: &Value) -> bool {
     match &value.kind {
+        ValueKind::Call { callee, args, .. } if callee.starts_with("$cl_closure__") => {
+            args.iter().all(init_operand_is_pure)
+        }
         ValueKind::Call { .. }
-        | ValueKind::Text { .. }
         | ValueKind::RawView { .. }
-        | ValueKind::SliceView { .. }
-        | ValueKind::TemplateBuild(_)
-        | ValueKind::ClosureCall { .. } => false,
-        ValueKind::Closure { captures, .. } => captures.iter().all(init_operand_is_pure),
+        | ValueKind::SliceView { .. } => false,
         ValueKind::Unary { op, operand } => !op.is_update() && init_operand_is_pure(operand),
         ValueKind::Binary { left, right, .. } => {
             init_operand_is_pure(left) && init_operand_is_pure(right)

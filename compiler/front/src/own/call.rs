@@ -729,7 +729,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let pin_argument = pin_updates || pin_store || argument_pins[position];
             let value = self.lower_value(&arg.value);
             let value = self.settle_scalar_child(value);
-            let value = if matches!(value.kind, ValueKind::Closure { .. })
+            let value = if matches!(&value.kind, ValueKind::Call { callee, .. } if callee.starts_with("$cl_closure__"))
                 && self.defer_move_outs == 0
                 && (!self.in_loop_condition || self.loop_condition_statements)
             {

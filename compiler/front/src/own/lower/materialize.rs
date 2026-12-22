@@ -206,7 +206,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // spelling.
         let constructor = matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
         ) || (matches!(value.kind, ValueKind::Conditional { .. })
             && (self.arms_project_through_conditional(&value)
                 || self.conditional_has_ownerless_projection_arm(&value)
@@ -370,7 +370,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         || value.ty.is_unknown()
                 }
                 ValueKind::ArrayLit { .. }
-                | ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. } => true,
+                | ValueKind::Call { .. } => true,
                 _ => false,
             };
         if deferred {
@@ -410,12 +410,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // A projection over a fresh root reads through a stable
                     // temporary, so a field or view is not re-evaluated.
                     let value = self.bind_member_receiver(value);
-                    let form = crate::ir::TextForm::for_type(&self.ty(inner));
                     if self.speculative_lowering {
                         TemplatePart::Placeholder {
                             value,
                             owned: false,
-                            form,
                         }
                     } else {
                         let ty = self.ty(inner);
@@ -436,20 +434,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             TemplatePart::Placeholder {
                                 value: copy,
                                 owned: true,
-                                form: form.clone(),
                             }
                         } else if effectful[index] || last_effect.is_some_and(|last| index < last)
                         {
                             TemplatePart::Placeholder {
                                 value: self.materialize_scalar_at_position(value),
                                 owned: false,
-                                form: form.clone(),
                             }
                         } else {
                             TemplatePart::Placeholder {
                                 value,
                                 owned: false,
-                                form,
                             }
                         }
                     }
@@ -478,7 +473,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn template_source_needs_evaluation(value: &Value) -> bool {
         matches!(
             value.kind,
-            ValueKind::Call { .. } | ValueKind::ClosureCall { .. } | ValueKind::Text { .. }
+            ValueKind::Call { .. }
         ) || (is_view_like(&value.ty) && !is_pure_value(value))
     }
 
@@ -530,18 +525,60 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_temp_fill(ty, temp, value, Vec::new(), Vec::new(), adopting)
     }
 
+    /// Builds the ordinary call value for a lowered template.
+    ///
+    /// Literal pieces are `str` literal arguments; placeholder values are
+    /// wrapped in a same-type cast carrying the planned part owner flag so the
+    /// call carries only ordinary IR values. The concrete-instance plan records
+    /// each placeholder's text form at its argument site.
+    pub(in crate::own) fn template_call_value(&self, parts: Vec<TemplatePart>) -> ValueKind {
+        let literal_ty = Ty {
+            kind: TyKind::StaticStr,
+            nullable: false,
+        };
+        let args = parts
+            .into_iter()
+            .filter_map(|part| match part {
+                TemplatePart::Literal(text) if text.is_empty() => None,
+                TemplatePart::Literal(text) => {
+                    Some(Value::new(literal_ty.clone(), ValueKind::Str(text)))
+                }
+                TemplatePart::Placeholder { value, owned } => {
+                    let to = if owned {
+                        "__cl_template_owned".to_owned()
+                    } else {
+                        "__cl_template_copy".to_owned()
+                    };
+                    Some(Value::new(
+                        value.ty.clone(),
+                        ValueKind::Cast {
+                            to,
+                            value: Box::new(value),
+                        },
+                    ))
+                }
+            })
+            .collect();
+        ValueKind::Call {
+            callee: "$cl_template__".to_owned(),
+            type_args: Vec::new(),
+            args,
+            receiver: None,
+        }
+    }
+
     /// Builds the internal text-conversion call a template copy uses.
     ///
-    /// The emitter maps the reserved `$text` callee to its existing converter,
-    /// so the concrete type decides the copy spelling at instantiation. The
-    /// sentinel never appears in the emitted C.
+    /// The concrete-instance plan selects the text converter for the site, so
+    /// the reserved callee never appears in the emitted C.
     pub(super) fn internal_text_copy(&self, value: Value) -> Value {
-        let form = crate::ir::TextForm::for_type(&value.ty);
         Value::new(
             Ty::handle("String"),
-            ValueKind::Text {
-                value: Box::new(value),
-                form,
+            ValueKind::Call {
+                callee: "$cl_text__".to_owned(),
+                type_args: Vec::new(),
+                args: vec![value],
+                receiver: None,
             },
         )
     }
