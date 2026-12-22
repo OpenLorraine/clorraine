@@ -275,7 +275,7 @@ Examples include:
   diagnostic can name a later source line (issue #351), and a function's
   implicit `return` maps to its closing brace (issue #344).
 - A value cannot be read or written through a dereferenced `Box`
-  (`unsafe *b`); the C does not build. Use `boxPtr` and `boxSet` from
+  (`unsafe *b`); the C does not build. Use `boxWith` and `boxSet` from
   `std.mem` (issue #114).
 - A string literal loses some bytes: `\xE9` and other bytes that are not
   UTF-8 become U+FFFD, and the text ends at a `\0` (issue #347); a C
