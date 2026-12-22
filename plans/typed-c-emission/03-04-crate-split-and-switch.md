@@ -47,7 +47,7 @@ Each is one step with its own commit and its own emission diff against the previ
 | S1 | Dependency order for type declarations (§5) | #125, #198, order part of #353 | programs whose C did not build |
 | S2 | Structs named only in an initializer or constant are declared (§6) | #178 | same |
 | S3 | Zero values and literal types spelled from the type (§7) | #179 up to the limit, #181 | literals with a field §7 spells out; literals `T {}` of a type parameter |
-| S4 | A null arm of a conditional is typed by the declared type of its destination (§8). A dereferenced `Box` place casts to its element, and a value-position update stores through the place's address (AR-46) | #332, part of #114 | programs with these shapes |
+| S4 | A null arm of a conditional is typed by the declared type of its destination (§8). | #332 | programs with these shapes |
 | S5 | `??` broken in program literals | #346 | literals holding `??` |
 | S6 | Callee order: own function, own `ffi`, import (function, then `ffi`), as `resolved_callee` in `own/call.rs`; then a unique function elsewhere, else a unique `ffi`, as today. The copies in `ir/concrete.rs`, `ir/modifies.rs` and `ir/verify/changes.rs` follow it | #238 | programs where two of these share a name |
 | S7 | The hook wrapper, the trampoline path and the box allocation become `$cl_…` names that skip the lookup and that `ident` spells; the entry is the checked `main` | #349 | programs that declare a function of such a name; programs that failed |

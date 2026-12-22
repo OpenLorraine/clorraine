@@ -55,7 +55,7 @@ Outside the batch and not fixed here: #347 and #350 (literal handling in the fro
 | #348 | not in the batch, and no RD-04 requirement asks for it. A user function without parameters silently replaces the failure action | Correctness batch |
 | #111 | the check formula is planned in the front end; same function as #342 | Correctness batch, with #342 |
 | #112 | whether `raw u8(v)` on a view is legal is unsettled in spec 02/04 | Correctness batch, after a ruling |
-| #114 | the place form `(*b)++` is fixed here (ST-24); the call form stops in the IR verifier and needs a lowering change | Correctness batch |
+| #114 | the checker leaves `*b` on a `Box` untyped, so any emission fix gives wrong results for elements other than `i32` (AR-46) | Correctness batch |
 | #221 | the meaning of mixed-sign equality and missing diagnostics for pointer pairs | Correctness batch, after a ruling |
 | #243 | needs the C types of header functions as new data | Correctness batch |
 | #151 | only `-Wunused-function` on `static inline` helpers (69 of 69 under clang 14); a shim or driver-flag decision | Later (toolchain) |

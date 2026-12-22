@@ -9,20 +9,23 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 
 | Finding | Phase | Severity | Area | Ruling |
 |---|---|---|---|---|
-| RV-101 | 1 | MAJOR | ST-24, own/lower/sequence.rs | fixed (AR-46) |
-| RV-102 | 1 | MINOR | ST-24 | fixed |
-| RV-103 | 1 | MINOR | known-limitations #353 | fixed |
+| RV-101 | 1 | MAJOR | ST-24, own/lower/sequence.rs | fixed (withdrawn, AR-46) |
+| RV-102 | 1 | MINOR | RV-103 | 1 | MINOR | known-limitations #353 | fixed |
 | RV-104 | 1 | MINOR | known-limitations #351 | fixed |
 | RV-105 | 1 | MINOR | fixture markers | fixed |
 | RV-106 | 1 | MINOR | fixture rejection status | fixed |
 | RV-107 | 1 | MINOR | emission_diff.py empty inputs | fixed |
 | RV-108 | 1 | MINOR | plan documents, roadmap | fixed |
+| RV-121 | 1 (re-review) | MAJOR | AR-46, Box element type | fixed (withdrawn, AR-46) |
+| RV-122 | 1 (re-review) | MINOR | AR-46, cstring update | fixed (withdrawn) |
+| RV-123 | 1 (re-review) | MINOR | site known-limitations | fixed |
+| RV-124 | 1 (re-review) | MINOR | plan scope lists | fixed (withdrawn) |
 
 ## Phase 1: baseline, red specifications and proof tools
 
 ### Red record (1.1.3)
 
-`cargo test --test typed_c_emission_spec_test` at `304263dd` plus the new suite: 9 passed, 19 held. With `--ignored`: 0 passed, 19 failed. Each held case fails for its own reason:
+`cargo test --test typed_c_emission_spec_test` at `304263dd` plus the new suite: 9 passed, 19 held. With `--ignored`: 0 passed, 19 failed (18 since ST-24 was withdrawn). Each held case fails for its own reason:
 
 | Case | Failure today |
 |---|---|
@@ -37,7 +40,6 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | ST-21 | host GCC: `'ClT' undeclared` |
 | ST-22 (2) | host builds and runs; m68k GCC: pointer from integer without a cast |
 | ST-23 | host GCC: `trigraph ??= converted to #` |
-| ST-24 | host GCC: `dereferencing 'void *' pointer` |
 | ST-25 | the body's directives are 4, 5 instead of 4, 5, 4 |
 
 Green controls: ST-07, ST-26, ST-27, ST-28, ST-32, ST-39, ST-40, ST-44, and the ST-38 program `F`, for which only the time limit and the exit status are specified. They also pass with `RDC_ASAN=1`.
@@ -108,7 +110,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 ### Checkpoint (1.3.1)
 
 - **Gate:** `make gate BASE=e49f65dc` (`check`, `ubsan`): all selected legs passed, 51 min 16 s, on the tree before the review fixes. The fixes change tests, the diff tool and documents; `emission-diff-test` (24), both typed C suites and `docs_guide_spec_test` passed after them.
-- **Review:** correctness reviewer, 1 major and 7 minor findings, all fixed. RV-101 changed the plan before the oracle froze: ST-24 needs a front-end change (AR-46). No memory-safety or emission auditor: no compiler change.
+- **Review:** correctness reviewer, 1 major and 7 minor findings, all fixed. The scoped re-review found that the first resolution of RV-101 would turn build failures into wrong results (RV-121); ST-24 and the box half of S4 are withdrawn and #114 is re-batched (AR-46). No memory-safety or emission auditor: no compiler change.
 - **File size:** three test files keep-whole, judged by the lead without a subagent.
 - **Issues filed:** #354 (declarator of an array of row pointers), #355 (deep zero local, split from #190).
 - **Documents:** both known-limitations pages gained #344, #346 to #354 and lost #106; AGENTS.md describes the new inputs and `ARGS`. RD-04, README, CHANGELOG and the guides: checked, unchanged.

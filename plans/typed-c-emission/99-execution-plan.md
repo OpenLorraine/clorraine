@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-22 17:27
-> **Progress**: 7/89 tasks (8%)
+> **Progress**: 8/89 tasks (9%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -162,8 +162,8 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-02 · AR-02, AR-13, AR-15, AR-17, AR-21
 **Objective**: Specify the printer on hand-built trees
 
-- [ ] 3.1.1 [spec-author] Write ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 — `compiler/tests/typed_c_tree_spec_test.rs`
-- [ ] 3.1.2 Run them and record red (the modules do not exist) — `05-findings.md`
+- [~] 3.1.1 [spec-author] Write ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 — `compiler/tests/typed_c_tree_spec_test.rs` ⏳ (implemented: 2026-12-22 17:27)
+- [x] 3.1.2 Run them and record red (the modules do not exist) — `05-findings.md` ✅ (completed: 2026-12-22 17:27; red: ctree does not exist)
 
 ### Step 3.2: Implementation
 
@@ -364,7 +364,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 8.2.1 S1 declaration order and split typedefs (ST-09–ST-13, ST-37) — `codegen/program/{struct_units,typedefs,declarations}.rs`, `codegen/setup.rs`
 - [ ] 8.2.2 S2 structs named only in constants (ST-14, ST-38) — `compiler/front/src/ir/declarations.rs`, `codegen/program/declarations.rs`
 - [ ] 8.2.3 S3 zero values and literal types (ST-20, ST-21) — `codegen/{types,helpers}.rs`, `codegen/expr/calls.rs`, `codegen/function/array_store.rs`, `codegen/cleanup/returns.rs`
-- [ ] 8.2.4 S4 typed null and box dereference (ST-22, ST-24, ST-39, ST-44) — `codegen/expr.rs`, `codegen/expr/{operators,calls}.rs`, `codegen/calls.rs`, `codegen/function/{views,struct_store}.rs`, `codegen/cleanup/returns.rs`, `compiler/front/src/own/lower/sequence.rs`
+- [ ] 8.2.4 S4 typed null (ST-22, ST-39, ST-44) — `codegen/expr.rs`, `codegen/expr/{operators,calls}.rs`, `codegen/calls.rs`, `codegen/function/{views,struct_store}.rs`, `codegen/cleanup/returns.rs`
 - [ ] 8.2.5 S5 trigraphs in program literals (ST-23) — `codegen/ctree/print.rs`
 - [ ] 8.2.6 S6 callee order (ST-15) — `compiler/front/src/ir/{resolutions,concrete,modifies}.rs`, `compiler/front/src/ir/verify/changes.rs`
 - [ ] 8.2.7 S7 hook and box names and the entry record (ST-19, ST-43) — `compiler/front/src/own/call.rs`, `compiler/front/src/ir/{declarations,resolutions}.rs`, `codegen/{expr,function}.rs`, `codegen/expr/{calls,operators}.rs`, `codegen/program/bodies.rs`

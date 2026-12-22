@@ -24,7 +24,7 @@ N/A — full verify only. The project has no test map; phases gate with `make ga
 
 > **IMMUTABLE ORACLE RULE:** Do not change these expectations to match the implementation.
 
-A case named by its issue uses the issue's program unchanged; the test file holds the text. ST-16, ST-17 and ST-18 are withdrawn because their issues are re-batched ([01](01-requirements.md)); the numbers are not reused.
+A case named by its issue uses the issue's program unchanged; the test file holds the text. ST-16, ST-17, ST-18 and ST-24 are withdrawn because their issues are re-batched ([01](01-requirements.md)); the numbers are not reused.
 
 ### Printer and tree
 
@@ -69,7 +69,6 @@ A case named by its issue uses the issue's program unchanged; the test file hold
 | ST-21 | `func make<T>(): i32 { let w: T = T {}; return 0; }` with `enum E: u8 { a, b }` and `struct S { v: i32; }`: `make<E>()`, `make<i32>()`, `make<S>()` and `make<i32[3]>()` | builds; `main` returns 0 | #181 |
 | ST-22 | On hosted-amiga: #332's program; and `c ? null : null` as a returned `String?`, as a `String?` argument, as a returned `Box<i32>?`, and as a `String?` field of `struct H { a: i32; f: String?; }` in `H { a: 1, f: … }` and in `H { f: …, a: 1 }` | builds with m68k GCC and vbcc; the first prints `n` under vamos | #332; AR-41 |
 | ST-23 | `println("a??=b")`; a template literal holding `??/` | builds under `-Werror`; prints the source characters | #346 |
-| ST-24 | `let b: Box<i32> = boxNew<i32>(41); let u: i32 = unsafe (*b)++;` | builds; `u` is 41 and `*b` is then 42 | #114 |
 | ST-25 | #344's `helper` with the call on line 4 and the brace on line 5 | directives 4, 5, 4 in its body, the last before `return;` | #344 |
 
 ### Controls that pass at the baseline
