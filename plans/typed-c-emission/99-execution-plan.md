@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 19:58
-> **Progress**: 16/89 tasks (18%)
+> **Last Updated**: 2026-12-22 19:59
+> **Progress**: 18/89 tasks (20%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -120,8 +120,8 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-01 · AR-05–AR-09, AR-35
 **Objective**: State what the emitter may read
 
-- [ ] 2.1.1 [spec-author] Write ST-41, held (AR-03) — `compiler/tests/backend_boundary_spec_test.rs`
-- [ ] 2.1.2 Run it and record red — `05-findings.md`
+- [x] 2.1.1 [spec-author] Write ST-41, held (AR-03) — `compiler/tests/backend_boundary_spec_test.rs` ✅ (completed: 2026-12-22 19:59)
+- [x] 2.1.2 Run it and record red — `05-findings.md` ✅ (completed: 2026-12-22 19:59)
 
 ### Step 2.2: Implementation
 

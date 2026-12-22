@@ -198,6 +198,40 @@ fn should_let_source_scans_reach_every_member() {
     }
 }
 
+/// The operator and scalar vocabulary: plain enums, the only syntax items the
+/// backend may name.
+const OPERATORS: [&str; 5] = ["AssignOp", "BinaryOp", "Mode", "ScalarType", "UnaryOp"];
+
+/// The backend reads names, types and declarations from records of the IR, so
+/// the facade record offers it no way to look them up itself: no type table,
+/// module, checker record or constant folder, no resolver of a written type,
+/// and no syntax tree.
+#[test]
+#[ignore = "needs the declaration and resolution records the backend will read"]
+fn should_offer_the_backend_no_front_end_lookup() {
+    let record = read("compiler/front/src/backend/ALLOWLIST");
+    let rows: Vec<(&str, &str)> = record
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut words = line.splitn(3, ' ').skip(1);
+            (words.next().unwrap_or_default(), words.next().unwrap_or_default())
+        })
+        .collect();
+    assert!(rows.len() > 100, "the record is read ({} rows)", rows.len());
+    let lookup = |name: &str| {
+        let path: Vec<&str> = name.trim_start_matches("backend::").split("::").collect();
+        match path[0] {
+            "Consts" | "Modules" | "Sema" | "Types" | "load" | "init_graph" => true,
+            "ast" => !path.get(1).is_some_and(|item| OPERATORS.contains(item)),
+            "types" => path.get(1).is_some_and(|item| ["resolve_ty", "resolve_ty_folded", "int_literal_value"].contains(item)),
+            _ => false,
+        }
+    };
+    let offered: Vec<&str> = rows.iter().filter(|(tag, name)| *tag == "printer" || lookup(name)).map(|(_, name)| *name).collect();
+    assert!(offered.is_empty(), "{} rows still offer a lookup, among them {:?}", offered.len(), &offered[..offered.len().min(8)]);
+}
+
 /// The text a backend file could use to reach the front end other than
 /// through the facade. Each probe is scanned as `compiler/cbackend/src/probe.rs`,
 /// at top level and inside a test module, and must be rejected.

@@ -135,3 +135,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Reviews:** correctness reviewer (2 major, 4 minor), then one scoped re-review by the emission-integrity auditor (1 major, 2 minor); all fixed. RV-321 was fixed after the last allowed review pass and is covered by its own specification case, the emission diff and the gate. The memory-safety auditor was not dispatched: the emitter does not use the tree, and the pointer fixes change declarators only; the `asan` leg passed.
 - **File size:** nothing to assess.
 - **Documents:** both known-limitations pages lost #354 and widened #353; 03-02 records the spacing forms. Others checked, unchanged.
+
+## Phase 2: records and resolutions
+
+- **Red (2.1.2):** ST-41 at `b51350c0` fails: 377 rows still offer a lookup. The other boundary cases pass.
