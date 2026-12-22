@@ -11,7 +11,8 @@
 > **Codebase Grounded**: thirteen auditors read the backend, facade, IR, front-end, test and tool sources; the lead compiled about 70 probe programs with `clc` at HEAD and checked C shapes with host GCC 12.2, m68k GCC and vbcc.
 > **Independence**: uniform-effort — seventeen fresh-context auditor runs and one blind challenger, same model family. The plan was written in an earlier session on the same day. The last correction to S4, made after iteration 3, was verified by the lead with compiled programs, not by another auditor.
 > Effort: xhigh→unknown (recorded by `codeops_effort.py`; the host showed no capability line)
-> **Plan digest**: f293e4c566054a3d665ad6b7c7296b7fab7e80f4b5604b311013f99fb273fb5b
+> **Plan digest**: dfb75e256eb6a72fe83afd1bfc6fda3ee80b45f4c60206d93bfed288df6e7b24
+> **After the pass**: A Dispatch section was added to 99 at the owner's request; no design, task or test changed
 > **Last Updated**: 2026-12-22
 
 Repo integration is off — run setup-repo to enable issue capture and CI watching.

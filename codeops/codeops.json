@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "mode": "strict",
+  "artifacts": {
+    "layout": "flat",
+    "root": "."
+  },
+  "quality": {
+    "independentReview": true,
+    "minimumReviewers": 1,
+    "stopOnMajorFinding": true
+  },
+  "routing": {
+    "roles": {
+      "executor": {
+        "model": "deepseek/deepseek-flash",
+        "effort": "high",
+        "reasoning": "max"
+      }
+    }
+  },
+  "metrics": {
+    "enabled": false
+  }
+}

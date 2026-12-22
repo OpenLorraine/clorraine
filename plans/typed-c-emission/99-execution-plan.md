@@ -50,6 +50,25 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ---
 
+## Dispatch
+
+> Owner's choice, 2026-12-22. The `executor` role runs on a cheaper model (`codeops/codeops.json`). It takes only the units below, one packet each, with the marker `[codeops-effort: max]`. The lead session runs on a stronger model and does everything else.
+
+| Units | Runs on |
+|---|---|
+| 1.2.2, 1.2.3 | `executor` |
+| 3.2.1–3.2.5, 3.3.1: the trial | `executor` |
+| 4.2.1–4.2.6, 5.2.1, 5.2.6, 5.2.7, 5.3.1, 6.2.1–6.2.5, 6.3.1 | `executor`, one task per dispatch, only after the trial passes |
+| 5.2.2–5.2.5, which hold the ownership comparisons | lead |
+| Every `[spec-author]` task, every red record and mutation run, phases 2, 7, 8 and 9, all gates and reviews | lead |
+
+- **Order:** phase 3 runs after phase 1 and before phase 2, so the trial comes early.
+- **The trial passes** when the phase 3 cases are green with no spec test changed, the review has no critical or major finding, and the executor reported its blockers instead of guessing. Otherwise the lead takes the rest. The result goes into `05-findings.md`.
+- **After each unit** the lead reads the diff and runs the emission diff itself before it marks the task done.
+- **A unit goes back to the lead** after two failed attempts.
+
+---
+
 ## Phase 1: Baseline, red specifications and proof tools
 
 > **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
