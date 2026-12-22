@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 16:07
-> **Progress**: 3/89 tasks (3%)
+> **Last Updated**: 2026-12-22 16:15
+> **Progress**: 4/89 tasks (4%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -94,7 +94,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-03 §3 · AR-25, AR-26, AR-30
 **Objective**: Record the baseline and widen the byte-identity proof
 
-- [ ] 1.2.1 Record the G4 baseline commit (also the fallback release cut), the issue snapshot, `make bench-base`, `make bench-compile` and the 512-wrapper workload — `02-current-state.md`, `05-findings.md`
+- [x] 1.2.1 Record the G4 baseline commit (also the fallback release cut), the issue snapshot, `make bench-base`, `make bench-compile` and the 512-wrapper workload — `02-current-state.md`, `05-findings.md` ✅ (completed: 2026-12-22 16:15)
 - [ ] 1.2.2 Add the fixture directory to the inputs and the flag `--ignore-line-directives`, passed through `make emission-diff ARGS=…`, with unit tests — `tools/emission/emission_diff.py`, `tools/emission/tests/`, `Makefile`
 - [ ] 1.2.3 Write the fixture programs for shapes the corpus lacks, and the test that every entry compiles — `compiler/tests/fixtures/typed_c_emission/`, `compiler/tests/typed_c_emission_impl_test.rs`
 
