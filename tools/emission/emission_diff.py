@@ -123,7 +123,8 @@ def enumerate_inputs(root: Path) -> list[str]:
     The regular directories are searched recursively. The fixture directories
     contribute only the `.clo` files directly inside them: their subdirectories
     hold side modules named by an entry's `// cli:` line, so those modules are
-    never inputs of their own. A missing directory is skipped, not an error.
+    never inputs of their own. A missing directory adds nothing here;
+    `uncovered_directories` reports it.
     """
     found = set()
     for directory in INPUT_DIRS:
@@ -139,6 +140,17 @@ def enumerate_inputs(root: Path) -> list[str]:
                 if path.is_file():
                     found.add(path.relative_to(root).as_posix())
     return sorted(found)
+
+
+def uncovered_directories(root: Path) -> list[str]:
+    """The compared directories that hold no input.
+
+    A renamed or emptied directory would otherwise leave the comparison
+    without its programs and still report no difference.
+    """
+    return [d for d in INPUT_DIRS if not any((root / d).rglob("*.clo"))] + [
+        d for d in DIRECT_INPUT_DIRS if not any((root / d).glob("*.clo"))
+    ]
 
 
 def cli_flags(text: str) -> list[str]:
@@ -399,6 +411,10 @@ def main(argv: list[str] | None = None) -> int:
     head_clc = (root / args.head_clc).resolve() if not args.head_clc.is_absolute() else args.head_clc
     if not head_clc.is_file():
         print(f"emission-diff: no head compiler at {head_clc}", file=sys.stderr)
+        return 2
+    uncovered = uncovered_directories(root)
+    if uncovered:
+        print(f"emission-diff: no .clo input in {', '.join(uncovered)}", file=sys.stderr)
         return 2
     inputs = enumerate_inputs(root)
     jobs = plan_jobs(root, inputs, args.profiles)

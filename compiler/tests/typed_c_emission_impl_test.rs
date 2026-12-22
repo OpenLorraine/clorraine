@@ -8,7 +8,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Directory of the fixture programs, relative to the repository root.
@@ -29,6 +29,10 @@ const HOST_PROFILE: &str = "host";
 /// drop helper.
 const FORCE_DROP_HELPERS: &str = "CLORRAINE_FORCE_DROP_HELPERS";
 
+/// The exit status of a program the compiler rejects with a diagnostic. A
+/// panic or a signal death has another one.
+const REJECTED: i32 = 1;
+
 /// How many lines of a compiler's standard error a failure quotes.
 const EXCERPT_LINES: usize = 40;
 
@@ -46,7 +50,7 @@ const SHAPE_MARKERS: &[(&str, &[&str])] = &[
     ("library_handles.clo", &["struct Library *"]),
     ("generic_closures.clo", &["ClClosure_"]),
     ("box_chains.clo", &["cl_box_alloc__", "cl_box_drop__"]),
-    ("formatted_templates.clo", &["cl_string_concat("]),
+    ("formatted_templates.clo", &["cl_string_concat((ClStrPart[])"]),
 ];
 
 /// Temporary directory that removes itself when the test ends.
@@ -207,6 +211,31 @@ fn excerpt(text: &str) -> String {
     )
 }
 
+/// Runs the compiler on one entry for one profile, writing to `output_path`.
+fn run_compiler(
+    root: &Path,
+    entry: &Entry,
+    profile: &str,
+    force_drop_helpers: bool,
+    output_path: &Path,
+) -> Result<Output, String> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command
+        .current_dir(root)
+        .arg("--profile")
+        .arg(profile)
+        .args(&entry.cli_args)
+        .arg("-o")
+        .arg(output_path)
+        .arg(&entry.relative_path);
+    if force_drop_helpers {
+        command.env(FORCE_DROP_HELPERS, "1");
+    }
+    command
+        .output()
+        .map_err(|error| format!("{} [{profile}]: cannot run the compiler: {error}", entry.file_name))
+}
+
 /// Runs the compiler on one entry for one profile into `scratch` and returns
 /// the emitted C, or a failure message carrying the compiler's stderr excerpt.
 fn compile_entry(
@@ -224,24 +253,7 @@ fn compile_entry(
     let output_path = scratch
         .path()
         .join(format!("{stem}-{profile}-{mode}.c"));
-    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
-    command
-        .current_dir(root)
-        .arg("--profile")
-        .arg(profile)
-        .args(&entry.cli_args)
-        .arg("-o")
-        .arg(&output_path)
-        .arg(&entry.relative_path);
-    if force_drop_helpers {
-        command.env(FORCE_DROP_HELPERS, "1");
-    }
-    let output = command.output().map_err(|error| {
-        format!(
-            "{} [{profile}]: cannot run the compiler: {error}",
-            entry.file_name
-        )
-    })?;
+    let output = run_compiler(root, entry, profile, force_drop_helpers, &output_path)?;
     if output.status.code() != Some(0) {
         return Err(format!(
             "{} [{profile}{}]: exit status {:?}; stderr:\n{}",
@@ -300,14 +312,21 @@ fn should_compile_every_emission_fixture_on_its_profiles() {
     let mut failures = Vec::new();
     for entry in &entries {
         for profile in PROFILES {
-            let compiled = compile_entry(&scratch, &root, entry, profile, false);
-            match (entry.profiles.iter().any(|named| named == profile), compiled) {
-                (true, Err(failure)) => failures.push(failure),
-                (false, Ok(_)) => failures.push(format!(
-                    "{} [{profile}]: compiles, but its `{PROFILES_COMMENT_PREFIX}` line leaves the profile out",
+            if entry.profiles.iter().any(|named| named == profile) {
+                if let Err(failure) = compile_entry(&scratch, &root, entry, profile, false) {
+                    failures.push(failure);
+                }
+                continue;
+            }
+            let status = run_compiler(&root, entry, profile, false, &scratch.path().join("rejected.c"))
+                .unwrap_or_else(|failure| panic!("{failure}"))
+                .status
+                .code();
+            if status != Some(REJECTED) {
+                failures.push(format!(
+                    "{} [{profile}]: its `{PROFILES_COMMENT_PREFIX}` line leaves the profile out, but the exit status is {status:?}",
                     entry.file_name
-                )),
-                _ => {}
+                ));
             }
         }
         if let Err(failure) = compile_entry(&scratch, &root, entry, HOST_PROFILE, true) {

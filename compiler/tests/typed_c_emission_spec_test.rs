@@ -714,7 +714,8 @@ func main(): i32 {
     .runs("a??=b\nx??/7\n");
 }
 
-/// An update through a dereferenced box reads and writes the boxed value.
+/// An update through a dereferenced box yields the boxed value and stores the
+/// new one, and the box still releases its storage once.
 #[test]
 #[ignore = "needs a dereferenced box typed as its element"]
 fn should_update_the_value_a_box_holds() {
@@ -726,12 +727,13 @@ import { boxNew } from std.mem;
 func main(): i32 {
     let b: Box<i32> = boxNew<i32>(41);
     let u: i32 = unsafe (*b)++;
-    println($"{u}");
+    let v: i32 = unsafe *b;
+    println($"{u} {v}");
     return 0;
 }
 "#,
     )
-    .runs("41\n");
+    .runs("41 42\n");
 }
 
 // ---------------------------------------------------------------------------

@@ -9,6 +9,14 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 
 | Finding | Phase | Severity | Area | Ruling |
 |---|---|---|---|---|
+| RV-101 | 1 | MAJOR | ST-24, own/lower/sequence.rs | fixed (AR-46) |
+| RV-102 | 1 | MINOR | ST-24 | fixed |
+| RV-103 | 1 | MINOR | known-limitations #353 | fixed |
+| RV-104 | 1 | MINOR | known-limitations #351 | fixed |
+| RV-105 | 1 | MINOR | fixture markers | fixed |
+| RV-106 | 1 | MINOR | fixture rejection status | fixed |
+| RV-107 | 1 | MINOR | emission_diff.py empty inputs | fixed |
+| RV-108 | 1 | MINOR | plan documents, roadmap | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -90,3 +98,17 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 | real/workbench | 38.9 | 36.8 | 17,452 |
 
 - **512-wrapper workload** (the generator of `plans/single-drop-authority/05-findings.md`, kept as `build/perf/g4/g2cost.py`): median 4,145 ms, CPU 4,019 ms, peak RSS 647,104 KB, emitted C sha256 `c75c0ae3…e8dd`, program exit 0.
+
+### Fixtures and proof tools (1.2.2, 1.2.3)
+
+- `make emission-diff BASE=8e3204e1` with an unchanged compiler: 2,304 jobs over 256 inputs, 0 differences, 4 min 41 s.
+- Nineteen fixture entries. Five name their profiles, because `freestanding` rejects `String`, `Box` and placeholders (AR-45). `box_chains`, `text_array_drops`, `null_text_and_boxes` and `formatted_templates` were also built strictly and run under ASan and UBSan: clean.
+- Both units ran on the `executor`. The lead added the hosted entries and the profile rule.
+
+### Checkpoint (1.3.1)
+
+- **Gate:** `make gate BASE=e49f65dc` (`check`, `ubsan`): all selected legs passed, 51 min 16 s, on the tree before the review fixes. The fixes change tests, the diff tool and documents; `emission-diff-test` (24), both typed C suites and `docs_guide_spec_test` passed after them.
+- **Review:** correctness reviewer, 1 major and 7 minor findings, all fixed. RV-101 changed the plan before the oracle froze: ST-24 needs a front-end change (AR-46). No memory-safety or emission auditor: no compiler change.
+- **File size:** three test files keep-whole, judged by the lead without a subagent.
+- **Issues filed:** #354 (declarator of an array of row pointers), #355 (deep zero local, split from #190).
+- **Documents:** both known-limitations pages gained #344, #346 to #354 and lost #106; AGENTS.md describes the new inputs and `ARGS`. RD-04, README, CHANGELOG and the guides: checked, unchanged.

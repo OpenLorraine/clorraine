@@ -2,13 +2,13 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 16:28
-> **Progress**: 6/89 tasks (7%)
+> **Last Updated**: 2026-12-22 17:27
+> **Progress**: 7/89 tasks (8%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
 
-The emitter first reads only records, then builds a C tree, then moves behind `clc-ir`; phases 2 to 7 change no byte of emitted C. Phase 8 makes the listed changes. Work may pause after any phase: phases 1 to 7 end with a compiler that behaves as at the baseline, phase 8 with the listed changes.
+The emitter first reads only records, then builds a C tree, then moves behind `clc-ir`; phases 2 to 7 change no byte of emitted C, with one listed exception for C that never built (AR-44). Phase 8 makes the listed changes. Work may pause after any phase: phases 1 to 7 end with a compiler that behaves as at the baseline, phase 8 with the listed changes.
 
 Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
@@ -103,7 +103,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07
 **Objective**: Close the phase
 
-- [ ] 1.3.1 Run the phase gate and review; file the deep `{0}` local of #190 as its own issue; add the missing limitation rows for #347, #348 and #350–#353 — `05-findings.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md`
+- [x] 1.3.1 Run the phase gate and review; file the deep `{0}` local of #190 as its own issue; add the missing limitation rows for #347, #348 and #350–#353 — `05-findings.md`, `docs/known-limitations.md`, `site/guide/known-limitations.md` ✅ (completed: 2026-12-22 17:27)
 
 **Emission**: No compiler change; no emission diff needed.
 **Verify (gate)**: `make gate BASE=<phase 1 baseline>`
@@ -154,7 +154,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 3: C tree, identifiers and printer
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: 02f8d46c28ff8ac4138eb3222737520c1f226f8d
 > **Reasoning**: high — new modules, unused by the emitter until phase 4
 
 ### Step 3.1: Specification tests
@@ -208,7 +208,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: One byte-identical step and commit per task; each adds the files it finishes to the converted list
 
 - [ ] 4.2.1 The node sink (nested and discarding forms), line nodes for every `#line`, and the bridges — `codegen/{helpers,checks,cleanup,setup}.rs`, `codegen.rs`, `codegen/ctree/*`
-- [ ] 4.2.2 Names, symbols and types — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs`
+- [ ] 4.2.2 Names, symbols and types; an array of pointers to rows or functions prints a valid declarator (AR-44), with a test that builds it and the #354 rows removed — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs`
 - [ ] 4.2.3 Literals, updates, checks, constants — `codegen/{render,updates,checks}.rs`, `codegen/expr/constants.rs`
 - [ ] 4.2.4 Places and values — `codegen/expr.rs`
 - [ ] 4.2.5 Operators and store views — `codegen/expr/operators.rs`, `codegen/function/views.rs`
@@ -364,7 +364,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 8.2.1 S1 declaration order and split typedefs (ST-09–ST-13, ST-37) — `codegen/program/{struct_units,typedefs,declarations}.rs`, `codegen/setup.rs`
 - [ ] 8.2.2 S2 structs named only in constants (ST-14, ST-38) — `compiler/front/src/ir/declarations.rs`, `codegen/program/declarations.rs`
 - [ ] 8.2.3 S3 zero values and literal types (ST-20, ST-21) — `codegen/{types,helpers}.rs`, `codegen/expr/calls.rs`, `codegen/function/array_store.rs`, `codegen/cleanup/returns.rs`
-- [ ] 8.2.4 S4 typed null and box dereference (ST-22, ST-24, ST-39, ST-44) — `codegen/expr.rs`, `codegen/expr/{operators,calls}.rs`, `codegen/calls.rs`, `codegen/function/{views,struct_store}.rs`, `codegen/cleanup/returns.rs`
+- [ ] 8.2.4 S4 typed null and box dereference (ST-22, ST-24, ST-39, ST-44) — `codegen/expr.rs`, `codegen/expr/{operators,calls}.rs`, `codegen/calls.rs`, `codegen/function/{views,struct_store}.rs`, `codegen/cleanup/returns.rs`, `compiler/front/src/own/lower/sequence.rs`
 - [ ] 8.2.5 S5 trigraphs in program literals (ST-23) — `codegen/ctree/print.rs`
 - [ ] 8.2.6 S6 callee order (ST-15) — `compiler/front/src/ir/{resolutions,concrete,modifies}.rs`, `compiler/front/src/ir/verify/changes.rs`
 - [ ] 8.2.7 S7 hook and box names and the entry record (ST-19, ST-43) — `compiler/front/src/own/call.rs`, `compiler/front/src/ir/{declarations,resolutions}.rs`, `codegen/{expr,function}.rs`, `codegen/expr/{calls,operators}.rs`, `codegen/program/bodies.rs`

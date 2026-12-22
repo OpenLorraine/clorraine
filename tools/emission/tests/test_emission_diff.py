@@ -93,6 +93,13 @@ INPUTS = {
 }
 
 
+# One program in every compared directory, as `run` requires.
+FULL_INPUTS = INPUTS | {
+    f"{directory}/b.clo": "module b;\n"
+    for directory in emission_diff.INPUT_DIRS + emission_diff.DIRECT_INPUT_DIRS
+}
+
+
 class DiffTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -257,7 +264,7 @@ class DiffTests(unittest.TestCase):
     def test_main_ignores_line_directives_only_with_the_flag_and_reports_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            root = make_root(directory, INPUTS)
+            root = make_root(directory, FULL_INPUTS)
             git = ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t"]
             subprocess.run(["git", "init", "-q", str(root)], check=True)
             subprocess.run(git + ["add", "."], check=True)
@@ -337,6 +344,23 @@ class InputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(Path(tmp), {"examples/hello.clo": ""})
             self.assertEqual(emission_diff.enumerate_inputs(root), ["examples/hello.clo"])
+
+    def test_a_compared_directory_without_programs_stops_the_run(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            fixtures = emission_diff.DIRECT_INPUT_DIRS[0]
+            root = make_root(directory, {
+                path: text for path, text in FULL_INPUTS.items() if not path.startswith(fixtures)
+            } | {f"{fixtures}/modules/side.clo": ""})
+            self.assertEqual(emission_diff.uncovered_directories(root), [fixtures])
+            clc = write_fake(directory, "clc", ())
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors):
+                status = emission_diff.main(
+                    ["run", "--base-clc", str(clc), "--head-clc", str(clc), "--root", str(root)]
+                )
+            self.assertEqual(status, 2)
+            self.assertIn(fixtures, errors.getvalue())
 
     def test_cli_flags_are_read_from_cli_lines(self) -> None:
         self.assertEqual(emission_diff.cli_flags("// cli: --deny-warnings\nmodule m;\n"), ["--deny-warnings"])

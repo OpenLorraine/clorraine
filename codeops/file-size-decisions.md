@@ -40,4 +40,7 @@
 | compiler/tests/ir_verifier_impl_test.rs | keep-whole | determinism, bounded-work and entry-point controls sharing one program builder | 477 | 2026-12-17 |
 | compiler/tests/ir_verifier_spec_test.rs | keep-whole | one independently written verifier oracle sharing the seeded-plan harness and driver controls; splitting would export private harness state | 2067 | 2026-12-17 |
 | compiler/tests/move_authority_spec_test.rs | keep-whole | one specification suite for move authority sharing its plan, verifier-corruption and strict-C sanitizer runtime harness | 801 | 2026-12-21 |
+| compiler/tests/typed_c_emission_impl_test.rs | keep-whole | one fixture harness and the emitter's implementation tests that read the same entries; the length is the entry and compiler-run helpers | 372 | 2026-12-22 |
+| compiler/tests/typed_c_emission_spec_test.rs | keep-whole | one independently written oracle for the emitted C sharing its compile matrix and run harness; splitting would export private harness state | 939 | 2026-12-22 |
+| tools/emission/tests/test_emission_diff.py | keep-whole | one suite around one fake-compiler harness for one tool; every case drives the same fixture root | 391 | 2026-12-22 |
 | tools/perf/tests/test_vbcc.py | keep-whole | One specification suite for the linked vbcc text guard; its builders and measure test serve that single requirement | 410 | 2026-12-13 |
