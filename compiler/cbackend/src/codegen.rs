@@ -29,6 +29,8 @@ mod calls;
 mod checks;
 mod cleanup;
 mod control;
+/// The typed C tree and its single printer.
+pub mod ctree;
 mod drop;
 mod expr;
 mod function;

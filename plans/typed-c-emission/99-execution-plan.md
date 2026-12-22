@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 17:27
-> **Progress**: 8/89 tasks (9%)
+> **Last Updated**: 2026-12-22 17:55
+> **Progress**: 15/89 tasks (17%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -162,7 +162,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-02 · AR-02, AR-13, AR-15, AR-17, AR-21
 **Objective**: Specify the printer on hand-built trees
 
-- [~] 3.1.1 [spec-author] Write ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 — `compiler/tests/typed_c_tree_spec_test.rs` ⏳ (implemented: 2026-12-22 17:27)
+- [x] 3.1.1 [spec-author] Write ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 — `compiler/tests/typed_c_tree_spec_test.rs` ✅ (completed: 2026-12-22 17:55)
 - [x] 3.1.2 Run them and record red (the modules do not exist) — `05-findings.md` ✅ (completed: 2026-12-22 17:27; red: ctree does not exist)
 
 ### Step 3.2: Implementation
@@ -170,18 +170,18 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-02 §1–§7
 **Objective**: Build the tree and its one printer
 
-- [ ] 3.2.1 The public `ctree` module; identifier and type-name constructors — `codegen.rs`, `codegen/ctree/ident.rs`
-- [ ] 3.2.2 C types and declarators with spacing forms — `codegen/ctree/ty.rs`
-- [ ] 3.2.3 Expressions with stored depth and list forms, `same_c`, `same_object` — `codegen/ctree/expr.rs`
-- [ ] 3.2.4 Statements and items with literal layout and the line nodes — `codegen/ctree/{stmt,item}.rs`
-- [ ] 3.2.5 The printer: entry points, escapers, `#line` memory and the bound; measure the stack that printing and dropping 65,536 levels takes in a debug build — `codegen/ctree/print.rs`
+- [x] 3.2.1 The public `ctree` module; identifier and type-name constructors — `codegen.rs`, `codegen/ctree/ident.rs` ✅ (completed: 2026-12-22 17:55)
+- [x] 3.2.2 C types and declarators with spacing forms — `codegen/ctree/ty.rs` ✅ (completed: 2026-12-22 17:55)
+- [x] 3.2.3 Expressions with stored depth and list forms, `same_c`, `same_object` — `codegen/ctree/expr.rs` ✅ (completed: 2026-12-22 17:55)
+- [x] 3.2.4 Statements and items with literal layout and the line nodes — `codegen/ctree/{stmt,item}.rs` ✅ (completed: 2026-12-22 17:55)
+- [x] 3.2.5 The printer: entry points, escapers, `#line` memory and the bound; measure the stack that printing and dropping 65,536 levels takes in a debug build — `codegen/ctree/print.rs` ✅ (completed: 2026-12-22 17:55)
 
 ### Step 3.3: Implementation tests and hardening
 
 **Reference**: 07
 **Objective**: Cover every node
 
-- [ ] 3.3.1 Unit tests for every node kind and layout form — `codegen/ctree/*`
+- [x] 3.3.1 Unit tests for every node kind and layout form — `codegen/ctree/*` ✅ (completed: 2026-12-22 17:55)
 - [ ] 3.3.2 Run ST-01–ST-04, ST-05a, ST-06, ST-08 and ST-34 green, then the phase gate and review — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)

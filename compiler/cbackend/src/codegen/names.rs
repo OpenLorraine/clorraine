@@ -6,38 +6,7 @@ use clc_front::backend::ast::FuncDecl;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 
-/// Escapes text for the inside of a C string literal, without the quotes.
-///
-/// `#line` directives carry source paths, and a path may hold a backslash
-/// (every Windows path), a double quote, or a control character. A backslash
-/// and a double quote are escaped with a backslash; every byte below 0x20 and
-/// 0x7F becomes a three-digit octal escape, so the next character can never
-/// extend it. The C compilers read the emitted C with trigraphs enabled
-/// (`-std=c99`), so every `?` that follows a `?` is written `\?` and a path
-/// can never form a trigraph. All other bytes, including UTF-8 sequences, are
-/// kept, so a plain path is written exactly as given.
-///
-/// ```ignore
-/// assert_eq!(c_string_body("C:\\a\tb"), "C:\\\\a\\011b");
-/// assert_eq!(c_string_body("a??=b"), "a?\\?=b");
-/// ```
-pub(crate) fn c_string_body(text: &str) -> String {
-    let mut body = String::with_capacity(text.len());
-    let mut after_question = false;
-    for ch in text.chars() {
-        match ch {
-            '\\' => body.push_str("\\\\"),
-            '"' => body.push_str("\\\""),
-            '\u{0}'..='\u{1f}' | '\u{7f}' => body.push_str(&format!("\\{:03o}", ch as u32)),
-            '?' if after_question => body.push_str("\\?"),
-            other => body.push(other),
-        }
-        // Every `?` after a `?` is escaped, so no two `?` ever touch in the
-        // output and a run like `???=` cannot leave a trigraph behind.
-        after_question = ch == '?';
-    }
-    body
-}
+pub(crate) use crate::codegen::ctree::print::c_string_body;
 
 /// Applies a substitution to a type.
 pub(super) fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {

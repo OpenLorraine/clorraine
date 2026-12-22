@@ -1,0 +1,431 @@
+//! C types and declarators.
+//!
+//! A [`CType`] describes the shape of a C type: a base name, pointers, fixed
+//! or open arrays, and function types. A [`CDeclarator`] puts a
+//! [`CType`] around an optional name. The printer renders the type the way C
+//! declarations read, nesting pointers, arrays and parameter lists around the
+//! name; the pointer constructors keep the spacing form each placement uses,
+//! because the emitted C separates a pointer star from a following name in
+//! one place and attaches it in another.
+
+use super::ident::{CIdent, CTypeName};
+use super::print;
+
+/// The shape of a [`CType`].
+///
+/// This enum is visible inside the tree module so the printer can walk it;
+/// callers build types through [`CType`]'s constructors.
+#[derive(Clone, Debug)]
+pub(super) enum TypeKind {
+    /// A base type name: `i32`, `ClStr`, `struct Library`.
+    Name(CTypeName),
+    /// A pointer to `target`; `attached` selects `T *x` instead of `T * x`.
+    Pointer { target: CType, attached: bool },
+    /// A fixed array of `element` with the extents outermost first.
+    Array { element: CType, extents: Vec<usize> },
+    /// An open array of `element`: `T[]`.
+    OpenArray { element: CType },
+    /// A function returning `returns` with the given named or unnamed parameters.
+    Function { returns: CType, params: Vec<CDeclarator> },
+}
+
+/// A C type.
+///
+/// # Example
+///
+/// ```ignore
+/// let ty = CType::pointer(CType::name(CTypeName::builtin("i32")));
+/// assert_eq!(print::ty(&ty, "f"), "i32 *");
+/// ```
+#[derive(Clone, Debug)]
+pub struct CType {
+    kind: Box<TypeKind>,
+}
+
+impl CType {
+    /// A type with the base name `name`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::name(CTypeName::builtin("u8"));
+    /// assert_eq!(print::ty(&ty, "f"), "u8");
+    /// ```
+    pub fn name(name: CTypeName) -> Self {
+        CType {
+            kind: Box::new(TypeKind::Name(name)),
+        }
+    }
+
+    /// A pointer to `target`, written `T *`.
+    ///
+    /// When a name follows the star, the star and the name are separated by a
+    /// space (`u8 * f(void)`), the form a return type or an array element
+    /// takes. Use [`CType::attached_pointer`] when the star must touch the
+    /// name (`u8 *x`), as a parameter or member declarator does.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::pointer(CType::name(CTypeName::builtin("u8")));
+    /// let declared = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
+    /// assert_eq!(print::declarator(&declared, "f"), "u8 * x");
+    /// ```
+    pub fn pointer(target: CType) -> Self {
+        CType {
+            kind: Box::new(TypeKind::Pointer {
+                target,
+                attached: false,
+            }),
+        }
+    }
+
+    /// A pointer to `target` whose star touches what follows: `T *x`.
+    ///
+    /// A chain ending in an array or function writes no spaces around its
+    /// stars, so plain and attached pointers then agree. Both forms become
+    /// parenthesized around the name when the pointed-to type is an array or
+    /// a function: `i32 (*x)[3]`, `i32 (*x)(i32)`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::attached_pointer(CType::name(CTypeName::builtin("u8")));
+    /// let declared = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
+    /// assert_eq!(print::declarator(&declared, "f"), "u8 *x");
+    /// ```
+    pub fn attached_pointer(target: CType) -> Self {
+        CType {
+            kind: Box::new(TypeKind::Pointer { target, attached: true }),
+        }
+    }
+
+    /// A fixed array of `element` with `extents` outermost first.
+    ///
+    /// `extents` is written to the right of the name, or after the base with
+    /// one space when the declarator is unnamed: `i32 x[2][3]`, `i32 [2][3]`.
+    /// An array of pointers to rows or functions keeps each pointer's
+    /// parentheses around the name and its own extents inside them:
+    /// `i32 (*x[2])[3]`, `i32 (*x[2])(i32)`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::array(CType::name(CTypeName::builtin("i32")), vec![2, 3]);
+    /// let declared = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
+    /// assert_eq!(print::declarator(&declared, "f"), "i32 x[2][3]");
+    /// ```
+    pub fn array(element: CType, extents: Vec<usize>) -> Self {
+        CType {
+            kind: Box::new(TypeKind::Array { element, extents }),
+        }
+    }
+
+    /// An array of `element` with no written extent, written `T[]`.
+    ///
+    /// The open form is used unnamed, in a compound literal such as
+    /// `(ClStrPart[]){ "a", "b" }`; it keeps no space between the base name and
+    /// the brackets: `ClStrPart[]`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::open_array(CType::name(CTypeName::builtin("ClStrPart")));
+    /// assert_eq!(print::ty(&ty, "f"), "ClStrPart[]");
+    /// ```
+    pub fn open_array(element: CType) -> Self {
+        CType {
+            kind: Box::new(TypeKind::OpenArray { element }),
+        }
+    }
+
+    /// A function type returning `returns` with the given parameters.
+    ///
+    /// The parameter list is written after the name (`x(params)`). An empty
+    /// parameter list is written `void`, as C99 requires for a function with
+    /// no parameters. A function returning a function pointer nests that
+    /// pointer around the name and its own parameter list:
+    /// `i32 (*x(void))(i32)`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let i32_ty = CType::name(CTypeName::builtin("i32"));
+    /// let ty = CType::function(i32_ty.clone(), vec![CDeclarator::unnamed(i32_ty)]);
+    /// let declared = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
+    /// assert_eq!(print::declarator(&declared, "f"), "i32 x(i32)");
+    /// ```
+    pub fn function(returns: CType, params: Vec<CDeclarator>) -> Self {
+        CType {
+            kind: Box::new(TypeKind::Function { returns, params }),
+        }
+    }
+
+    /// True when both types print the same text.
+    ///
+    /// Equality is defined on the printed declarator text, not on the node
+    /// shapes: two `CType`s compare the same when the unnamed declarator each
+    /// prints is identical. Types have no depth limit.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let i32_ty = CType::name(CTypeName::builtin("i32"));
+    /// assert!(CType::pointer(i32_ty.clone()).same_c(&CType::attached_pointer(i32_ty)));
+    /// ```
+    pub fn same_c(&self, other: &CType) -> bool {
+        print::ty(self, "same_c") == print::ty(other, "same_c")
+    }
+
+    /// The kind this type holds, for the printer and the tree's tests.
+    pub(super) fn kind(&self) -> &TypeKind {
+        &self.kind
+    }
+}
+
+/// A C type around an optional name.
+///
+/// # Example
+///
+/// ```ignore
+/// let ty = CType::name(CTypeName::builtin("i32"));
+/// assert_eq!(print::declarator(&CDeclarator::unnamed(ty), "f"), "i32");
+/// ```
+#[derive(Clone, Debug)]
+pub struct CDeclarator {
+    ctype: CType,
+    name: Option<CIdent>,
+}
+
+impl CDeclarator {
+    /// A declarator that declares `name` with type `ctype`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::name(CTypeName::builtin("i32"));
+    /// let decl = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
+    /// assert_eq!(print::declarator(&decl, "f"), "i32 x");
+    /// ```
+    pub fn named(ctype: CType, name: CIdent) -> Self {
+        CDeclarator {
+            ctype,
+            name: Some(name),
+        }
+    }
+
+    /// A declarator with no name, as a cast, `sizeof` or parameter type uses.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::name(CTypeName::builtin("i32"));
+    /// assert_eq!(print::declarator(&CDeclarator::unnamed(ty), "f"), "i32");
+    /// ```
+    pub fn unnamed(ctype: CType) -> Self {
+        CDeclarator { ctype, name: None }
+    }
+
+    /// The declared type, for the printer.
+    pub(super) fn ctype(&self) -> &CType {
+        &self.ctype
+    }
+
+    /// The declared name, when the declarator has one; for the printer.
+    pub(super) fn name(&self) -> Option<&CIdent> {
+        self.name.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::codegen::ctree::ident::CIdent;
+
+    /// What the declarators of these cases belong to; only a depth error
+    /// would name it.
+    const OWNER: &str = "f";
+
+    /// The fixed-width type `i32`.
+    fn i32_ty() -> CType {
+        CType::name(CTypeName::builtin("i32"))
+    }
+
+    /// The fixed-width type `u8`.
+    fn u8_ty() -> CType {
+        CType::name(CTypeName::builtin("u8"))
+    }
+
+    /// A type named by a builtin spelling.
+    fn builtin(name: &'static str) -> CType {
+        CType::name(CTypeName::builtin(name))
+    }
+
+    /// The declarator printing `ty` as `x`.
+    fn named_x(ty: CType) -> String {
+        let declarator = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
+        print::declarator(&declarator, OWNER)
+    }
+
+    /// The declarator printing `ty` with no name.
+    fn unnamed(ty: CType) -> String {
+        print::declarator(&CDeclarator::unnamed(ty), OWNER)
+    }
+
+    /// A function from `i32` to `i32`.
+    fn unary_function() -> CType {
+        CType::function(i32_ty(), vec![CDeclarator::unnamed(i32_ty())])
+    }
+
+    #[test]
+    fn should_nest_pointer_spacing_around_a_name() {
+        let cases = [
+            (i32_ty(), "i32 x"),
+            (CType::pointer(i32_ty()), "i32 * x"),
+            (CType::attached_pointer(i32_ty()), "i32 *x"),
+            (CType::attached_pointer(CType::pointer(i32_ty())), "i32 * *x"),
+            (CType::pointer(CType::attached_pointer(i32_ty())), "i32 ** x"),
+            (CType::attached_pointer(CType::attached_pointer(i32_ty())), "i32 **x"),
+            (CType::pointer(builtin("void")), "void * x"),
+            (CType::pointer(builtin("const u8")), "const u8 * x"),
+            (CType::attached_pointer(builtin("struct Library")), "struct Library *x"),
+            (
+                CType::attached_pointer(CType::attached_pointer(builtin("struct Library"))),
+                "struct Library **x",
+            ),
+        ];
+        for (ty, expected) in cases {
+            assert_eq!(named_x(ty), expected);
+        }
+    }
+
+    #[test]
+    fn should_print_unnamed_pointer_forms_without_a_trailing_space() {
+        let cases = [
+            (i32_ty(), "i32"),
+            (CType::pointer(i32_ty()), "i32 *"),
+            (CType::attached_pointer(i32_ty()), "i32 *"),
+            (CType::attached_pointer(CType::pointer(i32_ty())), "i32 * *"),
+            (CType::attached_pointer(CType::attached_pointer(i32_ty())), "i32 **"),
+            (CType::pointer(builtin("void")), "void *"),
+            (CType::attached_pointer(builtin("struct Library")), "struct Library *"),
+        ];
+        for (ty, expected) in cases {
+            assert_eq!(unnamed(ty), expected);
+        }
+    }
+
+    #[test]
+    fn should_parenthesize_pointers_around_arrays_and_functions() {
+        let row = CType::array(i32_ty(), vec![3]);
+        let pointer_to_function = CType::pointer(unary_function());
+        let pointer_to_pointer_to_function = CType::pointer(pointer_to_function.clone());
+        let cases = [
+            (CType::pointer(row.clone()), "i32 (*x)[3]", "i32 (*)[3]"),
+            (
+                pointer_to_function.clone(),
+                "i32 (*x)(i32)",
+                "i32 (*)(i32)",
+            ),
+            (
+                pointer_to_pointer_to_function.clone(),
+                "i32 (**x)(i32)",
+                "i32 (**)(i32)",
+            ),
+        ];
+        for (ty, named, unnamed_text) in cases {
+            assert_eq!(named_x(ty.clone()), named);
+            assert_eq!(unnamed(ty), unnamed_text);
+        }
+    }
+
+    #[test]
+    fn should_nest_arrays_around_their_element_declarator() {
+        let cases = [
+            (CType::array(i32_ty(), vec![2, 3]), "i32 x[2][3]", "i32 [2][3]"),
+            (
+                CType::array(CType::pointer(i32_ty()), vec![3]),
+                "i32 * x[3]",
+                "i32 * [3]",
+            ),
+            (
+                CType::array(CType::attached_pointer(i32_ty()), vec![3]),
+                "i32 *x[3]",
+                "i32 *[3]",
+            ),
+            (
+                CType::array(CType::pointer(unary_function()), vec![2]),
+                "i32 (*x[2])(i32)",
+                "i32 (*[2])(i32)",
+            ),
+            (
+                CType::array(CType::pointer(CType::array(i32_ty(), vec![3])), vec![2]),
+                "i32 (*x[2])[3]",
+                "i32 (*[2])[3]",
+            ),
+        ];
+        for (ty, named, unnamed_text) in cases {
+            assert_eq!(named_x(ty.clone()), named);
+            assert_eq!(unnamed(ty), unnamed_text);
+        }
+    }
+
+    #[test]
+    fn should_print_an_open_array_without_a_space_before_its_brackets() {
+        let part = builtin("ClStrPart");
+        assert_eq!(unnamed(CType::open_array(part.clone())), "ClStrPart[]");
+        assert_eq!(named_x(CType::open_array(part)), "ClStrPart x[]");
+    }
+
+    #[test]
+    fn should_nest_function_parameters_and_return_declarators() {
+        let cases = [
+            (CType::function(i32_ty(), Vec::new()), "i32 x(void)"),
+            (
+                CType::function(i32_ty(), vec![CDeclarator::unnamed(i32_ty())]),
+                "i32 x(i32)",
+            ),
+            (
+                CType::function(
+                    i32_ty(),
+                    vec![CDeclarator::named(i32_ty(), CIdent::source_local("y", |_| false))],
+                ),
+                "i32 x(i32 y)",
+            ),
+            (
+                CType::function(CType::pointer(u8_ty()), Vec::new()),
+                "u8 * x(void)",
+            ),
+            (
+                CType::function(CType::attached_pointer(u8_ty()), Vec::new()),
+                "u8 *x(void)",
+            ),
+            (
+                CType::function(CType::pointer(unary_function()), Vec::new()),
+                "i32 (*x(void))(i32)",
+            ),
+            (
+                CType::function(CType::pointer(CType::array(i32_ty(), vec![3])), Vec::new()),
+                "i32 (*x(void))[3]",
+            ),
+            (
+                CType::function(CType::pointer(CType::pointer(unary_function())), Vec::new()),
+                "i32 (**x(void))(i32)",
+            ),
+        ];
+        for (ty, expected) in cases {
+            assert_eq!(named_x(ty), expected);
+        }
+        assert_eq!(unnamed(CType::function(i32_ty(), Vec::new())), "i32 (void)");
+    }
+
+    #[test]
+    fn should_compare_types_by_their_printed_text() {
+        assert!(i32_ty().same_c(&i32_ty()));
+        assert!(!i32_ty().same_c(&u8_ty()));
+        assert!(CType::pointer(i32_ty()).same_c(&CType::attached_pointer(i32_ty())));
+        assert!(CType::array(i32_ty(), vec![2]).same_c(&CType::array(i32_ty(), vec![2])));
+        assert!(!CType::array(i32_ty(), vec![2]).same_c(&CType::array(i32_ty(), vec![3])));
+        assert!(CType::function(i32_ty(), vec![CDeclarator::unnamed(i32_ty())]).same_c(&unary_function()));
+    }
+}

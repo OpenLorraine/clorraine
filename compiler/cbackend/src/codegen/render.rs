@@ -1,10 +1,10 @@
 //! Pure C rendering helpers for the expression emitter.
 //!
 //! These functions turn small pieces of the typed IR into C text and carry no
-//! emitter state: index spellings, the wrapping of signed
-//! arithmetic, operator tokens, float literals, and C string escaping. They are
-//! split from the expression emitter so each file stays focused and within the
-//! project size limit.
+//! emitter state: index spellings, the wrapping of signed arithmetic, operator
+//! tokens, and float literals. C string escaping lives in the C tree printer
+//! and is re-exported here. They are split from the expression emitter so each
+//! file stays focused and within the project size limit.
 
 use clc_front::backend::ast::{BinaryOp, ScalarType};
 use clc_front::backend::types::{Ty, TyKind};
@@ -86,20 +86,4 @@ pub(super) fn float_literal(value: f64) -> String {
     }
 }
 
-/// Escapes bytes into a C string literal.
-pub(super) fn escape_c_string(bytes: &[u8]) -> String {
-    let mut text = String::from("\"");
-    for byte in bytes {
-        match *byte {
-            b'\\' => text.push_str("\\\\"),
-            b'"' => text.push_str("\\\""),
-            b'\n' => text.push_str("\\n"),
-            b'\r' => text.push_str("\\r"),
-            b'\t' => text.push_str("\\t"),
-            0x20..=0x7e => text.push(*byte as char),
-            other => text.push_str(&format!("\\{other:03o}")),
-        }
-    }
-    text.push('"');
-    text
-}
+pub(super) use super::ctree::print::escape_c_string;

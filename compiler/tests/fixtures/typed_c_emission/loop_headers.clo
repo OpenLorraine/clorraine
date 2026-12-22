@@ -1,0 +1,23 @@
+// `for` headers with every combination of absent parts, with and without a
+// condition that needs a bounds check. The C header keeps its spaces when a
+// part is absent, and a checked condition moves into the body.
+module Fixtures.TypedC.LoopHeaders;
+
+func main(): i32 {
+    let xs: i32[3] = [1, 2, 3];
+    let n: i32 = 0;
+    for (let i = 0; i < 3;) { i++; n++; }
+    for (;;) { n++; if (n > 5) { break; } }
+    for (;; n++) { if (n > 8) { break; } }
+    for (; n < 12;) { n++; }
+    for (; n < 14; n++) { }
+    for (let i = 0; xs[i] < 3;) { i++; n++; }
+    for (let i = 0; xs[i] < 3; i++) { n++; }
+    let k: usize = 0;
+    do {
+        if (k == 1) { k++; continue; }
+        k++;
+    } while (k < 3 && xs[k] > 0);
+    while (xs[k - 1] > 2) { k--; }
+    return n - 18;
+}
