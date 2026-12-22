@@ -7,8 +7,9 @@
 //! columns are part of the tree.
 //!
 //! Each statement also stores `1 + max(depth of its expression and statement
-//! children)`. A statement with no such children has depth 1. `case` labels and
-//! line nodes add no level, and a `case` label's expression does not count.
+//! children)`. A statement with no such children has depth 1. A `switch` clause
+//! adds no level of its own: its label expression and its statements are
+//! children of the `switch`.
 
 use std::rc::Rc;
 
@@ -110,8 +111,8 @@ impl CClause {
     /// A clause at `indent` columns with an optional `case` label expression,
     /// a body, and whether a fallthrough comment follows it.
     ///
-    /// `label` is `None` for `default`. The label expression does not
-    /// contribute to the enclosing switch's depth.
+    /// `label` is `None` for `default`. The clause itself adds no level: its
+    /// label and its statements count as children of the `switch`.
     ///
     /// # Example
     ///
@@ -441,6 +442,9 @@ impl CStmt {
     pub fn switch(indent: usize, value: CExpr, clauses: Vec<CClause>) -> Self {
         let mut depth = value.depth();
         for clause in &clauses {
+            if let Some(label) = clause.label() {
+                depth = depth.max(label.depth());
+            }
             for statement in clause.body() {
                 depth = depth.max(statement.depth());
             }

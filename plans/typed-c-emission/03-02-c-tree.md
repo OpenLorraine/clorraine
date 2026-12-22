@@ -26,16 +26,17 @@ A contract type is modelled by its parts: `Library` is a pointer to `struct Libr
 
 ## 2. Nodes (AR-13)
 
-- `CExpr`: name, integer (value and suffix), float, string, group, unary, binary, assignment, conditional, call, index, member (`.` or `->`), cast, `sizeof`, `offsetof`, compound literal, initializer list, comma.
+- `CExpr`: name, integer (plain or unsigned), float, string, group, unary, binary, assignment, conditional, call, index, member (`.` or `->`), cast, `sizeof`, `offsetof`, compound literal, initializer list, comma.
 - An initializer list carries its form: inline (`{0}`, `{ a, b }`) or rows of eight with trailing commas.
 - `CStmt`: an indent in columns and a kind: expression, declaration (with an optional `static const`), `if` (block, inline-block and one-line forms), `while`, `do`, `for`, `switch` with cases, block, label, `goto`, `return`, `break`, `continue`, fallthrough comment, line node.
 - `CItem`: typedef, forward typedef, struct, prototype, function, global, blank line, comment, line node, runtime text. Runtime text is a `&'static str` and is built only where `setup.rs` writes the shims; the fixed prelude is built from typedef, struct and function items.
 - `CDeclarator`: base, pointers, arrays and parameter lists around an optional name, with the spacing form its route uses.
+- An unnamed fixed array has two spacings: `i32 [3]` in a parameter and `i32[3]` in `sizeof`. A `for` header keeps the space after each semicolon; `for (;;)` is a form of its own. Only expressions, `goto`, `return` and `break` have a one-line form inside an `if`.
 - A `Group` is never added or removed by the printer. A child that needs one and has none is printed as is (AR-20).
 
 ## 3. Depth (AR-02)
 
-Each node stores `1 + max(children)`. Every `CExpr` and `CStmt` counts one level, groups and initializer lists included. Items, declarators, types, `case` labels and line nodes add none, so the first statement of a function body is level 1. The printer reads the root's depth before it recurses:
+Each node stores `1 + max(children)`. Every `CExpr` and `CStmt` counts one level, groups and initializer lists included. Items, declarators, types, clauses of a `switch` and line nodes add none; the label of a clause counts as a child of the `switch`. The first statement of a function body is level 1. The printer reads the root's depth before it recurses:
 
 `internal compiler error: C printer: nesting deeper than 65536 levels in <function>`
 

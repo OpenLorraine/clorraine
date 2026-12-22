@@ -85,15 +85,6 @@ pub enum BinaryToken {
     Remainder,
 }
 
-/// The suffix of an integer literal: bare or unsigned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum IntegerSuffix {
-    /// No suffix: `41`.
-    None,
-    /// The unsigned suffix: `41u`.
-    Unsigned,
-}
-
 /// The layout of a braced initializer list.
 ///
 /// # Example
@@ -125,8 +116,8 @@ pub(super) enum ExprKind {
     Name(CIdent),
     /// A signed integer literal.
     Integer(i128),
-    /// An integer literal with a suffix.
-    SuffixedInteger(i128, IntegerSuffix),
+    /// An integer literal with the unsigned suffix.
+    UnsignedInteger(i128),
     /// A float literal, already formatted with a decimal point or exponent.
     Float(String),
     /// A program string literal, quotes and escaping included.
@@ -159,8 +150,8 @@ pub(super) enum ExprKind {
     SizeOf(CExpr),
     /// `sizeof(ctype)`.
     SizeOfType(CType),
-    /// `offsetof(ctype, path)`, where the path segments are joined by dots.
-    OffsetOf(CType, Vec<CIdent>),
+    /// `offsetof(ctype, field)`.
+    OffsetOf(CType, CIdent),
     /// A compound literal `(ctype)list`; the list is itself a [`CExpr`].
     Compound(CType, CExpr),
     /// A braced initializer list in its stored form.
@@ -217,16 +208,15 @@ impl CExpr {
         CExpr::node(ExprKind::Integer(value), 1)
     }
 
-    /// An integer literal with a suffix: `41` or `41u`.
+    /// An integer literal with the unsigned suffix: `41u`.
     ///
     /// # Example
     ///
     /// ```ignore
-    /// let literal = CExpr::suffixed_integer(41, IntegerSuffix::Unsigned);
-    /// assert_eq!(print::expr(&literal, "f"), "41u");
+    /// assert_eq!(print::expr(&CExpr::unsigned_integer(41), "f"), "41u");
     /// ```
-    pub fn suffixed_integer(value: i128, suffix: IntegerSuffix) -> Self {
-        CExpr::node(ExprKind::SuffixedInteger(value, suffix), 1)
+    pub fn unsigned_integer(value: i128) -> Self {
+        CExpr::node(ExprKind::UnsignedInteger(value), 1)
     }
 
     /// A float literal, formatted with a decimal point or exponent.
@@ -443,19 +433,16 @@ impl CExpr {
         CExpr::node(ExprKind::SizeOfType(ctype), 1)
     }
 
-    /// `offsetof(ctype, path)`, with the path segments joined by dots.
+    /// `offsetof(ctype, field)`.
     ///
     /// # Example
     ///
     /// ```ignore
-    /// let offset = CExpr::offset_of(
-    ///     CType::name(CTypeName::tagged(&CIdent::member("S"))),
-    ///     vec![CIdent::member("a"), CIdent::member("b")],
-    /// );
-    /// assert_eq!(print::expr(&offset, "f"), "offsetof(struct S, a.b)");
+    /// let offset = CExpr::offset_of(CType::name(CTypeName::nominal("S")), CIdent::member("a"));
+    /// assert_eq!(print::expr(&offset, "f"), "offsetof(ClS, a)");
     /// ```
-    pub fn offset_of(ctype: CType, path: Vec<CIdent>) -> Self {
-        CExpr::node(ExprKind::OffsetOf(ctype, path), 1)
+    pub fn offset_of(ctype: CType, field: CIdent) -> Self {
+        CExpr::node(ExprKind::OffsetOf(ctype, field), 1)
     }
 
     /// A compound literal `(ctype)list`.
@@ -522,6 +509,9 @@ impl CExpr {
 /// integer literal and a negated positive literal print the same text and are
 /// the same C, while a grouped name and a bare name are not.
 ///
+/// Both sides are printed, so a tree past the nesting bound panics here as it
+/// would in the printer.
+///
 /// # Example
 ///
 /// ```ignore
@@ -535,8 +525,12 @@ pub fn same_c(left: &CExpr, right: &CExpr) -> bool {
 /// grouping spellings from both sides.
 ///
 /// The peel is exactly the one used to recognize a target rendered from its
-/// address (`*(&(a[i]))`) as the bare lvalue (`a[i]`). Because it strips
-/// parentheses freely, `a - b - c` nested on opposite sides compares the same.
+/// address (`*(&(a[i]))`) as the bare lvalue (`a[i]`). It works on the text and
+/// does not match parentheses, so it is a comparison of spellings and not of C
+/// semantics.
+///
+/// Both sides are printed, so a tree past the nesting bound panics here as it
+/// would in the printer.
 ///
 /// # Example
 ///
@@ -558,6 +552,9 @@ pub fn same_object(left: &CExpr, right: &CExpr) -> bool {
 ///
 /// One side is peeled only: the arm is compared as written, while the target
 /// is reduced to the object it addresses.
+///
+/// Both sides are printed, so a tree past the nesting bound panics here as it
+/// would in the printer.
 ///
 /// # Example
 ///

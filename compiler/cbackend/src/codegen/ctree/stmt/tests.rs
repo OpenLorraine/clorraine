@@ -271,12 +271,12 @@ fn should_store_the_depth_of_every_statement_kind() {
     );
 
     let deep_label = CExpr::group(CExpr::group(CExpr::group(name("l"))));
-    let switch_ignoring_label = CStmt::switch(
+    let switch_with_label = CStmt::switch(
         4,
         name("v"),
         vec![CClause::new(4, Some(deep_label), Vec::new(), false)],
     );
-    assert_eq!(switch_ignoring_label.depth(), 2);
+    assert_eq!(switch_with_label.depth(), 5);
     let switch_with_body = CStmt::switch(
         4,
         name("v"),
@@ -291,33 +291,20 @@ fn should_store_the_depth_of_every_statement_kind() {
 }
 
 #[test]
-fn should_panic_when_an_inline_form_holds_a_line_or_block_statement() {
+fn should_panic_when_an_inline_form_holds_a_statement_without_one() {
     let line = || CStmt::line(LineNode::Statement(Line::new("m.clo", 1)));
     let block = || CStmt::block(8, vec![]);
     let cases = [
         CStmt::inline_branch(4, name("c"), vec![line()]),
         CStmt::inline_branch(4, name("c"), vec![block()]),
+        CStmt::inline_branch(4, name("c"), vec![CStmt::label(CIdent::cleanup_label(0))]),
         CStmt::short_branch(4, name("c"), line(), None),
         CStmt::short_branch(4, name("c"), CStmt::break_loop(8), Some(block())),
     ];
     for statement in cases {
         let payload = std::panic::catch_unwind(|| print::statements(&[statement], OWNER))
-            .expect_err("an inline form rejects a line or block statement");
+            .expect_err("an inline form accepts simple statements only");
         let message = panic_message(payload);
         assert!(message.starts_with("internal compiler error: "), "{message}");
     }
-}
-
-#[test]
-fn should_expose_clause_fields_to_the_printer_and_tests() {
-    let clause = CClause::new(
-        6,
-        Some(CExpr::integer(7)),
-        vec![CStmt::break_loop(8)],
-        true,
-    );
-    assert_eq!(clause.indent(), 6);
-    assert_eq!(clause.label().map(|label| print::expr(label, OWNER)).as_deref(), Some("7"));
-    assert_eq!(clause.body().len(), 1);
-    assert!(clause.falls_through());
 }

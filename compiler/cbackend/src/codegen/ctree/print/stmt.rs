@@ -186,61 +186,17 @@ impl Printer {
         }
     }
 
-    /// Prints one statement without its indentation or trailing newline, as an
-    /// inline branch body.
+    /// Prints a simple statement without its indentation or trailing newline,
+    /// as the body of an `if` on one line.
+    ///
+    /// Only the statements that end in their own `;` have such a form: an
+    /// expression, a `goto`, a `return` and a `break`.
     fn inline_stmt(&mut self, node: &CStmt) {
         match node.kind() {
-            StmtKind::Expression(value) => {
-                self.expr(value);
-                self.out.push(';');
-            }
-            StmtKind::Declaration(declarator, initializer) => {
-                write_declarator_to(&mut self.out, declarator);
-                if let Some(initializer) = initializer {
-                    self.out.push_str(" = ");
-                    self.expr(initializer);
-                }
-                self.out.push(';');
-            }
-            StmtKind::Constant(declarator, initializer) => {
-                self.out.push_str("static const ");
-                write_declarator_to(&mut self.out, declarator);
-                self.out.push_str(" = ");
-                self.expr(initializer);
-                self.out.push(';');
-            }
-            StmtKind::InlineBranch(condition, body) => {
-                self.out.push_str("if (");
-                self.expr(condition);
-                self.out.push_str(") {");
-                if body.is_empty() {
-                    self.out.push_str(" }");
-                } else {
-                    for statement in body {
-                        self.out.push(' ');
-                        self.inline_stmt(statement);
-                    }
-                    self.out.push_str(" }");
-                }
-            }
-            StmtKind::ShortBranch(condition, then_statement, else_statement) => {
-                self.out.push_str("if (");
-                self.expr(condition);
-                self.out.push_str(") ");
-                self.inline_stmt(then_statement);
-                if let Some(else_statement) = else_statement {
-                    self.out.push_str(" else ");
-                    self.inline_stmt(else_statement);
-                }
-            }
-            StmtKind::Label(name) => {
-                self.out.push_str(name.as_str());
-                self.out.push(':');
-            }
+            StmtKind::Expression(value) => self.expr(value),
             StmtKind::Goto(label) => {
                 self.out.push_str("goto ");
                 self.out.push_str(label.as_str());
-                self.out.push(';');
             }
             StmtKind::Ret(value) => {
                 self.out.push_str("return");
@@ -248,23 +204,11 @@ impl Printer {
                     self.out.push(' ');
                     self.expr(value);
                 }
-                self.out.push(';');
             }
-            StmtKind::Break => self.out.push_str("break;"),
-            StmtKind::Continue => self.out.push_str("continue;"),
-            StmtKind::Line(_) => {
-                panic!("internal compiler error: C printer: a line node cannot be printed inline")
-            }
-            StmtKind::Block(_)
-            | StmtKind::Branch(..)
-            | StmtKind::WhileLoop(..)
-            | StmtKind::DoLoop(..)
-            | StmtKind::ForLoop(..)
-            | StmtKind::EndlessLoop(_)
-            | StmtKind::Switch(..) => {
-                panic!("internal compiler error: C printer: a block-form statement cannot be printed inline")
-            }
+            StmtKind::Break => self.out.push_str("break"),
+            _ => panic!("internal compiler error: C printer: a statement without a one-line form in an inline branch"),
         }
+        self.out.push(';');
     }
 
     /// Prints one switch clause.

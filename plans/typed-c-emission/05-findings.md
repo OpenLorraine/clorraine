@@ -20,6 +20,12 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-122 | 1 (re-review) | MINOR | AR-46, cstring update | fixed (withdrawn) |
 | RV-123 | 1 (re-review) | MINOR | site known-limitations | fixed |
 | RV-124 | 1 (re-review) | MINOR | plan scope lists | fixed (withdrawn) |
+| RV-301 | 3 | MAJOR | ctree/ty.rs, sizeof of an array | fixed |
+| RV-302 | 3 | MAJOR | types.rs, sizeof of row pointers (#356) | fixed (AR-47) |
+| RV-303 | 3 | MINOR | ctree/stmt.rs, label depth | fixed |
+| RV-304 | 3 | MINOR | ST-06 | fixed |
+| RV-305 | 3 | MINOR | ctree, unused forms | fixed |
+| RV-306 | 3 | MINOR | ctree documentation | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -114,3 +120,11 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **File size:** three test files keep-whole, judged by the lead without a subagent.
 - **Issues filed:** #354 (declarator of an array of row pointers), #355 (deep zero local, split from #190).
 - **Documents:** both known-limitations pages gained #344, #346 to #354 and lost #106; AGENTS.md describes the new inputs and `ARGS`. RD-04, README, CHANGELOG and the guides: checked, unchanged.
+
+## Phase 3: C tree, identifiers and printer
+
+- **Red (3.1.2):** `typed_c_tree_spec_test` did not compile at `221e23ce`: `ctree` missing in `codegen`.
+- **Implementation (3.2, 3.3.1):** one executor dispatch, packet by the lead; ten spec cases green unchanged, 78 unit tests. The lead corrected the `for` header rule of its own packet and added the fixture `loop_headers`.
+- **Stack, debug build, 65,536 levels:** printing needs 64 MiB for groups, prefix operators, branches and calls; dropping needs 8 to 32 MiB. The compiler thread has 512 MiB.
+- **Trial:** not passed. The review has two major findings, both from the lead's packet and register; by the owner's rule the lead takes the remaining units (AR-48).
+- **#356:** a silent wrong `sizeof`, fixed at `2f7d21e5` on the owner's decision (AR-47) with `pointer_array_declarator_spec_test.rs` (red first). The fix also closes #354. The emission baseline moves from `8e3204e1` to `2f7d21e5`; both emit the same C for all 2,313 jobs.

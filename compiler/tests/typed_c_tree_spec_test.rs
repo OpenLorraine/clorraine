@@ -167,8 +167,8 @@ fn should_stop_a_tree_that_is_nested_past_the_bound() {
 // ---------------------------------------------------------------------------
 
 /// Inside a body a statement line that was just named is not named again, and
-/// the line of a closing brace always is. Outside a body every directive is
-/// written.
+/// the line of a closing brace always is. An item's line is written
+/// every time, even beside an equal one.
 #[test]
 fn should_name_a_repeated_statement_line_once_and_every_other_line_always() {
     let line = |number| Line::new("m.clo", number);
@@ -183,8 +183,8 @@ fn should_name_a_repeated_statement_line_once_and_every_other_line_always() {
         "#line 4 \"m.clo\"\n#line 5 \"m.clo\"\n#line 5 \"m.clo\"\n",
         "inside a body"
     );
-    let outside: String = (0..2).map(|_| print::item(&CItem::line(LineNode::Item(line(7))), OWNER)).collect();
-    assert_eq!(outside, "#line 7 \"m.clo\"\n#line 7 \"m.clo\"\n", "outside a body");
+    let items = [CStmt::line(LineNode::Item(line(7))), CStmt::line(LineNode::Item(line(7)))];
+    assert_eq!(print::statements(&items, OWNER), "#line 7 \"m.clo\"\n#line 7 \"m.clo\"\n", "outside a body");
 }
 
 // ---------------------------------------------------------------------------

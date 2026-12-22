@@ -40,8 +40,7 @@ fn should_print_names_integers_floats_and_strings() {
     assert_eq!(text(&name("count")), "count");
     assert_eq!(text(&CExpr::integer(41)), "41");
     assert_eq!(text(&CExpr::integer(-5)), "-5");
-    assert_eq!(text(&CExpr::suffixed_integer(41, IntegerSuffix::None)), "41");
-    assert_eq!(text(&CExpr::suffixed_integer(41, IntegerSuffix::Unsigned)), "41u");
+    assert_eq!(text(&CExpr::unsigned_integer(41)), "41u");
     assert_eq!(text(&CExpr::float(2.0)), "2.0");
     assert_eq!(text(&CExpr::float(1.5)), "1.5");
     assert_eq!(text(&CExpr::float(1.0e10)), "10000000000.0");
@@ -118,11 +117,7 @@ fn should_print_assignment_conditional_comma_call_index_and_member_forms() {
         "sizeof(i32)"
     );
     let structure = CType::name(CTypeName::tagged(&CIdent::source_local("S", |_| false)));
-    let path = vec![CIdent::member("a"), CIdent::member("b")];
-    assert_eq!(
-        text(&CExpr::offset_of(structure, path)),
-        "offsetof(struct S, a.b)"
-    );
+    assert_eq!(text(&CExpr::offset_of(structure, CIdent::member("a"))), "offsetof(struct S, a)");
 }
 
 #[test]
@@ -175,7 +170,6 @@ fn should_print_every_initializer_list_form() {
     assert_eq!(text(&nested), "{{0}}");
 
     let spaced = [
-        (CExpr::list(ListForm::Spaced, Vec::new()), "{ }"),
         (CExpr::list(ListForm::Spaced, one_to(1)), "{ 1 }"),
         (CExpr::list(ListForm::Spaced, one_to(2)), "{ 1, 2 }"),
     ];
@@ -211,12 +205,12 @@ fn should_print_every_initializer_list_form() {
 fn should_store_the_depth_of_every_expression_kind() {
     assert_eq!(a().depth(), 1);
     assert_eq!(CExpr::integer(1).depth(), 1);
-    assert_eq!(CExpr::suffixed_integer(1, IntegerSuffix::Unsigned).depth(), 1);
+    assert_eq!(CExpr::unsigned_integer(1).depth(), 1);
     assert_eq!(CExpr::float(1.0).depth(), 1);
     assert_eq!(CExpr::string(b"x").depth(), 1);
     assert_eq!(CExpr::size_of_type(CType::name(CTypeName::builtin("i32"))).depth(), 1);
     assert_eq!(
-        CExpr::offset_of(CType::name(CTypeName::builtin("i32")), vec![CIdent::member("x")]).depth(),
+        CExpr::offset_of(CType::name(CTypeName::builtin("i32")), CIdent::member("x")).depth(),
         1
     );
 

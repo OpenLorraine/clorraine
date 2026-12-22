@@ -3,7 +3,7 @@
 > **Document**: 02-current-state.md
 > **Parent**: [Index](00-index.md)
 > **Discovery baseline**: `5c795872` on `develop` (after G3; compiler sources last changed in `69c92535`)
-> **G4 baseline commit**: `8e3204e1` (compiler sources as at `69c92535`); fallback release cut `5c795872`
+> **G4 baseline commit**: `2f7d21e5` since the fix of #356 (AR-47); `8e3204e1` before it, for the measurements too (compiler sources as at `69c92535`); fallback release cut `5c795872`
 
 ## Existing Implementation
 

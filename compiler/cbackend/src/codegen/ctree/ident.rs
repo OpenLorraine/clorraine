@@ -1,7 +1,7 @@
 //! C identifier and type-name spellings.
 //!
-//! Every identifier the emitted translation unit writes is built through
-//! [`CIdent`] or [`CTypeName`], which name the kind of spelling they produce
+//! Every identifier and type name in a tree is a [`CIdent`] or a
+//! [`CTypeName`], whose constructors name the kind of spelling they produce
 //! instead of accepting arbitrary text. Source spellings are sanitized and
 //! escaped so they cannot meet a C keyword or a name the unit's headers
 //! define; names the compiler generates keep their fixed prefixes and only

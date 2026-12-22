@@ -21,8 +21,9 @@ pub(super) enum TypeKind {
     Name(CTypeName),
     /// A pointer to `target`; `attached` selects `T *x` instead of `T * x`.
     Pointer { target: CType, attached: bool },
-    /// A fixed array of `element` with the extents outermost first.
-    Array { element: CType, extents: Vec<usize> },
+    /// A fixed array of `element` with the extents outermost first; `attached`
+    /// selects `T[3]` instead of `T [3]` when no name stands between them.
+    Array { element: CType, extents: Vec<usize>, attached: bool },
     /// An open array of `element`: `T[]`.
     OpenArray { element: CType },
     /// A function returning `returns` with the given named or unnamed parameters.
@@ -117,7 +118,24 @@ impl CType {
     /// ```
     pub fn array(element: CType, extents: Vec<usize>) -> Self {
         CType {
-            kind: Box::new(TypeKind::Array { element, extents }),
+            kind: Box::new(TypeKind::Array { element, extents, attached: false }),
+        }
+    }
+
+    /// A fixed array whose extents touch an unnamed base: `T[3]`.
+    ///
+    /// `sizeof` of a written array type uses this form. With a name, or with
+    /// a pointer as its element, it prints as [`CType::array`] does.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::attached_array(CType::name(CTypeName::builtin("i32")), vec![2, 3]);
+    /// assert_eq!(print::ty(&ty, "f"), "i32[2][3]");
+    /// ```
+    pub fn attached_array(element: CType, extents: Vec<usize>) -> Self {
+        CType {
+            kind: Box::new(TypeKind::Array { element, extents, attached: true }),
         }
     }
 
@@ -367,6 +385,29 @@ mod tests {
         for (ty, named, unnamed_text) in cases {
             assert_eq!(named_x(ty.clone()), named);
             assert_eq!(unnamed(ty), unnamed_text);
+        }
+    }
+
+    #[test]
+    fn should_attach_the_extents_of_an_attached_array_to_an_unnamed_base() {
+        let row = CType::array(i32_ty(), vec![3]);
+        let cases = [
+            (CType::attached_array(i32_ty(), vec![3]), "i32[3]", "i32 x[3]"),
+            (CType::attached_array(u8_ty(), vec![2, 3]), "u8[2][3]", "u8 x[2][3]"),
+            (
+                CType::attached_array(CType::attached_pointer(u8_ty()), vec![4]),
+                "u8 *[4]",
+                "u8 *x[4]",
+            ),
+            (
+                CType::attached_array(CType::pointer(row), vec![2]),
+                "i32 (*[2])[3]",
+                "i32 (*x[2])[3]",
+            ),
+        ];
+        for (ty, unnamed_text, named) in cases {
+            assert_eq!(unnamed(ty.clone()), unnamed_text);
+            assert_eq!(named_x(ty), named);
         }
     }
 

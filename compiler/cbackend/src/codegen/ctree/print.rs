@@ -123,8 +123,9 @@ pub fn expr(node: &CExpr, owner: &str) -> String {
 
 /// Prints a type as an unnamed declarator: `i32 *`, `i32 (*)[3]`.
 ///
-/// Types store no nesting depth and cannot exceed the bound; `owner` is
-/// accepted for symmetry with the other entry points.
+/// The nesting of a type is not measured: the front end limits written types to
+/// far fewer levels than the bound. The owner is accepted so that every entry
+/// point is called alike.
 ///
 /// # Example
 ///
@@ -132,14 +133,15 @@ pub fn expr(node: &CExpr, owner: &str) -> String {
 /// let pointer = CType::pointer(CType::name(CTypeName::builtin("i32")));
 /// assert_eq!(ty(&pointer, "f"), "i32 *");
 /// ```
-pub fn ty(node: &CType, owner: &str) -> String {
-    check_bound(0, owner);
+pub fn ty(node: &CType, _owner: &str) -> String {
     let mut out = String::new();
     write_type_to(&mut out, node);
     out
 }
 
 /// Prints a declarator: a type around an optional name.
+///
+/// Its nesting is not measured, as for [`ty`].
 ///
 /// # Example
 ///
@@ -148,8 +150,7 @@ pub fn ty(node: &CType, owner: &str) -> String {
 /// let declared = CDeclarator::named(ty, CIdent::source_local("x", |_| false));
 /// assert_eq!(declarator(&declared, "f"), "i32 x");
 /// ```
-pub fn declarator(node: &CDeclarator, owner: &str) -> String {
-    check_bound(0, owner);
+pub fn declarator(node: &CDeclarator, _owner: &str) -> String {
     let mut out = String::new();
     write_declarator_to(&mut out, node);
     out

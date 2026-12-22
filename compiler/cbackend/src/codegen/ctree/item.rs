@@ -462,7 +462,6 @@ mod tests {
             (Storage::External, false, None, "i32 g;\n"),
             (Storage::Static, false, Some(0), "static i32 g = 0;\n"),
             (Storage::Static, true, Some(0), "static volatile i32 g = 0;\n"),
-            (Storage::StaticInline, true, None, "static inline volatile i32 g;\n"),
             (Storage::External, true, Some(0), "volatile i32 g = 0;\n"),
         ];
         for (storage, volatile, initializer, expected) in cases {

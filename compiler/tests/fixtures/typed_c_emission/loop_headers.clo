@@ -1,4 +1,4 @@
-// `for` headers with every combination of absent parts, with and without a
+// `for` headers with absent conditions, steps and starts, with and without a
 // condition that needs a bounds check. The C header keeps its spaces when a
 // part is absent, and a checked condition moves into the body.
 module Fixtures.TypedC.LoopHeaders;

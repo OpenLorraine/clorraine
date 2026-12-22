@@ -5,7 +5,7 @@
 //! each side, and grouping comes only from a group node.
 
 use super::super::expr::{
-    BinaryToken, CExpr, ExprKind, IntegerSuffix, ListForm, PostfixToken, PrefixToken,
+    BinaryToken, CExpr, ExprKind, ListForm, PostfixToken, PrefixToken,
 };
 use super::declarator::write_type_to;
 use super::{push_i128, Printer};
@@ -19,11 +19,9 @@ impl Printer {
         match node.kind() {
             ExprKind::Name(name) => self.out.push_str(name.as_str()),
             ExprKind::Integer(value) => push_i128(&mut self.out, *value),
-            ExprKind::SuffixedInteger(value, suffix) => {
+            ExprKind::UnsignedInteger(value) => {
                 push_i128(&mut self.out, *value);
-                if *suffix == IntegerSuffix::Unsigned {
-                    self.out.push('u');
-                }
+                self.out.push('u');
             }
             ExprKind::Float(text) => self.out.push_str(text),
             ExprKind::String(text) => self.out.push_str(text),
@@ -107,16 +105,11 @@ impl Printer {
                 write_type_to(&mut self.out, ctype);
                 self.out.push(')');
             }
-            ExprKind::OffsetOf(ctype, path) => {
+            ExprKind::OffsetOf(ctype, field) => {
                 self.out.push_str("offsetof(");
                 write_type_to(&mut self.out, ctype);
                 self.out.push_str(", ");
-                for (index, segment) in path.iter().enumerate() {
-                    if index > 0 {
-                        self.out.push('.');
-                    }
-                    self.out.push_str(segment.as_str());
-                }
+                self.out.push_str(field.as_str());
                 self.out.push(')');
             }
             ExprKind::Compound(ctype, list) => {
@@ -143,10 +136,6 @@ impl Printer {
                 self.out.push('}');
             }
             ListForm::Spaced => {
-                if elements.is_empty() {
-                    self.out.push_str("{ }");
-                    return;
-                }
                 self.out.push_str("{ ");
                 for (index, element) in elements.iter().enumerate() {
                     if index > 0 {
