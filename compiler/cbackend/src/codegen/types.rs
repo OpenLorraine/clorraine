@@ -267,21 +267,8 @@ pub(super) fn function_declarator(
     // pointer declarator: `T (*name(...))[M]`. A pointer to a function pointer
     // needs one more star inside the declarator:
     // `T (**name(...))(...)`.
-    if let TyKind::Raw(inner) = &returns.kind {
-        let call = format!("{name}({})", parameter_list(params.clone()));
-        if let Some(declarator) = pointer_to_array_declarator(inner, &call, table) {
-            return declarator;
-        }
-        if let TyKind::Func(signature) = &inner.kind {
-            let pointer = format!("(**{call})");
-            return function_declarator(
-                &signature.returns,
-                func_pointer_params(signature, table),
-                &pointer,
-                None,
-                table,
-            );
-        }
+    if points_to_row_or_function(returns) {
+        return declarator(returns, &format!("{name}({})", parameter_list(params)), table);
     }
     if let TyKind::Func(signature) = &returns.kind {
         let pointer = format!("(*{name}({}))", parameter_list(params));
@@ -367,13 +354,28 @@ pub(super) fn pointer_to_array_declarator(
     ))
 }
 
+/// True for a pointer whose targets end in a fixed array or a function.
+///
+/// C writes such a pointer around the declared name (`T (*name)[M]`,
+/// `T (**name)(params)`), so a name, an extent or another star belongs inside
+/// its parentheses and can never be appended to its finished text.
+pub(super) fn points_to_row_or_function(ty: &Ty) -> bool {
+    let TyKind::Raw(target) = &ty.kind else {
+        return false;
+    };
+    target.is_fixed_array() || matches!(target.kind, TyKind::Func(_)) || points_to_row_or_function(target)
+}
+
 /// The C type of a raw pointer to `inner`.
 ///
 /// A pointer to a row keeps the row extent (`T (*)[M]`). A pointer to a
 /// function pointer needs the two indirections inside the declarator
-/// (`T (**)(params)`), not an appended ` *`, which C rejects. Every other
-/// pointee appends the ordinary pointer star.
+/// (`T (**)(params)`), not an appended ` *`, which C rejects, and so does a
+/// pointer to either. Every other pointee appends the ordinary pointer star.
 fn raw_pointer_type(inner: &Ty, table: Spelling<'_>) -> String {
+    if points_to_row_or_function(inner) {
+        return declarator(inner, "*", table);
+    }
     if let Some(array) = pointer_to_array_type(inner, table) {
         return array;
     }
@@ -418,8 +420,10 @@ pub(super) fn declarator(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
             // declarator: the extents follow the name inside the pointer's
             // parentheses (`ret (*name[N])(params)`), because the element's
             // own text (`ret (*)(params)`) followed by an extent would declare
-            // a function returning an array.
-            if matches!(element.kind, TyKind::Func(_)) {
+            // a function returning an array. A pointer to a row or to a
+            // function pointer is written around its name the same way
+            // (`T (*name[N])[M]`).
+            if matches!(element.kind, TyKind::Func(_)) || points_to_row_or_function(element) {
                 return declarator(element, &format!("{name}{suffix}"), table);
             }
             format!("{} {name}{suffix}", c_type(element, table))
@@ -431,6 +435,9 @@ pub(super) fn declarator(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
             // function pointer.
             if let TyKind::Func(signature) = &inner.kind {
                 return func_pointer_declarator(signature, &format!("*{name}"), table);
+            }
+            if points_to_row_or_function(inner) {
+                return declarator(inner, &format!("*{name}"), table);
             }
             pointer_to_array_declarator(inner, name, table)
                 .unwrap_or_else(|| format!("{} *{name}", c_type(inner, table)))

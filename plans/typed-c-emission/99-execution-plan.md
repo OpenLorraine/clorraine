@@ -69,7 +69,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 | Every `[spec-author]` task, every red record and mutation run, phases 2, 7, 8 and 9, all gates and reviews | lead |
 
 - **Order:** phase 3 runs after phase 1 and before phase 2, so the trial comes early.
-- **The trial passes** when the phase 3 cases are green with no spec test changed, the review has no critical or major finding, and the executor reported its blockers instead of guessing. Otherwise the lead takes the rest. The result goes into `05-findings.md`.
+- **The trial passes** when the phase 3 cases are green with no spec test changed, the review has no critical or major finding, and the executor reported its blockers instead of guessing. Otherwise the lead takes the rest. The result goes into `05-findings.md`. **Result: not passed (AR-48); every unit marked `executor` below phase 3 runs on the lead.**
 - **After each unit** the lead reads the diff and runs the emission diff itself before it marks the task done.
 - **A unit goes back to the lead** after two failed attempts.
 
@@ -208,7 +208,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: One byte-identical step and commit per task; each adds the files it finishes to the converted list
 
 - [ ] 4.2.1 The node sink (nested and discarding forms), line nodes for every `#line`, and the bridges — `codegen/{helpers,checks,cleanup,setup}.rs`, `codegen.rs`, `codegen/ctree/*`
-- [ ] 4.2.2 Names, symbols and types; an array of pointers to rows or functions prints a valid declarator (AR-44), with a test that builds it and the #354 rows removed — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs`
+- [ ] 4.2.2 Names, symbols and types — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs`
 - [ ] 4.2.3 Literals, updates, checks, constants — `codegen/{render,updates,checks}.rs`, `codegen/expr/constants.rs`
 - [ ] 4.2.4 Places and values — `codegen/expr.rs`
 - [ ] 4.2.5 Operators and store views — `codegen/expr/operators.rs`, `codegen/function/views.rs`
@@ -286,7 +286,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: One byte-identical step and commit per task
 
 - [ ] 6.2.1 Bodies, initializers, constant arrays — `codegen/function/entry.rs`, `codegen/program/{init_functions,constant_arrays}.rs`
-- [ ] 6.2.2 Typedefs, struct units, declarations — `codegen/program/{typedefs,struct_units,declarations}.rs`
+- [ ] 6.2.2 Typedefs, struct units, declarations; an `ffi` function returning a function pointer prints a valid prototype (AR-44), with a test — `codegen/program/{typedefs,struct_units,declarations}.rs`
 - [ ] 6.2.3 Drop and box helpers, hooks, entry stub — `codegen/program.rs`, `codegen/program/bodies.rs`
 - [ ] 6.2.4 The run order, runtime text items, print-and-drop per function — `codegen/setup.rs`, `codegen/test_support.rs`
 - [ ] 6.2.5 Delete the bridges, the converted-file rule and the unchecked print form; add the debug fault for the bound — `codegen/ctree/*`, `compiler/src/driver.rs`, `compiler/tests/typed_c_emission_impl_test.rs`

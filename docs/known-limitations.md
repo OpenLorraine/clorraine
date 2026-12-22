@@ -463,7 +463,6 @@ cases.
 | A float literal too large for `f64` (`1e400`) (issue #350) | Accepted instead of reporting `E20004`; the emitted C holds `inf.0` and does not build. | Keep the literal in range. |
 | A struct literal written through an import alias (`import { N as M } from n;`, then `M { w: 2, v: 1 }`) (issue #352) | Accepted, but the emitted C names an undeclared `ClM`, with the fields in source order, so the C build fails. | Import the struct under its own name for literals. |
 | A fixed array in the parameter of a function-pointer field (`struct A { f: func(B[2]): u8; }`) (issue #353) | Accepted, but C needs the element type complete there, and the compiler does not order the definitions for it: the C build fails when the element struct comes later in the emitted order, which follows the struct names and not the source, or is the struct itself. | Pass a slice (`B[]`) or a pointer. |
-| A fixed array of `raw T` in a generic type or function at an instance where `T` is a fixed array or a function type (`struct H<T> { p: raw T[2]; }` as `H<i32[3]>`) (issue #354) | Accepted, but the emitted declarator (`i32 (*)[3] p[2]`) is not C, so the C build fails. | Wrap the pointer in a struct and make an array of that. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum
 member's emitted value agrees with the runtime C `sizeof`. A value-position `const` that reads

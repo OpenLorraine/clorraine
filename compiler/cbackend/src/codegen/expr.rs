@@ -12,7 +12,7 @@ use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind,
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
-use super::types::{c_type, declarator, type_key};
+use super::types::{c_type, declarator, points_to_row_or_function, type_key};
 use super::Emitter;
 
 mod calls;
@@ -327,14 +327,15 @@ impl<'a> Emitter<'a> {
     /// Renders a `sizeof` of a concrete type.
     ///
     /// A fixed array measures the whole type, spelled through the declarator
-    /// so a function-pointer element keeps its extents inside the pointer's
-    /// parentheses. The declarator folds a fixed array to its element for a
+    /// so a function-pointer element, or a pointer to a row or a function,
+    /// keeps the array's extents inside the pointer's parentheses: after them
+    /// they would extend the row and measure one pointer. The declarator folds a fixed array to its element for a
     /// variable declaration, which would measure one element instead.
     fn size_of_type(&self, ty: &Ty) -> String {
         let ty = self.substitute(ty);
         match &ty.kind {
             TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-                if matches!(element.kind, TyKind::Func(_)) {
+                if matches!(element.kind, TyKind::Func(_)) || points_to_row_or_function(element) {
                     format!("sizeof({})", declarator(&ty, "", self.types))
                 } else {
                     let mut text = c_type(element, self.types);

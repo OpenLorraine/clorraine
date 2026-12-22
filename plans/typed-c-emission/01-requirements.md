@@ -39,7 +39,7 @@ Snapshot: the 30 open rows with Batch G4 on the delivery board on 2026-12-22 (th
 | #238 | reproduces | resolutions, ST-15 |
 | #332 | reproduces on hosted-amiga | typed null, ST-22 |
 
-Outside the batch and also closed: #344 (AR-18), and #346 and #349, found while planning, whose causes are the escaper and the entry lookup this plan rewrites. S1 also fixes the ordering half of #353. #354, found while executing phase 1, is fixed by the tree's declarators (AR-44).
+Outside the batch and also closed: #344 (AR-18), and #346 and #349, found while planning, whose causes are the escaper and the entry lookup this plan rewrites. S1 also fixes the ordering half of #353. #354 and #356, found while executing phases 1 and 3, are fixed ahead of the conversion (AR-44, AR-47).
 
 Outside the batch and not fixed here: #347 and #350 (literal handling in the front end), #351 (AR-18), #352 (an alias the type checker leaves unknown) and the cycle half of #353. They stay open on the tracker.
 

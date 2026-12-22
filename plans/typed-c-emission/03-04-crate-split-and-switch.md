@@ -53,7 +53,7 @@ Each is one step with its own commit and its own emission diff against the previ
 | S7 | The hook wrapper, the trampoline path and the box allocation become `$cl_…` names that skip the lookup and that `ident` spells; the entry is the checked `main` | #349 | programs that declare a function of such a name; programs that failed |
 | S8 | A close line clears the line memory | #344 | `#line` lines only (`--ignore-line-directives` shows 0) |
 
-One change comes earlier, with task 4.2.2 (AR-44): an array of pointers to rows or to functions prints the valid declarator `i32 (*p[2])[3]` instead of `i32 (*)[3] p[2]`. Its programs never built, and it closes #354.
+One change comes earlier, with task 6.2.2 (AR-44): an `ffi` function that returns a function pointer prints the valid prototype `LONG (*pick(void))(LONG)`. Its programs never built. Pointers to rows and functions inside other types (#354, #356) were fixed before the conversion.
 
 A difference outside its row is a defect of the step.
 

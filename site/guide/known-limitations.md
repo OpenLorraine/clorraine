@@ -290,8 +290,7 @@ Examples include:
   `M { … }`) names an undeclared C type (issue #352).
 - A fixed array of structs in the parameter of a function-pointer field
   (`f: func(B[2]): u8;`) can fail the C build; pass a slice or a pointer
-  (issue #353). And a fixed array of `raw T` where `T` is
-  itself an array emits a declarator that is not C (issue #354).
+  (issue #353).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.
