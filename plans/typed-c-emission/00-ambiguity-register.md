@@ -57,6 +57,7 @@
 | AR-46 | Scope (runtime) | S4 casts a dereferenced `Box` place to its element (part of #114, ST-24). The checker types `*b` on a box as unknown, so a cast alone turns programs that fail the C build into wrong results (RV-101, RV-121) | The `Box` half of S4 and ST-24 are withdrawn, and all of #114 goes to the correctness batch with the typing of `*b`. S4 keeps the null arms. A dereferenced box keeps today's text through phase 8 | AI | ✅ Resolved |
 | AR-47 | Stakeholder (runtime) | #356 is a silent wrong result found in a byte-identical phase (AR-29) | Fixed now as its own commit with a specification test; the emission baseline moves to that commit | Owner, 2026-12-22 | ✅ Resolved |
 | AR-48 | Process (runtime) | The phase 3 review has two major findings, so the executor trial did not pass by the rule in 99 §Dispatch | The lead does all remaining units | Owner, 2026-12-22 | ✅ Resolved |
+| AR-49 | Stakeholder (runtime) | #358 is a silent wrong result found by a phase 2 review (AR-29): a module function used as a value reads a local of that name that is not in scope | Fixed now as its own commit with a specification test. The comparison set emits the same C before and after, so the emission baseline stays `6722b8bf` | Owner, 2026-12-22 | ✅ Resolved |
 
 ## Coverage Map
 

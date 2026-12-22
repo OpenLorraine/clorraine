@@ -35,10 +35,9 @@ impl<'a> Emitter<'a> {
         let Some(first) = segments.first() else {
             return "0".to_owned();
         };
-        // A lexical binding of the first segment shadows a qualified function
-        // and a module-level binding; an enum member and a bare function name
-        // are taken first.
-        let shadowed = self.local_names.contains_key(first);
+        // A local in scope never gets here as a dotted name: the lowering has
+        // turned it into a place. A local of that name elsewhere in the
+        // function is not in scope, so it must not shadow the declaration.
         match self.value_name(&segments.join(".")) {
             // An enum member is its folded value, parenthesized so a negative
             // value stays one operand. The literal has the same C type and
@@ -56,10 +55,10 @@ impl<'a> Emitter<'a> {
             // There is no `&`, so a function's name is its value: the emitted
             // symbol decays to the C function pointer the declared `func(...)`
             // signature expects.
-            ir::ValueName::Function(id) if segments.len() == 1 || !shadowed => return self.function_symbol(id),
+            ir::ValueName::Function(id) => return self.function_symbol(id),
             // Either the first segment is the binding, or the leading ones are
             // its module; the read renders the one mangled symbol.
-            ir::ValueName::Global { id, fields } if !shadowed => {
+            ir::ValueName::Global { id, fields } => {
                 let symbol = self.global_symbol(id);
                 return if fields.is_empty() {
                     symbol

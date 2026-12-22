@@ -29,6 +29,9 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-321 | 3 (re-review) | MAJOR | types.rs, pointers to arrays of such pointers | fixed |
 | RV-322 | 3 (re-review) | MINOR | known-limitations #353, ST-37 | fixed |
 | RV-323 | 3 (re-review) | MINOR | AR-44 | fixed |
+| RV-201 | 2 | MAJOR | program/bodies.rs, entry stub calls an import aliased `main` | fixed |
+| RV-202 | 2 | MINOR | ir/resolutions.rs, hook callee records nobody reads | fixed |
+| RV-221 | 2 | MAJOR | same defect as RV-201 | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -139,3 +142,9 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 ## Phase 2: records and resolutions
 
 - **Red (2.1.2):** ST-41 at `b51350c0` fails: 377 rows still offer a lookup. The other boundary cases pass.
+- **Implementation (2.2, 2.3.1):** `d98a012d`, `fe2414cf`, `3b5226c1`. The record and its readers landed together, because a facade row needs a consumer. The record tests are in a file of their own. ST-41 passes without its hold.
+- **Found by the lead's own audit:** the collector missed box allocations in module initializers. Only `std.mem` can write that call, so no program reached it.
+- **Reviews at `3b5226c1`:** correctness reviewer (1 major, 1 minor), emission-integrity auditor (1 major, the same defect), memory-safety auditor (none). Fixed at `7dc054c2`: the stub spells `main` again, a test checks the emitted line, and the fixture `entry_alias` puts the shape into the comparison, which grows to 2,322 jobs.
+- **Why the comparison missed it:** no program of the set imported a function under the alias `main`.
+- **Baseline compiler:** `build/perf/g4/base-clc` predates the pointer fixes and serves as the performance baseline only. The emission baseline is the compiler built at `6722b8bf`.
+- **Older defects found by the reviews:** #357, #359, #360, #361 and #362 filed, #318 widened. #358, a silent wrong result, is fixed now on the owner's decision (AR-49) with `qualified_value_scope_spec_test.rs` (three cases red first, one control).
