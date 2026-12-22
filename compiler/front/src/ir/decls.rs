@@ -249,15 +249,23 @@ impl Declarations {
     /// The type of field `field` of the struct type `base`, with the
     /// instance's arguments substituted.
     ///
-    /// `None` for a type that is no struct and for a field the struct does not
-    /// declare. A struct literal written through an import alias names a
-    /// struct nothing declares, so an unknown struct is no defect here.
+    /// `None` for a type that is no struct and for a struct nothing declares:
+    /// a literal written through an import alias is accepted and names one.
+    ///
+    /// # Panics
+    ///
+    /// Panics for a field a declared struct does not have, which no checked
+    /// program can name.
     pub fn instance_field(&self, base: &Ty, field: &str) -> Option<Ty> {
         let TyKind::Struct(name, args) = &base.kind else {
             return None;
         };
         let decl = self.structs.get(name)?;
-        let declared = decl.fields.iter().find(|candidate| candidate.name == field)?;
+        let declared = decl
+            .fields
+            .iter()
+            .find(|candidate| candidate.name == field)
+            .unwrap_or_else(|| panic!("internal compiler error: struct '{name}' has no field '{field}'"));
         Some(substitute_instance(&declared.ty, &decl.type_params, args))
     }
 }

@@ -432,9 +432,34 @@ pub(super) fn empty_state(ty: &Ty) -> String {
 /// A closure specialized for an enclosing instance carries the instance key in
 /// its name, so two specializations of one site name different C structs.
 pub(super) fn closure_type(closure: &ClosureTy) -> String {
-    match &closure.instance {
-        Some(key) => format!("ClClosure_{}__{}", closure.id, key),
-        None => format!("ClClosure_{}", closure.id),
+    lambda_name(LambdaPart::Callable, closure.id, closure.instance.as_deref())
+}
+
+/// One of the C declarations a lambda site has.
+#[derive(Clone, Copy)]
+pub(super) enum LambdaPart {
+    /// The lifted function.
+    Function,
+    /// The two-word struct of a capturing lambda: function and environment.
+    Callable,
+    /// The struct that holds a capturing lambda's captures.
+    Environment,
+}
+
+/// The C name of one part of the lambda at `site`, emitted for the enclosing
+/// instance `key` or, without one, once for every use.
+///
+/// Every declaration, creation site and call spells its names here, so the
+/// environment a creation site builds is the one the lifted function takes.
+pub(super) fn lambda_name(part: LambdaPart, site: usize, key: Option<&str>) -> String {
+    let family = match part {
+        LambdaPart::Function => "cl_lambda",
+        LambdaPart::Callable => "ClClosure",
+        LambdaPart::Environment => "ClEnv",
+    };
+    match key {
+        Some(key) => format!("{family}_{site}__{key}"),
+        None => format!("{family}_{site}"),
     }
 }
 

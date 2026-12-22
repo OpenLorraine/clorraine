@@ -7,7 +7,7 @@
 //! emission. The check decision pass already runs per site; later lowering
 //! extends this pass with the remaining concrete forms.
 
-use super::{BodyPlan, PlanningError};
+use super::{BodyPlan, LambdaId, PlanningError};
 use crate::ir::concrete::{for_each_operand, ConcreteBody, OperandSite, Position};
 use crate::ir::{Function, LenForm, LiftedSpecialization, SliceForm, Statement, TextForm, ValueKind};
 
@@ -71,7 +71,7 @@ pub(super) fn lower_body(
     let mut text_forms: Vec<(OperandSite, TextForm)> = Vec::new();
     let mut template_forms: Vec<(OperandSite, TextForm)> = Vec::new();
     let mut template_owned: Vec<OperandSite> = Vec::new();
-    let mut box_allocs: Vec<(OperandSite, String)> = Vec::new();
+    let mut box_allocs: Vec<(OperandSite, crate::types::Ty)> = Vec::new();
     for_each_operand(graph, |site, value| {
         if let ValueKind::Call { callee, type_args, .. } = &value.kind {
             if callee == "$cl_box_alloc__" {
@@ -79,10 +79,7 @@ pub(super) fn lower_body(
                     .first()
                     .map(|ty| crate::types::substitute(ty, body.substitution()))
                     .unwrap_or_else(crate::types::Ty::unknown);
-                box_allocs.push((
-                    site.clone(),
-                    format!("cl_box_alloc__{}", crate::types::type_key(&element)),
-                ));
+                box_allocs.push((site.clone(), element));
             }
         }
         if let ValueKind::Call { callee, args, .. } = &value.kind {
@@ -130,28 +127,19 @@ pub(super) fn lower_body(
     for site in template_owned {
         plan.set_template_owned(site);
     }
-    for (site, callee) in box_allocs {
-        plan.set_box_alloc_callee(site, callee);
+    for (site, element) in box_allocs {
+        plan.set_box_element(site, element);
     }
-    let closure_suffix = |site: usize| -> String {
-        let Some(key) = body.key() else {
-            return String::new();
+    // A lambda the enclosing instance specializes is emitted once per
+    // instance; every other lambda has one shared emission.
+    let lambda_id = |site: usize| {
+        let specialized = |key: &str| {
+            lifted.iter().any(|specialization| {
+                specialization.site == site
+                    && specialization.args.iter().map(crate::types::type_key).collect::<Vec<_>>().join("_") == key
+            })
         };
-        let specialized = lifted.iter().any(|specialization| {
-            specialization.site == site
-                && specialization
-                    .args
-                    .iter()
-                    .map(crate::types::type_key)
-                    .collect::<Vec<_>>()
-                    .join("_")
-                    == key
-        });
-        if specialized {
-            format!("__{key}")
-        } else {
-            String::new()
-        }
+        LambdaId { site, instance: body.key().filter(|key| specialized(key)).map(str::to_owned) }
     };
     let mut call_forms: Vec<(OperandSite, crate::ir::actions::CallForm)> = Vec::new();
     let mut closure_forms: Vec<(OperandSite, crate::ir::actions::ClosureForm)> = Vec::new();
@@ -245,20 +233,9 @@ pub(super) fn lower_body(
             }
             _ => {}
         }
-        if let ValueKind::Call { callee, args, .. } = &value.kind {
+        if let ValueKind::Call { callee, .. } = &value.kind {
             if let Some(lambda) = callee.strip_prefix("$cl_closure__") {
                 if let Ok(lambda) = lambda.parse::<usize>() {
-                    let suffix = closure_suffix(lambda);
-                    let symbol = format!("cl_lambda_{lambda}{suffix}");
-                    let captures_empty = args.is_empty();
-                    let (closure_type, environment_type) = if captures_empty {
-                        (None, None)
-                    } else {
-                        (
-                            Some(format!("ClClosure_{lambda}{suffix}")),
-                            Some(format!("ClEnv_{lambda}{suffix}")),
-                        )
-                    };
                     let resolved_ty = crate::types::substitute(&value.ty, body.substitution());
                     let params = match &resolved_ty.kind {
                         crate::types::TyKind::Closure(closure) => closure.params.clone(),
@@ -269,12 +246,7 @@ pub(super) fn lower_body(
                     };
                     closure_forms.push((
                         site.clone(),
-                        crate::ir::actions::ClosureForm {
-                            symbol,
-                            closure_type,
-                            environment_type,
-                            params,
-                        },
+                        crate::ir::actions::ClosureForm { lambda: lambda_id(lambda), params },
                     ));
                 }
             }

@@ -8,8 +8,9 @@ use clc_front::backend::ir::{
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{
-    c_type, mangle_module,
+    c_type, lambda_name, mangle_module, LambdaPart,
 };
+use super::super::names::hook_wrapper_symbol;
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -139,12 +140,14 @@ impl<'a> Emitter<'a> {
     /// Writes the trampoline that finds its environment and calls the lambda.
     pub(super) fn emit_hook_trampoline(&mut self, callback: &CallbackPlan) {
         let signature = self.hook_trampoline_signature(callback);
+        let environment = lambda_name(LambdaPart::Environment, callback.hook_id, None);
+        let lambda = lambda_name(LambdaPart::Function, callback.hook_id, None);
         self.emit_lambda_line_directive(callback.closure.id);
         self.push(&format!("static {signature}"));
         self.push("{");
         self.push(&format!(
-            "    struct ClEnv_{} *__env = (struct ClEnv_{} *)cl_hook_env_find({});",
-            callback.hook_id, callback.hook_id, callback.hook_id
+            "    struct {environment} *__env = (struct {environment} *)cl_hook_env_find({});",
+            callback.hook_id
         ));
         self.push("    if (!__env) {");
         self.push(
@@ -178,7 +181,7 @@ impl<'a> Emitter<'a> {
             format!("__env, {}", arguments.join(", "))
         };
         if callback.closure.returns.is_void() {
-            self.push(&format!("    cl_lambda_{}({arguments});", callback.hook_id));
+            self.push(&format!("    {lambda}({arguments});"));
         } else {
             let language = c_type(
                 &self.substitute(&callback.closure.returns),
@@ -190,10 +193,7 @@ impl<'a> Emitter<'a> {
             } else {
                 format!("({abi})")
             };
-            self.push(&format!(
-                "    return {cast}cl_lambda_{}({arguments});",
-                callback.hook_id
-            ));
+            self.push(&format!("    return {cast}{lambda}({arguments});"));
         }
         self.push("}");
         self.push("");
@@ -212,10 +212,8 @@ impl<'a> Emitter<'a> {
             .map(|(index, ty)| self.ffi_c_declarator(ty, &format!("p{index}")))
             .collect();
         for (index, callback) in wrapper.callbacks.iter().enumerate() {
-            params.push(format!(
-                "struct ClEnv_{} *env{index}",
-                callback.hook_id
-            ));
+            let environment = lambda_name(LambdaPart::Environment, callback.hook_id, None);
+            params.push(format!("struct {environment} *env{index}"));
         }
         params
     }
@@ -223,7 +221,7 @@ impl<'a> Emitter<'a> {
     /// Writes one wrapper that installs the callback environments and forwards.
     pub(super) fn emit_hook_wrapper(&mut self, wrapper: &HookPlan) {
         let signature =
-            self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &wrapper.name);
+            self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &hook_wrapper_symbol(wrapper));
         if let Some(callback) = wrapper.callbacks.first() {
             self.emit_lambda_line_directive(callback.closure.id);
         }
@@ -412,9 +410,6 @@ pub(in crate::codegen) struct LiftedEmission<'a> {
 impl LiftedEmission<'_> {
     /// The C symbol of the lifted function.
     pub(super) fn symbol(&self) -> String {
-        match self.body.key() {
-            Some(key) => format!("cl_lambda_{}__{key}", self.site),
-            None => format!("cl_lambda_{}", self.site),
-        }
+        lambda_name(LambdaPart::Function, self.site, self.body.key())
     }
 }

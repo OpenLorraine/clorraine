@@ -283,6 +283,11 @@ pub(super) fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String
     })
 }
 
+/// The helper that allocates a box of the element type keyed `key`.
+pub(super) fn box_alloc_symbol(key: &str) -> String {
+    format!("cl_box_alloc__{key}")
+}
+
 /// The box helper that releases a box recipe's pointee.
 pub(super) fn box_helper(recipe: RecipeView<'_>) -> String {
     match &recipe.ty().kind {

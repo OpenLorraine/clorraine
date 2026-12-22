@@ -1,10 +1,11 @@
 //! Calls, closures, templates, and array and struct literal rendering.
 
-use clc_front::backend::ir::{CallForm, CaptureKind, ClosureForm, OperandSite, Place, Statement, TextForm, Value, ValueKind};
+use clc_front::backend::ir::{CallForm, CaptureKind, LambdaId, OperandSite, Place, Statement, TextForm, Value, ValueKind};
 use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
-use super::super::types::{c_type, type_key};
+use super::super::names::called_hook;
+use super::super::types::{c_type, lambda_name, type_key, LambdaPart};
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -69,11 +70,7 @@ impl<'a> Emitter<'a> {
         // wrapper's own parameters are the original `ffi` declaration's, so
         // the original arguments cross by the `ffi` ABI, and each appended
         // environment value reads the closure temporary's `env` member.
-        if let Some(wrapper) = self
-            .hooks()
-            .iter()
-            .find(|wrapper| wrapper.name == callee)
-        {
+        if let Some(wrapper) = called_hook(self.hooks(), callee) {
             let original_len = wrapper.params.len().min(args.len());
             let (original, extras) = args.split_at(original_len);
             let ffi_ty = Ty::func(FuncTy {
@@ -284,42 +281,34 @@ impl<'a> Emitter<'a> {
     /// environment is valid for the synchronous call that receives it. A lambda
     /// in a generic body names the active instance's specialization.
     pub(super) fn closure_value(&self, value: &Value, captures: &[Value]) -> String {
-        let planned = self.closure_form(value);
-        let site = self.closure_site_of(value);
-        let suffix = || self.closure_instance_suffix(site);
-        let symbol = planned
-            .map(|form| form.symbol.clone())
-            .unwrap_or_else(|| format!("cl_lambda_{site}{}", suffix()));
+        let lambda = self.closure_lambda(value);
+        let name = |part| lambda_name(part, lambda.site, lambda.instance.as_deref());
+        let symbol = name(LambdaPart::Function);
         if captures.is_empty() {
             return symbol;
         }
-        let closure_type = planned
-            .and_then(|form| form.closure_type.clone())
-            .unwrap_or_else(|| format!("ClClosure_{site}{}", suffix()));
-        let environment = self.environment_literal(site, captures, planned);
+        let closure_type = name(LambdaPart::Callable);
+        let environment = self.environment_literal(&lambda, captures);
         format!("(({closure_type}){{ {symbol}, &({environment}) }})")
     }
 
-    /// The lambda-site index encoded on a synthetic closure value callee.
-    pub(super) fn closure_site_of(&self, value: &Value) -> usize {
-        if let ValueKind::Call { callee, .. } = &value.kind {
-            if let Some(site) = callee.strip_prefix("$cl_closure__") {
-                return site.parse().unwrap_or(0);
-            }
-        }
-        0
-    }
-
-    /// The instance suffix of a lifted lambda's C names.
+    /// The lifted lambda the closure value `value` names.
     ///
-    /// A lambda in a generic body that the active enclosing instance
-    /// specializes carries the instance key; a shared lifted function, or a
-    /// closure rendered outside any instance body, keeps the site-only names.
-    pub(super) fn closure_instance_suffix(&self, site: usize) -> String {
-        match &self.instance_key {
-            Some(key) if self.has_lifted_specialization(site, key) => format!("__{key}"),
-            _ => String::new(),
+    /// The body's plan records it. A closure the plan does not list is named
+    /// by the site its callee carries, and by the active instance when that
+    /// instance specializes the site.
+    fn closure_lambda(&self, value: &Value) -> LambdaId {
+        if let Some(form) = self.closure_form(value) {
+            return form.lambda.clone();
         }
+        let site = match &value.kind {
+            ValueKind::Call { callee, .. } => {
+                callee.strip_prefix("$cl_closure__").and_then(|site| site.parse().ok()).unwrap_or(0)
+            }
+            _ => 0,
+        };
+        let instance = self.instance_key.clone().filter(|key| self.has_lifted_specialization(site, key));
+        LambdaId { site, instance }
     }
 
     /// Renders a closure call, optionally passing a fixed-array destination.
@@ -361,16 +350,12 @@ impl<'a> Emitter<'a> {
         let argument_list = rendered.join(", ");
         if matches!(form, Some(CallForm::ClosureLiteral)) {
             if let ValueKind::Call { args: captures, .. } = &callable.kind {
-                let planned = self.closure_form(callable);
-                let site = self.closure_site_of(callable);
-                let suffix = || self.closure_instance_suffix(site);
-                let symbol = planned
-                    .map(|form| form.symbol.clone())
-                    .unwrap_or_else(|| format!("cl_lambda_{site}{}", suffix()));
+                let lambda = self.closure_lambda(callable);
+                let symbol = lambda_name(LambdaPart::Function, lambda.site, lambda.instance.as_deref());
                 if captures.is_empty() {
                     return format!("{symbol}({argument_list})");
                 }
-                let environment = self.environment_literal(site, captures, planned);
+                let environment = self.environment_literal(&lambda, captures);
                 return if argument_list.is_empty() {
                     format!("{symbol}(&({environment}))")
                 } else {
@@ -397,17 +382,14 @@ impl<'a> Emitter<'a> {
     /// capture renders as one expression.
     pub(super) fn environment_literal(
         &self,
-        site: usize,
+        lambda: &LambdaId,
         captures: &[Value],
-        planned: Option<&ClosureForm>,
     ) -> String {
         let fields: Vec<String> = captures
             .iter()
             .map(|capture| self.capture_initializer(capture))
             .collect();
-        let environment_type = planned
-            .and_then(|form| form.environment_type.clone())
-            .unwrap_or_else(|| format!("ClEnv_{site}{}", self.closure_instance_suffix(site)));
+        let environment_type = lambda_name(LambdaPart::Environment, lambda.site, lambda.instance.as_deref());
         format!("((struct {environment_type}){{ {} }})", fields.join(", "))
     }
 

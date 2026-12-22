@@ -24,8 +24,9 @@ pub struct CallbackPlan {
 /// One generated wrapper around a synchronous `ffi` hook call.
 #[derive(Clone, Debug)]
 pub struct HookPlan {
-    /// The generated C symbol of the wrapper.
-    pub name: String,
+    /// The wrapper's number: the lambda site of its first callback. One call
+    /// site has one wrapper, however often it is lowered.
+    pub id: usize,
     /// The original `ffi` C symbol the wrapper forwards to.
     pub callee: String,
     /// The original `ffi` parameter types in source order.

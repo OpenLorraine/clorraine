@@ -38,7 +38,7 @@ use std::fmt;
 pub use checks::PlannedCheck;
 pub use conditionals::{deepest_field, field_work_position, FieldRange};
 pub use moves::{AliasCapture, ConditionalForm, DiscardForm, InitMove, MovePlan, MoveSource, MoveStrategy};
-pub use calls::{CallForm, ClosureForm, PanicForm};
+pub use calls::{CallForm, ClosureForm, LambdaId, PanicForm};
 pub use closures::{CaptureKind, CapturePlan, ClosurePlan};
 pub use hooks::{CallbackPlan, HookPlan};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
@@ -287,7 +287,7 @@ pub struct BodyPlan {
     template_forms: BTreeMap<OperandSite, crate::ir::TextForm>,
     template_owned: std::collections::BTreeSet<OperandSite>,
     panic_forms: BTreeMap<OperandSite, PanicForm>,
-    box_allocs: BTreeMap<OperandSite, String>,
+    box_allocs: BTreeMap<OperandSite, Ty>,
     call_forms: BTreeMap<OperandSite, CallForm>,
     closure_forms: BTreeMap<OperandSite, ClosureForm>,
     results: BTreeMap<OperandSite, ResultContinuation>,
@@ -662,14 +662,15 @@ impl BodyPlan {
         self.panic_forms.insert(site, form);
     }
 
-    /// The concrete helper symbol of a `boxAlloc` call at `site`.
-    pub fn box_alloc_callee(&self, site: &OperandSite) -> Option<&str> {
-        self.box_allocs.get(site).map(String::as_str)
+    /// The element type of the box allocation at `site`, with the body's
+    /// substitution applied.
+    pub fn box_element(&self, site: &OperandSite) -> Option<&Ty> {
+        self.box_allocs.get(site)
     }
 
-    /// The planned callee of every box allocation of the body.
-    pub(crate) fn box_alloc_callees(&self) -> impl Iterator<Item = &str> {
-        self.box_allocs.values().map(String::as_str)
+    /// The element type of every box allocation of the body.
+    pub(crate) fn box_elements(&self) -> impl Iterator<Item = &Ty> {
+        self.box_allocs.values()
     }
 
     /// The condition of every check the body keeps.
@@ -677,9 +678,9 @@ impl BodyPlan {
         self.checks.values().filter_map(|check| check.condition.as_ref())
     }
 
-    /// Records the concrete helper symbol of a `boxAlloc` call at `site`.
-    pub(crate) fn set_box_alloc_callee(&mut self, site: OperandSite, callee: String) {
-        self.box_allocs.insert(site, callee);
+    /// Records the element type of the box allocation at `site`.
+    pub(crate) fn set_box_element(&mut self, site: OperandSite, element: Ty) {
+        self.box_allocs.insert(site, element);
     }
 
     /// The planned invocation form of the call at `site`.
@@ -1015,7 +1016,7 @@ pub fn plan(
         .hook_wrappers
         .iter()
         .map(|wrapper| HookPlan {
-            name: wrapper.name.clone(),
+            id: wrapper.callbacks[0].hook_id,
             callee: wrapper.callee.clone(),
             params: wrapper.params.clone(),
             modes: wrapper.modes.clone(),

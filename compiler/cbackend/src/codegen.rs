@@ -347,7 +347,7 @@ impl<'a> Emitter<'a> {
         self.body_plan?.call_form(site)
     }
 
-    /// The planned C names of the closure value `value`.
+    /// The planned lambda and signature of the closure value `value`.
     pub(super) fn closure_form(&self, value: &ir::Value) -> Option<&'a ir::ClosureForm> {
         let site = self.sites.site(value)?;
         self.body_plan?.closure_form(site)

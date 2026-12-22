@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 21:13
-> **Progress**: 27/89 tasks (30%)
+> **Last Updated**: 2026-12-22 21:33
+> **Progress**: 28/89 tasks (31%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -133,7 +133,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 2.2.3 Add the declaration records, collect modules, functions, structs, enums and globals, and hand the records to the emitter through `Lowered` — `compiler/front/src/ir/{decls,declarations}.rs`, `compiler/front/src/backend.rs`, `codegen.rs`, `compiler/src/driver.rs`, `compiler/tests/{codegen_internals,concrete_actions}_impl_test.rs` ✅ (completed: 2026-12-22 21:13)
 - [x] 2.2.4 Collect `ffi`, handles, initialization order, entry, initializer slices, and `frame_bytes` — `compiler/front/src/ir/{declarations,concrete}.rs` ✅ (completed: 2026-12-22 21:13)
 - [x] 2.2.5 Collect the callee and value resolutions — `compiler/front/src/ir/resolutions.rs` ✅ (completed: 2026-12-22 21:13)
-- [ ] 2.2.6 Carry closure, hook and box names as identities; the hook callees in the graph keep their names — `compiler/front/src/ir/actions/{lower,calls,hooks}.rs`, `codegen/expr/calls.rs`, `codegen/program.rs`, `codegen/program/{bodies,declarations}.rs`, `compiler/tests/anf_lowering_impl_test.rs`
+- [x] 2.2.6 Carry closure, hook and box names as identities; the hook callees in the graph keep their names — `compiler/front/src/ir/actions/{lower,calls,hooks}.rs`, `codegen/expr/calls.rs`, `codegen/program.rs`, `codegen/program/{bodies,declarations}.rs`, `compiler/tests/anf_lowering_impl_test.rs` ✅ (completed: 2026-12-22 21:33)
 - [x] 2.2.7 Read declarations in the emitter — `codegen.rs`, `codegen/{setup,init,names,helpers}.rs`, `codegen/program/*.rs` ✅ (completed: 2026-12-22 21:13)
 - [x] 2.2.8 Read struct, enum and `ffi` facts in the emitter — `codegen/{expr,types}.rs`, `codegen/expr/calls.rs`, `codegen/function/{calls,struct_store,array_fill,entry}.rs` ✅ (completed: 2026-12-22 21:13)
 - [x] 2.2.9 Read resolutions in the emitter; delete the module and import searches — `codegen/helpers.rs`, `codegen/expr/{operators,calls}.rs` ✅ (completed: 2026-12-22 21:13)

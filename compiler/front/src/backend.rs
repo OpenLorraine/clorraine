@@ -192,6 +192,7 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::CapturePlan;
     pub use crate::ir::actions::ClosurePlan;
     pub use crate::ir::actions::HookPlan;
+    pub use crate::ir::actions::LambdaId;
     pub use crate::ir::actions::MoveStrategy;
     pub use crate::ir::actions::MoveSource;
     pub use crate::ir::actions::MovePlan;

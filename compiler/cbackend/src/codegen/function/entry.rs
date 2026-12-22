@@ -5,21 +5,8 @@ use std::collections::BTreeSet;
 use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::super::types::{declarator, function_declarator};
+use super::super::types::{declarator, function_declarator, lambda_name, LambdaPart};
 use super::super::{sanitize_identifier, Emitter};
-
-/// The C name of a lifted lambda's environment struct, for the enclosing
-/// instance `key` (none for a shared emission).
-///
-/// The instance spelling mirrors the callable and lifted names, so the
-/// environment a creation site builds is the one the specialized lifted
-/// function expects.
-fn env_struct_name(site: usize, key: Option<&str>) -> String {
-    match key {
-        Some(key) => format!("struct ClEnv_{site}__{key}"),
-        None => format!("struct ClEnv_{site}"),
-    }
-}
 use super::super::plan::releases_place;
 use super::unread::unread_locals;
 impl<'a> Emitter<'a> {
@@ -185,10 +172,7 @@ impl<'a> Emitter<'a> {
             self.result_var = Some("__cl_ret".to_owned());
         }
 
-        let symbol = match body.key() {
-            Some(key) => format!("cl_lambda_{site}__{key}"),
-            None => format!("cl_lambda_{site}"),
-        };
+        let symbol = lambda_name(LambdaPart::Function, site, body.key());
         let signature = self.lifted_signature(body, site, capturing, &symbol);
         // The lifted function carries its lambda's span: the ownership stage
         // numbers a capture-less lambda's site on its own, so the site number
@@ -264,7 +248,7 @@ impl<'a> Emitter<'a> {
             .zip(param_names)
             .map(|(ty, c_name)| declarator(ty, &c_name, self.types))
             .collect();
-        let env = capturing.then(|| format!("{} *__env", env_struct_name(site, body.key())));
+        let env = capturing.then(|| format!("struct {} *__env", lambda_name(LambdaPart::Environment, site, body.key())));
         let signature = function_declarator(body.return_type(), params, symbol, env, self.types);
         format!("static {signature}")
     }

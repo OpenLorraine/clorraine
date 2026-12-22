@@ -6,8 +6,9 @@ use clc_front::backend::ir::{self, BodyPlan, CaptureKind};
 use clc_front::backend::types::{substitute_instance, Ty, TyKind};
 
 use super::super::types::{
-    c_type, declarator, function_declarator, scalar_of, type_key,
+    c_type, declarator, function_declarator, lambda_name, scalar_of, type_key, LambdaPart,
 };
+use super::super::names::hook_wrapper_symbol;
 use super::super::Emitter;
 
 use super::struct_units::{StructUnit, collect_value_deps, order_struct_units};
@@ -44,14 +45,9 @@ impl<'a> Emitter<'a> {
                 .as_ref()
                 .map(|(subst, _)| subst.clone())
                 .unwrap_or_default();
-            let env_name = match &instance {
-                Some((_, key)) => format!("ClEnv_{site}__{key}"),
-                None => format!("ClEnv_{site}"),
-            };
-            let closure_name = match &instance {
-                Some((_, key)) => format!("ClClosure_{site}__{key}"),
-                None => format!("ClClosure_{site}"),
-            };
+            let key = instance.as_ref().map(|(_, key)| key.as_str());
+            let env_name = lambda_name(LambdaPart::Environment, site, key);
+            let closure_name = lambda_name(LambdaPart::Callable, site, key);
             self.push(&format!("struct {env_name} {{"));
             for capture in &info.captures {
                 let field = &capture.name;
@@ -297,7 +293,7 @@ impl<'a> Emitter<'a> {
             let signature = self.ffi_function_declarator(
                 &wrapper.returns,
                 self.hook_wrapper_params(wrapper),
-                &wrapper.name,
+                &hook_wrapper_symbol(wrapper),
             );
             lines.push(format!("static {signature};"));
         }

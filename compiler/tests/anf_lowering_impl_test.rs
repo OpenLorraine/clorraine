@@ -4014,19 +4014,20 @@ func main(): i32 {
                 }
             }
             clc::ir::concrete::for_each_operand(graph, |site, value| {
-                if let ValueKind::Call { callee, .. } = &value.kind {
+                if let ValueKind::Call { callee, args, .. } = &value.kind {
                     if callee == "$cl_closure__" || callee == "$cl_closure_call__" || callee.starts_with("$cl_closure__") {
                         let is_value = callee.starts_with("$cl_closure__") && callee != "$cl_closure_call__";
                         if is_value {
                             let form = body_plan
                                 .closure_form(site)
                                 .expect("the closure value has a planned form");
-                            assert!(form.symbol.starts_with("cl_lambda_"), "{form:?}");
+                            assert_eq!(format!("$cl_closure__{}", form.lambda.site), *callee, "{form:?}");
+                            assert!(
+                                form.lambda.instance.is_none() || form.lambda.instance.as_deref() == concrete_body.key(),
+                                "{form:?}"
+                            );
                             assert!(!form.params.is_empty(), "the closure parameter types are planned");
-                            if form.closure_type.is_some() {
-                                assert!(form.environment_type.is_some());
-                                capturing_form = true;
-                            }
+                            capturing_form |= !args.is_empty();
                             closure_symbols += 1;
                         } else if let Some(form) = body_plan.call_form(site) {
                             match form {
@@ -4089,7 +4090,7 @@ func main(): i32 { return demo() - 2; }
         let wrapper = &ownership.hook_wrappers[0];
         assert_eq!(plan.hooks().len(), 1, "the plan carries the hook wrapper");
         let hook = &plan.hooks()[0];
-        assert_eq!(hook.name, wrapper.name);
+        assert_eq!(format!("cl_hookwrap_{}", hook.id), wrapper.name);
         assert_eq!(hook.callee, wrapper.callee);
         assert_eq!(hook.params, wrapper.params);
         assert_eq!(hook.modes, wrapper.modes);

@@ -21,7 +21,7 @@
 # count constructor ir 2
 # count method ir 11
 # count function ir 17
-# count raw ir 118
+# count raw ir 119
 # count variant ir 232
 # count member ir 530
 
@@ -620,6 +620,9 @@ member ir backend::ir::StructDecl::fields
 member ir backend::ir::StructDecl::name
 member ir backend::ir::StructDecl::type_params
 raw ir backend::ir::ValueName
+raw ir backend::ir::LambdaId
+member ir backend::ir::LambdaId::instance
+member ir backend::ir::LambdaId::site
 variant ir backend::ir::ValueName::Enum
 member ir backend::ir::ValueName::Enum::name
 member ir backend::ir::ValueName::Enum::value
@@ -1107,12 +1110,12 @@ member ir backend::ir::PlanView::initializer_body
 member ir backend::ir::PlanView::module_releases
 member ir backend::ir::PlanView::recipe
 member ir backend::ir::PlanView::hooks
-member ir backend::ir::HookPlan::name
 member ir backend::ir::HookPlan::callee
 member ir backend::ir::HookPlan::params
 member ir backend::ir::HookPlan::modes
 member ir backend::ir::HookPlan::returns
 member ir backend::ir::HookPlan::callbacks
+member ir backend::ir::HookPlan::id
 member ir backend::ir::CallbackPlan::arg
 member ir backend::ir::CallbackPlan::closure
 member ir backend::ir::CallbackPlan::hook_id
@@ -1128,18 +1131,16 @@ member ir backend::ir::ClosurePlan::span
 member ir backend::ir::CapturePlan::name
 member ir backend::ir::CapturePlan::ty
 member ir backend::ir::CapturePlan::mode
-member ir backend::ir::ClosureForm::symbol
-member ir backend::ir::ClosureForm::closure_type
-member ir backend::ir::ClosureForm::environment_type
 member ir backend::ir::ClosureForm::params
+member ir backend::ir::ClosureForm::lambda
 member ir backend::ir::BodyPlan::call_form
 member ir backend::ir::BodyPlan::closure_form
 member ir backend::ir::SiteIndex::statement
 
-member ir backend::ir::BodyPlan::box_alloc_callee
 member ir backend::ir::BodyPlan::check
 member ir backend::ir::BodyPlan::checks_mut
 member ir backend::ir::BodyPlan::forget_check
+member ir backend::ir::BodyPlan::box_element
 member ir backend::ir::CheckCode::diagnostic
 member ir backend::ir::CheckCode::message
 member ir backend::ir::CheckOperands::Bounds::base

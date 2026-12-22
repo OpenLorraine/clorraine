@@ -13,6 +13,7 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
 use super::types::{c_type, declarator, points_to_row_or_function, type_key};
+use super::drop::box_alloc_symbol;
 use super::Emitter;
 
 mod calls;
@@ -254,8 +255,8 @@ impl<'a> Emitter<'a> {
                 }
                 let box_callee = self
                     .body_plan
-                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_alloc_callee(site)))
-                    .map(str::to_owned);
+                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_element(site)))
+                    .map(|element| box_alloc_symbol(&type_key(element)));
                 let callee = box_callee.as_deref().unwrap_or(callee);
                 self.call_with_form(
                     self.call_form(value),

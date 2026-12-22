@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use clc_front::backend::ir::HookPlan;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 
@@ -10,6 +11,20 @@ pub(crate) use crate::codegen::ctree::print::c_string_body;
 /// Applies a substitution to a type.
 pub(super) fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {
     clc_front::backend::types::substitute(ty, subst)
+}
+
+/// The start of the C symbol of every synchronous-hook wrapper.
+const HOOK_WRAPPER_PREFIX: &str = "cl_hookwrap_";
+
+/// The C symbol of the wrapper around one synchronous hook call.
+pub(super) fn hook_wrapper_symbol(wrapper: &HookPlan) -> String {
+    format!("{HOOK_WRAPPER_PREFIX}{}", wrapper.id)
+}
+
+/// The wrapper a call of `callee` goes through, when the name is one's symbol.
+pub(super) fn called_hook<'a>(hooks: &'a [HookPlan], callee: &str) -> Option<&'a HookPlan> {
+    let id = callee.strip_prefix(HOOK_WRAPPER_PREFIX)?;
+    hooks.iter().find(|wrapper| wrapper.id.to_string() == id)
 }
 
 /// Turns a name into the bytes of a C identifier.

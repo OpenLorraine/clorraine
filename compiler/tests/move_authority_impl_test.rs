@@ -150,7 +150,7 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         "# count constructor ir 2",
         "# count method ir 11",
         "# count function ir 17",
-        "# count raw ir 118",
+        "# count raw ir 119",
         "# count variant ir 232",
         "# count member ir 530",
     ] {

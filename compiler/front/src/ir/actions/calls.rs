@@ -1,10 +1,10 @@
-//! Planned call targets, closure environment spellings and panic message forms.
+//! Planned call targets, closure identities and panic message forms.
 //!
 //! A call's C shape depends on what the front end lowered: a named function
 //! or helper, a function-pointer value, a closure parameter's two-word value,
-//! or a closure literal whose lifted function and environment type carry an
-//! instance suffix. Recording that decision per call site and the lifted
-//! closure spellings per closure value lets the emitter render the call form
+//! or a closure literal whose lifted function may exist once per enclosing
+//! instance. Recording that decision per call site and the lifted lambda per
+//! closure value lets the emitter render the call form
 //! without re-deriving it from operand types or value shapes. A generic
 //! `panic` message likewise keeps one operand in the shared graph and records
 //! how the concrete instance reads its pointer and length.
@@ -24,15 +24,21 @@ pub enum CallForm {
     ClosureValue,
 }
 
-/// The concrete C names of one closure value.
+/// One emitted lifted lambda.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LambdaId {
+    /// The lambda site the function was lifted from.
+    pub site: usize,
+    /// The enclosing instance's symbol key when the lambda is emitted once per
+    /// enclosing instance, or `None` for the single shared emission.
+    pub instance: Option<String>,
+}
+
+/// The lifted lambda one closure value names.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClosureForm {
-    /// The lifted function symbol, including any instance suffix.
-    pub symbol: String,
-    /// The two-word closure struct name, or `None` for a capture-less lambda.
-    pub closure_type: Option<String>,
-    /// The environment struct name, or `None` for a capture-less lambda.
-    pub environment_type: Option<String>,
+    /// The lifted lambda.
+    pub lambda: LambdaId,
     /// The concrete parameter types of the lifted callable in order.
     pub params: Vec<crate::types::Ty>,
 }

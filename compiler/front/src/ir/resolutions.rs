@@ -14,7 +14,7 @@ use super::decls::{Callee, Declarations, FfiId, FunctionId, Resolutions, ValueNa
 use super::{Function, GlobalId, Statement, Value, ValueKind};
 use crate::load::Loaded;
 use crate::own::OwnershipOutput;
-use crate::types::TyKind;
+use crate::types::{type_key, TyKind};
 
 /// Fills `declarations.resolutions` with the names of every lowered body, of
 /// every module initializer and of the conditions the plan checks.
@@ -43,8 +43,10 @@ pub(super) fn collect(
         for condition in plan.check_conditions() {
             names.value(module, condition, table);
         }
-        for callee in plan.box_alloc_callees() {
-            names.callee(module, callee, table);
+        // A box allocation is written as a call of its element's helper, and
+        // a program may declare a function of that name.
+        for element in plan.box_elements() {
+            names.callee(module, &format!("cl_box_alloc__{}", type_key(element)), table);
         }
     }
     // A hook call is written as a call of its wrapper, which passes its
