@@ -1,0 +1,27 @@
+// Templates with placeholders of every kind the runtime formats, printed,
+// stored, returned and built in loop conditions, with escapes beside them.
+// profiles: host hosted-amiga hosted-amiga-13
+module Fixtures.TypedC.FormattedTemplates;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+func label(n: i32): String { return $"n={n}\t\"q\" \\ é"; }
+
+func main(): i32 {
+    let small: u8 = 7;
+    let wide: u32 = 4000000000;
+    let real: f64 = 2.5;
+    let flag: bool = true;
+    let name: String = stringOf("name");
+    let fixed: static str = "fixed";
+    for (let i = 0; i < 2; i++) {
+        println($"{i} {small} {wide} {real} {flag} {name} {fixed} {label(i)}");
+    }
+    let i: i32 = 0;
+    while (len($"{i}{name}") < 6 && i < 12) { i += 5; }
+    do { i--; } while (len(label(i)) > 3 && i > 0);
+    let text: String = flag ? $"{i}" : label(1);
+    println(text);
+    return 0;
+}

@@ -1,0 +1,39 @@
+// Plain templates in a loop, a switch with fallthrough, a do/while whose
+// condition has a side effect, and break/continue across a defer. Cleanup must
+// follow every jump. formatted_templates.clo holds the placeholders.
+module Fixtures.TypedC.TemplatesAndBlocks;
+
+import { println } from std.io;
+
+func tick(borrow n: i32): bool {
+    n = n + 1;
+    return n < 3;
+}
+
+func main(): i32 {
+    let total: i32 = 0;
+    for (let i = 0; i < 3; i++) {
+        defer { total = total + 10; }
+        println($"{{loop}}");
+        if (i == 1) {
+            continue;
+        }
+        switch (i) {
+            case 0:
+                total = total + 1;
+            case 1:
+                total = total + 2;
+                break;
+            default:
+                total = total + 3;
+        }
+        if (i == 2) {
+            break;
+        }
+    }
+    let n: i32 = 0;
+    do {
+        total = total + 1;
+    } while (tick(borrow n));
+    return total;
+}

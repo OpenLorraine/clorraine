@@ -117,7 +117,7 @@ ST-13, ST-33 and ST-36 are command runs recorded in `05-findings.md`. Cases for 
 
 | Test File | Description | Priority |
 |---|---|---|
-| `compiler/tests/typed_c_emission_impl_test.rs` | record orders and resolvers, lookup orders, order stability, one pin per switch change; the converted-file rule ([03-03](03-03-conversion.md) §1); every fixture entry compiles on all four profiles with exit 0, so a rejected fixture cannot count as identical | High |
+| `compiler/tests/typed_c_emission_impl_test.rs` | record orders and resolvers, lookup orders, order stability, one pin per switch change; the converted-file rule ([03-03](03-03-conversion.md) §1); every fixture entry compiles with exit 0 on the profiles it is for (all four unless its `// profiles:` line names fewer, AR-45) and is rejected on the others, so a rejected fixture cannot count as identical | High |
 | unit tests in `codegen/ctree/*` | every node kind and layout form | High |
 | `tools/emission/tests/` | the fixture directory in the inputs; the new flag | Medium |
 

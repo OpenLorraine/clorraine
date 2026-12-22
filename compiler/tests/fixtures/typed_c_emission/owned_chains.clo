@@ -1,0 +1,56 @@
+// Chains of nested owning structs with nullable handle fields, moved into and
+// out of. The handle is portable; box_chains.clo holds the same shape with Box,
+// which freestanding rejects. The nested drops and nullable fields are the point.
+module Fixtures.TypedC.OwnedChains;
+
+export handle Node freedBy cl_node_free;
+
+ffi c {
+    func cl_node_free(take n: Node): void;
+    func cl_node_make(value: i32): Node;
+}
+
+struct Leaf {
+    value: i32;
+    token: Node?;
+}
+
+struct Branch {
+    leaf: Leaf;
+    inner: Leaf;
+}
+
+struct Root {
+    branch: Branch;
+    token: Node?;
+}
+
+func makeRoot(): Root {
+    return Root {
+        branch: Branch {
+            leaf: Leaf { value: 1, token: cl_node_make(10) },
+            inner: Leaf { value: 2, token: cl_node_make(20) },
+        },
+        token: cl_node_make(30),
+    };
+}
+
+func takeLeaf(take r: Root): Node? {
+    let total: i32 = r.branch.leaf.value + r.branch.inner.value;
+    r.branch.leaf.token = cl_node_make(total);
+    let out: Node? = r.token;
+    r.token = null;
+    return out;
+}
+
+func main(): i32 {
+    let root: Root = makeRoot();
+    let moved: Root = root;
+    let leaf: Leaf = Leaf { token: cl_node_make(5), value: 3 };
+    moved.branch.inner = leaf;
+    let selected: Node? = takeLeaf(moved);
+    if (selected == null) {
+        return 1;
+    }
+    return 7;
+}

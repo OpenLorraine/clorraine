@@ -1,0 +1,15 @@
+module Fixtures.TypedC.AliasSource;
+
+export struct Pair {
+    left: i32;
+    right: i32;
+}
+
+export enum Mode: u8 {
+    off = 0,
+    on = 1,
+}
+
+export func makePair(a: i32, b: i32): Pair {
+    return Pair { left: a, right: b };
+}

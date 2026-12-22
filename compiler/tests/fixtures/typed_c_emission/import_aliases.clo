@@ -1,0 +1,20 @@
+// A function, struct and enum imported under aliases: the function is called
+// and used as a value, the types are declared and the struct literal is built
+// through the alias. The alias must keep the original declaration.
+// cli: compiler/tests/fixtures/typed_c_emission/modules/import_aliases_source.clo
+module Fixtures.TypedC.ImportAliases;
+
+import { Pair as Duo, Mode as State, makePair as build } from Fixtures.TypedC.AliasSource;
+
+func pairSum(p: Duo): i32 {
+    return p.left + p.right;
+}
+
+func main(): i32 {
+    let d: Duo = Duo { right: 2, left: 1 };
+    let s: State = State.on;
+    let f: func(i32, i32): Duo = build;
+    let e: Duo = build(3, 4);
+    let g: Duo = f(e.left, d.right);
+    return pairSum(g) + i32(s);
+}

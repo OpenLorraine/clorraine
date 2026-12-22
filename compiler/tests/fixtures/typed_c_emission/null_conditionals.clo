@@ -1,0 +1,62 @@
+// Conditionals mixing null and a value for File?, a user handle and a raw
+// pointer, as a local, return value, argument and struct-literal field in
+// either order. The null arm's C spelling depends on the destination's type.
+module Fixtures.TypedC.NullConditionals;
+
+import { File, openFile } from std.io;
+
+export handle Thing freedBy cl_thing_free;
+
+ffi c {
+    func cl_thing_free(take t: Thing): void;
+    func cl_thing_probe(): Thing?;
+}
+
+struct Holder {
+    a: i32;
+    f: File?;
+    t: Thing?;
+    p: raw u8?;
+}
+
+func pickFileBoth(c: bool): File? { return c ? null : null; }
+func pickFileNull(c: bool, take x: File?): File? { return c ? null : x; }
+func pickFileValue(c: bool, take x: File?): File? { return c ? x : null; }
+func pickThingBoth(c: bool): Thing? { return c ? null : null; }
+func pickThingNull(c: bool, take x: Thing?): Thing? { return c ? null : x; }
+func pickThingValue(c: bool, take x: Thing?): Thing? { return c ? x : null; }
+func pickRawBoth(c: bool): raw u8? { return c ? null : null; }
+func pickRawNull(c: bool, x: raw u8?): raw u8? { return c ? null : x; }
+func pickRawValue(c: bool, x: raw u8?): raw u8? { return c ? x : null; }
+
+func consume(f: File?, t: Thing?, p: raw u8?): i32 {
+    if (f == null && t == null && p == null) {
+        return 1;
+    }
+    return 0;
+}
+
+func main(): i32 {
+    let c: bool = true;
+    let xf: File? = openFile("a", 1005);
+    let a: File? = c ? null : null;
+    let b: File? = c ? null : xf;
+    let xf2: File? = openFile("b", 1005);
+    let d: File? = c ? xf2 : null;
+    let xt: Thing? = cl_thing_probe();
+    let e: Thing? = c ? null : null;
+    let g: Thing? = c ? null : xt;
+    let xt2: Thing? = cl_thing_probe();
+    let h: Thing? = c ? xt2 : null;
+    let xp: raw u8? = null;
+    let i: raw u8? = c ? null : null;
+    let j: raw u8? = c ? null : xp;
+    let k: raw u8? = c ? xp : null;
+    let n: i32 = consume(c ? null : null, c ? null : cl_thing_probe(), c ? xp : null);
+    let h1: Holder = Holder { a: 1, f: c ? null : null, t: c ? null : cl_thing_probe(), p: c ? xp : null };
+    let h2: Holder = Holder { p: c ? null : xp, t: c ? cl_thing_probe() : null, f: c ? openFile("c", 1005) : null, a: 2 };
+    if (a == null && b == null && d == null && e == null && g == null && h == null && i == null && j == null && k == null) {
+        return n + h1.a + h2.a;
+    }
+    return -1;
+}

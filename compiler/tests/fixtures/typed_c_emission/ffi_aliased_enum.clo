@@ -1,0 +1,15 @@
+// An ffi declaration takes an enum imported under an alias and is called with
+// a member through that alias. The written type must resolve the import and
+// use the enum's real backing type.
+// cli: compiler/tests/fixtures/typed_c_emission/modules/ffi_aliased_enum_colors.clo
+module Fixtures.TypedC.FfiAliasedEnum;
+
+import { Color as Tint } from Fixtures.TypedC.Colors;
+
+ffi tintlib {
+    func cl_apply_tint(tint: Tint): i32;
+}
+
+func main(): i32 {
+    return cl_apply_tint(Tint.green);
+}

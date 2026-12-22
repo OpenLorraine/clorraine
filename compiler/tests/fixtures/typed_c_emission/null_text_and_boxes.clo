@@ -1,0 +1,42 @@
+// Conditionals of null for an owned string and a box, as a local, a returned
+// value, an argument and a struct field in both orders. Where null is spelled
+// 0, the arms take their C type from the destination.
+// profiles: host hosted-amiga hosted-amiga-13
+module Fixtures.TypedC.NullTextAndBoxes;
+
+import { String, stringOf } from std.text;
+import { boxNew } from std.mem;
+
+struct Holder { a: i32; s: String?; b: Box<i32>?; }
+
+func textBoth(c: bool): String? { return c ? null : null; }
+func textNull(c: bool, take x: String?): String? { return c ? null : x; }
+func textValue(c: bool, take x: String?): String? { return c ? x : null; }
+func boxBoth(c: bool): Box<i32>? { return c ? null : null; }
+func boxNull(c: bool, take x: Box<i32>?): Box<i32>? { return c ? null : x; }
+func boxValue(c: bool, take x: Box<i32>?): Box<i32>? { return c ? x : null; }
+
+func empty(s: String?): i32 {
+    if (s == null) { return 1; }
+    return 0;
+}
+
+func main(): i32 {
+    let c: bool = true;
+    let z = c ? null : null;
+    let s: String? = c ? null : null;
+    let t: String? = textValue(c, stringOf("t"));
+    let u: String? = textNull(c, stringOf("u"));
+    let v: String? = textBoth(c);
+    let b: Box<i32>? = boxValue(c, boxNew<i32>(1));
+    let d: Box<i32>? = boxNull(c, boxNew<i32>(2));
+    let e: Box<i32>? = boxBoth(c);
+    let h: Holder = Holder { a: 1, s: c ? null : null, b: c ? null : null };
+    let k: Holder = Holder { b: c ? boxNew<i32>(3) : null, s: c ? stringOf("k") : null, a: 2 };
+    let n: i32 = empty(c ? null : null);
+    if (z == null && s == null && u == null && v == null && d == null && e == null && h.s == null) {
+        return n + h.a + k.a;
+    }
+    if (t == null || b == null) { return -1; }
+    return 0;
+}

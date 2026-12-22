@@ -1,0 +1,353 @@
+//! Implementation tests for the C emitter's inputs and conversion.
+//!
+//! The fixture programs in `tests/fixtures/typed_c_emission/` hold source
+//! shapes the shared corpus does not, and the tests here prove every entry
+//! compiles on the profiles it is for and really emits its C shape: a program
+//! the compiler rejects would compare equal between two compilers without
+//! proving anything.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Directory of the fixture programs, relative to the repository root.
+const FIXTURE_DIR: &str = "compiler/tests/fixtures/typed_c_emission";
+
+/// Side modules live here; entries name them in a `// cli:` line and they are
+/// never compiled on their own.
+const MODULE_DIR: &str = "compiler/tests/fixtures/typed_c_emission/modules";
+
+/// The compiler's profiles. An entry compiles for all of them unless its
+/// `// profiles:` line names fewer.
+const PROFILES: [&str; 4] = ["host", "hosted-amiga", "hosted-amiga-13", "freestanding"];
+
+/// The profile whose emitted C the shape checks read.
+const HOST_PROFILE: &str = "host";
+
+/// Environment variable that forces every droppable type through a generated
+/// drop helper.
+const FORCE_DROP_HELPERS: &str = "CLORRAINE_FORCE_DROP_HELPERS";
+
+/// How many lines of a compiler's standard error a failure quotes.
+const EXCERPT_LINES: usize = 40;
+
+/// Prefix of the whole-line comment that carries an entry's extra arguments.
+const CLI_COMMENT_PREFIX: &str = "// cli:";
+
+/// Prefix of the whole-line comment that names the profiles an entry compiles
+/// for, when a shape needs something another profile rejects.
+const PROFILES_COMMENT_PREFIX: &str = "// profiles:";
+
+/// Fixture entries whose point is a piece of emitted C, and the markers that
+/// prove the C holds it.
+const SHAPE_MARKERS: &[(&str, &[&str])] = &[
+    ("hooks.clo", &["cl_hookwrap_", "cl_hooktramp_"]),
+    ("library_handles.clo", &["struct Library *"]),
+    ("generic_closures.clo", &["ClClosure_"]),
+    ("box_chains.clo", &["cl_box_alloc__", "cl_box_drop__"]),
+    ("formatted_templates.clo", &["cl_string_concat("]),
+];
+
+/// Temporary directory that removes itself when the test ends.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a unique directory for one test process and tag.
+    fn new(tag: &str) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let sequence = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "clc-typedc-impl-{}-{tag}-{sequence}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path)
+            .unwrap_or_else(|error| panic!("cannot create {}: {error}", path.display()));
+        Self { path }
+    }
+
+    /// Path of the scratch directory.
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// One fixture entry: a top-level program with the extra arguments read from
+/// its `// cli:` lines.
+struct Entry {
+    /// File name inside the fixture directory.
+    file_name: String,
+    /// Repository-relative path passed to the compiler.
+    relative_path: String,
+    /// Module paths and other arguments, in source order.
+    cli_args: Vec<String>,
+    /// The profiles the entry compiles for.
+    profiles: Vec<String>,
+}
+
+/// Repository root, which is the working directory every compiler run uses.
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("the compiler crate lives under the repository root")
+        .to_path_buf()
+}
+
+/// The words of every whole-line comment that starts with `prefix`, in order.
+/// `// cli:` lines are split the same way the emission diff tool splits them.
+fn comment_words(source: &str, prefix: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    for line in source.lines() {
+        if let Some(rest) = line.strip_prefix(prefix) {
+            args.extend(rest.split_whitespace().map(str::to_owned));
+        }
+    }
+    args
+}
+
+/// Every `.clo` file directly in the fixture directory, sorted by name, with
+/// its `// cli:` arguments read from the source.
+fn list_entries(root: &Path) -> Vec<Entry> {
+    let dir = root.join(FIXTURE_DIR);
+    let listing = std::fs::read_dir(&dir)
+        .unwrap_or_else(|error| panic!("cannot read {}: {error}", dir.display()));
+    let mut names: Vec<String> = Vec::new();
+    for item in listing {
+        let path = item
+            .unwrap_or_else(|error| panic!("cannot read an entry in {}: {error}", dir.display()))
+            .path();
+        if path.is_file() && path.extension().and_then(|extension| extension.to_str()) == Some("clo")
+        {
+            names.push(
+                path.file_name()
+                    .expect("a directory entry has a file name")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+    names.sort();
+    names
+        .into_iter()
+        .map(|file_name| {
+            let relative_path = format!("{FIXTURE_DIR}/{file_name}");
+            let source = std::fs::read_to_string(root.join(&relative_path))
+                .unwrap_or_else(|error| panic!("cannot read {relative_path}: {error}"));
+            let cli_args = comment_words(&source, CLI_COMMENT_PREFIX);
+            let named = comment_words(&source, PROFILES_COMMENT_PREFIX);
+            assert!(
+                named.iter().all(|profile| PROFILES.contains(&profile.as_str())),
+                "{file_name}: unknown profile in {named:?}"
+            );
+            let profiles = if named.is_empty() { PROFILES.map(str::to_owned).to_vec() } else { named };
+            Entry {
+                file_name,
+                relative_path,
+                cli_args,
+                profiles,
+            }
+        })
+        .collect()
+}
+
+/// Collects every regular file under `dir`, recursively.
+fn collect_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    let listing = match std::fs::read_dir(dir) {
+        Ok(listing) => listing,
+        Err(_) => return,
+    };
+    for item in listing {
+        let path = item
+            .unwrap_or_else(|error| panic!("cannot read a file in {}: {error}", dir.display()))
+            .path();
+        if path.is_dir() {
+            collect_files(&path, found);
+        } else if path.is_file() {
+            found.push(path);
+        }
+    }
+}
+
+/// Every file under `modules/`, as repository-relative paths with `/`.
+fn module_files(root: &Path) -> Vec<String> {
+    let dir = root.join(MODULE_DIR);
+    let mut paths = Vec::new();
+    collect_files(&dir, &mut paths);
+    let mut relative: Vec<String> = paths
+        .into_iter()
+        .map(|path| {
+            path.strip_prefix(root)
+                .expect("a fixture path is under the repository root")
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect();
+    relative.sort();
+    relative
+}
+
+/// The first `EXCERPT_LINES` lines of tool output, with a count of the rest.
+fn excerpt(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= EXCERPT_LINES {
+        return text.to_owned();
+    }
+    format!(
+        "{}\n... ({} more lines)",
+        lines[..EXCERPT_LINES].join("\n"),
+        lines.len() - EXCERPT_LINES
+    )
+}
+
+/// Runs the compiler on one entry for one profile into `scratch` and returns
+/// the emitted C, or a failure message carrying the compiler's stderr excerpt.
+fn compile_entry(
+    scratch: &ScratchDir,
+    root: &Path,
+    entry: &Entry,
+    profile: &str,
+    force_drop_helpers: bool,
+) -> Result<String, String> {
+    let stem = Path::new(&entry.file_name)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("entry");
+    let mode = if force_drop_helpers { "forced" } else { "default" };
+    let output_path = scratch
+        .path()
+        .join(format!("{stem}-{profile}-{mode}.c"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command
+        .current_dir(root)
+        .arg("--profile")
+        .arg(profile)
+        .args(&entry.cli_args)
+        .arg("-o")
+        .arg(&output_path)
+        .arg(&entry.relative_path);
+    if force_drop_helpers {
+        command.env(FORCE_DROP_HELPERS, "1");
+    }
+    let output = command.output().map_err(|error| {
+        format!(
+            "{} [{profile}]: cannot run the compiler: {error}",
+            entry.file_name
+        )
+    })?;
+    if output.status.code() != Some(0) {
+        return Err(format!(
+            "{} [{profile}{}]: exit status {:?}; stderr:\n{}",
+            entry.file_name,
+            if force_drop_helpers {
+                ", forced drop helpers"
+            } else {
+                ""
+            },
+            output.status.code(),
+            excerpt(&String::from_utf8_lossy(&output.stderr))
+        ));
+    }
+    match std::fs::read_to_string(&output_path) {
+        Ok(emitted) if !emitted.trim().is_empty() => Ok(emitted),
+        Ok(_) => Err(format!(
+            "{} [{profile}]: the emitted C is empty",
+            entry.file_name
+        )),
+        Err(error) => Err(format!(
+            "{} [{profile}]: cannot read emitted C {}: {error}",
+            entry.file_name,
+            output_path.display()
+        )),
+    }
+}
+
+/// Every fixture entry compiles with exit status 0 and non-empty C on its
+/// profiles, with ordinary and forced drop helpers, and is rejected on the
+/// profiles it leaves out, so a restriction cannot outlive its reason. Every
+/// side module is named by some entry so no file sits unused.
+#[test]
+fn should_compile_every_emission_fixture_on_its_profiles() {
+    let root = repo_root();
+    let entries = list_entries(&root);
+    assert!(
+        !entries.is_empty(),
+        "no fixture entries found under {}",
+        root.join(FIXTURE_DIR).display()
+    );
+
+    let named: BTreeSet<&str> = entries
+        .iter()
+        .flat_map(|entry| entry.cli_args.iter().map(String::as_str))
+        .collect();
+    let orphans: Vec<String> = module_files(&root)
+        .into_iter()
+        .filter(|path| !named.contains(path.as_str()))
+        .collect();
+    assert!(
+        orphans.is_empty(),
+        "side modules not named by any entry's `// cli:` line: {orphans:?}"
+    );
+
+    let scratch = ScratchDir::new("compile");
+    let mut failures = Vec::new();
+    for entry in &entries {
+        for profile in PROFILES {
+            let compiled = compile_entry(&scratch, &root, entry, profile, false);
+            match (entry.profiles.iter().any(|named| named == profile), compiled) {
+                (true, Err(failure)) => failures.push(failure),
+                (false, Ok(_)) => failures.push(format!(
+                    "{} [{profile}]: compiles, but its `{PROFILES_COMMENT_PREFIX}` line leaves the profile out",
+                    entry.file_name
+                )),
+                _ => {}
+            }
+        }
+        if let Err(failure) = compile_entry(&scratch, &root, entry, HOST_PROFILE, true) {
+            failures.push(failure);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "fixture compilation failed:\n{}",
+        failures.join("\n\n")
+    );
+}
+
+/// Each fixture whose point is emitted C holds its markers when compiled for
+/// the host profile.
+#[test]
+fn should_emit_the_expected_c_shape_when_a_fixture_is_compiled_on_host() {
+    let root = repo_root();
+    let entries = list_entries(&root);
+    let scratch = ScratchDir::new("markers");
+    let mut failures = Vec::new();
+    for (file_name, markers) in SHAPE_MARKERS {
+        let entry = entries
+            .iter()
+            .find(|entry| entry.file_name == *file_name)
+            .unwrap_or_else(|| panic!("missing fixture entry {file_name}"));
+        match compile_entry(&scratch, &root, entry, HOST_PROFILE, false) {
+            Ok(emitted) => {
+                for marker in *markers {
+                    if !emitted.contains(marker) {
+                        failures.push(format!("{file_name}: emitted C lacks `{marker}`"));
+                    }
+                }
+            }
+            Err(failure) => failures.push(failure),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "fixture C shape checks failed:\n{}",
+        failures.join("\n")
+    );
+}

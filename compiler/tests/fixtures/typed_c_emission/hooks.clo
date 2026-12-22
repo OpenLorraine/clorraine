@@ -1,0 +1,25 @@
+// Capture-less functions and lambdas and capturing lambdas are handed to C as
+// synchronous hooks. Each capturing site needs a stack environment, a
+// trampoline and a wrapper whose ABI signature matches the callback.
+module Fixtures.TypedC.Hooks;
+
+ffi c {
+    func cl_fixture_apply(borrow cb: func(i32): i32, value: i32): i32;
+    func cl_fixture_twice(borrow cb: func(i32): i32, value: i32): i32;
+}
+
+func double(x: i32): i32 {
+    return x * 2;
+}
+
+func main(): i32 {
+    let base: i32 = 50;
+    let a: i32 = cl_fixture_apply(double, 2);
+    let b: i32 = cl_fixture_twice((x: i32) => x + 1, a);
+    let c: i32 = cl_fixture_apply([base] (x: i32) => x + base, b);
+    let d: i32 = cl_fixture_twice([base, a] (x: i32) => {
+        if (x > 0) { return x + base; }
+        return a;
+    }, c);
+    return d;
+}

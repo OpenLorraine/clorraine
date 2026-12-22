@@ -1,0 +1,19 @@
+// Module initializers name slices whose elements are fixed arrays sized by a
+// const and by a literal, through sizeof and a generic call's type argument.
+// The slice typedef must use the folded extent in the initializer walk.
+module Fixtures.TypedC.ConstExtentSliceInitializer;
+
+const N: usize = 3;
+
+func widthOf<T>(): usize {
+    return sizeof(T);
+}
+
+let with_const: usize = sizeof(i32[][N]);
+let with_literal: usize = sizeof(i32[][4]);
+let generic_const: usize = widthOf<i32[][N]>();
+let generic_literal: usize = widthOf<i32[][4]>();
+
+func main(): i32 {
+    return i32(with_const + with_literal + generic_const + generic_literal);
+}

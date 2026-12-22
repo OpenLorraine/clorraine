@@ -1,0 +1,68 @@
+// Nested scope defers in functions with returns inside loops and ifs, including
+// a defer body with its own control flow. Every return edge must run the
+// cleanup ladder in the right order.
+module Fixtures.TypedC.ReturningDefers;
+
+let total: i32 = 0;
+
+func bump(n: i32): i32 {
+    total = total + n;
+    return total;
+}
+
+func one(limit: i32): i32 {
+    let acc: i32 = 0;
+    defer {
+        if (limit > 5) {
+            for (let i = 0; i < 3; i++) { acc = acc + bump(i); }
+        } else {
+            acc = acc + bump(1);
+        }
+    }
+    for (let i = 0; i < limit; i++) {
+        defer {
+            switch (i) {
+                case 0: acc = acc + 10; break;
+                case 1: acc = acc + 20; break;
+                default: acc = acc + 1; break;
+            }
+        }
+        if (i == 2) { return acc; }
+        if (i == 4) { return -1; }
+        acc = acc + i;
+        {
+            defer {
+                while (acc > 100) { acc = acc - 100; }
+            }
+            if (acc > 50) { return acc; }
+        }
+    }
+    if (acc == 0) { return 1; }
+    return acc;
+}
+
+func two(flag: bool): i32 {
+    defer {
+        if (flag) {
+            total = total + 1;
+        } else {
+            total = total - 1;
+        }
+    }
+    while (true) {
+        defer { total = total + 2; }
+        if (flag) { break; }
+        return 3;
+    }
+    for (;;) {
+        defer {
+            if (total > 10) { break; }
+        }
+        continue;
+    }
+    return 7;
+}
+
+func main(): i32 {
+    return one(6) + two(true);
+}

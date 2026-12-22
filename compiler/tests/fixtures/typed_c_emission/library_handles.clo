@@ -1,0 +1,23 @@
+// Fixed arrays of a handle whose contract C type is a pointer to a struct, as
+// a local and a struct field. Library is declared here because the Amiga exec
+// module is absent on host and freestanding.
+module Fixtures.TypedC.LibraryHandles;
+
+handle Library freedBy cl_fixture_close_library;
+
+ffi c {
+    func cl_fixture_close_library(take library: Library): void;
+    func cl_open_library_probe(): Library;
+}
+
+struct Holder {
+    libs: Library[2];
+}
+
+func main(): i32 {
+    let local: Library[2] = [cl_open_library_probe(), cl_open_library_probe()];
+    let holder: Holder = Holder { libs: [cl_open_library_probe(), cl_open_library_probe()] };
+    let moved: Holder = holder;
+    let n: usize = len(local) + len(moved.libs);
+    return i32(n);
+}

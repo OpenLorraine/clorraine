@@ -1,0 +1,34 @@
+// Boxes several levels deep, some nullable, moved out of and into fields.
+// Each level needs its own allocation and release helper.
+// profiles: host hosted-amiga hosted-amiga-13
+module Fixtures.TypedC.BoxChains;
+
+import { String, stringOf } from std.text;
+import { boxNew } from std.mem;
+
+struct Leaf { name: String; n: i32; }
+struct Middle { leaf: Box<Leaf>; spare: Box<Leaf>?; }
+struct Top { middle: Box<Middle>; count: Box<i32>; }
+
+func leaf(n: i32): Box<Leaf> {
+    return boxNew<Leaf>(Leaf { name: stringOf("leaf"), n: n });
+}
+
+func top(n: i32): Top {
+    return Top { middle: boxNew<Middle>(Middle { leaf: leaf(n), spare: null }), count: boxNew<i32>(n) };
+}
+
+func pass(take b: Box<Leaf>): Box<Leaf> { return b; }
+
+func main(): i32 {
+    let first: Top = top(1);
+    let second: Top = first;
+    let other: Box<Leaf>? = leaf(2);
+    other = null;
+    let kept: Box<Leaf> = pass(leaf(3));
+    kept = leaf(4);
+    second.count = boxNew<i32>(5);
+    second.middle = boxNew<Middle>(Middle { leaf: kept, spare: leaf(6) });
+    if (other == null) { return 0; }
+    return 1;
+}

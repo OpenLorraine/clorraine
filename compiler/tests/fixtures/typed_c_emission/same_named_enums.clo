@@ -1,0 +1,25 @@
+// Three modules each declare an enum named Color with a different backing type
+// and different member values; each module uses its own member in a path, a
+// constant, an array extent and a signature. A shared spelling by name is wrong.
+// cli: compiler/tests/fixtures/typed_c_emission/modules/same_named_enums_u16.clo compiler/tests/fixtures/typed_c_emission/modules/same_named_enums_i32.clo
+module Fixtures.TypedC.SameNamedEnums;
+
+import { Color as ColorU16, value as valueU16 } from Fixtures.TypedC.EnumU16;
+import { Color as ColorI32, value as valueI32 } from Fixtures.TypedC.EnumI32;
+
+enum Color: u8 {
+    Red = 1,
+    Blue = 2,
+}
+
+const LOCAL: usize = usize(Color.Blue);
+
+ffi c {
+    func cl_apply_color(color: Color): u8;
+}
+
+func main(): i32 {
+    let c: Color = Color.Red;
+    let buf: u8[usize(Color.Red)] = [; 0];
+    return i32(cl_apply_color(c)) + i32(valueU16(ColorU16.Red)) + valueI32(ColorI32.Blue) + i32(LOCAL) + i32(len(buf));
+}

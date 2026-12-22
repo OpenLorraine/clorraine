@@ -1,0 +1,36 @@
+// Strings in fixed arrays of three extents, alone and inside structs in
+// arrays, stored, replaced, moved, passed and chosen by a conditional.
+// profiles: host hosted-amiga hosted-amiga-13
+module Fixtures.TypedC.TextArrayDrops;
+
+import { String, stringOf } from std.text;
+
+struct Cell { name: String; row: String[2]; }
+struct Grid { cells: Cell[2]; id: i32; }
+
+func row(n: i32): String[4] {
+    return [stringOf("a"), stringOf("b"), stringOf("c"), stringOf($"{n}")];
+}
+
+func rows(): String[3][4] { return [row(1), row(2), row(3)]; }
+
+func cell(n: i32): Cell {
+    return Cell { row: [stringOf("x"), stringOf($"{n}")], name: stringOf("cell") };
+}
+
+func eat(take cells: Cell[2]): i32 { return i32(len(cells[0].name)); }
+
+func main(): i32 {
+    let cube: String[2][3][4] = [rows(), rows()];
+    let moved: String[2][3][4] = cube;
+    moved[1][2][3] = stringOf("new");
+    moved[0] = rows();
+    let c: bool = len(moved[0][0][0]) == 1;
+    let g: Grid = Grid { cells: [cell(1), cell(2)], id: 3 };
+    g.cells[1] = c ? cell(4) : cell(5);
+    g.cells[0].name = stringOf("other");
+    let left: String = stringOf("l");
+    let right: String = stringOf("r");
+    let picked: String = c ? left : right;
+    return eat([cell(6), cell(7)]) + i32(len(picked)) + g.id;
+}

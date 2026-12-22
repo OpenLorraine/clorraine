@@ -1,0 +1,72 @@
+// Droppable handles in fixed arrays of three extents and in structs inside
+// arrays inside structs, assigned, refilled, moved and dropped. Every element
+// must be released once in order.
+module Fixtures.TypedC.DeepArrayDrops;
+
+export handle Token freedBy cl_token_free;
+
+ffi c {
+    func cl_token_free(take t: Token): void;
+    func cl_token_new(id: i32): Token;
+}
+
+struct Cell {
+    token: Token;
+    id: i32;
+}
+
+struct Block {
+    cells: Cell[2][2];
+}
+
+struct World {
+    blocks: Block[2];
+}
+
+func row(k: i32): Token[4] {
+    return [cl_token_new(k), cl_token_new(k + 1), cl_token_new(k + 2), cl_token_new(k + 3)];
+}
+
+func plane(k: i32): Token[3][4] {
+    return [row(k), row(k + 1), row(k + 2)];
+}
+
+func cube(k: i32): Token[2][3][4] {
+    return [plane(k), plane(k + 1)];
+}
+
+func cell(k: i32): Cell {
+    return Cell { token: cl_token_new(k), id: k };
+}
+
+func block(k: i32): Block {
+    return Block { cells: [[cell(k), cell(k + 1)], [cell(k + 2), cell(k + 3)]] };
+}
+
+func world(k: i32): World {
+    return World { blocks: [block(k), block(k + 1)] };
+}
+
+func replaceCell(borrow w: World): void {
+    w.blocks[0].cells[1][0] = cell(99);
+}
+
+func refill(borrow grid: Token[2][3][4]): void {
+    for (let r = 0; r < 2; r++) {
+        for (let c = 0; c < 3; c++) {
+            for (let d = 0; d < 4; d++) {
+                grid[r][c][d] = cl_token_new(r * 100 + c * 10 + d);
+            }
+        }
+    }
+}
+
+func main(): i32 {
+    let grid: Token[2][3][4] = cube(1);
+    refill(borrow grid);
+    let moved: Token[2][3][4] = grid;
+    let w: World = world(10);
+    replaceCell(borrow w);
+    let w2: World = w;
+    return i32(len(moved)) + w2.blocks[0].cells[0][0].id;
+}

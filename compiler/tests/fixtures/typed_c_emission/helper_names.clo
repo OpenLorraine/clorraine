@@ -1,0 +1,18 @@
+// User functions named like generated hook and box helpers, called beside a
+// real capturing hook, so a generated name must not capture a user call.
+// box_helper_name.clo adds a real box allocation, which freestanding rejects.
+// cli: compiler/tests/fixtures/typed_c_emission/modules/helper_names_user.clo
+module Fixtures.TypedC.HelperNames;
+
+import { cl_hooktramp_0, cl_hookwrap_0, cl_box_alloc__i32 } from Fixtures.TypedC.HelperUser;
+
+ffi c {
+    func cl_fixture_apply(borrow cb: func(i32): i32, value: i32): i32;
+}
+
+func main(): i32 {
+    let base: i32 = 4;
+    let a: i32 = cl_hooktramp_0(base) + cl_hookwrap_0(base) + cl_box_alloc__i32();
+    let b: i32 = cl_fixture_apply([base] (x: i32) => x + base, a);
+    return b;
+}

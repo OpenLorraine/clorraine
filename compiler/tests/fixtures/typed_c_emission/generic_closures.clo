@@ -1,0 +1,37 @@
+// Capturing and capture-less lambdas live in generic function bodies passed to
+// a generic higher-order function, instantiated with a scalar and an owned
+// handle. Each instance needs its own callable and environment spelling.
+module Fixtures.TypedC.GenericClosures;
+
+export handle Token freedBy cl_token_free;
+
+ffi c {
+    func cl_token_free(take t: Token): void;
+    func cl_token_make(): Token;
+}
+
+func weight<T>(x: T): i32 {
+    return i32(sizeof(T));
+}
+
+func apply<T, F: func(T): i32>(x: T, f: F): i32 {
+    return f(x);
+}
+
+func work<T>(v: T): i32 {
+    let offset: i32 = 2;
+    let plusOne: func(i32): i32 = (n: i32) => n + 1;
+    let plain: i32 = apply(v, (y: T) => weight(y));
+    let captured: i32 = apply(v, [offset] (y: T) => weight(y) + offset);
+    return plain + captured + plusOne(offset);
+}
+
+func main(): i32 {
+    let a: i32 = work<i32>(5);
+    let t: Token = cl_token_make();
+    let b: i32 = work<Token>(t);
+    if (t == null) {
+        return -1;
+    }
+    return a + b - 5;
+}

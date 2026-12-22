@@ -1,0 +1,7 @@
+module Fixtures.TypedC.Colors;
+
+export enum Color: u8 {
+    red = 1,
+    green = 2,
+    blue = 3,
+}

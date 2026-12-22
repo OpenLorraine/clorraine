@@ -1,0 +1,13 @@
+module Fixtures.TypedC.HelperUser;
+
+export func cl_hooktramp_0(x: i32): i32 {
+    return x + 1;
+}
+
+export func cl_hookwrap_0(x: i32): i32 {
+    return x + 2;
+}
+
+export func cl_box_alloc__i32(): i32 {
+    return 3;
+}

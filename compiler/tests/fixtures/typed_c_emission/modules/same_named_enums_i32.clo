@@ -1,0 +1,13 @@
+module Fixtures.TypedC.EnumI32;
+
+export enum Color: i32 {
+    Red = 100,
+    Blue = 200,
+}
+
+export const PICK: i32 = i32(Color.Red);
+
+export func value(c: Color): i32 {
+    let row: u8[usize(Color.Red)] = [; 0];
+    return i32(c) + i32(len(row));
+}
