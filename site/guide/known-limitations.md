@@ -289,7 +289,8 @@ Examples include:
 - A struct literal through an import alias (`import { N as M }`, then
   `M { … }`) names an undeclared C type (issue #352).
 - A fixed array of structs in the parameter of a function-pointer field
-  (`f: func(B[2]): u8;`) can fail the C build; pass a slice or a pointer
+  (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
+  array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit

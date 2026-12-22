@@ -302,23 +302,6 @@ pub(super) fn handle_type(name: &str) -> String {
         .unwrap_or_else(|| format!("Cl{}", clc_front::backend::types::type_component(name)))
 }
 
-/// The C extent suffix of a fixed array: `[M]`, `[M][K]`, or so on.
-///
-/// `None` for a non-array type or a slice, whose extent is a runtime length.
-fn fixed_extent_suffix(row: &Ty) -> Option<String> {
-    let TyKind::Array { extents, .. } = &row.kind else {
-        return None;
-    };
-    if extents.iter().any(Option::is_none) {
-        return None;
-    }
-    let mut suffix = String::new();
-    for extent in extents {
-        suffix.push_str(&format!("[{}]", extent.unwrap_or(0)));
-    }
-    Some(suffix)
-}
-
 /// The C spelling of a pointer-to-array type: `T (*)[M]` for a fixed row.
 ///
 /// A row address (`raw T[M]`) needs the extent suffix attached to the pointer,
@@ -326,32 +309,22 @@ fn fixed_extent_suffix(row: &Ty) -> Option<String> {
 /// `T *` is a pointer to one element. `None` for a non-array type or a slice,
 /// which keeps the ordinary pointer spelling.
 pub(super) fn pointer_to_array_type(row: &Ty, table: Spelling<'_>) -> Option<String> {
-    let TyKind::Array { element, .. } = &row.kind else {
-        return None;
-    };
-    Some(format!(
-        "{} (*){}",
-        c_type(element, table),
-        fixed_extent_suffix(row)?
-    ))
+    pointer_to_array_declarator(row, "", table)
 }
 
 /// The C spelling of a pointer-to-array declarator that names the pointer:
 /// `T (*name)[M]` for a fixed row. `None` when the inner type is not a fixed
 /// array.
+///
+/// The row's own declarator is written around the pointer, so a row of
+/// function pointers keeps both inside the element's parentheses:
+/// `ret (*(*name)[M])(params)`.
 pub(super) fn pointer_to_array_declarator(
     row: &Ty,
     name: &str,
     table: Spelling<'_>,
 ) -> Option<String> {
-    let TyKind::Array { element, .. } = &row.kind else {
-        return None;
-    };
-    Some(format!(
-        "{} (*{name}){}",
-        c_type(element, table),
-        fixed_extent_suffix(row)?
-    ))
+    row.is_fixed_array().then(|| declarator(row, &format!("(*{name})"), table))
 }
 
 /// True for a pointer whose targets end in a fixed array or a function.

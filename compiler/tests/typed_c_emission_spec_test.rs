@@ -405,6 +405,29 @@ fn should_define_a_struct_before_the_function_field_that_takes_an_array_of_it() 
     .runs("");
 }
 
+/// A pointer to a fixed array needs its element complete as well, so the
+/// element struct is defined before a field that points to rows of it.
+#[test]
+#[ignore = "needs type declarations in dependency order"]
+fn should_define_a_struct_before_the_field_that_points_to_an_array_of_it() {
+    Case::new(
+        "row-pointer-field",
+        r#"module m;
+import { println } from std.io;
+struct Z { x: i32; }
+struct A<T> { p: raw T; }
+func first(a: A<Z[2]>): i32 { return unsafe (*a.p)[0].x; }
+func main(): i32 {
+    let zs: Z[2] = [Z { x: 4 }, Z { x: 5 }];
+    let a: A<Z[2]> = A<Z[2]> { p: unsafe &zs };
+    println($"{first(a)}");
+    return 0;
+}
+"#,
+    )
+    .runs("4\n");
+}
+
 /// A generic instance named only by a constant is declared.
 #[test]
 #[ignore = "needs the structs that only a constant or an initializer names"]

@@ -48,7 +48,7 @@ A case named by its issue uses the issue's program unchanged; the test file hold
 | ST-10 | `struct S { x: u8; f: func(S[][2]): u8; }`; and `struct A { x: u8; f: func(B[][2]): u8; } struct B { a: A; }` | both build on host GCC, m68k GCC and vbcc | AR-22 |
 | ST-11 | #125's `Array<u8[]>` program | builds and prints `98` | #125 |
 | ST-12 | `func f(fs: (func(i32[]): i32)[]): i32` | builds under `-Werror` | AR-22 |
-| ST-37 | `struct A { f: func(B[2]): u8; } struct B { x: u8; }` | builds under `-Werror` on host and m68k GCC | AR-22; #353 |
+| ST-37 | `struct A { f: func(B[2]): u8; } struct B { x: u8; }`; and `struct A<T> { p: raw T; }` with `struct Z { x: i32; }`, used as `A<Z[2]>` | builds under `-Werror` on host and m68k GCC | AR-22; #353 |
 | ST-13 | Every emission-diff input whose C built before the ordering step | the step reports no difference for it | AR-22; RD-04 AC3 |
 | ST-14 | `struct W<T> { v: T; } const N: usize = sizeof(W<u8>);`, print `N`; the same with `let n: usize = sizeof(W<u8>);` | builds and prints `1` | #178 |
 | ST-38 | `struct P<T> { v: T; } struct B<T> { p: P<T>; }` with `const N: usize = sizeof(B<u8>)`; `struct L<T> { v: T; next: raw L<L<T>>; }` with `const N: usize = sizeof(L<u8>)`; `struct F<T> { v: T; f: func(F<F<T>>[2]): u8; }` with `const N: usize = sizeof(F<u8>)`; `struct M<T> { v: T; } struct G<T> { v: T; f: func(M<T>[][2]): u8; }` with `const N: usize = sizeof(G<u8>)` | all but `F` build under `-Werror`; `clc` ends within 10 s with exit 0 on all four | #178; AR-39 |

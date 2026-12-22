@@ -26,6 +26,9 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-304 | 3 | MINOR | ST-06 | fixed |
 | RV-305 | 3 | MINOR | ctree, unused forms | fixed |
 | RV-306 | 3 | MINOR | ctree documentation | fixed |
+| RV-321 | 3 (re-review) | MAJOR | types.rs, pointers to arrays of such pointers | fixed |
+| RV-322 | 3 (re-review) | MINOR | known-limitations #353, ST-37 | fixed |
+| RV-323 | 3 (re-review) | MINOR | AR-44 | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 

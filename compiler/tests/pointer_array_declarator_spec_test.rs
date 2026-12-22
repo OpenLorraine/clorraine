@@ -98,6 +98,40 @@ func main(): i32 {
     );
 }
 
+/// The address of an array of function pointers or of row pointers is declared
+/// around its name, as a local, as a lent row of a loop, as a borrowed capture
+/// and as the pointer inside a slice.
+#[test]
+fn should_declare_a_pointer_to_an_array_of_such_pointers() {
+    runs(
+        r#"module m;
+import { println } from std.io;
+func one(x: i32): i32 { return x + 1; }
+func two(x: i32): i32 { return x + 2; }
+func rows<T>(p: raw T): i32 {
+    let grid: raw T[2][2] = [[p, p], [p, p]];
+    let same: i32 = 0;
+    for (borrow r in grid) { if (r[0] == r[1]) { same++; } }
+    return same;
+}
+func main(): i32 {
+    let fs: (func(i32): i32)[2] = [one, two];
+    let p = unsafe &fs;
+    let grid: (func(i32): i32)[2][2] = [[one, two], [two, one]];
+    let sum: i32 = 0;
+    for (borrow r in grid) { sum += r[0](0); }
+    let last = ([borrow fs] (x: i32) => fs[1](x))(5);
+    let row: i32[3] = [1, 2, 3];
+    let slices: bool = sizeof((func(i32): i32)[][2]) > sizeof(usize);
+    println($"{unsafe (*p)[1](4)} {sum} {last} {rows<i32[3]>(unsafe &row)} {slices}");
+    return 0;
+}
+"#,
+        "6 3 7 2 true\n",
+        "6 3 7 2 true\n",
+    );
+}
+
 /// A field, a parameter of a function type and a local can hold an array of
 /// pointers to rows, and a field can hold a pointer to such a pointer.
 #[test]
