@@ -115,7 +115,8 @@ G2 ownership work.
 | G1 | #147 phase 1: `clc`, `clc-front` (including ownership and IR), `clc-cbackend`; `clc-ir` waits for G4 | Opaque views and checked allowlist; emitted C byte-identical | 1.6.0 or later | ✅ [Backend boundary](../backend-boundary/00-index.md) done on `develop`; 2,133 identical comparisons; full verify passed | — (was L) |
 | G2 | #147 phase 2: single-drop authority (R7) | Specialize in the IR; compare releases against the old emitter, verify concrete instances and remove backend drop decisions | 1.6.0 or later | ✅ [Single drop authority](../single-drop-authority/00-index.md) done on `develop` (`make verify` passed at `de9e09c0`): the plan decides every drop, release and emptying; ST-11 green; target guard +0.0%; 10 issues closed, #119 regression fixed, #336-#340 filed; remaining move decisions in #337 | — (was XL) |
 | G3 | #147 phase 3: A-normal-form lowering | effects in source order; `spec/17-codegen.md` §2 ruling | 1.7.0 or later | ✅ Done on `develop` (2026-12-22): plan 38/38; #345 Slice 2 retired the remaining `Closure`/`ClosureCall`/`Text`/`TemplateBuild` carriers and backend helpers into synthetic calls plus concrete plan facts; final emission diff 2,133 identical / 0 differing; covering legs `check`/`ubsan`/`asan`/`corpus-amiga`/`differential` and `make verify` passed; closed #337/#46, the fixed G3 issues and #345. [plan](../anf-lowering/00-index.md) preflighted 2026-12-17 ([report](../anf-lowering/00-preflight-report.md)) | **X** |
-| G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later | ⬜ After G3; 27 open (incl. #293, #295) | **XL** |
+| G4 | #147 phase 4: typed C printer (R6) | byte-identical until the switch; allowlist empty; #50 unblocks | 1.7.0 or later | 📋 [Plan](../typed-c-emission/00-index.md) created 2026-12-22 (88 tasks); 30 open in the batch, dispositions in its [requirements](../typed-c-emission/01-requirements.md) | **XL** |
+| Correctness | Batch issues G4 re-batches: per-instance typing, enum identity (#148), array lends (#123), check formula (#111, #342) | owner, 2026-12-22: before B2; the four silent wrong results first (#123, #199, #217, #245) and the rest of #148 | after G4 | ⬜ After G4 | **XL** until planned |
 | B2 | R12, R13, R14, R11; emission fixes; #75, #158, #15 | benchmark floors; full gate | next minor after G4 | ⬜ After G4; 25 open | **XL** |
 
 Size is the remaining work, measured in CodeOps plans: **S** a trivial task or mini-plan (up to about 5 tasks); **M** one small plan (about 10–15 tasks); **L** one full plan (about 20–40 tasks, like [g0-leftovers](../g0-leftovers/00-index.md)); **X** two or three plans or a multi-phase plan; **XL** a program of several plans with its own release (like 1.5.0, nine plans).
@@ -241,7 +242,7 @@ The [candidate cleanup](../candidate-cleanup/00-index.md) plan closed #296 (flak
 ### Standing rules
 
 - Do not start G1–G4 until B1+G0 is green.
-- Do not start B2 until G4 is green.
+- Do not start B2 until G4 is green and the correctness batch after it is done (owner, 2026-12-22).
 - Do not add new emitted-C text pins before G4; use behavioural tests.
 - Do not change drop or lowering decisions before G2/G3.
 - The public speed promise is B2, not 1.5.0. Say so in release notes and on the

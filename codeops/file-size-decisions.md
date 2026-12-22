@@ -5,6 +5,7 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
+| compiler/cbackend/src/codegen/expr.rs | keep-whole | value and place rendering share one dispatch with the instance type resolver they both call; converted in place and re-judged at phase end | 750 | 2026-12-22 |
 | compiler/front/src/backend/ALLOWLIST | keep-whole | one exact facade inventory compared as a whole by the boundary and drop-authority audits | 1498 | 2026-12-21 |
 | compiler/front/src/ir.rs | keep-whole | core graph schema and builder enforce one block/terminator contract; specialization records live in focused child modules | 1299 | 2026-12-21 |
 | compiler/front/src/ir/actions.rs | keep-whole | the planner's public operation, recipe, arm and field-range types plus the entry walk; each decision family already lives in ir/actions/ submodules | 1700 | 2026-12-21 |
@@ -12,6 +13,7 @@
 | compiler/front/src/ir/actions/initializers.rs | keep-whole | the initializer plan's public records and slot registry; the walk, literals and type arguments already live in child modules | 943 | 2026-12-21 |
 | compiler/front/src/ir/actions/initializers/walk.rs | keep-whole | one initializer evaluation walk in source order; literal and lowering helpers already live in walk/ children | 863 | 2026-12-21 |
 | compiler/front/src/ir/actions/moves.rs | keep-whole | one canonical move-fact schema and its per-body fill over the concrete graph and planned operations; splitting would duplicate the walk and fact tables | 824 | 2026-12-21 |
+| compiler/front/src/ir/mono.rs | keep-whole | one instantiation record: instances and the per-instance requirements the ownership stage records and the audits read; the backend-read records move with the crate split | 1050 | 2026-12-22 |
 | compiler/front/src/ir/verify/init_exprs.rs | keep-whole | the independent initializer obligation walk; settle and leak exemptions already live in init_exprs/ submodules | 729 | 2026-12-15 |
 | compiler/front/src/own/generics.rs | keep-whole | pre-existing legacy generic walker; G3 changes only the new Check/IsNaN arm; split follow-up is deferred per the recorded plan scope | 1666 | 2026-12-17 |
 | compiler/front/src/own/initializer_lowering.rs | keep-whole | one module-initializer lowering and view-retention walk over shared FunctionChecker state; splitting would export private fields and cross-file flows | 1399 | 2026-12-21 |
@@ -20,6 +22,7 @@
 | compiler/front/src/own/lower/discards.rs | keep-whole | one discarded-expression lowering and statement-owner settlement dispatch over shared FunctionChecker state; splitting would export private fields and cross-file flows | 997 | 2026-12-21 |
 | compiler/front/src/own/lower/sequence.rs | keep-whole | one source-order settlement dispatch shares FunctionChecker state and recursive helpers; splitting would export private fields and cross-file flows | 2412 | 2026-12-21 |
 | compiler/front/src/own/lower/value.rs | keep-whole | one expression-lowering dispatch method plus its cast, box allocation and global const fold helpers; splitting it would extract match arms from a single function body | 1701 | 2026-12-21 |
+| compiler/front/src/types/mod.rs | keep-whole | one checked-type vocabulary and its pure queries; the crate split moves the vocabulary and leaves only the type-table helpers | 1193 | 2026-12-22 |
 | compiler/runtime/shim_host.c | keep-whole | One host runtime unit embedded whole into emitted C; static inline helpers the emitter includes as a single file | 740 | 2026-12-11 |
 | compiler/tests/anf_lowering_impl_test.rs | keep-whole | one plan implementation pin suite sharing its compile/emit/assert harness; splitting would duplicate private harness state | 6327 | 2026-12-21 |
 | compiler/tests/anf_lowering_spec_test.rs | keep-whole | one complementary host behavior-oracle suite sharing its own compile/run helper; splitting would export private harness state | 356 | 2026-12-17 |

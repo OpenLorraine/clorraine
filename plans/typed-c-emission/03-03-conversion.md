@@ -1,0 +1,65 @@
+# Converting the emitter: Typed C emission (G4)
+
+> **Document**: 03-03-conversion.md
+> **Parent**: [Index](00-index.md)
+
+## Overview
+
+Phases 4 to 6 replace `String` results by tree nodes, one module at a time. Every step leaves the emitted C byte-identical to the G4 baseline.
+
+## 1. Bridges (AR-14)
+
+- `CExpr::Verbatim(String)` and `CStmt::Verbatim(String)`: text from an unconverted callee inside a tree.
+- `render(&CExpr) -> String`: a converted callee used by an unconverted caller.
+
+A source test holds the number of uses of each and fails when it grows. Phase 6 deletes both.
+
+## 2. Order
+
+| Phase | Step | Files under `codegen/` |
+|---|---|---|
+| 4 | names and types | `types.rs`, `names.rs` |
+| 4 | literals, updates, checks | `render.rs`, `updates.rs`, `checks.rs`, `expr/constants.rs` |
+| 4 | the expression cycle, entry by entry | `expr.rs`, `expr/operators.rs`, `function/views.rs`, `calls.rs`, `expr/calls.rs` |
+| 5 | releases | `drop.rs` |
+| 5 | arms and targets | `arms.rs`, `array_arms.rs`, `function/{array_target,queries}.rs` |
+| 5 | stores | `function/{assign,conditional_move,take_moves,struct_store}.rs` |
+| 5 | array stores | `function/{array_store,array_fill,zero_fill}.rs` |
+| 5 | statements | `function.rs`, `function/{statements,calls}.rs` |
+| 5 | cleanup, then control flow | `cleanup.rs`, `cleanup/returns.rs`, `control.rs` |
+| 6 | bodies | `function/entry.rs`, `program/{init_functions,constant_arrays}.rs` |
+| 6 | declarations | `program/{typedefs,struct_units,declarations}.rs` |
+| 6 | helpers, hooks, entry, driver | `program.rs`, `program/bodies.rs`, `setup.rs`, `test_support.rs` |
+
+Files that only query (`plan.rs`, `init.rs`, `function/unread.rs`, `program/init_helpers.rs`) change only their inputs in phase 2.
+
+## 3. Rules for every step
+
+1. The two walks stay (AR-16). `push` becomes a statement sink; the first walk's sink discards.
+2. A text comparison becomes `same_c` or `same_object` with the same sides (AR-15).
+3. A text-shape test becomes a node test: `suffix_base` asks for a dereference or address node, the trailing-`*` test asks the declarator.
+4. Emitted-C pins do not change.
+5. The step ends with `make emission-diff BASE=<G4 baseline commit>` at 0 differences, also with `--inputs` on the fixture set, and its own commit.
+
+## 4. End state (RD-04 AC2)
+
+`format!`, `write!` and `push_str` appear in `clc-cbackend` only in `ctree/print.rs`, `ctree/ident.rs`, and these non-C uses, which the source test lists:
+
+| Site | Text |
+|---|---|
+| `setup.rs`, `program/typedefs.rs` | `E11101` message |
+| `function/entry.rs` | `W10004` message |
+| `cleanup.rs` and other panics | internal error text |
+| `setup.rs` | joined shim text for the reserved-name scan |
+
+`abi.rs` returns fixed type names, which `ident` wraps.
+
+## Error Handling
+
+| Error Case | Handling Strategy | AR Ref |
+|---|---|---|
+| A step shows a difference | fix the step; never the baseline | AR-14 |
+| A serious existing defect appears | file and hold; stop for the owner if it is memory safety or a silent miscompile | AR-29 |
+
+## Testing Requirements
+- ST-33 at every step; ST-31, ST-34 and ST-35 at the ends of their phases.
