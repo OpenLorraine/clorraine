@@ -1,5 +1,5 @@
 //! Implementation tests of emitter internals that need the front-end
-//! pipeline, a type table, or hand-built IR.
+//! pipeline or hand-built IR.
 //!
 //! The C backend reads the front end only through its facade, so these tests
 //! live in the crate that joins both and reach the emitter through
@@ -9,30 +9,21 @@ use std::collections::HashMap;
 
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::ast::ScalarType;
-use clc::backend::{Lowered, Reports, Types};
+use clc::backend::{Lowered, Reports};
 use clc::ir::actions::ActionPlan;
 use clc::codegen::test_support;
 use clc::diag::Diagnostics;
 use clc::profile::Profile;
-use clc::types::{Ty, TyKind, TypeTable};
+use clc::types::{Ty, TyKind};
 
-/// Runs `check` over one analyzed program on the compiler thread.
+/// Runs `check` over one planned program on the compiler thread.
 fn with_program<R: Send + 'static>(
     profile: Profile,
     path: &str,
     text: String,
     check: impl FnOnce(Lowered<'_>, Reports<'_>) -> R + Send + 'static,
 ) -> R {
-    let path = path.to_owned();
-    clc::stack::run_on_compiler_stack(move || {
-        let analysis = analyze(profile, vec![SourceFile { path: path.clone(), text }], Mode::Full, true);
-        let (sema, ownership) = analysis.typed.as_ref().unwrap_or_else(|| panic!("{path} must type-check"));
-        let loaded = analysis.loaded.as_ref().expect("a loaded program");
-        clc::ir::concrete::prepare(loaded, sema, ownership)
-            .unwrap_or_else(|error| panic!("{path}: concrete preparation failed: {error}"));
-        let mut diagnostics = Diagnostics::new(false, None);
-        check(Lowered::new(loaded, sema, ownership, &analysis.sources), Reports::new(&mut diagnostics))
-    })
+    with_plan(profile, path, text, false, move |program, _, reports| check(program, reports))
 }
 
 /// Like [`with_program`], with the program's ordinary or forced plan.
@@ -53,7 +44,8 @@ fn with_plan<R: Send + 'static>(
         let plan = clc::ir::actions::plan(loaded, sema, ownership, &program, forced)
             .unwrap_or_else(|error| panic!("{path}: planning failed: {error:?}"));
         let mut diagnostics = Diagnostics::new(false, None);
-        check(Lowered::new(loaded, sema, ownership, &analysis.sources), &plan, Reports::new(&mut diagnostics))
+        let declarations = clc::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
+        check(Lowered::new(ownership, &declarations, &analysis.sources), &plan, Reports::new(&mut diagnostics))
     })
 }
 
@@ -89,8 +81,8 @@ fn a_struct_that_reaches_itself_through_a_growable_array_always_has_a_helper() {
     let source = "module m;\nimport { Array } from std.mem;\n\
                   struct Node { kids: Array<Node>; v: i32; }\n\
                   func main(): i32 { return 0; }\n";
-    let (structs, arrays) = with_program(Profile::Host, "main.clo", source.to_owned(), |program, reports| {
-        test_support::planned_drop_helpers(program, Profile::Host, reports, false)
+    let (structs, arrays) = with_plan(Profile::Host, "main.clo", source.to_owned(), false, |program, plan, reports| {
+        test_support::planned_drop_helpers(program, plan.for_backend(), Profile::Host, reports)
     });
     assert_eq!(structs, ["Node"]);
     assert!(arrays.is_empty());
@@ -129,9 +121,7 @@ fn every_struct_of_the_emission_set_follows_the_structs_it_holds() {
 
 #[test]
 fn view_and_handle_types_use_their_emitted_names() {
-    let table = TypeTable::default();
-    let table = Types::new(&table);
-    let c_type = |ty: &Ty| test_support::c_type(ty, table);
+    let c_type = test_support::c_type;
     assert_eq!(c_type(&Ty { kind: TyKind::Str, nullable: false }), "ClStr");
     assert_eq!(c_type(&Ty::handle("String")), "ClString");
     assert_eq!(c_type(&Ty::handle("File")), "BPTR");
@@ -141,52 +131,44 @@ fn view_and_handle_types_use_their_emitted_names() {
 
 #[test]
 fn a_type_parameter_uses_the_p_prefixed_spelling() {
-    let table = TypeTable::default();
-    let table = Types::new(&table);
     let param = Ty { kind: TyKind::Param("T".to_owned()), nullable: false };
     assert_eq!(clc::backend::types::type_key(&param), "p1_T");
-    assert_eq!(test_support::c_type(&param, table), "Clp1_T");
+    assert_eq!(test_support::c_type(&param), "Clp1_T");
 }
 
 #[test]
 fn arrays_and_pointers_get_a_declarator_suffix() {
-    let table = TypeTable::default();
-    let table = Types::new(&table);
     let array = Ty::array(Ty::scalar(ScalarType::U32), vec![Some(2)]);
-    assert_eq!(test_support::declarator(&array, "xs", table), "u32 xs[2]");
+    assert_eq!(test_support::declarator(&array, "xs"), "u32 xs[2]");
     let slice = Ty::array(Ty::scalar(ScalarType::U8), vec![None]);
-    assert_eq!(test_support::c_type(&slice, table), "ClSlice_u8");
-    assert_eq!(test_support::declarator(&slice, "bytes", table), "ClSlice_u8 bytes");
+    assert_eq!(test_support::c_type(&slice), "ClSlice_u8");
+    assert_eq!(test_support::declarator(&slice, "bytes"), "ClSlice_u8 bytes");
     let raw = Ty { kind: TyKind::Raw(Box::new(Ty::scalar(ScalarType::U32))), nullable: false };
-    assert_eq!(test_support::declarator(&raw, "p", table), "u32 *p");
+    assert_eq!(test_support::declarator(&raw, "p"), "u32 *p");
 }
 
 #[test]
 fn instantiated_struct_keys_compose_over_nested_arguments() {
-    let table = TypeTable::default();
-    let table = Types::new(&table);
     let type_key = clc::backend::types::type_key;
     let pair_i32 = Ty::struct_with("Pair", vec![Ty::i32_ty()]);
     assert_eq!(type_key(&pair_i32), "Pair__i32");
-    assert_eq!(test_support::c_type(&pair_i32, table), "ClPair__i32");
+    assert_eq!(test_support::c_type(&pair_i32), "ClPair__i32");
 
     let nested = Ty::struct_with("Pair", vec![pair_i32]);
     assert_eq!(type_key(&nested), "Pair__Pair__i32");
-    assert_eq!(test_support::c_type(&nested, table), "ClPair__Pair__i32");
+    assert_eq!(test_support::c_type(&nested), "ClPair__Pair__i32");
 
     assert_eq!(type_key(&Ty::struct_("Point")), "Point");
-    assert_eq!(test_support::c_type(&Ty::struct_("Point"), table), "ClPoint");
+    assert_eq!(test_support::c_type(&Ty::struct_("Point")), "ClPoint");
 }
 
 #[test]
 fn slice_keys_share_the_row_element() {
-    let table = TypeTable::default();
-    let table = Types::new(&table);
     let type_key = clc::backend::types::type_key;
     let flat = Ty::array(Ty::i32_ty(), vec![None, Some(3)]);
     let nested = Ty::array(Ty::array(Ty::i32_ty(), vec![Some(3)]), vec![None]);
     assert_eq!(type_key(&flat), "slice_arr3_i32");
     assert_eq!(type_key(&nested), "slice_arr3_i32");
-    assert_eq!(test_support::c_type(&flat, table), "ClSlice_arr3_i32");
-    assert_eq!(test_support::c_type(&nested, table), "ClSlice_arr3_i32");
+    assert_eq!(test_support::c_type(&flat), "ClSlice_arr3_i32");
+    assert_eq!(test_support::c_type(&nested), "ClSlice_arr3_i32");
 }

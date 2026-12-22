@@ -2,20 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ast::{
-    Expr, ExprKind, IntrinsicArg, Item,
-    TemplatePiece,
-};
-use clc_front::backend::ir::{
-    Origin, Statement, Terminator, Value, ValueKind,
-};
+use clc_front::backend::ir::{self, Statement, Terminator, Value, ValueKind};
 use clc_front::backend::profile::Profile;
-use clc_front::backend::types::{resolve_ty_folded, Ty};
+use clc_front::backend::types::Ty;
 
 use super::super::types::{
-    collect_slice_types, declarator, innermost_is_struct, pointer_to_array_declarator,
+    collect_slice_types, declarator, innermost_is_struct, pointer_to_array_declarator, type_key,
 };
-use super::super::{Emitter, FuncInfo};
+use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
     /// Reports a same-named generic function declared in more than one module.
@@ -31,10 +25,11 @@ impl<'a> Emitter<'a> {
             names.insert(name.to_owned());
         }
         for name in names {
-            let mut matches: Vec<&FuncInfo<'a>> = self
+            let mut matches: Vec<&ir::FunctionDecl> = self
+                .declarations
                 .functions
                 .values()
-                .filter(|info| info.decl.name == name)
+                .filter(|decl| decl.id.name == name)
                 .collect();
             if matches.len() < 2 {
                 continue;
@@ -47,9 +42,9 @@ impl<'a> Emitter<'a> {
                     "E11101",
                     format!(
                         "duplicate declaration of '{name}' in module '{}'",
-                        colliding.module
+                        colliding.id.module
                     ),
-                    colliding.decl.name_span,
+                    colliding.name_span,
                 )
                 .with_help("rename one declaration; generic instances share one symbol"),
             );
@@ -205,56 +200,19 @@ impl<'a> Emitter<'a> {
     /// The distinct slice element types the program uses, ordered by key.
     pub(in crate::codegen) fn slice_element_types(&self) -> Vec<(String, Ty)> {
         let mut found: BTreeMap<String, Ty> = BTreeMap::new();
-        for module in self.modules.modules().values() {
-            for item in &module.items {
-                match item {
-                    Item::Func(decl) => {
-                        let params: Vec<String> =
-                            decl.type_params.iter().map(|p| p.name.clone()).collect();
-                        for param in &decl.params {
-                            let ty = resolve_ty_folded(
-                                &param.ty,
-                                &params,
-                                self.types.table,
-                                module,
-                                self.modules,
-                            );
-                            collect_slice_types(&ty, &mut found);
-                        }
-                        let ty = resolve_ty_folded(
-                            &decl.returns,
-                            &params,
-                            self.types.table,
-                            module,
-                            self.modules,
-                        );
-                        collect_slice_types(&ty, &mut found);
-                    }
-                    Item::GlobalLet(decl) => {
-                        let ty = resolve_ty_folded(
-                            &decl.ty,
-                            &[],
-                            self.types.table,
-                            module,
-                            self.modules,
-                        );
-                        collect_slice_types(&ty, &mut found);
-                        self.collect_init_slice_types(&decl.value, &mut found);
-                    }
-                    Item::GlobalConst(decl) => {
-                        let ty = resolve_ty_folded(
-                            &decl.ty,
-                            &[],
-                            self.types.table,
-                            module,
-                            self.modules,
-                        );
-                        collect_slice_types(&ty, &mut found);
-                        self.collect_init_slice_types(&decl.value, &mut found);
-                    }
-                    _ => {}
-                }
+        for decl in self.declarations.functions.values() {
+            for param in &decl.params {
+                collect_slice_types(&param.ty, &mut found);
             }
+            collect_slice_types(&decl.returns, &mut found);
+        }
+        for global in self.declarations.globals.values() {
+            collect_slice_types(&global.ty, &mut found);
+        }
+        // An initializer that builds a view is the only evidence of its
+        // element type, which appears in no signature.
+        for element in self.declarations.initializer_slices.values().flatten() {
+            found.entry(type_key(element)).or_insert_with(|| element.clone());
         }
         // A struct field can spell a slice inside a function-pointer type
         // that no signature or body names, so collect every emitted struct's
@@ -287,25 +245,14 @@ impl<'a> Emitter<'a> {
         // of every prepared instance, plus the substituted locals and
         // temporaries of its lowered body.
         for (body, _, _) in self.instance_bodies() {
-            let Origin::Instance { module, name, .. } = body.origin() else {
-                continue;
-            };
-            let Some(info) = self.functions.get(&(module.clone(), name.clone())) else {
+            let Some(decl) = self.origin_function(body.origin()) else {
                 continue;
             };
             let subst = body.substitution();
-            let params: Vec<String> = info
-                .decl
-                .type_params
-                .iter()
-                .map(|param| param.name.clone())
-                .collect();
-            for param in &info.decl.params {
-                let ty = self.resolve_in_module(&info.module, &param.ty, &params);
-                collect_slice_types(&super::super::substitute_in(&ty, subst), &mut found);
+            for param in &decl.params {
+                collect_slice_types(&super::super::substitute_in(&param.ty, subst), &mut found);
             }
-            let ret = self.resolve_in_module(&info.module, &info.decl.returns, &params);
-            collect_slice_types(&super::super::substitute_in(&ret, subst), &mut found);
+            collect_slice_types(&super::super::substitute_in(&decl.returns, subst), &mut found);
             let graph = &self.ownership.functions()[body.function()];
             for local in &graph.locals {
                 collect_slice_types(&super::super::substitute_in(&local.ty, subst), &mut found);
@@ -343,7 +290,7 @@ impl<'a> Emitter<'a> {
     /// and is empty for a plain one.
     pub(super) fn collect_body_slice_types(
         &self,
-        function: &clc_front::backend::ir::Function,
+        function: &ir::Function,
         subst: &BTreeMap<String, Ty>,
         found: &mut BTreeMap<String, Ty>,
     ) {
@@ -453,7 +400,7 @@ impl<'a> Emitter<'a> {
                 pointer,
                 length,
             } => {
-                if matches!(kind, clc_front::backend::ir::RawViewKind::Slice) {
+                if matches!(kind, ir::RawViewKind::Slice) {
                     collect_slice_types(&super::super::substitute_in(element, subst), found);
                 }
                 self.collect_value_slice_types(pointer, subst, found);
@@ -505,87 +452,4 @@ impl<'a> Emitter<'a> {
             _ => {}
         }
     }
-
-    /// Records the slice element types a module initializer spells.
-    ///
-    /// An initializer's own expression types appear in no signature, so an
-    /// initializer that builds a view is the only evidence of its element
-    /// type; the typedef must exist before the init function that uses it.
-    /// A lambda body is lowered as its own function, so its slice types come
-    /// from the body collection instead.
-    pub(super) fn collect_init_slice_types(&self, expr: &Expr, found: &mut BTreeMap<String, Ty>) {
-        if let Some(ty) = self.expr_type(expr) {
-            collect_slice_types(&ty, found);
-        }
-        match &expr.kind {
-            ExprKind::Call { callee, args, .. } => {
-                self.collect_init_slice_types(callee, found);
-                for arg in args {
-                    self.collect_init_slice_types(&arg.value, found);
-                }
-            }
-            ExprKind::Index { base, index } => {
-                self.collect_init_slice_types(base, found);
-                self.collect_init_slice_types(index, found);
-            }
-            ExprKind::Member { base, .. } => self.collect_init_slice_types(base, found),
-            ExprKind::Unary { operand, .. } => self.collect_init_slice_types(operand, found),
-            ExprKind::Binary { left, right, .. } => {
-                self.collect_init_slice_types(left, found);
-                self.collect_init_slice_types(right, found);
-            }
-            ExprKind::Assign { target, value, .. } => {
-                self.collect_init_slice_types(target, found);
-                self.collect_init_slice_types(value, found);
-            }
-            ExprKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                self.collect_init_slice_types(condition, found);
-                self.collect_init_slice_types(then_value, found);
-                self.collect_init_slice_types(else_value, found);
-            }
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.collect_init_slice_types(value, found);
-            }
-            ExprKind::StructLiteral { fields, .. } => {
-                for field in fields {
-                    self.collect_init_slice_types(&field.value, found);
-                }
-            }
-            ExprKind::ArrayLiteral { elements, fill } => {
-                for element in elements {
-                    self.collect_init_slice_types(element, found);
-                }
-                if let Some(fill) = fill {
-                    self.collect_init_slice_types(fill, found);
-                }
-            }
-            ExprKind::Unsafe(inner) => self.collect_init_slice_types(inner, found),
-            ExprKind::IntrinsicCall { args, .. } => {
-                for arg in args {
-                    match arg {
-                        IntrinsicArg::Expr(inner) => self.collect_init_slice_types(inner, found),
-                        IntrinsicArg::Type(written) => {
-                            // A written type argument such as `i32[]` needs its
-                            // slice typedef exactly like a value position does.
-                            let ty = self.resolve_written(written);
-                            collect_slice_types(&ty, found);
-                        }
-                    }
-                }
-            }
-            ExprKind::Template(pieces) => {
-                for piece in pieces {
-                    if let TemplatePiece::Placeholder(inner) = piece {
-                        self.collect_init_slice_types(inner, found);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
 }

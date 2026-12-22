@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use clc_front::backend::ast::ScalarType;
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::profile::Profile;
-use clc_front::backend::types::{Ty, TyKind};
+use clc_front::backend::types::{scalar_bits, Ty, TyKind};
 
 use super::super::types::declarator;
 use super::super::Emitter;
@@ -52,20 +52,18 @@ impl<'a> Emitter<'a> {
             return None;
         }
         let element_ty = element.as_ref();
-        if !matches!(
-            element_ty.kind,
-            TyKind::Scalar(
-                ScalarType::I16
-                    | ScalarType::I32
-                    | ScalarType::U16
-                    | ScalarType::U32
-                    | ScalarType::Usize
-                    | ScalarType::Isize
-            )
-        ) {
+        let TyKind::Scalar(
+            scalar @ (ScalarType::I16
+            | ScalarType::I32
+            | ScalarType::U16
+            | ScalarType::U32
+            | ScalarType::Usize
+            | ScalarType::Isize),
+        ) = element_ty.kind
+        else {
             return None;
-        }
-        let element_size = self.types.size_of(element_ty)?;
+        };
+        let element_size = scalar_bits(scalar) as usize / 8;
         let bytes = extent.checked_mul(element_size)?;
         if bytes < 64 {
             return None;

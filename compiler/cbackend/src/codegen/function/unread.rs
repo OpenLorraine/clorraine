@@ -250,26 +250,3 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
         | ValueKind::Temp(_) => {}
     }
 }
-
-/// The bytes a stack frame needs for values of these sizes.
-///
-/// A value whose size is unknown is left out rather than guessed, so it
-/// cannot hide the size of the others.
-pub(in crate::codegen) fn frame_bytes(sizes: impl IntoIterator<Item = Option<usize>>) -> usize {
-    sizes
-        .into_iter()
-        .flatten()
-        .fold(0usize, |total, size| total.saturating_add(size))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_frame_with_one_unknown_value_still_counts_the_others() {
-        assert_eq!(frame_bytes([Some(2048), None, Some(4)]), 2052);
-        assert_eq!(frame_bytes([None, None]), 0);
-        assert_eq!(frame_bytes([Some(usize::MAX), Some(1)]), usize::MAX);
-    }
-}

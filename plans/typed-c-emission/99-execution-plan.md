@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 20:40
-> **Progress**: 20/89 tasks (22%)
+> **Last Updated**: 2026-12-22 21:13
+> **Progress**: 27/89 tasks (30%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -130,14 +130,14 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 - [x] 2.2.1 Extract `ops`; re-export from `ast` and `token` — `compiler/front/src/{ops,token}.rs`, `ast/{mod,expr}.rs` ✅ (completed: 2026-12-22 20:21)
 - [x] 2.2.2 Separate the pure type vocabulary, `Graph` and `is_view_like` from type-table helpers — `compiler/front/src/types/`, `borrow.rs` ✅ (completed: 2026-12-22 20:40)
-- [ ] 2.2.3 Add the declaration records, collect modules, functions, structs, enums and globals, and hand the records to the emitter through `Lowered` — `compiler/front/src/ir/{decls,declarations}.rs`, `compiler/front/src/backend.rs`, `codegen.rs`, `compiler/src/driver.rs`, `compiler/tests/{codegen_internals,concrete_actions}_impl_test.rs`
-- [ ] 2.2.4 Collect `ffi`, handles, initialization order, entry, initializer slices, and `frame_bytes` — `compiler/front/src/ir/{declarations,concrete}.rs`
-- [ ] 2.2.5 Collect the callee and value resolutions — `compiler/front/src/ir/resolutions.rs`
+- [x] 2.2.3 Add the declaration records, collect modules, functions, structs, enums and globals, and hand the records to the emitter through `Lowered` — `compiler/front/src/ir/{decls,declarations}.rs`, `compiler/front/src/backend.rs`, `codegen.rs`, `compiler/src/driver.rs`, `compiler/tests/{codegen_internals,concrete_actions}_impl_test.rs` ✅ (completed: 2026-12-22 21:13)
+- [x] 2.2.4 Collect `ffi`, handles, initialization order, entry, initializer slices, and `frame_bytes` — `compiler/front/src/ir/{declarations,concrete}.rs` ✅ (completed: 2026-12-22 21:13)
+- [x] 2.2.5 Collect the callee and value resolutions — `compiler/front/src/ir/resolutions.rs` ✅ (completed: 2026-12-22 21:13)
 - [ ] 2.2.6 Carry closure, hook and box names as identities; the hook callees in the graph keep their names — `compiler/front/src/ir/actions/{lower,calls,hooks}.rs`, `codegen/expr/calls.rs`, `codegen/program.rs`, `codegen/program/{bodies,declarations}.rs`, `compiler/tests/anf_lowering_impl_test.rs`
-- [ ] 2.2.7 Read declarations in the emitter — `codegen.rs`, `codegen/{setup,init,names,helpers}.rs`, `codegen/program/*.rs`
-- [ ] 2.2.8 Read struct, enum and `ffi` facts in the emitter — `codegen/{expr,types}.rs`, `codegen/expr/calls.rs`, `codegen/function/{calls,struct_store,array_fill,entry}.rs`
-- [ ] 2.2.9 Read resolutions in the emitter; delete the module and import searches — `codegen/helpers.rs`, `codegen/expr/{operators,calls}.rs`
-- [ ] 2.2.10 Read the records in test support; delete every facade item without a consumer and retag the pure vocabulary to `ir` — `compiler/front/src/backend.rs`, `backend/ALLOWLIST`, `codegen/test_support.rs`, `compiler/tests/{codegen_internals,concrete_actions}_impl_test.rs`
+- [x] 2.2.7 Read declarations in the emitter — `codegen.rs`, `codegen/{setup,init,names,helpers}.rs`, `codegen/program/*.rs` ✅ (completed: 2026-12-22 21:13)
+- [x] 2.2.8 Read struct, enum and `ffi` facts in the emitter — `codegen/{expr,types}.rs`, `codegen/expr/calls.rs`, `codegen/function/{calls,struct_store,array_fill,entry}.rs` ✅ (completed: 2026-12-22 21:13)
+- [x] 2.2.9 Read resolutions in the emitter; delete the module and import searches — `codegen/helpers.rs`, `codegen/expr/{operators,calls}.rs` ✅ (completed: 2026-12-22 21:13)
+- [x] 2.2.10 Read the records in test support; delete every facade item without a consumer and retag the pure vocabulary to `ir` — `compiler/front/src/backend.rs`, `backend/ALLOWLIST`, `codegen/test_support.rs`, `compiler/tests/{codegen_internals,concrete_actions}_impl_test.rs` ✅ (completed: 2026-12-22 21:13)
 
 ### Step 2.3: Implementation tests and hardening
 

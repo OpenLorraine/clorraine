@@ -81,6 +81,7 @@ pub struct ConcreteBody {
     locals: Vec<Ty>,
     temps: Vec<Ty>,
     frame_temps: Vec<Ty>,
+    frame_bytes: usize,
     operands: BTreeMap<OperandSite, Ty>,
     calls: BTreeMap<OperandSite, Vec<Ty>>,
 }
@@ -145,6 +146,14 @@ impl ConcreteBody {
     /// warning is decided by the same sizes on every instance.
     pub fn frame_types(&self) -> Vec<&Ty> {
         self.params.iter().chain(&self.locals).chain(&self.frame_temps).collect()
+    }
+
+    /// The bytes the body's stack frame needs for its [`Self::frame_types`].
+    ///
+    /// A type whose size is unknown is left out rather than guessed, so it
+    /// cannot hide the size of the others.
+    pub fn frame_bytes(&self) -> usize {
+        self.frame_bytes
     }
 
     /// The concrete type of an operand whose recorded type stays opaque after
@@ -580,6 +589,7 @@ impl Context<'_> {
             .map(|id| slots.temp_type(id as crate::ir::TempId))
             .collect();
         let frame_temps: Vec<Ty> = function.temps.iter().map(|ty| slots.substitute(ty)).collect();
+        let frame_bytes = summed_bytes(params.iter().chain(&locals).chain(&frame_temps).map(|ty| self.types.size_of(ty)));
         let mut operands = BTreeMap::new();
         let mut calls = BTreeMap::new();
         for_each_operand(function, |site, value| {
@@ -647,8 +657,26 @@ impl Context<'_> {
             locals,
             temps,
             frame_temps,
+            frame_bytes,
             operands,
             calls,
         })
+    }
+}
+
+/// The sum of the known sizes, held at the largest `usize`.
+fn summed_bytes(sizes: impl IntoIterator<Item = Option<usize>>) -> usize {
+    sizes.into_iter().flatten().fold(0, usize::saturating_add)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_frame_with_one_unknown_value_still_counts_the_others() {
+        assert_eq!(summed_bytes([Some(2048), None, Some(4)]), 2052);
+        assert_eq!(summed_bytes([None, None]), 0);
+        assert_eq!(summed_bytes([Some(usize::MAX), Some(1)]), usize::MAX);
     }
 }

@@ -116,7 +116,7 @@ impl<'a> Emitter<'a> {
             }
         }
         if let PlaceBase::Global(id) = &place.base {
-            if self.globals.get(id).is_some_and(|global| global.volatile) {
+            if self.declarations.globals.get(id).is_some_and(|global| global.volatile) {
                 return false;
             }
         }
@@ -132,7 +132,7 @@ impl<'a> Emitter<'a> {
     /// only on a fixed array; on a struct it is an ordinary field.
     pub(in crate::codegen) fn fill_target_volatile(&self, place: &Place) -> bool {
         if let PlaceBase::Global(id) = &place.base {
-            if self.globals.get(id).is_some_and(|global| global.volatile) {
+            if self.declarations.globals.get(id).is_some_and(|global| global.volatile) {
                 return true;
             }
         }
@@ -178,7 +178,7 @@ impl<'a> Emitter<'a> {
         let TyKind::Struct(name, _) = &pointee.kind else {
             return false;
         };
-        self.structs.get(name).is_some_and(|decl| {
+        self.declarations.structs.get(name).is_some_and(|decl| {
             decl.fields
                 .iter()
                 .any(|declared| declared.name == field && declared.volatile)

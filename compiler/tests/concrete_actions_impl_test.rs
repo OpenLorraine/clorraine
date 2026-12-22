@@ -1181,12 +1181,13 @@ fn inventories(files: Vec<std::path::PathBuf>, forced: bool) -> Option<(Vec<(Str
             .map(|helper| (format!("{:?}", helper.family), helper.key.clone()))
             .collect();
         let mut diagnostics = clc::diag::Diagnostics::new(false, None);
-        let lowered = clc::backend::Lowered::new(loaded, sema, ownership, &analysis.sources);
+        let declarations = clc::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
+        let lowered = clc::backend::Lowered::new(ownership, &declarations, &analysis.sources);
         let (structs, arrays) = clc::codegen::test_support::planned_drop_helpers(
             lowered,
+            plan.for_backend(),
             Profile::Host,
             clc::backend::Reports::new(&mut diagnostics),
-            forced,
         );
         let printer = structs
             .into_iter()

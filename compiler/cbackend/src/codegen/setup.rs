@@ -2,16 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ast::{EnumDecl, Expr, Item, Type};
 use clc_front::backend::ir;
 use clc_front::backend::ir::{BodyPlan, ConcreteBody, ParameterForms, PlanView, SiteIndex};
-use clc_front::backend::load::Module;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::span::Span;
 use clc_front::backend::{Lowered, Reports};
-use clc_front::backend::types::{resolve_ty, resolve_ty_folded, Ty};
+use clc_front::backend::types::Ty;
 
-use super::{Emitter, EnumInfo, FuncInfo, GlobalInfo};
+use super::Emitter;
 use super::names::{
     BUILTIN_MISMATCH_HELP, FIXED_PRELUDE_HELPERS, GENERATED_CLASH_HELP, GENERATED_HELPER_FAMILIES,
     HEADER_DECLARATION_HELP, HEADER_MACRO_HELP, RESERVED_WORD_HELP, RUNTIME_CLASH_HELP,
@@ -40,11 +38,11 @@ impl<'a> Emitter<'a> {
         for (position, body) in concrete.iter().enumerate() {
             let graph = &program.ownership().functions()[body.function()];
             if graph.lambda_site.is_none() {
-                body_graphs.entry((graph.module.clone(), graph.name.clone())).or_insert(body.function());
+                body_graphs.entry(ir::FunctionId { module: graph.module.clone(), name: graph.name.clone() }).or_insert(body.function());
             }
             match body.origin() {
                 ir::Origin::Declared { module, name } => {
-                    declared_bodies.entry((module.clone(), name.clone())).or_insert(position);
+                    declared_bodies.entry(ir::FunctionId { module: module.clone(), name: name.clone() }).or_insert(position);
                 }
                 ir::Origin::Instance { name, .. } => {
                     instance_bodies
@@ -55,29 +53,19 @@ impl<'a> Emitter<'a> {
             }
         }
         let mut emitter = Self {
-            program,
-            modules: program.modules(),
-            types: Spelling {
-                table: program.types(),
-                forms,
-            },
-            sema: program.sema(),
+            declarations: program.declarations(),
+            types: Spelling { forms },
             ownership: program.ownership(),
             sources: program.sources(),
             profile,
             out: String::new(),
-            functions: BTreeMap::new(),
             reserved_symbols: BTreeSet::new(),
             user_symbols: BTreeSet::new(),
             generic_prefixes: BTreeSet::new(),
             generated_symbols: BTreeSet::new(),
             instance_symbols: BTreeMap::new(),
             instance_symbol_set: BTreeSet::new(),
-            ffi_functions: BTreeMap::new(),
             current_module: String::new(),
-            globals: BTreeMap::new(),
-            structs: BTreeMap::new(),
-            enums: BTreeMap::new(),
             subst: BTreeMap::new(),
             instance_key: None,
             used_names: BTreeSet::new(),
@@ -135,64 +123,28 @@ impl<'a> Emitter<'a> {
             .push(clc_front::backend::diag::Diagnostic::warning(code, message, span));
     }
 
-    /// Builds the per-program lookup tables.
+    /// Builds the per-program symbol sets.
     pub(super) fn collect(&mut self) {
-        let modules: Vec<&'a Module> = self.modules.modules().values().collect();
-        for module in modules {
-            for item in &module.items {
-                match item {
-                    Item::Func(decl) => {
-                        self.user_symbols.insert(format!(
-                            "cl_{}_{}",
-                            mangle_module(&module.name),
-                            decl.name
-                        ));
-                        self.functions
-                            .entry((module.name.clone(), decl.name.clone()))
-                            .or_insert(FuncInfo {
-                                module: module.name.clone(),
-                                decl,
-                            });
-                    }
-                    Item::Struct(decl) => {
-                        self.structs.entry(decl.name.clone()).or_insert(decl);
-                    }
-                    Item::Enum(decl) => {
-                        if !self.enums.contains_key(&decl.name) {
-                            let values = self.enum_member_values(module, decl);
-                            self.enums.insert(
-                                decl.name.clone(),
-                                EnumInfo { decl, values },
-                            );
-                        }
-                    }
-                    Item::GlobalLet(decl) => {
-                        self.record_global(
-                            module,
-                            &decl.name,
-                            Some(&decl.ty),
-                            &decl.value,
-                            decl.volatile,
-                        );
-                    }
-                    Item::GlobalConst(decl) => {
-                        self.record_global(module, &decl.name, Some(&decl.ty), &decl.value, false);
-                    }
-                    Item::Ffi(block) => {
-                        for signature in &block.decls {
-                            self.ffi_functions
-                                .entry((module.name.clone(), signature.name.clone()))
-                                .or_insert(signature);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-        }
+        let functions = self.declarations.functions.keys().map(|id| (&id.module, &id.name));
+        let globals = self.declarations.globals.keys().map(|id| (&id.module, &id.name));
+        self.user_symbols = functions
+            .chain(globals)
+            .map(|(module, name)| format!("cl_{}_{name}", mangle_module(module)))
+            .collect();
         self.collect_reserved_symbols();
         self.collect_generated_symbols();
         self.assign_instance_symbols();
         self.check_ffi_collisions();
+    }
+
+    /// The first declaration of every `ffi` function, by module and name, with
+    /// whether the standard library makes it.
+    fn ffi_functions(&self) -> impl Iterator<Item = (&'a ir::FfiDecl, bool)> + 'a {
+        let declarations = self.declarations;
+        declarations.ffi_index.values().map(move |&at| {
+            let decl = &declarations.ffi[at];
+            (decl, declarations.module(&decl.id.module).is_some_and(|module| module.embedded))
+        })
     }
 
     /// Rejects a user `ffi` declaration that would redeclare a runtime symbol
@@ -209,62 +161,53 @@ impl<'a> Emitter<'a> {
     /// too: the keyword cannot name a function, and the macro would expand
     /// the emitted prototype. Report it at the declaration instead.
     pub(super) fn check_ffi_collisions(&mut self) {
-        let mut embedded: BTreeMap<String, String> = BTreeMap::new();
-        for ((module, _), signature) in &self.ffi_functions {
-            if self
-                .modules
-                .modules()
-                .get(module)
-                .is_some_and(|found| found.embedded)
-            {
-                embedded.insert(signature.name.clone(), self.ffi_signature(signature));
+        let mut embedded: BTreeMap<&str, String> = BTreeMap::new();
+        for (decl, library) in self.ffi_functions() {
+            if library {
+                embedded.insert(&decl.id.name, self.ffi_signature(decl));
             }
         }
         let mut conflicts = Vec::new();
-        for ((module, _), signature) in &self.ffi_functions {
-            if self
-                .modules
-                .modules()
-                .get(module)
-                .is_none_or(|found| found.embedded)
-            {
+        for (decl, library) in self.ffi_functions() {
+            if library {
                 continue;
             }
+            let name = decl.id.name.as_str();
             // A clash with the runtime or an embedded module is cured by
             // importing that module; a clash with a symbol the compiler
             // generates for this program is not, so the help names the cause.
             // A keyword the profile's compilers reserve, or a macro its
             // headers define, breaks the emitted prototype, so each is a
             // clash of its own.
-            let cause = if let Some(expected) = embedded.get(&signature.name) {
-                (*expected != self.ffi_signature(signature)).then_some(RUNTIME_CLASH_HELP)
-            } else if self.is_module_initializer(&signature.name) {
+            let cause = if let Some(expected) = embedded.get(name) {
+                (*expected != self.ffi_signature(decl)).then_some(RUNTIME_CLASH_HELP)
+            } else if self.is_module_initializer(name) {
                 Some(GENERATED_CLASH_HELP)
-            } else if self.reserved_symbols.contains(&signature.name) {
+            } else if self.reserved_symbols.contains(name) {
                 Some(RUNTIME_CLASH_HELP)
-            } else if is_reserved_word(&signature.name, self.profile) {
+            } else if is_reserved_word(name, self.profile) {
                 Some(RESERVED_WORD_HELP)
-            } else if is_header_macro(&signature.name, self.profile) {
+            } else if is_header_macro(name, self.profile) {
                 Some(HEADER_MACRO_HELP)
-            } else if is_header_declaration(&signature.name, self.profile) {
+            } else if is_header_declaration(name, self.profile) {
                 Some(HEADER_DECLARATION_HELP)
-            } else if self.mismatches_builtin(signature) {
+            } else if self.mismatches_builtin(decl) {
                 Some(BUILTIN_MISMATCH_HELP)
-            } else if self.is_emitted_symbol(&signature.name) {
+            } else if self.is_emitted_symbol(name) {
                 Some(GENERATED_CLASH_HELP)
             } else {
                 None
             };
             if let Some(help) = cause {
-                conflicts.push((module.clone(), signature.name.clone(), signature.name_span, help));
+                conflicts.push((decl, help));
             }
         }
-        for (module, name, span, help) in conflicts {
+        for (decl, help) in conflicts {
             self.reports.push(
                 clc_front::backend::diag::Diagnostic::error(
                     "E11101",
-                    format!("duplicate declaration of '{name}' in module '{module}'"),
-                    span,
+                    format!("duplicate declaration of '{}' in module '{}'", decl.id.name, decl.id.module),
+                    decl.name_span,
                 )
                 .with_help(help),
             );
@@ -273,22 +216,18 @@ impl<'a> Emitter<'a> {
 
     /// True when a GCC compile leg of the profile has a built-in function of
     /// the binding's name whose type differs from the binding's prototype.
-    pub(super) fn mismatches_builtin(&self, signature: &clc_front::backend::ast::FuncSignature) -> bool {
-        let returns = self.ffi_c_type(&resolve_ty(&signature.returns, &[], self.types.table));
-        let params: Vec<String> = signature
-            .params
-            .iter()
-            .map(|param| self.ffi_c_type(&resolve_ty(&param.ty, &[], self.types.table)))
-            .collect();
-        mismatches_builtin(&signature.name, &returns, &params, self.profile)
+    pub(super) fn mismatches_builtin(&self, decl: &ir::FfiDecl) -> bool {
+        let returns = self.ffi_c_type(&decl.returns);
+        let params: Vec<String> = decl.params.iter().map(|param| self.ffi_c_type(&param.ty)).collect();
+        mismatches_builtin(&decl.id.name, &returns, &params, self.profile)
     }
 
     /// True when `symbol` is the generated initializer `cl_init_<module>` of
     /// one of the program's modules.
     pub(super) fn is_module_initializer(&self, symbol: &str) -> bool {
-        self.modules
-            .modules()
-            .values()
+        self.declarations
+            .modules
+            .iter()
             .any(|module| symbol == format!("cl_init_{}", mangle_module(&module.name)))
     }
 
@@ -304,22 +243,16 @@ impl<'a> Emitter<'a> {
             crate::shim::shim(self.profile),
             crate::shim::shim_suffix(self.profile)
         ));
-        for module in self.modules.modules().values() {
+        for module in &self.declarations.modules {
             self.reserved_symbols
                 .insert(format!("cl_init_{}", mangle_module(&module.name)));
         }
-        for ((module, _), signature) in &self.ffi_functions {
-            if self
-                .modules
-                .modules()
-                .get(module)
-                .is_some_and(|found| found.embedded)
-            {
-                self.reserved_symbols.insert(signature.name.clone());
+        for (decl, library) in self.ffi_functions() {
+            if library {
+                self.reserved_symbols.insert(decl.id.name.clone());
             }
         }
     }
-
 
     /// Assigns every generic instance its C symbol, in monomorphization order.
     ///
@@ -417,10 +350,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn is_taken_symbol(&self, symbol: &str) -> bool {
         self.is_emitted_symbol(symbol)
             || self.user_symbols.contains(symbol)
-            || self
-                .ffi_functions
-                .values()
-                .any(|signature| signature.name == symbol)
+            || self.declarations.ffi_index.keys().any(|id| id.name == symbol)
     }
 
     /// True for an exact symbol the unit defines apart from the user's own
@@ -435,58 +365,6 @@ impl<'a> Emitter<'a> {
             || FIXED_PRELUDE_HELPERS.contains(&symbol)
             || self.generated_symbols.contains(symbol)
             || self.instance_symbol_set.contains(symbol)
-    }
-    /// The folded value of every member of `decl`, in declaration order.
-    ///
-    /// The sequence is folded with the declaring module's folder. The checker
-    /// already rejected a non-constant or out-of-range member; the literal
-    /// fallback keeps emission total if it is reached through a diagnostic
-    /// path.
-    pub(super) fn enum_member_values(&self, module: &Module, decl: &EnumDecl) -> Vec<(String, i128)> {
-        let mut folder = self.program.consts(module);
-        if let Some(values) = folder.enum_member_values(&decl.name) {
-            return values;
-        }
-        let mut next: i128 = 0;
-        decl.members
-            .iter()
-            .map(|member| {
-                let value = member
-                    .value
-                    .as_ref()
-                    .and_then(clc_front::backend::types::int_literal_value)
-                    .unwrap_or(next);
-                next = value + 1;
-                (member.name.clone(), value)
-            })
-            .collect()
-    }
-
-    pub(super) fn record_global(
-        &mut self,
-        module: &Module,
-        name: &str,
-        declared: Option<&Type>,
-        init: &'a Expr,
-        volatile: bool,
-    ) {
-        self.user_symbols.insert(format!(
-            "cl_{}_{}",
-            mangle_module(&module.name),
-            name
-        ));
-        let ty = declared
-            .map(|ty| resolve_ty_folded(ty, &[], self.types.table, module, self.modules))
-            .or_else(|| self.expr_type(init))
-            .unwrap_or_else(Ty::unknown);
-        self.globals
-            .entry(ir::GlobalId::new(&module.name, name))
-            .or_insert(GlobalInfo {
-                module: module.name.clone(),
-                name: name.to_owned(),
-                ty,
-                volatile,
-            });
     }
 
     /// Runs the emission phases in order.

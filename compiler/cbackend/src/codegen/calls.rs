@@ -74,7 +74,7 @@ impl Emitter<'_> {
                 self.instance_param_types(callee, type_args),
             ),
         };
-        let user_call = !ffi_abi && self.resolve_function(callee).is_some();
+        let user_call = !ffi_abi && self.called_function(callee).is_some();
         // A declared callee passes each argument the way its prepared body
         // takes the formal, so the call and the prototype agree.
         let callee_forms = if func_ty.is_none() && user_call {
@@ -211,12 +211,12 @@ impl Emitter<'_> {
     /// declared function's own, or, with type arguments, the instance's they
     /// name.
     fn callee_parameter_forms(&self, callee: &str, type_args: &[Ty]) -> Option<&[ParameterForm]> {
-        let info = self.resolve_function(callee)?;
+        let decl = self.called_function(callee)?;
         let plan = if type_args.is_empty() {
-            self.declared_plan(&info.module, &info.decl.name)?
+            self.declared_plan(&decl.id)?
         } else {
             let key: Vec<String> = type_args.iter().map(type_key).collect();
-            self.instance_plan(&info.decl.name, &key.join("_"))?
+            self.instance_plan(&decl.id.name, &key.join("_"))?
         };
         Some(plan.parameter_forms())
     }

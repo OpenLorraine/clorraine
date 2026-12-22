@@ -264,7 +264,9 @@ pub fn run(args: Vec<String>) -> i32 {
                     panic!("internal compiler error: {violation}");
                 }
             }
-            let lowered = crate::backend::Lowered::new(loaded, sema, ownership, &analyzed.sources);
+            // The backend reads declarations and names from records alone.
+            let declarations = crate::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
+            let lowered = crate::backend::Lowered::new(ownership, &declarations, &analyzed.sources);
             // The emitter writes the prepared bodies, in their order, with
             // their concrete types, planned parameter forms and planned
             // ownership operations.

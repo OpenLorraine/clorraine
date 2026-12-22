@@ -6,7 +6,7 @@ use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{declarator, function_declarator};
-use super::super::{sanitize_identifier, Emitter, FuncInfo};
+use super::super::{sanitize_identifier, Emitter};
 
 /// The C name of a lifted lambda's environment struct, for the enclosing
 /// instance `key` (none for a shared emission).
@@ -21,7 +21,7 @@ fn env_struct_name(site: usize, key: Option<&str>) -> String {
     }
 }
 use super::super::plan::releases_place;
-use super::unread::{frame_bytes, unread_locals};
+use super::unread::unread_locals;
 impl<'a> Emitter<'a> {
     // -- function emission ---------------------------------------------------
 
@@ -31,7 +31,7 @@ impl<'a> Emitter<'a> {
     /// The body carries the lowered graph, the instance's substitution and
     /// symbol key (none for a non-generic function) and the concrete types of
     /// its parameters, return, locals and temporaries.
-    pub(in crate::codegen) fn emit_function(&mut self, info: &FuncInfo<'a>, body: &'a ConcreteBody, plan: &'a BodyPlan) {
+    pub(in crate::codegen) fn emit_function(&mut self, decl: &'a ir::FunctionDecl, body: &'a ConcreteBody, plan: &'a BodyPlan) {
         self.subst = body.substitution().clone();
         self.instance_key = body.key().map(str::to_owned);
         self.used_names.clear();
@@ -62,7 +62,7 @@ impl<'a> Emitter<'a> {
         self.body = Some(body);
         self.body_plan = Some(plan);
         self.sites = ir::SiteIndex::of(function);
-        self.current_module = info.module.clone();
+        self.current_module = decl.id.module.clone();
         self.return_ty = body.return_type().clone();
         // A by-value fixed-array return is written into the hidden trailing
         // out-parameter, so the caller's destination is the result variable on
@@ -89,16 +89,16 @@ impl<'a> Emitter<'a> {
         if has_cleanup && !self.return_ty.is_void() {
             self.result_var = Some("__cl_ret".to_owned());
         }
-        self.check_stack_frame(function, body, info.decl.name_span);
+        self.check_stack_frame(function, body, decl.name_span);
 
         let symbol = match body.key() {
-            Some(key) => self.instance_symbol(&info.decl.name, key),
-            None => self.function_symbol(&info.module, &info.decl.name),
+            Some(key) => self.instance_symbol(&decl.id.name, key),
+            None => self.function_symbol(&decl.id),
         };
-        let signature = self.signature_with_symbol(&info.module, info.decl, &self.subst, Some(plan.parameter_forms()), &symbol);
+        let signature = self.signature_with_symbol(decl, &self.subst, Some(plan.parameter_forms()), &symbol);
         // The header and the hoisted declarations belong to the `func` line;
         // the body's statements map their own lines.
-        self.emit_line_directive(info.decl.span);
+        self.emit_line_directive(decl.span);
         self.push(&signature);
         self.push("{");
         self.emit_local_declarations(function, body);
@@ -380,13 +380,10 @@ impl<'a> Emitter<'a> {
 
     /// Reports W10004 when the summed frame of the function is too large.
     ///
-    /// Every local, parameter, and temporary contributes its exact size, as
-    /// the prepared body types the frame; one whose size the type table does
-    /// not model is left out rather than guessed, so it cannot hide the rest
-    /// of the frame.
+    /// The prepared body sums its parameters, locals and temporaries.
     pub(in crate::codegen) fn check_stack_frame(&mut self, function: &'a ir::Function, body: &ConcreteBody, span: clc_front::backend::span::Span) {
         let limit = self.profile.stack_frame_limit();
-        let total = frame_bytes(body.frame_types().into_iter().map(|ty| self.types.size_of(ty)));
+        let total = body.frame_bytes();
         if total > limit {
             self.warn(
                 "W10004",

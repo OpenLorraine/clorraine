@@ -1,0 +1,277 @@
+//! Records what each written name of the lowered bodies stands for.
+//!
+//! The lowered graphs name callees and dotted values as the program wrote
+//! them. This walk visits every such name once per module and records every
+//! declaration it may stand for, so the C backend never searches modules or
+//! imports. The search order is part of the emitted C: a name that two
+//! declarations could answer must keep the answer it has.
+
+use std::collections::BTreeMap;
+
+use super::actions::ActionPlan;
+use super::concrete::{for_each_operand, ConcreteProgram};
+use super::decls::{Callee, Declarations, FfiId, FunctionId, Resolutions, ValueName};
+use super::{Function, GlobalId, Statement, Value, ValueKind};
+use crate::load::Loaded;
+use crate::own::OwnershipOutput;
+use crate::types::TyKind;
+
+/// Fills `declarations.resolutions` with the names of every lowered body, of
+/// every module initializer and of the conditions the plan checks.
+pub(super) fn collect(
+    declarations: &mut Declarations,
+    loaded: &Loaded,
+    ownership: &OwnershipOutput,
+    concrete: &ConcreteProgram,
+    plan: &ActionPlan,
+) {
+    let names = Names::new(declarations, loaded);
+    let mut resolved: BTreeMap<String, Resolutions> = BTreeMap::new();
+    for function in ownership.functions.iter().chain(ownership.initializer_functions.values()) {
+        let table = resolved.entry(function.module.clone()).or_default();
+        names.graph(function, table);
+    }
+    for (module, function) in &ownership.initializer_functions {
+        // An initializer's names are read in the module it initializes.
+        if *module != function.module {
+            names.graph(function, resolved.entry(module.clone()).or_default());
+        }
+    }
+    let bodies = concrete.bodies().iter().map(|body| &ownership.functions[body.function()].module).zip(plan.bodies());
+    for (module, plan) in bodies.chain(plan.initializer_bodies()) {
+        let table = resolved.entry(module.clone()).or_default();
+        for condition in plan.check_conditions() {
+            names.value(module, condition, table);
+        }
+        for callee in plan.box_alloc_callees() {
+            names.callee(module, callee, table);
+        }
+    }
+    // A hook call is written as a call of its wrapper, which passes its
+    // arguments the way the wrapped `ffi` function takes them.
+    for hook in &ownership.hook_wrappers {
+        for (module, table) in &mut resolved {
+            if table.callees.contains_key(&hook.name) {
+                names.callee(module, &hook.callee, table);
+            }
+        }
+    }
+    declarations.resolutions = resolved;
+}
+
+/// The program's declarations indexed for the name searches.
+pub(super) struct Names<'a> {
+    declarations: &'a Declarations,
+    loaded: &'a Loaded,
+    /// The functions of each simple name.
+    functions: BTreeMap<&'a str, Vec<&'a FunctionId>>,
+    /// The `ffi` functions of each simple name.
+    ffi: BTreeMap<&'a str, Vec<&'a FfiId>>,
+    /// The module-level bindings of each simple name, by module.
+    globals: BTreeMap<&'a str, Vec<&'a GlobalId>>,
+}
+
+impl<'a> Names<'a> {
+    /// Indexes the collected declarations by simple name.
+    pub(super) fn new(declarations: &'a Declarations, loaded: &'a Loaded) -> Self {
+        let mut functions: BTreeMap<&str, Vec<&FunctionId>> = BTreeMap::new();
+        for id in declarations.functions.keys() {
+            functions.entry(&id.name).or_default().push(id);
+        }
+        let mut ffi: BTreeMap<&str, Vec<&FfiId>> = BTreeMap::new();
+        for id in declarations.ffi_index.keys() {
+            ffi.entry(&id.name).or_default().push(id);
+        }
+        let mut globals: BTreeMap<&str, Vec<&GlobalId>> = BTreeMap::new();
+        for id in declarations.globals.keys() {
+            globals.entry(&id.name).or_default().push(id);
+        }
+        Self { declarations, loaded, functions, ffi, globals }
+    }
+
+    /// Records every callee and dotted value of one graph.
+    fn graph(&self, function: &Function, table: &mut Resolutions) {
+        let module = &function.module;
+        for block in &function.blocks {
+            for instr in &block.statements {
+                if let Statement::Call { callee, .. } = &instr.statement {
+                    self.callee(module, callee, table);
+                }
+            }
+        }
+        for_each_operand(function, |_, value| self.name_of(module, value, table));
+    }
+
+    /// Records the names of `value` and of its operands.
+    fn value(&self, module: &str, value: &Value, table: &mut Resolutions) {
+        self.name_of(module, value, table);
+        for child in super::concrete::value_children(value) {
+            self.value(module, child, table);
+        }
+    }
+
+    /// Records the name `value` itself carries, when it carries one.
+    fn name_of(&self, module: &str, value: &Value, table: &mut Resolutions) {
+        match &value.kind {
+            ValueKind::Call { callee, .. } => self.callee(module, callee, table),
+            ValueKind::Path(segments) => {
+                let name = segments.join(".");
+                if !table.values.contains_key(&name) {
+                    let resolved = self.value_name(module, segments);
+                    table.values.insert(name, resolved);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Records what a called name may stand for in `module`.
+    fn callee(&self, module: &str, name: &str, table: &mut Resolutions) {
+        if !table.callees.contains_key(name) {
+            let resolved = Callee {
+                global: self.func_global(module, name),
+                function: self.function(module, name),
+                ffi: self.ffi(module, name),
+            };
+            table.callees.insert(name.to_owned(), resolved);
+        }
+    }
+
+    /// The function a name stands for in `module`.
+    ///
+    /// A module-qualified name names its declaration exactly, with or without
+    /// an import, and a qualified name that reaches no function is a function
+    /// value, an intrinsic or a helper. Otherwise the module's own function
+    /// wins, then the one an import binds, under its original name; only then
+    /// is a unique function of that name elsewhere taken, and an ambiguous
+    /// name stands for none.
+    pub(super) fn function(&self, module: &str, name: &str) -> Option<FunctionId> {
+        let declared = |module: &str, name: &str| {
+            let id = FunctionId { module: module.to_owned(), name: name.to_owned() };
+            self.declarations.functions.contains_key(&id).then_some(id)
+        };
+        if let Some((module, simple)) = name.rsplit_once('.') {
+            return declared(module, simple);
+        }
+        declared(module, name)
+            .or_else(|| {
+                let binding = self.loaded.module(module)?.import(name)?;
+                declared(&binding.module, &binding.original)
+            })
+            .or_else(|| match self.functions.get(name)?.as_slice() {
+                [only] => Some((*only).clone()),
+                _ => None,
+            })
+    }
+
+    /// The `ffi` function a name stands for in `module`, searched like
+    /// [`Self::function`].
+    fn ffi(&self, module: &str, name: &str) -> Option<FfiId> {
+        let declared = |module: &str, name: &str| {
+            let id = FfiId { module: module.to_owned(), name: name.to_owned() };
+            self.declarations.ffi_index.contains_key(&id).then_some(id)
+        };
+        if let Some((module, simple)) = name.rsplit_once('.') {
+            return declared(module, simple);
+        }
+        declared(module, name)
+            .or_else(|| {
+                let binding = self.loaded.module(module)?.import(name)?;
+                declared(&binding.module, &binding.original)
+            })
+            .or_else(|| match self.ffi.get(name)?.as_slice() {
+                [only] => Some((*only).clone()),
+                _ => None,
+            })
+    }
+
+    /// True when `module` declares a function of this name or an import binds
+    /// the name to one, or when the name stands for an `ffi` function.
+    ///
+    /// A function of the same name elsewhere is not in scope, so it does not
+    /// displace a module-level binding.
+    fn function_in_scope(&self, module: &str, name: &str) -> bool {
+        let declares = |module: &str, name: &str| {
+            self.declarations.functions.contains_key(&FunctionId { module: module.to_owned(), name: name.to_owned() })
+        };
+        declares(module, name)
+            || self.ffi(module, name).is_some()
+            || self
+                .loaded
+                .module(module)
+                .and_then(|module| module.import(name))
+                .is_some_and(|binding| declares(&binding.module, &binding.original))
+    }
+
+    /// The module-level binding of a function type a called name stands for.
+    ///
+    /// A function in scope is the callee instead. A qualified name names the
+    /// binding exactly; a simple one prefers the calling module, and is taken
+    /// from another only when a single module declares such a binding.
+    fn func_global(&self, module: &str, name: &str) -> Option<GlobalId> {
+        if self.function_in_scope(module, name) {
+            return None;
+        }
+        let callable = |id: &GlobalId| self.declarations.globals.get(id).is_some_and(|decl| matches!(decl.ty.kind, TyKind::Func(_)));
+        if let Some((module, simple)) = name.rsplit_once('.') {
+            let id = GlobalId::new(module, simple);
+            return callable(&id).then_some(id);
+        }
+        let own = GlobalId::new(module, name);
+        if callable(&own) {
+            return Some(own);
+        }
+        let mut candidates = self.globals.get(name)?.iter().filter(|id| callable(id));
+        let only = candidates.next()?;
+        candidates.next().is_none().then(|| (*only).clone())
+    }
+
+    /// What a dotted name in a value position stands for in `module`.
+    ///
+    /// An enum name wins over everything. A function is a value only when it
+    /// is not generic. A module-level binding is found last.
+    fn value_name(&self, module: &str, segments: &[String]) -> ValueName {
+        let Some((first, rest)) = segments.split_first() else {
+            return ValueName::Unresolved;
+        };
+        if let Some(decl) = self.declarations.enums.get(first) {
+            let member = rest.join(".");
+            let value = decl.members.iter().find(|(name, _)| *name == member).map(|(_, value)| *value);
+            return ValueName::Enum { name: first.clone(), value };
+        }
+        if let Some(id) = self.function(module, &segments.join(".")) {
+            if self.declarations.functions[&id].type_params.is_empty() {
+                return ValueName::Function(id);
+            }
+        }
+        match self.global_path(module, segments) {
+            Some((id, fields)) => ValueName::Global { id, fields },
+            None => ValueName::Unresolved,
+        }
+    }
+
+    /// The module-level binding a dotted name reaches, with the fields after
+    /// it.
+    ///
+    /// The leading segments may spell the declaring module; the longest such
+    /// prefix wins, also over a binding named like the first segment. A simple
+    /// head prefers the reading module and is taken from another only when a
+    /// single module declares it.
+    fn global_path(&self, module: &str, segments: &[String]) -> Option<(GlobalId, Vec<String>)> {
+        for split in (1..segments.len()).rev() {
+            let id = GlobalId::new(segments[..split].join("."), &segments[split]);
+            if self.declarations.globals.contains_key(&id) {
+                return Some((id, segments[split + 1..].to_vec()));
+            }
+        }
+        let (first, rest) = segments.split_first()?;
+        let own = GlobalId::new(module, first);
+        if self.declarations.globals.contains_key(&own) {
+            return Some((own, rest.to_vec()));
+        }
+        match self.globals.get(first.as_str())?.as_slice() {
+            [only] => Some(((*only).clone(), rest.to_vec())),
+            _ => None,
+        }
+    }
+}

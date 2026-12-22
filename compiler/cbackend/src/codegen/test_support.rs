@@ -1,35 +1,33 @@
 //! Wrappers over emitter internals for the `clc` crate's tests.
 //!
 //! Tests that drive the front-end pipeline, or build inputs the facade does
-//! not expose (a type table, hand-built IR), live in the `clc` crate. They
+//! not expose (hand-built IR), live in the `clc` crate. They
 //! reach the emitter only through these functions, which take facade views
 //! and return plain data, so no emitter type or method crosses the crate.
 
 use clc_front::backend::ir::{ParameterForms, PlanView, RecipeId, RecipeKind};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
-use clc_front::backend::{Lowered, Reports, Types};
+use clc_front::backend::{Lowered, Reports};
 
 use super::Emitter;
 
 /// The C type of `ty`.
-pub fn c_type(ty: &Ty, types: Types<'_>) -> String {
-    super::types::c_type(ty, spelling(types))
+pub fn c_type(ty: &Ty) -> String {
+    super::types::c_type(ty, UNPLANNED)
 }
 
 /// The C declaration of `name` with type `ty`.
-pub fn declarator(ty: &Ty, name: &str, types: Types<'_>) -> String {
-    super::types::declarator(ty, name, spelling(types))
+pub fn declarator(ty: &Ty, name: &str) -> String {
+    super::types::declarator(ty, name, UNPLANNED)
 }
 
 /// The forms of a program that lends no struct in place: these helpers spell
 /// types outside a planned program.
 static NO_FORMS: ParameterForms = ParameterForms::new();
 
-/// The spelling context of `types` outside a planned program.
-fn spelling(types: Types<'_>) -> super::types::Spelling<'_> {
-    super::types::Spelling { table: types, forms: &NO_FORMS }
-}
+/// The spelling context outside a planned program.
+const UNPLANNED: super::types::Spelling<'static> = super::types::Spelling { forms: &NO_FORMS };
 
 /// The expression form of the release `recipe` of `plan` for a value held
 /// in `place`, for each queried recipe; `None` where the recipe has none or
@@ -46,13 +44,9 @@ pub fn drop_expr_texts(
     recipes.iter().map(|recipe| emitter.release_expr_text(place, (*recipe)?)).collect()
 }
 
-/// The keys of the struct and fixed-array release helpers the program's
-/// ordinary or forced plan names.
-pub fn planned_drop_helpers(program: Lowered<'_>, profile: Profile, reports: Reports<'_>, forced: bool) -> (Vec<String>, Vec<String>) {
-    let Some(plan) = program.action_plan(forced) else {
-        return (Vec::new(), Vec::new());
-    };
-    let emitter = planned(program, plan.view(), profile, reports);
+/// The keys of the struct and fixed-array release helpers `plan` names.
+pub fn planned_drop_helpers(program: Lowered<'_>, plan: PlanView<'_>, profile: Profile, reports: Reports<'_>) -> (Vec<String>, Vec<String>) {
+    let emitter = planned(program, plan, profile, reports);
     let (structs, arrays) = emitter.planned_drop_helpers();
     (structs.into_iter().map(|(key, _)| key).collect(), arrays.into_iter().map(|(key, _)| key).collect())
 }

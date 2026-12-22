@@ -146,20 +146,13 @@ fn should_not_keep_retired_forms_order_rows_or_guard_fallbacks() {
         }
     }
     for count in [
-        "# count view printer 4",
         "# count view ir 4",
-        "# count constructor printer 1",
         "# count constructor ir 2",
-        "# count method printer 12",
         "# count method ir 11",
-        "# count function printer 17",
-        "# count function ir 4",
-        "# count raw printer 49",
-        "# count raw ir 102",
-        "# count variant printer 93",
-        "# count variant ir 228",
-        "# count member printer 200",
-        "# count member ir 464",
+        "# count function ir 17",
+        "# count raw ir 118",
+        "# count variant ir 232",
+        "# count member ir 530",
     ] {
         assert!(record.lines().any(|line| line == count), "missing facade count `{count}`");
     }

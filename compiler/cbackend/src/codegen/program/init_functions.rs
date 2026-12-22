@@ -10,18 +10,18 @@ impl<'a> Emitter<'a> {
         self.body = None;
         self.body_plan = None;
         self.sites = clc_front::backend::ir::SiteIndex::default();
-        for module_name in self.init_order() {
-            if let Some(function) = self.ownership.initializer_function(&module_name) {
-                self.emit_ir_init_function(&module_name, function);
+        for module_name in &self.declarations.init_order {
+            if let Some(function) = self.ownership.initializer_function(module_name) {
+                self.emit_ir_init_function(module_name, function);
             } else {
-                self.emit_empty_init_function(&module_name);
+                self.emit_empty_init_function(module_name);
             }
         }
     }
 
     /// Writes an empty initializer for a module with no module-level bindings.
     fn emit_empty_init_function(&mut self, module_name: &str) {
-        if let Some(span) = self.modules.module(module_name).map(|module| module.decl_span) {
+        if let Some(span) = self.declarations.module(module_name).map(|module| module.span) {
             self.emit_line_directive(span);
         }
         self.push(&format!(
@@ -36,7 +36,7 @@ impl<'a> Emitter<'a> {
     /// Writes an IR-lowered initializer body with the ordinary IR statement
     /// renderer.
     fn emit_ir_init_function(&mut self, module_name: &str, function: &'a clc_front::backend::ir::Function) {
-        if let Some(span) = self.modules.module(module_name).map(|module| module.decl_span) {
+        if let Some(span) = self.declarations.module(module_name).map(|module| module.span) {
             self.emit_line_directive(span);
         }
         self.push(&format!(

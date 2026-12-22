@@ -3,14 +3,14 @@
 use std::collections::BTreeSet;
 
 use clc_front::backend::ir::{
-    CallbackPlan, ConcreteBody, HookPlan, Origin,
+    self, CallbackPlan, ConcreteBody, HookPlan, Origin,
 };
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{
     c_type, mangle_module,
 };
-use super::super::{Emitter, FuncInfo};
+use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
     /// Writes every prepared body in the front end's order: user functions
@@ -19,15 +19,22 @@ impl<'a> Emitter<'a> {
     /// the body mentions a parameter).
     pub(in crate::codegen) fn emit_bodies(&mut self) {
         for (body, plan) in self.concrete.iter().zip(self.plans) {
-            match body.origin() {
-                Origin::Declared { module, name } | Origin::Instance { module, name, .. } => {
-                    let Some(decl) = self.functions.get(&(module.clone(), name.clone())).map(|info| info.decl) else {
-                        continue;
-                    };
-                    self.emit_function(&FuncInfo { module: module.clone(), decl }, body, plan);
-                }
-                Origin::Lifted { .. } => self.emit_lifted_function(body, plan),
+            if matches!(body.origin(), Origin::Lifted { .. }) {
+                self.emit_lifted_function(body, plan);
+            } else if let Some(decl) = self.origin_function(body.origin()) {
+                self.emit_function(decl, body, plan);
             }
+        }
+    }
+
+    /// The declaration a prepared body comes from; none for a lifted lambda.
+    pub(in crate::codegen) fn origin_function(&self, origin: &Origin) -> Option<&'a ir::FunctionDecl> {
+        match origin {
+            Origin::Declared { module, name } | Origin::Instance { module, name, .. } => {
+                let id = ir::FunctionId { module: module.clone(), name: name.clone() };
+                self.declarations.functions.get(&id)
+            }
+            Origin::Lifted { .. } => None,
         }
     }
 
@@ -297,14 +304,15 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes the `int main(void)` stub that runs inits then the user `main`.
-    pub(in crate::codegen) fn emit_entry_stub(&mut self) {        let inits: Vec<String> = self
-            .init_order()
-            .into_iter()
-            .map(|module| format!("    cl_init_{}();", mangle_module(&module)))
+    pub(in crate::codegen) fn emit_entry_stub(&mut self) {
+        let inits: Vec<String> = self
+            .declarations
+            .init_order
+            .iter()
+            .map(|module| format!("    cl_init_{}();", mangle_module(module)))
             .collect();
-        let main = self
-            .resolve_function("main")
-            .map(|info| self.function_symbol(&info.module, "main"));
+        let entry = self.declarations.entry.as_ref();
+        let main = entry.map(|entry| self.function_symbol(&entry.function));
         // A module-private function is emitted `static`, so a helper no caller
         // reaches would fail `-Wunused-function`. Referencing each private
         // function once from the entry stub keeps the definition used without
@@ -313,8 +321,8 @@ impl<'a> Emitter<'a> {
         // bare `(void)fn;` cast is flagged by vbcc as a no-effect statement.
         let references = self.private_function_references();
         // The entry stub stands for the program's `main` declaration.
-        if let Some(span) = self.resolve_function("main").map(|info| info.decl.span) {
-            self.emit_line_directive(span);
+        if let Some(entry) = entry {
+            self.emit_line_directive(entry.span);
         }
         self.push("int main(void)");
         self.push("{");
@@ -339,11 +347,11 @@ impl<'a> Emitter<'a> {
     /// linkage and never triggers the unused-function warning.
     pub(super) fn private_function_references(&self) -> Vec<String> {
         let mut symbols: Vec<String> = Vec::new();
-        for info in self.functions.values() {
-            if info.decl.exported || !info.decl.type_params.is_empty() {
+        for decl in self.declarations.functions.values() {
+            if decl.exported || !decl.type_params.is_empty() {
                 continue;
             }
-            symbols.push(self.function_symbol(&info.module, &info.decl.name));
+            symbols.push(self.function_symbol(&decl.id));
         }
         for (_, name, key) in self.instance_bodies() {
             symbols.push(self.instance_symbol(name, key));
@@ -391,7 +399,7 @@ impl<'a> Emitter<'a> {
 /// site and whether it captures.
 pub(in crate::codegen) struct LiftedEmission<'a> {
     /// The lifted function to write.
-    pub(in crate::codegen) function: &'a clc_front::backend::ir::Function,
+    pub(in crate::codegen) function: &'a ir::Function,
     /// The prepared body: the enclosing instance's key and substitution for
     /// a specialization (none for a shared emission) and the concrete types.
     pub(in crate::codegen) body: &'a ConcreteBody,

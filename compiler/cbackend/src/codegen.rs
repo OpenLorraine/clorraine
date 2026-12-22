@@ -1,8 +1,7 @@
 //! C code generation: the emitter for the single C99 translation unit.
 //!
-//! The emitter consumes the loaded program, the types the type stage computed,
-//! and the generic instantiations the ownership stage collected, and writes one
-//! C translation unit: a profile shim, the declaration surface, the generated
+//! The emitter consumes the declaration records, the lowered bodies with their
+//! concrete types, and the ownership plan, and writes one C translation unit: a profile shim, the declaration surface, the generated
 //! module initializers, the function bodies, and the `int main(void)` entry
 //! stub. Every emission decision is deterministic: the same source, profile,
 //! and flags produce byte-identical C.
@@ -13,11 +12,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ast::{EnumDecl, FuncDecl, StructDecl};
 use clc_front::backend::ir;
 use clc_front::backend::ir::{BodyPlan, ConcreteBody, ConcreteProgram, PlanView, SiteIndex};
 use clc_front::backend::profile::Profile;
-use clc_front::backend::{Lowered, Modules, Ownership, Reports, Sema, Sources};
+use clc_front::backend::{Lowered, Ownership, Reports, Sources};
 use clc_front::backend::types::Ty;
 
 use cleanup::Action;
@@ -35,7 +33,6 @@ mod drop;
 mod expr;
 mod function;
 mod helpers;
-mod init;
 mod names;
 mod plan;
 mod program;
@@ -51,39 +48,7 @@ pub mod test_support;
 pub use names::escape_c_name;
 pub(crate) use names::c_string_body;
 pub(crate) use names::{member_c_name, member_path, sanitize_identifier};
-pub(in crate::codegen) use names::{substitute_in, type_param_names};
-
-/// Everything the emitter needs about one function with a body.
-pub(super) struct FuncInfo<'a> {
-    /// Dotted module the function is declared in.
-    pub(super) module: String,
-    /// The declaration, including the body.
-    pub(super) decl: &'a FuncDecl,
-}
-
-/// Everything the emitter needs about one module-level binding.
-pub(super) struct GlobalInfo {
-    /// Dotted module the binding is declared in.
-    pub(super) module: String,
-    /// Binding name.
-    pub(super) name: String,
-    /// The checked type.
-    pub(super) ty: Ty,
-    /// True for a `volatile let`, which becomes a C `volatile` global.
-    pub(super) volatile: bool,
-}
-
-/// A user enum with its declaration.
-pub(super) struct EnumInfo<'a> {
-    /// The declaration.
-    pub(super) decl: &'a EnumDecl,
-    /// Each member's folded value, in declaration order.
-    ///
-    /// A member use is emitted as its value, never as a C macro: a macro named
-    /// `<Enum>_<Member>` would rewrite every later token of that spelling, a
-    /// header's own macro of the same name, a local, or another enum's member.
-    pub(super) values: Vec<(String, i128)>,
-}
+pub(in crate::codegen) use names::substitute_in;
 
 /// One cleanup activation that is currently emitting.
 ///
@@ -100,15 +65,10 @@ pub(super) struct CleanupFrame {
 
 /// The translation-unit emitter.
 pub(super) struct Emitter<'a> {
-    /// The checked and lowered program.
-    program: Lowered<'a>,
-    /// The loaded modules.
-    modules: Modules<'a>,
-    /// The type facts the type stage computed, with the program's planned
-    /// parameter forms.
+    /// The program's declarations and what its names stand for.
+    declarations: &'a ir::Declarations,
+    /// What a C type spelling reads: the program's planned parameter forms.
     types: Spelling<'a>,
-    /// The checker's per-expression records.
-    sema: Sema<'a>,
     /// The generic instantiations and lowered bodies the ownership stage built.
     ownership: Ownership<'a>,
     /// The source map, for `#line` paths and line numbers.
@@ -117,8 +77,6 @@ pub(super) struct Emitter<'a> {
     profile: Profile,
     /// The output buffer.
     out: String,
-    /// User functions keyed by `(module, name)`.
-    functions: BTreeMap<(String, String), FuncInfo<'a>>,
     /// C identifiers the profile runtime and generated helpers already use.
     ///
     /// A user declaration normally emits `cl_<module>_<name>`. When that
@@ -153,20 +111,8 @@ pub(super) struct Emitter<'a> {
     instance_symbols: BTreeMap<(String, String), String>,
     /// The values of [`Self::instance_symbols`], for the exact-set checks.
     instance_symbol_set: BTreeSet<String>,
-    /// `ffi` signatures keyed by their declaring module and name.
-    ///
-    /// The module is part of the key so a module-qualified call reaches that
-    /// module's declaration; a simple name still resolves through the caller's
-    /// module, its imports, or a unique declaration elsewhere.
-    ffi_functions: BTreeMap<(String, String), &'a clc_front::backend::ast::FuncSignature>,
     /// The module of the body currently being emitted, for call resolution.
     pub(super) current_module: String,
-    /// Module-level bindings keyed by their module and simple name.
-    globals: BTreeMap<ir::GlobalId, GlobalInfo>,
-    /// User structs keyed by name.
-    structs: BTreeMap<String, &'a StructDecl>,
-    /// User enums keyed by name.
-    enums: BTreeMap<String, EnumInfo<'a>>,
     /// Generic type-parameter substitutions active while a body is emitted.
     pub(super) subst: BTreeMap<String, Ty>,
     /// The enclosing instance key active while a body is emitted.
@@ -187,13 +133,13 @@ pub(super) struct Emitter<'a> {
     plans: &'a [BodyPlan],
     /// The position of each declared function's prepared body, by module and
     /// name.
-    declared_bodies: BTreeMap<(String, String), usize>,
+    declared_bodies: BTreeMap<ir::FunctionId, usize>,
     /// The position of each generic instance's prepared body, by declared
     /// name and symbol key.
     instance_bodies: BTreeMap<(String, String), usize>,
     /// The lowered graph of each declared or generic function the prepared
     /// program writes, by module and name: the first prepared body wins.
-    body_graphs: BTreeMap<(String, String), usize>,
+    body_graphs: BTreeMap<ir::FunctionId, usize>,
     /// The plan of the prepared body last opened: its parameter forms and
     /// hidden result.
     pub(super) body_plan: Option<&'a BodyPlan>,
@@ -418,10 +364,11 @@ impl<'a> Emitter<'a> {
     /// exact helper set comes from what the program will emit.
     fn collect_generated_symbols(&mut self) {
         self.generic_prefixes = self
+            .declarations
             .functions
             .values()
-            .filter(|info| !info.decl.type_params.is_empty())
-            .map(|info| format!("cl_{}__", info.decl.name))
+            .filter(|decl| !decl.type_params.is_empty())
+            .map(|decl| format!("cl_{}__", decl.id.name))
             .collect();
         self.generated_symbols = self.generated_helper_symbols();
     }

@@ -2,8 +2,8 @@
 //!
 //! The mapping is the codegen contract table: fixed-width typedefs, view
 //! structs, contract-table handle types, user aggregates, and the FFI ABI. The
-//! functions here are pure spellings: the type table and the program's
-//! planned parameter forms are passed in, so a function type spells each
+//! functions here are pure spellings: the program's planned parameter forms are
+//! passed in, so a function type spells each
 //! parameter the way the named-function ABI passes it, and no function
 //! touches the output buffer.
 
@@ -12,29 +12,17 @@ use std::collections::BTreeMap;
 use crate::abi;
 use clc_front::backend::ast::ScalarType;
 use clc_front::backend::ir::{ParameterForm, ParameterForms};
-use clc_front::backend::Types;
 use clc_front::backend::types::{contains_param, ClosureTy, Ty, TyKind};
 
 pub(super) use clc_front::backend::types::{type_key, view_element};
 
-/// The type facts a C spelling reads: the type table, and the planned
-/// passing form of every formal the program spells, so a function-pointer
-/// type passes each parameter exactly as a named function of that signature
-/// does.
+/// What a C spelling reads beside the type itself: the planned passing form of
+/// every formal the program spells, so a function-pointer type passes each
+/// parameter exactly as a named function of that signature does.
 #[derive(Clone, Copy)]
 pub(super) struct Spelling<'a> {
-    /// The type table.
-    pub(super) table: Types<'a>,
     /// The program's planned parameter forms.
     pub(super) forms: &'a ParameterForms,
-}
-
-impl<'a> std::ops::Deref for Spelling<'a> {
-    type Target = Types<'a>;
-
-    fn deref(&self) -> &Types<'a> {
-        &self.table
-    }
 }
 
 /// Replaces the dots of a dotted module path with underscores.

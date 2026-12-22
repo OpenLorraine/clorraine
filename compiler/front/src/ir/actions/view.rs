@@ -158,24 +158,9 @@ impl<'a> HelperRef<'a> {
     }
 }
 
-/// A plan the backend's test support made itself, read through its view.
-pub struct OwnedPlan(ActionPlan);
-
-impl OwnedPlan {
-    /// The plan's view.
-    pub fn view(&self) -> PlanView<'_> {
-        PlanView(&self.0)
-    }
-}
-
 impl ActionPlan {
     /// The view the backend reads the plan through.
     pub fn for_backend(&self) -> PlanView<'_> {
         PlanView(self)
-    }
-
-    /// The plan, owned by a holder whose view the backend reads.
-    pub fn into_owned_view(self) -> OwnedPlan {
-        OwnedPlan(self)
     }
 }

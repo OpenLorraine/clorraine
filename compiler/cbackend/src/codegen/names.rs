@@ -2,7 +2,6 @@
 
 use std::collections::BTreeMap;
 
-use clc_front::backend::ast::FuncDecl;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 
@@ -11,11 +10,6 @@ pub(crate) use crate::codegen::ctree::print::c_string_body;
 /// Applies a substitution to a type.
 pub(super) fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {
     clc_front::backend::types::substitute(ty, subst)
-}
-
-/// The type-parameter names of a declaration.
-pub(super) fn type_param_names(decl: &FuncDecl) -> Vec<String> {
-    decl.type_params.iter().map(|param| param.name.clone()).collect()
 }
 
 /// Turns a name into the bytes of a C identifier.

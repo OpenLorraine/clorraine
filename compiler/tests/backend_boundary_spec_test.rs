@@ -207,7 +207,6 @@ const OPERATORS: [&str; 5] = ["AssignOp", "BinaryOp", "Mode", "ScalarType", "Una
 /// module, checker record or constant folder, no resolver of a written type,
 /// and no syntax tree.
 #[test]
-#[ignore = "needs the declaration and resolution records the backend will read"]
 fn should_offer_the_backend_no_front_end_lookup() {
     let record = read("compiler/front/src/backend/ALLOWLIST");
     let rows: Vec<(&str, &str)> = record

@@ -454,7 +454,7 @@ impl<'a> Emitter<'a> {
                     c_name
                 }
             }
-            PlaceBase::Global(id) => self.global_symbol(&id.module, &id.name),
+            PlaceBase::Global(id) => self.global_symbol(id),
             PlaceBase::Temp(id) => format!("__cl_tmp{id}"),
             // A capture is reached through the lifted function's environment
             // parameter, which is always named `__env`. A pointer field is
@@ -497,6 +497,7 @@ impl<'a> Emitter<'a> {
                 .map(|param| param.ty.clone())
                 .unwrap_or_else(Ty::unknown),
             PlaceBase::Global(id) => self
+                .declarations
                 .globals
                 .get(id)
                 .map(|global| global.ty.clone())
@@ -526,7 +527,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn field_type(&self, base: &Ty, field: &str) -> Ty {
         match &base.kind {
             TyKind::Struct(..) => self
-                .types
+                .declarations
                 .instance_field(base, field)
                 .map(|declared| self.substitute(&declared))
                 .unwrap_or_else(Ty::unknown),

@@ -1,54 +1,37 @@
 //! The C backend's view of the front end.
 //!
 //! The emitter reaches the front end only through this module: view types
-//! over the front-end outputs with named accessors, the plain data items it
-//! reads, and wrappers around the front-end functions it calls. Every name
-//! here is listed in `backend/ALLOWLIST`, which a test keeps exact, so the
-//! backend's reach is visible and only shrinks as later work moves decisions
-//! into the IR. Types that decide drops, order or lowering (the type table,
-//! the constant folder) are reached only through views.
-
-use std::collections::BTreeMap;
+//! over the front-end outputs with named accessors, and the plain data items it
+//! reads. Every name here is listed in `backend/ALLOWLIST`, which a test keeps
+//! exact, so the backend's reach is visible. Declarations, types and names are
+//! read from records; the type table, the modules and the syntax tree are not
+//! offered at all.
 
 use crate::diag::Diagnostics;
-use crate::load::Loaded;
 use crate::own::OwnershipOutput;
-use crate::sema::SemaOutput;
 use crate::span::SourceMap;
 
 /// Everything the backend reads about one checked and lowered program.
 #[derive(Clone, Copy)]
 pub struct Lowered<'a> {
-    loaded: &'a Loaded,
-    sema: &'a SemaOutput,
     ownership: &'a OwnershipOutput,
+    declarations: &'a crate::ir::decls::Declarations,
     sources: &'a SourceMap,
 }
 
 impl<'a> Lowered<'a> {
     /// Wraps the front-end outputs the driver hands to the backend.
     pub fn new(
-        loaded: &'a Loaded,
-        sema: &'a SemaOutput,
         ownership: &'a OwnershipOutput,
+        declarations: &'a crate::ir::decls::Declarations,
         sources: &'a SourceMap,
     ) -> Self {
-        Self { loaded, sema, ownership, sources }
+        Self { ownership, declarations, sources }
     }
 
-    /// The type facts.
-    pub fn types(&self) -> Types<'a> {
-        Types(&self.sema.table)
-    }
-
-    /// The loaded modules and their declarations.
-    pub fn modules(&self) -> Modules<'a> {
-        Modules(self.loaded)
-    }
-
-    /// The checker's records the backend reads.
-    pub fn sema(&self) -> Sema<'a> {
-        Sema(self.sema)
+    /// The program's declarations and what its names stand for.
+    pub fn declarations(&self) -> &'a ir::Declarations {
+        self.declarations
     }
 
     /// The lowered functions and the instantiation set.
@@ -60,34 +43,7 @@ impl<'a> Lowered<'a> {
     pub fn sources(&self) -> Sources<'a> {
         Sources(self.sources)
     }
-
-    /// The program prepared and planned with the ordinary or, when `forced`
-    /// is set, the forced helper inventory, for the backend's test support,
-    /// which spells releases without the driver; `None` when preparation or
-    /// planning fails.
-    pub fn action_plan(&self, forced: bool) -> Option<ir::OwnedPlan> {
-        let program = crate::ir::concrete::prepare(self.loaded, self.sema, self.ownership).ok()?;
-        crate::ir::actions::plan(self.loaded, self.sema, self.ownership, &program, forced).ok().map(crate::ir::actions::ActionPlan::into_owned_view)
-    }
-
-    /// A constant folder for declarations of `module`.
-    pub fn consts(&self, module: &'a load::Module) -> Consts<'a> {
-        let folder = crate::consts::ConstFolder::new(&self.sema.table, module, self.loaded);
-        Consts(folder.sharing(std::rc::Rc::clone(&self.sema.const_results)))
-    }
 }
-
-/// The type facts the backend asks about.
-#[derive(Clone, Copy)]
-pub struct Types<'a>(&'a crate::types::TypeTable);
-
-/// The loaded modules.
-#[derive(Clone, Copy)]
-pub struct Modules<'a>(&'a Loaded);
-
-/// The checker's records.
-#[derive(Clone, Copy)]
-pub struct Sema<'a>(&'a SemaOutput);
 
 /// The ownership stage's output.
 #[derive(Clone, Copy)]
@@ -97,12 +53,8 @@ pub struct Ownership<'a>(&'a OwnershipOutput);
 #[derive(Clone, Copy)]
 pub struct Sources<'a>(&'a SourceMap);
 
-/// A constant folder.
-pub struct Consts<'a>(crate::consts::ConstFolder<'a>);
-
 /// Where the backend reports its diagnostics.
 pub struct Reports<'a>(&'a mut Diagnostics);
-
 
 impl<'a> Reports<'a> {
     /// Wraps the diagnostics the driver collects.
@@ -113,18 +65,6 @@ impl<'a> Reports<'a> {
     /// Reports one diagnostic.
     pub fn push(&mut self, diagnostic: diag::Diagnostic) {
         self.0.push(diagnostic);
-    }
-}
-
-impl<'a> Modules<'a> {
-    /// The module named `name`.
-    pub fn module(&self, name: &str) -> Option<&'a load::Module> {
-        self.0.module(name)
-    }
-
-    /// Every loaded module by name.
-    pub fn modules(&self) -> &'a BTreeMap<String, load::Module> {
-        &self.0.modules
     }
 }
 
@@ -156,13 +96,6 @@ impl<'a> Ownership<'a> {
     }
 }
 
-impl<'a> Sema<'a> {
-    /// The checked type of each expression, by expression address.
-    pub fn expr_types(&self) -> &'a std::collections::HashMap<usize, types::Ty> {
-        &self.0.expr_types
-    }
-}
-
 impl<'a> Sources<'a> {
     /// The path of source file `id`.
     pub fn path(&self, id: span::FileId) -> &'a str {
@@ -175,92 +108,12 @@ impl<'a> Sources<'a> {
     }
 }
 
-impl<'a> Consts<'a> {
-    /// The values of the members of enum `enum_name`.
-    pub fn enum_member_values(&mut self, enum_name: &str) -> Option<Vec<(String, i128)>> {
-        self.0.enum_member_values(enum_name)
-    }
-}
-
-impl<'a> Types<'a> {
-    /// Wraps a type table, for tests of the backend's type spelling; the
-    /// driver builds `Lowered`, which makes its own.
-    pub fn new(table: &'a crate::types::TypeTable) -> Self {
-        Self(table)
-    }
-
-    /// The fields of struct `name`.
-    pub fn struct_fields(&self, name: &str) -> Option<&'a [(String, types::Ty)]> {
-        self.0.struct_fields(name)
-    }
-
-    /// The size of `ty` in bytes, when known.
-    pub fn size_of(&self, ty: &types::Ty) -> Option<usize> {
-        self.0.size_of(ty)
-    }
-
-    /// The type of field `field` of an instance of `base`.
-    pub fn instance_field(&self, base: &types::Ty, field: &str) -> Option<types::Ty> {
-        self.0.instance_field(base, field)
-    }
-
-    /// The backing scalar of enum `name`.
-    pub fn enum_backing(&self, name: &str) -> Option<&'a types::Ty> {
-        self.0.enum_backing(name)
-    }
-
-
-}
-
-/// Syntax the backend reads from declarations and initializers.
+/// The operators and scalar words the IR is written with.
 pub mod ast {
-    pub use crate::ast::Arg;
-    pub use crate::ops::AssignOp;
     pub use crate::ops::BinaryOp;
-    pub use crate::ast::Block;
-    pub use crate::ast::CallableBound;
-    pub use crate::ast::Capture;
-    pub use crate::ast::ConstStmt;
-    pub use crate::ast::DoWhileStmt;
-    pub use crate::ast::ElseBranch;
-    pub use crate::ast::EnumDecl;
-    pub use crate::ast::EnumMember;
-    pub use crate::ast::Expr;
-    pub use crate::ast::ExprKind;
-    pub use crate::ast::Extent;
-    pub use crate::ast::FfiBlock;
-    pub use crate::ast::FieldInit;
-    pub use crate::ast::ForCStmt;
-    pub use crate::ast::ForInStmt;
-    pub use crate::ast::ForInit;
-    pub use crate::ast::FuncDecl;
-    pub use crate::ast::FuncSignature;
-    pub use crate::ast::FunctionTypeParam;
-    pub use crate::ast::GlobalConstDecl;
-    pub use crate::ast::GlobalLetDecl;
-    pub use crate::ast::HandleDecl;
-    pub use crate::ast::IfStmt;
-    pub use crate::ast::IntrinsicArg;
-    pub use crate::ast::Item;
-    pub use crate::ast::LambdaBody;
-    pub use crate::ast::LambdaParam;
-    pub use crate::ast::LetStmt;
     pub use crate::ops::Mode;
-    pub use crate::ast::Param;
-    pub use crate::ast::QualifiedName;
     pub use crate::ops::ScalarType;
-    pub use crate::ast::Stmt;
-    pub use crate::ast::StructDecl;
-    pub use crate::ast::StructField;
-    pub use crate::ast::SwitchClause;
-    pub use crate::ast::SwitchLabel;
-    pub use crate::ast::SwitchStmt;
-    pub use crate::ast::TemplatePiece;
-    pub use crate::ast::Type;
-    pub use crate::ast::TypeKind;
-    pub use crate::ast::TypeParam;
     pub use crate::ops::UnaryOp;
-    pub use crate::ast::WhileStmt;
 }
 
 /// The lowered IR.
@@ -349,7 +202,6 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::Occurrence;
     pub use crate::ir::actions::Operation;
     pub use crate::ir::actions::ParameterForm;
-    pub use crate::ir::actions::OwnedPlan;
     pub use crate::ir::actions::ParameterForms;
     pub use crate::ir::actions::PlannedCheck;
     pub use crate::ir::actions::PlanView;
@@ -362,6 +214,22 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
     pub use crate::ir::actions::SlotOrigin;
     pub use crate::ir::actions::SupersedeGate;
     pub use crate::ir::actions::Target;
+    pub use crate::ir::decls::Callee;
+    pub use crate::ir::decls::Declarations;
+    pub use crate::ir::decls::EntryDecl;
+    pub use crate::ir::decls::EnumDecl;
+    pub use crate::ir::decls::FfiDecl;
+    pub use crate::ir::decls::FfiId;
+    pub use crate::ir::decls::FfiParameter;
+    pub use crate::ir::decls::FieldDecl;
+    pub use crate::ir::decls::FunctionDecl;
+    pub use crate::ir::decls::FunctionId;
+    pub use crate::ir::decls::GlobalDecl;
+    pub use crate::ir::decls::ModuleDecl;
+    pub use crate::ir::decls::ParameterDecl;
+    pub use crate::ir::decls::Resolutions;
+    pub use crate::ir::decls::StructDecl;
+    pub use crate::ir::decls::ValueName;
     pub use crate::ir::origins::ProgramPoint;
     pub use crate::ir::concrete::ConcreteBody;
     pub use crate::ir::concrete::ConcreteProgram;
@@ -373,8 +241,6 @@ pub fn text_form(ty: &crate::types::Ty) -> crate::ir::TextForm {
 
 /// Types and type operations.
 pub mod types {
-    use super::Types;
-
     pub use crate::types::ClosureTy;
     pub use crate::types::FuncParam;
     pub use crate::types::FuncTy;
@@ -382,7 +248,6 @@ pub mod types {
     pub use crate::types::Ty;
     pub use crate::types::TyKind;
     pub use crate::types::index_element;
-    pub use crate::types::int_literal_value;
     pub use crate::types::is_float_scalar;
     pub use crate::types::is_integer_scalar;
     pub use crate::types::is_null_shaped;
@@ -412,30 +277,6 @@ pub mod types {
     pub fn view_element(ty: &Ty) -> Ty {
         crate::types::view_element(ty)
     }
-
-    /// Resolves a written type.
-    pub fn resolve_ty(ty: &super::ast::Type, type_params: &[String], table: Types<'_>) -> Ty {
-        crate::types::resolve_ty(ty, type_params, table.0)
-    }
-
-    /// Resolves a written type, folding constant extents in `module`.
-    pub fn resolve_ty_folded(
-        ty: &super::ast::Type,
-        type_params: &[String],
-        table: Types<'_>,
-        module: &super::load::Module,
-        modules: super::Modules<'_>,
-    ) -> Ty {
-        crate::types::resolve_ty_folded(ty, type_params, table.0, module, modules.0)
-    }
-}
-
-/// Loaded modules and declarations.
-pub mod load {
-    pub use crate::load::Decl;
-    pub use crate::load::DeclKind;
-    pub use crate::load::ImportBinding;
-    pub use crate::load::Module;
 }
 
 /// Source positions.
@@ -454,21 +295,4 @@ pub mod diag {
 /// The target profile.
 pub mod profile {
     pub use crate::profile::Profile;
-}
-
-/// Lexical facts the syntax tree carries.
-pub mod token {
-    pub use crate::ops::Radix;
-}
-
-/// Module initialization order.
-pub mod init_graph {
-    use super::Modules;
-
-    /// The modules each module's initializers depend on.
-    pub fn module_dependencies(
-        modules: Modules<'_>,
-    ) -> std::collections::BTreeMap<String, std::collections::BTreeSet<String>> {
-        crate::init_graph::module_dependencies(modules.0)
-    }
 }

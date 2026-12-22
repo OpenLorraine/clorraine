@@ -262,7 +262,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn deleter_symbol(&self, deleter: &Deleter) -> String {
         match deleter {
             Deleter::Builtin(name) | Deleter::Ffi { name } => name.clone(),
-            Deleter::Native { module, name } => self.function_symbol(module, name),
+            Deleter::Native { module, name } => self.user_symbol(module, name),
         }
     }
 }

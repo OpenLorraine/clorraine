@@ -17,13 +17,14 @@ impl<'a> Emitter<'a> {
         name: &str,
         fields: &[(String, Value)],
     ) -> bool {
-        let Some(declared) = self.types.struct_fields(name) else {
+        let Some(declared) = self.declarations.structs.get(name) else {
             return false;
         };
         let written: Vec<&str> = fields.iter().map(|(field, _)| field.as_str()).collect();
         let declared_written: Vec<&str> = declared
+            .fields
             .iter()
-            .map(|(field, _)| field.as_str())
+            .map(|field| field.name.as_str())
             .filter(|field| written.contains(field))
             .collect();
         written != declared_written

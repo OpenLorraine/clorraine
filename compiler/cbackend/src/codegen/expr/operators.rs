@@ -1,7 +1,7 @@
 //! Operators, literals, null tests, and move-out spellings.
 
 use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
-use clc_front::backend::ir::{Value, ValueKind};
+use clc_front::backend::ir::{self, Value, ValueKind};
 use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
 use super::super::render::{binary_token, unsigned_c, unsigned_scalar};
@@ -35,177 +35,50 @@ impl<'a> Emitter<'a> {
         let Some(first) = segments.first() else {
             return "0".to_owned();
         };
-        let rest = segments[1..].join(".");
-        // An enum member is its folded value, parenthesized so a negative
-        // value stays one operand. The literal has the same C type and stays
-        // an integer constant expression, so it serves a case label, an array
-        // extent, and a static initializer alike.
-        if let Some(info) = self.enums.get(first) {
+        // A lexical binding of the first segment shadows a qualified function
+        // and a module-level binding; an enum member and a bare function name
+        // are taken first.
+        let shadowed = self.local_names.contains_key(first);
+        match self.value_name(&segments.join(".")) {
+            // An enum member is its folded value, parenthesized so a negative
+            // value stays one operand. The literal has the same C type and
+            // stays an integer constant expression, so it serves a case label,
+            // an array extent, and a static initializer alike.
+            ir::ValueName::Enum { value: Some(value), .. } => return format!("({value})"),
             // A member the emitted enum does not hold (two modules declaring
-            // enums of one name, which the emitter does not tell apart) is
-            // written as a reserved name that nothing in the unit declares, so
-            // the C build always fails instead of reading a plausible wrong
+            // enums of one name, which the program's types do not tell apart)
+            // is written as a reserved name that nothing in the unit declares,
+            // so the C build always fails instead of reading a plausible wrong
             // value, a same-named local, or a header macro.
-            return match info.values.iter().find(|(member, _)| *member == rest) {
-                Some((_, value)) => format!("({value})"),
-                None => format!("__cl_undeclared_{first}_{rest}"),
-            };
-        }
-        // A single-segment name that resolves to a function is a function
-        // value: a bare identifier names the function (there is no `&`), so it
-        // lowers to the emitted symbol, which decays to the C function pointer
-        // the declared `func(...)` signature expects. A generic template is not
-        // a value on its own, so an uninstantiated name keeps its spelling.
-        if rest.is_empty() {
-            if let Some(info) = self.resolve_function(first) {
-                if info.decl.type_params.is_empty() {
-                    return self.function_symbol(&info.module, &info.decl.name);
-                }
+            ir::ValueName::Enum { name, value: None } => {
+                return format!("__cl_undeclared_{name}_{}", segments[1..].join("."));
             }
-        }
-        // A module-qualified function value names the module's emitted symbol,
-        // exactly as the bare identifier does. The resolver has already typed
-        // the value; the last segment is the declaration and the leading
-        // segments are the module. A lexical binding of the head still shadows
-        // the path, exactly as it does for a global binding.
-        if !self.local_names.contains_key(first) && segments.len() >= 2 {
-            if let Some(info) = self.resolve_function(&segments.join(".")) {
-                if info.decl.type_params.is_empty() {
-                    return self.function_symbol(&info.module, &info.decl.name);
-                }
-            }
-        }
-        // A name that is not a local names a module-level binding: the head
-        // is the binding with its fields, or the leading segments are the
-        // declaring module and the last segment is the binding. Either way
-        // the read renders the mangled symbol, so a struct global's field
-        // and a qualified binding resolve the same identity a bare imported
-        // name does.
-        if !self.local_names.contains_key(first) {
-            if let Some((id, fields)) = self.global_binding_path(segments) {
-                let symbol = self.global_symbol(&id.module, &id.name);
+            // There is no `&`, so a function's name is its value: the emitted
+            // symbol decays to the C function pointer the declared `func(...)`
+            // signature expects.
+            ir::ValueName::Function(id) if segments.len() == 1 || !shadowed => return self.function_symbol(id),
+            // Either the first segment is the binding, or the leading ones are
+            // its module; the read renders the one mangled symbol.
+            ir::ValueName::Global { id, fields } if !shadowed => {
+                let symbol = self.global_symbol(id);
                 return if fields.is_empty() {
                     symbol
                 } else {
-                    format!("{symbol}.{fields}")
+                    format!("{symbol}.{}", super::super::member_path(fields.iter().map(String::as_str)))
                 };
             }
+            _ => {}
         }
         let base = self
             .local_names
             .get(first)
             .cloned()
             .unwrap_or_else(|| super::super::sanitize_identifier(first));
-        if rest.is_empty() {
+        if segments.len() == 1 {
             base
         } else {
             format!("{base}.{}", super::super::member_path(segments[1..].iter().map(String::as_str)))
         }
-    }
-
-    /// The module-level func-typed binding a call's callee name denotes.
-    ///
-    /// A callee spelled with its declaring module (`m2.pick`) names the
-    /// binding exactly, so two same-named globals stay apart. A bare name is
-    /// resolved the way a read is: the current module wins, and otherwise the
-    /// name must be unique among the loaded modules, because taking one of
-    /// several same-named bindings would silently reach the wrong one. A
-    /// function the caller's module declares or one of its imports binds is
-    /// the callee instead, and a module-level value that merely shares the
-    /// name never shadows it.
-    pub(in crate::codegen) fn func_global_binding(
-        &self,
-        callee: &str,
-    ) -> Option<(clc_front::backend::ir::GlobalId, Ty)> {
-        // A function the caller's module declares or one of its imports binds
-        // is the callee: the call reaches the function's own symbol, and a
-        // module-level value that merely shares the name never shadows it. A
-        // function of that name elsewhere is not in scope, so it must not
-        // displace the binding the caller's module or its import names.
-        if self.function_in_scope(callee) {
-            return None;
-        }
-        if let Some((module, name)) = callee.rsplit_once('.') {
-            return self
-                .globals
-                .iter()
-                .find(|(id, info)| {
-                    id.module == module
-                        && id.name == name
-                        && matches!(self.substitute(&info.ty).kind, TyKind::Func(_))
-                })
-                .map(|(id, info)| (id.clone(), self.substitute(&info.ty)));
-        }
-        let same_module = self.globals.iter().find(|(id, info)| {
-            id.name == callee
-                && id.module == self.current_module
-                && matches!(self.substitute(&info.ty).kind, TyKind::Func(_))
-        });
-        if let Some((id, info)) = same_module {
-            return Some((id.clone(), self.substitute(&info.ty)));
-        }
-        let mut candidates = self.globals.iter().filter(|(id, info)| {
-            id.name == callee && matches!(self.substitute(&info.ty).kind, TyKind::Func(_))
-        });
-        let (id, info) = candidates.next()?;
-        if candidates.next().is_some() {
-            return None;
-        }
-        Some((id.clone(), self.substitute(&info.ty)))
-    }
-
-    /// The module-level binding a dotted name names, with its field path
-    /// already spelled as C members.
-    ///
-    /// A name whose head is a module-level binding names that binding with
-    /// its fields (`h.call`); otherwise the leading segments spell the
-    /// declaring module and the binding follows them (`spec.cri.globalcallee.g`,
-    /// or a name the lowering already qualified with its module:
-    /// `spec.cri.globalcallee.h.call`). A simple head prefers the current
-    /// module, exactly as the name resolver does, and it is taken from another
-    /// module only when exactly one module declares it; several same-named
-    /// bindings with no module spelled leave the name unresolved rather than
-    /// silently reading one of them.
-    pub(super) fn global_binding_path(
-        &self,
-        segments: &[String],
-    ) -> Option<(clc_front::backend::ir::GlobalId, String)> {
-        let (first, rest) = segments.split_first()?;
-        // The leading segments may spell the declaring module with the binding
-        // after them, so a qualified name resolves the exact binding and the
-        // segments after it are its fields. The longest module prefix wins,
-        // and it wins over a value head of the same spelling (Ch 10 MOD-13).
-        for split in (1..segments.len()).rev() {
-            let module = segments[..split].join(".");
-            let name = &segments[split];
-            if let Some((id, _)) = self
-                .globals
-                .iter()
-                .find(|(id, _)| id.module == module && &id.name == name)
-            {
-                return Some((
-                    id.clone(),
-                    super::super::member_path(segments[split + 1..].iter().map(String::as_str)),
-                ));
-            }
-        }
-        let head = |id: &clc_front::backend::ir::GlobalId| &id.name == first;
-        if let Some((id, _)) = self
-            .globals
-            .iter()
-            .find(|(id, _)| head(id) && id.module == self.current_module)
-        {
-            return Some((id.clone(), super::super::member_path(rest.iter().map(String::as_str))));
-        }
-        let mut candidates = self.globals.iter().filter(|(id, _)| head(id));
-        let head_match = match candidates.next() {
-            Some(found) => candidates.next().is_none().then_some(found),
-            None => None,
-        };
-        if let Some((id, _)) = head_match {
-            return Some((id.clone(), super::super::member_path(rest.iter().map(String::as_str))));
-        }
-        None
     }
 
     /// Renders a unary operator, wrapping signed negation through unsigned.

@@ -2,14 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ast::{
-    EnumDecl, Item, StructDecl,
-};
-use clc_front::backend::ir::{
-    BodyPlan, Origin,
-};
-use clc_front::backend::ir::CaptureKind;
-use clc_front::backend::types::{resolve_ty, substitute_instance, Ty, TyKind};
+use clc_front::backend::ir::{self, BodyPlan, CaptureKind};
+use clc_front::backend::types::{substitute_instance, Ty, TyKind};
 
 use super::super::types::{
     c_type, declarator, function_declarator, scalar_of, type_key,
@@ -102,21 +96,17 @@ impl<'a> Emitter<'a> {
 
     /// Writes an opaque typedef for each user handle with no contract type.
     pub(in crate::codegen) fn emit_handle_typedefs(&mut self) {
-        let mut names: BTreeSet<String> = BTreeSet::new();
-        for module in self.modules.modules().values() {
-            for item in &module.items {
-                if let Item::Handle(decl) = item {
-                    if crate::abi::contract_handle(&decl.name).is_none() {
-                        names.insert(decl.name.clone());
-                    }
-                }
-            }
-        }
-        if names.is_empty() {
+        let mut names = self
+            .declarations
+            .handles
+            .iter()
+            .filter(|name| crate::abi::contract_handle(name).is_none())
+            .peekable();
+        if names.peek().is_none() {
             return;
         }
         for name in names {
-            self.push(&format!("typedef void *Cl{};", clc_front::backend::types::type_component(&name)));
+            self.push(&format!("typedef void *Cl{};", clc_front::backend::types::type_component(name)));
         }
         self.push("");
     }
@@ -127,8 +117,7 @@ impl<'a> Emitter<'a> {
     /// enum), every slice typedef (an element may be an enum), and every
     /// function body that reads an enum value.
     pub(in crate::codegen) fn emit_enum_typedefs(&mut self) {
-        let enums: Vec<&'a EnumDecl> = self.enums.values().map(|info| info.decl).collect();
-        for decl in enums {
+        for decl in self.declarations.enums.values() {
             self.emit_enum(decl);
         }
     }
@@ -205,7 +194,7 @@ impl<'a> Emitter<'a> {
     /// order with each generic's instances after its declaration.
     pub(in crate::codegen) fn unordered_struct_units(&self) -> Vec<StructUnit> {
         let mut units: Vec<StructUnit> = Vec::new();
-        for &decl in self.structs.values() {
+        for decl in self.declarations.structs.values() {
             if decl.type_params.is_empty() {
                 units.push(self.struct_unit(decl, &[]));
                 continue;
@@ -224,8 +213,7 @@ impl<'a> Emitter<'a> {
 
     /// Builds the definition of one struct: a non-generic declaration or one
     /// generic instance with its parameters substituted.
-    pub(super) fn struct_unit(&self, decl: &'a StructDecl, args: &[Ty]) -> StructUnit {
-        let params: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
+    pub(super) fn struct_unit(&self, decl: &ir::StructDecl, args: &[Ty]) -> StructUnit {
         let mut fields = Vec::with_capacity(decl.fields.len());
         let symbol = if decl.type_params.is_empty() {
             format!("Cl{}", clc_front::backend::types::type_component(&decl.name))
@@ -236,15 +224,8 @@ impl<'a> Emitter<'a> {
             )
         };
         let mut deps: Vec<String> = Vec::new();
-        let declared_fields = self.types.struct_fields(&decl.name);
-        for (index, field) in decl.fields.iter().enumerate() {
-            // The type table resolves imported type aliases in the declaring
-            // module; the AST alone cannot recover the alias binding here.
-            let ty = declared_fields
-                .and_then(|fields| fields.get(index))
-                .map(|(_, ty)| ty.clone())
-                .unwrap_or_else(|| resolve_ty(&field.ty, &params, self.types.table));
-            let ty = substitute_instance(&ty, &params, args);
+        for field in &decl.fields {
+            let ty = substitute_instance(&field.ty, &decl.type_params, args);
             collect_value_deps(&ty, &mut deps, self.types);
             fields.push((field.name.clone(), ty, field.volatile));
         }
@@ -259,11 +240,10 @@ impl<'a> Emitter<'a> {
     ///
     /// No member is written as a macro: each use is emitted as its folded
     /// value.
-    pub(in crate::codegen) fn emit_enum(&mut self, decl: &EnumDecl) {
-        let backing = resolve_ty(&decl.backing, &[], self.types.table);
+    pub(in crate::codegen) fn emit_enum(&mut self, decl: &ir::EnumDecl) {
         self.push(&format!(
             "typedef {} Cl{};",
-            c_type(&backing, self.types),
+            c_type(&decl.typedef_backing, self.types),
             clc_front::backend::types::type_component(&decl.name)
         ));
         self.push("");
@@ -272,24 +252,21 @@ impl<'a> Emitter<'a> {
     /// Writes a prototype for every emitted function and `ffi` declaration.
     pub(in crate::codegen) fn emit_prototypes(&mut self) {
         let mut lines: Vec<String> = Vec::new();
-        for info in self.functions.values() {
-            if !info.decl.type_params.is_empty() {
+        for decl in self.declarations.functions.values() {
+            if !decl.type_params.is_empty() {
                 continue;
             }
-            lines.push(format!("{};", self.function_signature(&info.module, info.decl)));
+            lines.push(format!("{};", self.function_signature(decl)));
         }
         for (body, name, key) in self.instance_bodies() {
-            let Origin::Instance { module, .. } = body.origin() else {
-                continue;
-            };
-            let Some(info) = self.functions.get(&(module.clone(), name.to_owned())) else {
+            let Some(decl) = self.origin_function(body.origin()) else {
                 continue;
             };
             let symbol = self.instance_symbol(name, key);
             let forms = self.instance_plan(name, key).map(BodyPlan::parameter_forms);
             lines.push(format!(
                 "{};",
-                self.signature_with_symbol(&info.module, info.decl, body.substitution(), forms, &symbol)
+                self.signature_with_symbol(decl, body.substitution(), forms, &symbol)
             ));
         }
         // A lifted lambda is used from the body that writes it, which is
@@ -324,14 +301,8 @@ impl<'a> Emitter<'a> {
             );
             lines.push(format!("static {signature};"));
         }
-        for module in self.modules.modules().values() {
-            for item in &module.items {
-                if let Item::Ffi(block) = item {
-                    for signature in &block.decls {
-                        lines.push(format!("{};", self.ffi_signature(signature)));
-                    }
-                }
-            }
+        for decl in &self.declarations.ffi {
+            lines.push(format!("{};", self.ffi_signature(decl)));
         }
         if lines.is_empty() {
             return;
@@ -347,18 +318,13 @@ impl<'a> Emitter<'a> {
     /// An `ffi` signature lowers through the ABI mapping, so a parameter mode
     /// never shapes it: the declared type alone fixes the C type. The
     /// parameters are unnamed because the prototype only declares the ABI.
-    pub(in crate::codegen) fn ffi_signature(&self, signature: &clc_front::backend::ast::FuncSignature) -> String {
-        let ret = resolve_ty(&signature.returns, &[], self.types.table);
-        let ret_c = self.ffi_c_type(&ret);
-        let mut params: Vec<String> = Vec::new();
-        for param in &signature.params {
-            let ty = resolve_ty(&param.ty, &[], self.types.table);
-            params.push(self.ffi_c_type(&ty));
-        }
+    pub(in crate::codegen) fn ffi_signature(&self, decl: &ir::FfiDecl) -> String {
+        let ret_c = self.ffi_c_type(&decl.returns);
+        let mut params: Vec<String> = decl.params.iter().map(|param| self.ffi_c_type(&param.ty)).collect();
         if params.is_empty() {
             params.push("void".to_owned());
         }
-        format!("{ret_c} {}({})", signature.name, params.join(", "))
+        format!("{ret_c} {}({})", decl.id.name, params.join(", "))
     }
 
     /// The C ABI type of an `ffi` type, resolving an enum's backing scalar.
@@ -371,7 +337,12 @@ impl<'a> Emitter<'a> {
             return self.ffi_function_pointer_type(signature);
         }
         let backing = match &ty.kind {
-            TyKind::Enum(name) => self.types.enum_backing(name).and_then(scalar_of),
+            TyKind::Enum(name) => self
+                .declarations
+                .enums
+                .get(name)
+                .and_then(|decl| decl.abi_backing.as_ref())
+                .and_then(scalar_of),
             _ => None,
         };
         crate::abi::ffi_type_with(&ty, backing)
@@ -397,28 +368,16 @@ impl<'a> Emitter<'a> {
     /// A `volatile let` keeps its C `volatile` qualifier so the compiler does
     /// not fold, cache, or reorder accesses to memory another agent can change.
     pub(in crate::codegen) fn emit_globals(&mut self) {
-        if self.globals.is_empty() {
+        if self.declarations.globals.is_empty() {
             return;
         }
-        let globals: Vec<(String, String, Ty, bool)> = self
-            .globals
-            .values()
-            .map(|global| {
-                (
-                    global.name.clone(),
-                    global.module.clone(),
-                    global.ty.clone(),
-                    global.volatile,
-                )
-            })
-            .collect();
-        for (name, module, ty, volatile) in globals {
-            let symbol = self.global_symbol(&module, &name);
-            let empty = self.empty_state(&ty);
-            let qualifier = if volatile { "volatile " } else { "" };
+        for (id, global) in &self.declarations.globals {
+            let symbol = self.global_symbol(id);
+            let empty = self.empty_state(&global.ty);
+            let qualifier = if global.volatile { "volatile " } else { "" };
             self.push(&format!(
                 "static {qualifier}{} = {};",
-                declarator(&ty, &symbol, self.types),
+                declarator(&global.ty, &symbol, self.types),
                 empty
             ));
         }

@@ -144,16 +144,15 @@ impl<'a> Emitter<'a> {
         if let Some(spelled) = self.func_binding_spelling(callee) {
             return format!("{spelled}({argument_list})");
         }
-        if let Some(info) = self.resolve_function(callee) {
+        if let Some(decl) = self.called_function(callee) {
             // The resolved declaration's own name spells the symbol: a name
             // bound by an aliased import resolves to the imported function,
             // whose C symbol keeps its declared name.
-            let name = info.decl.name.as_str();
             let symbol = if type_args.is_empty() {
-                self.function_symbol(&info.module, name)
+                self.function_symbol(&decl.id)
             } else {
                 let keys: Vec<String> = type_args.iter().map(type_key).collect();
-                self.instance_symbol(name, &keys.join("_"))
+                self.instance_symbol(&decl.id.name, &keys.join("_"))
             };
             return format!("{symbol}({argument_list})");
         }
@@ -167,8 +166,8 @@ impl<'a> Emitter<'a> {
             .get(callee)
             .cloned()
             .or_else(|| {
-                self.ffi_callee_signature(callee)
-                    .map(|signature| signature.name.clone())
+                self.called_ffi(callee)
+                    .map(|decl| decl.id.name.clone())
             })
             .unwrap_or_else(|| match callee {
                 "panic" if receiver.is_none() => "cl_panic".to_owned(),
@@ -274,8 +273,7 @@ impl<'a> Emitter<'a> {
         // a qualified or imported spelling names the exact binding, and a
         // bare name is taken only when the current module declares it or a
         // single module does.
-        self.func_global_binding(callee)
-            .map(|(id, _)| self.global_symbol(&id.module, &id.name))
+        self.callee(callee).global.as_ref().map(|id| self.global_symbol(id))
     }
 
     /// Renders a lambda value.
@@ -542,13 +540,11 @@ impl<'a> Emitter<'a> {
     /// (so a nested generic field becomes a zero state, not a scalar `0`), and
     /// the active generic context's substitution is applied on top.
     pub(super) fn struct_literal(&self, ty: &Ty, name: &str, fields: &[(String, Value)]) -> String {
-        let declared = self
-            .types
-            .struct_fields(name)
-            .map(<[(String, Ty)]>::to_vec)
-            .unwrap_or_default();
+        // A literal written through an import alias names a struct nothing
+        // declares; its written fields are then the only ones known.
+        let declared = self.declarations.structs.get(name).map(|decl| decl.fields.as_slice()).unwrap_or_default();
         let mut values: Vec<String> = Vec::new();
-        for (field, _) in &declared {
+        for field in declared.iter().map(|field| field.name.as_str()) {
             match fields.iter().find(|(written, _)| written == field) {
                 Some((_, value)) => {
                     let text = self.value(value);

@@ -2,14 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ast::{Expr, FuncDecl, Type};
-use clc_front::backend::ir::{BodyPlan, ParameterForm};
+use clc_front::backend::ir::{self, BodyPlan, ParameterForm};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::span::Span;
-use clc_front::backend::types::{resolve_ty, resolve_ty_folded, Ty, TyKind};
+use clc_front::backend::types::{Ty, TyKind};
 
-use super::{Emitter, FuncInfo};
-use super::names::{c_string_body, first_free_spelling, sanitize_identifier, source_c_name, substitute_in, type_param_names};
+use super::Emitter;
+use super::names::{c_string_body, first_free_spelling, sanitize_identifier, source_c_name, substitute_in};
 use super::types::{declarator, function_declarator, mangle_module, type_key};
 use super::types;
 
@@ -26,16 +25,6 @@ impl<'a> Emitter<'a> {
         }
         self.out.push_str(line);
         self.out.push('\n');
-    }
-
-    /// The resolved type of an expression, with any active generic
-    /// substitution applied.
-    pub(crate) fn expr_type(&self, expr: &Expr) -> Option<Ty> {
-        self.sema
-            .expr_types()
-            .get(&(expr as *const Expr as usize))
-            .cloned()
-            .map(|ty| self.substitute(&ty))
     }
 
     /// Applies the active generic substitution to a type and marks closure
@@ -184,13 +173,13 @@ impl<'a> Emitter<'a> {
     }
 
     /// The mangled symbol of a module-level binding.
-    pub(crate) fn global_symbol(&self, module: &str, name: &str) -> String {
-        self.user_symbol(module, name)
+    pub(crate) fn global_symbol(&self, id: &ir::GlobalId) -> String {
+        self.user_symbol(&id.module, &id.name)
     }
 
     /// The mangled symbol of a user function.
-    pub(crate) fn function_symbol(&self, module: &str, name: &str) -> String {
-        self.user_symbol(module, name)
+    pub(crate) fn function_symbol(&self, id: &ir::FunctionId) -> String {
+        self.user_symbol(&id.module, &id.name)
     }
 
     /// The C spelling of one user declaration, avoiding reserved symbols.
@@ -252,15 +241,15 @@ impl<'a> Emitter<'a> {
     }
 
     /// The signature of a non-generic function.
-    pub(super) fn function_signature(&self, module: &str, decl: &FuncDecl) -> String {
-        let symbol = self.function_symbol(module, &decl.name);
-        let forms = self.declared_plan(module, &decl.name).map(BodyPlan::parameter_forms);
-        self.signature_with_symbol(module, decl, &BTreeMap::new(), forms, &symbol)
+    pub(super) fn function_signature(&self, decl: &ir::FunctionDecl) -> String {
+        let symbol = self.function_symbol(&decl.id);
+        let forms = self.declared_plan(&decl.id).map(BodyPlan::parameter_forms);
+        self.signature_with_symbol(decl, &BTreeMap::new(), forms, &symbol)
     }
 
     /// The plan of a declared function's prepared body.
-    pub(crate) fn declared_plan(&self, module: &str, name: &str) -> Option<&'a BodyPlan> {
-        let position = *self.declared_bodies.get(&(module.to_owned(), name.to_owned()))?;
+    pub(crate) fn declared_plan(&self, id: &ir::FunctionId) -> Option<&'a BodyPlan> {
+        let position = *self.declared_bodies.get(id)?;
         self.plans.get(position)
     }
 
@@ -278,20 +267,17 @@ impl<'a> Emitter<'a> {
     /// program's form for each written parameter.
     pub(super) fn signature_with_symbol(
         &self,
-        module: &str,
-        decl: &FuncDecl,
+        decl: &ir::FunctionDecl,
         subst: &BTreeMap<String, Ty>,
         forms: Option<&[ParameterForm]>,
         symbol: &str,
     ) -> String {
         let storage = if decl.exported { "" } else { "static " };
-        let ret = self.resolve_in_module(module, &decl.returns, &type_param_names(decl));
-        let ret = substitute_in(&ret, subst);
+        let ret = substitute_in(&decl.returns, subst);
         let mut params: Vec<String> = Vec::new();
-        let c_names = self.param_c_names(module, decl);
+        let c_names = self.param_c_names(decl);
         for (index, param) in decl.params.iter().enumerate() {
-            let ty = self.resolve_in_module(module, &param.ty, &type_param_names(decl));
-            let ty = substitute_in(&ty, subst);
+            let ty = substitute_in(&param.ty, subst);
             let c_name = &c_names[index];
             let form = forms
                 .and_then(|forms| forms.get(index).copied())
@@ -316,10 +302,10 @@ impl<'a> Emitter<'a> {
     /// is found by its declaration: its parameter list is the declaration's in
     /// order, and masking never changes the count. A declaration without an
     /// emitted body keeps its written names.
-    pub(super) fn param_c_names(&self, module: &str, decl: &FuncDecl) -> Vec<String> {
+    pub(super) fn param_c_names(&self, decl: &ir::FunctionDecl) -> Vec<String> {
         let ir_function = self
             .body_graphs
-            .get(&(module.to_owned(), decl.name.clone()))
+            .get(&decl.id)
             .map(|&at| &self.ownership.functions()[at]);
         match ir_function {
             Some(function) => {
@@ -366,124 +352,45 @@ impl<'a> Emitter<'a> {
         resolved
     }
 
-    /// Resolves a called function name against the emitting module.
+    /// What the called name `name` may stand for in the module being written.
     ///
-    /// A module-qualified name names its declaration exactly, with or without
-    /// an import, and wins over a same-named function of the caller's module;
-    /// a qualified name that reaches no function is a func value, an intrinsic,
-    /// or a helper, so no simple-name fallback applies. Otherwise the caller's
-    /// own module wins, so two modules with a same-named function each call
-    /// their own. When the caller declares no such function, a name bound by
-    /// one of the caller's imports resolves to that module's function, so an
-    /// imported same-named function is not mistaken for ambiguous. Only then is
-    /// a unique function of that name elsewhere used; an ambiguous name resolves
-    /// to `None` rather than guessing.
-    pub(crate) fn resolve_function(&self, name: &str) -> Option<&FuncInfo<'a>> {
-        if let Some((module, simple)) = name.rsplit_once('.') {
-            return self
-                .functions
-                .get(&(module.to_owned(), simple.to_owned()));
-        }
-        if let Some(info) = self
-            .functions
-            .get(&(self.current_module.clone(), name.to_owned()))
-        {
-            return Some(info);
-        }
-        // The caller's import table disambiguates a name declared in more than
-        // one module. The binding's local name may be an alias, so the lookup
-        // uses the original imported name in the target module.
-        if let Some(module) = self.modules.module(&self.current_module) {
-            if let Some(binding) = module.import(name) {
-                if let Some(info) = self
-                    .functions
-                    .get(&(binding.module.clone(), binding.original.clone()))
-                {
-                    return Some(info);
-                }
-            }
-        }
-        let mut found: Option<&FuncInfo<'a>> = None;
-        for ((_, simple), info) in &self.functions {
-            if simple != name {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(info);
-        }
-        found
+    /// The front end records every callee of every body, so a name without a
+    /// record is a compiler defect and stops the emission.
+    pub(crate) fn callee(&self, name: &str) -> &'a ir::Callee {
+        self.resolutions()
+            .and_then(|names| names.callees.get(name))
+            .unwrap_or_else(|| self.unresolved_name(name))
     }
 
-    /// Resolves an `ffi` declaration by its call name.
-    ///
-    /// A module-qualified name resolves in that module only. A simple name
-    /// resolves the way a call does: the caller's module first, then an import
-    /// binding, and only then a unique declaration elsewhere; an ambiguous
-    /// name resolves to `None` rather than guessing another module's function.
-    pub(crate) fn ffi_callee_signature(&self, name: &str) -> Option<&'a clc_front::backend::ast::FuncSignature> {
-        if let Some((module, simple)) = name.rsplit_once('.') {
-            return self
-                .ffi_functions
-                .get(&(module.to_owned(), simple.to_owned()))
-                .copied();
-        }
-        if let Some(signature) = self
-            .ffi_functions
-            .get(&(self.current_module.clone(), name.to_owned()))
-        {
-            return Some(*signature);
-        }
-        if let Some(module) = self.modules.module(&self.current_module) {
-            if let Some(binding) = module.import(name) {
-                if let Some(signature) = self
-                    .ffi_functions
-                    .get(&(binding.module.clone(), binding.original.clone()))
-                {
-                    return Some(*signature);
-                }
-            }
-        }
-        let mut found: Option<&'a clc_front::backend::ast::FuncSignature> = None;
-        for ((_, simple), signature) in &self.ffi_functions {
-            if simple != name {
-                continue;
-            }
-            if found.is_some() {
-                return None;
-            }
-            found = Some(*signature);
-        }
-        found
+    /// What the dotted value name `name` stands for in the module being
+    /// written, when no local shadows its first segment.
+    pub(crate) fn value_name(&self, name: &str) -> &'a ir::ValueName {
+        self.resolutions()
+            .and_then(|names| names.values.get(name))
+            .unwrap_or_else(|| self.unresolved_name(name))
     }
 
-    /// True when the caller's module declares the function, or one of its
-    /// imports binds the name to a function.
-    ///
-    /// The scope rule the call resolution follows: a function bound in the
-    /// caller's module or by one of its imports is the callee, while a
-    /// function of the same simple name elsewhere is not in scope. A guard
-    /// that decides between a function and a module-level value of the same
-    /// name must not treat `resolve_function`'s unique-function-elsewhere arm
-    /// as a binding. An `ffi` signature is in scope the same way.
-    pub(crate) fn function_in_scope(&self, name: &str) -> bool {
-        if self
-            .functions
-            .contains_key(&(self.current_module.clone(), name.to_owned()))
-        {
-            return true;
-        }
-        if self.ffi_callee_signature(name).is_some() {
-            return true;
-        }
-        self.modules
-            .module(&self.current_module)
-            .and_then(|module| module.import(name))
-            .is_some_and(|binding| {
-                self.functions
-                    .contains_key(&(binding.module.clone(), binding.original.clone()))
-            })
+    /// What the names of the module being written stand for.
+    fn resolutions(&self) -> Option<&'a ir::Resolutions> {
+        self.declarations.resolutions.get(&self.current_module)
+    }
+
+    /// Stops the emission at a name the front end recorded no meaning for.
+    fn unresolved_name(&self, name: &str) -> ! {
+        panic!(
+            "internal compiler error: no resolution for '{name}' in module '{}'",
+            self.current_module
+        )
+    }
+
+    /// The declared function a called name stands for.
+    pub(crate) fn called_function(&self, name: &str) -> Option<&'a ir::FunctionDecl> {
+        self.declarations.functions.get(self.callee(name).function.as_ref()?)
+    }
+
+    /// The `ffi` function a called name stands for.
+    pub(crate) fn called_ffi(&self, name: &str) -> Option<&'a ir::FfiDecl> {
+        self.declarations.ffi_function(self.callee(name).ffi.as_ref()?)
     }
 
     /// The symbol key of a function instance: its type arguments under the
@@ -494,34 +401,5 @@ impl<'a> Emitter<'a> {
     pub(super) fn instance_typekey(&self, args: &[Ty]) -> String {
         let keys: Vec<String> = args.iter().map(type_key).collect();
         keys.join("_")
-    }
-
-    // -- local type helpers --------------------------------------------------
-
-    /// Resolves a written type in the current generic scope.
-    pub(crate) fn resolve_written(&self, ty: &Type) -> Ty {
-        let params: Vec<String> = self.subst.keys().cloned().collect();
-        let resolved = self.resolve_in_module(&self.current_module, ty, &params);
-        self.substitute(&resolved)
-    }
-
-    /// Resolves a written type in a named module, folding constant extents.
-    ///
-    /// The module supplies the constant environment a `const`-sized extent
-    /// needs, so this matches the type stage's resolution; a name with no
-    /// loaded module (a program that was already rejected) falls back to the
-    /// literal-only resolver.
-    pub(crate) fn resolve_in_module(
-        &self,
-        module_name: &str,
-        ty: &Type,
-        type_params: &[String],
-    ) -> Ty {
-        match self.modules.module(module_name) {
-            Some(module) => {
-                resolve_ty_folded(ty, type_params, self.types.table, module, self.modules)
-            }
-            None => resolve_ty(ty, type_params, self.types.table),
-        }
     }
 }

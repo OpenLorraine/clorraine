@@ -43,7 +43,7 @@ pub use closures::{CaptureKind, CapturePlan, ClosurePlan};
 pub use hooks::{CallbackPlan, HookPlan};
 pub use initializers::{CallKind, InitCall, InitClear, InitEmptying, InitPin, InitSave, InitSlot, InitializerPlan, Occurrence, SlotId, SlotKind, SlotOrigin};
 pub use recipes::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
-pub use view::{HelperRef, OwnedPlan, PlanView, RecipeView};
+pub use view::{HelperRef, PlanView, RecipeView};
 
 use crate::ast::Item;
 use crate::ir::concrete::{self, ConcreteBody, ConcreteProgram, OperandSite, Position, Slots};
@@ -667,6 +667,16 @@ impl BodyPlan {
         self.box_allocs.get(site).map(String::as_str)
     }
 
+    /// The planned callee of every box allocation of the body.
+    pub(crate) fn box_alloc_callees(&self) -> impl Iterator<Item = &str> {
+        self.box_allocs.values().map(String::as_str)
+    }
+
+    /// The condition of every check the body keeps.
+    pub(crate) fn check_conditions(&self) -> impl Iterator<Item = &crate::ir::Value> {
+        self.checks.values().filter_map(|check| check.condition.as_ref())
+    }
+
     /// Records the concrete helper symbol of a `boxAlloc` call at `site`.
     pub(crate) fn set_box_alloc_callee(&mut self, site: OperandSite, callee: String) {
         self.box_allocs.insert(site, callee);
@@ -798,6 +808,11 @@ impl ActionPlan {
     /// module has one.
     pub fn initializer_body(&self, module: &str) -> Option<&BodyPlan> {
         self.initializer_bodies.get(module)
+    }
+
+    /// The plan of every module's initializer body, by module.
+    pub(crate) fn initializer_bodies(&self) -> impl Iterator<Item = (&String, &BodyPlan)> {
+        self.initializer_bodies.iter()
     }
 
     /// The `Owned` slots of the module's initializers that survive their own

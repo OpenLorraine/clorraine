@@ -2,19 +2,19 @@
 
 
 use clc_front::backend::ir;
-use clc_front::backend::types::{resolve_ty, substitute_instance, Ty, TyKind};
+use clc_front::backend::types::{substitute_instance, Ty, TyKind};
 
-use super::super::{substitute_in, type_param_names, Emitter};
+use super::super::{substitute_in, Emitter};
 
 impl<'a> Emitter<'a> {
 
     /// The declared parameter modes of a known user or `ffi` function.
     pub(in crate::codegen) fn callee_modes(&self, callee: &str) -> Option<Vec<clc_front::backend::ast::Mode>> {
-        if let Some(info) = self.resolve_function(callee) {
-            return Some(info.decl.params.iter().map(|param| param.mode).collect());
+        if let Some(decl) = self.called_function(callee) {
+            return Some(decl.params.iter().map(|param| param.mode).collect());
         }
-        self.ffi_callee_signature(callee)
-            .map(|signature| signature.params.iter().map(|param| param.mode).collect())
+        self.called_ffi(callee)
+            .map(|decl| decl.params.iter().map(|param| param.mode).collect())
     }
 
     /// The declared parameter types of a known user or `ffi` function.
@@ -24,26 +24,11 @@ impl<'a> Emitter<'a> {
     /// parameter types. The call-site renderer uses this to widen a `String`
     /// argument to the `str` view a parameter expects.
     pub(in crate::codegen) fn callee_param_types(&self, callee: &str) -> Option<Vec<Ty>> {
-        if let Some(info) = self.resolve_function(callee) {
-            let names = type_param_names(info.decl);
-            return Some(
-                info.decl
-                    .params
-                    .iter()
-                    .map(|param| {
-                        let ty = self.resolve_in_module(&info.module, &param.ty, &names);
-                        substitute_in(&ty, &self.subst)
-                    })
-                    .collect(),
-            );
+        if let Some(decl) = self.called_function(callee) {
+            return Some(decl.params.iter().map(|param| substitute_in(&param.ty, &self.subst)).collect());
         }
-        self.ffi_callee_signature(callee).map(|signature| {
-            signature
-                .params
-                .iter()
-                .map(|param| resolve_ty(&param.ty, &[], self.types.table))
-                .collect()
-        })
+        self.called_ffi(callee)
+            .map(|decl| decl.params.iter().map(|param| param.ty.clone()).collect())
     }
 
     /// The parameter types of a known user function under the call's type
@@ -51,7 +36,7 @@ impl<'a> Emitter<'a> {
     ///
     /// The call's own type arguments fix the callee's parameters, so the
     /// caller's substitution must not leak into them: the declared parameter
-    /// types are resolved fresh and the instance's arguments are applied.
+    /// types take the instance's arguments alone.
     /// `type_args` are the call's concrete arguments, as the prepared body
     /// resolved them (or, in a module initializer, as its lowering resolved
     /// them). Without type arguments the callee is not generic and
@@ -61,16 +46,11 @@ impl<'a> Emitter<'a> {
         if type_args.is_empty() {
             return self.callee_param_types(callee);
         }
-        let info = self.resolve_function(callee)?;
-        let names = type_param_names(info.decl);
+        let decl = self.called_function(callee)?;
         Some(
-            info.decl
-                .params
+            decl.params
                 .iter()
-                .map(|param| {
-                    let ty = self.resolve_in_module(&info.module, &param.ty, &names);
-                    substitute_instance(&ty, &names, type_args)
-                })
+                .map(|param| substitute_instance(&param.ty, &decl.type_params, type_args))
                 .collect(),
         )
     }
@@ -83,11 +63,7 @@ impl<'a> Emitter<'a> {
     /// learn whether a result is a by-value fixed array, which C lowers through
     /// a hidden destination argument.
     pub(in crate::codegen) fn callee_return_type(&self, callee: &str) -> Option<Ty> {
-        self.resolve_function(callee).map(|info| {
-            let names = type_param_names(info.decl);
-            let ty = self.resolve_in_module(&info.module, &info.decl.returns, &names);
-            self.substitute(&ty)
-        })
+        self.called_function(callee).map(|decl| self.substitute(&decl.returns))
     }
 
     /// The declared return type of a call whose callee is a value.
@@ -138,7 +114,8 @@ impl<'a> Emitter<'a> {
         // a qualified or imported spelling names the exact binding, and a
         // bare name is taken only when the current module declares it or a
         // single module does.
-        self.func_global_binding(callee).map(|(_, ty)| ty)
+        let id = self.callee(callee).global.as_ref()?;
+        self.declarations.globals.get(id).map(|global| self.substitute(&global.ty))
     }
 
     /// The checked type of a func-typed local, parameter, or lambda capture.

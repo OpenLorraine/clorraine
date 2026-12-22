@@ -35,12 +35,15 @@ use crate::types::{Ty, TyKind};
 pub mod actions;
 pub mod concrete;
 mod control;
+pub mod declarations;
+pub mod decls;
 pub mod origins;
 pub mod verify;
 mod global;
 mod modifies;
 mod mono;
 mod place;
+mod resolutions;
 
 pub use control::{BranchShape, LoopKind};
 pub use global::GlobalId;
