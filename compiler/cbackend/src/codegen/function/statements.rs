@@ -197,7 +197,7 @@ impl<'a> Emitter<'a> {
                 let recorded_known = !recorded_target.is_unknown()
                     && !clc_front::backend::types::contains_param(recorded_target);
                 if !recorded_known
-                    && clc_front::backend::borrow::is_view_like(&resolved_target)
+                    && clc_front::backend::types::is_view_like(&resolved_target)
                     && !resolved_target.is_fixed_array()
                 {
                     let target_c = self.place(target);

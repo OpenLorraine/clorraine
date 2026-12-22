@@ -378,7 +378,7 @@ pub mod types {
     pub use crate::types::ClosureTy;
     pub use crate::types::FuncParam;
     pub use crate::types::FuncTy;
-    pub use crate::types::facts::graph::Graph;
+    pub use crate::types::graph::Graph;
     pub use crate::types::Ty;
     pub use crate::types::TyKind;
     pub use crate::types::index_element;
@@ -387,6 +387,7 @@ pub mod types {
     pub use crate::types::is_integer_scalar;
     pub use crate::types::is_null_shaped;
     pub use crate::types::is_signed_scalar;
+    pub use crate::types::is_view_like;
     pub use crate::types::scalar_bits;
     pub use crate::types::substitute;
     pub use crate::types::substitute_instance;
@@ -458,11 +459,6 @@ pub mod profile {
 /// Lexical facts the syntax tree carries.
 pub mod token {
     pub use crate::ops::Radix;
-}
-
-/// View and lend classification.
-pub mod borrow {
-    pub use crate::borrow::is_view_like;
 }
 
 /// Module initialization order.

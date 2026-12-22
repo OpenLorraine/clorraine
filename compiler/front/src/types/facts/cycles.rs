@@ -28,7 +28,7 @@ use crate::ast::Item;
 use crate::load::Loaded;
 use crate::span::Span;
 
-use super::graph::Graph;
+use super::super::graph::Graph;
 use super::super::{instance_over_cap, substitute_instance, Ty, TyKind, TypeTable, MAX_INSTANCES};
 
 /// How many by-value steps from a declaration the growth check looks

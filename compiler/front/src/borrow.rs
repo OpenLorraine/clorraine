@@ -10,6 +10,7 @@
 //! decides the conflicts against the computed regions.
 
 use crate::types::{Ty, TyKind};
+pub use crate::types::{is_view, is_view_like};
 
 /// The permission a loan grants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -54,19 +55,6 @@ pub enum Provenance {
     Composite(Vec<Provenance>),
 }
 
-/// True for a type that is a view over other storage.
-///
-/// A view is a cheap pointer-and-length value, so binding or copying it does
-/// not move the storage it points into. A slice is a view; a fixed array is not
-/// — it is inline storage the value owns.
-pub fn is_view(ty: &Ty) -> bool {
-    match ty.kind {
-        TyKind::Str | TyKind::CString | TyKind::StaticStr => true,
-        TyKind::Array { .. } => ty.is_slice(),
-        _ => false,
-    }
-}
-
 /// True for a view type whose lifetime participates in return elision.
 ///
 /// `static str` is excluded: it points at static storage and needs no input
@@ -78,21 +66,6 @@ pub fn is_elided_view(ty: &Ty) -> bool {
     match &ty.kind {
         TyKind::Str | TyKind::CString => true,
         TyKind::Array { element, .. } => ty.is_slice() || is_elided_view(element),
-        _ => false,
-    }
-}
-
-/// True for a view type, or a fixed array whose element is a view.
-///
-/// [`is_view`] plus the view-element array spelling: the return's escape
-/// checks treat a `str[N]` like the single `str` it repeats, while an array of
-/// owned handles (`String[N]`) owns its elements and stays outside.
-pub fn is_view_like(ty: &Ty) -> bool {
-    if is_view(ty) {
-        return true;
-    }
-    match &ty.kind {
-        TyKind::Array { element, .. } => is_view_like(element),
         _ => false,
     }
 }

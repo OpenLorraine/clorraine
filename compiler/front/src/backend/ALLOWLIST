@@ -23,8 +23,8 @@
 # count constructor ir 2
 # count method printer 12
 # count method ir 11
-# count function printer 18
-# count function ir 3
+# count function printer 17
+# count function ir 4
 # count raw printer 49
 # count raw ir 102
 # count variant printer 93
@@ -418,7 +418,6 @@ member printer backend::ast::WhileStmt::body
 member printer backend::ast::WhileStmt::condition
 member printer backend::ast::WhileStmt::span
 
-function printer backend::borrow::is_view_like
 
 raw ir backend::diag::Diagnostic
 raw ir backend::diag::Severity
@@ -811,6 +810,7 @@ function printer backend::types::type_component
 function printer backend::types::type_key
 function printer backend::types::view_element
 function printer backend::types::view_member_ty
+function ir backend::types::is_view_like
 
 raw ir backend::types::ClosureTy
 raw ir backend::types::FuncParam

@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, Type, TypeKind};
 use crate::ir::GlobalId;
 use crate::load::{DeclKind, Loaded, Module};
-use crate::types::facts::graph::Graph;
+use crate::types::graph::Graph;
 use crate::types::TypeTable;
 
 use super::arithmetic::FoldValue;

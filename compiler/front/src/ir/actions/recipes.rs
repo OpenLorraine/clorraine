@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::borrow::is_view;
 use crate::ir::Function;
 use crate::own::program::DeleterRef;
-use crate::types::facts::graph::Graph;
+use crate::types::graph::Graph;
 use crate::types::{self, Ty, TyKind, TypeTable};
 
 /// The most leaves an inline drop of a struct or fixed array releases before

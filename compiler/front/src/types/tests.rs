@@ -1,4 +1,5 @@
 use super::*;
+use crate::ops::{Mode, ScalarType};
 
 /// A span for a synthetic expression; only `int_literal_value` reads it.
 fn span() -> crate::span::Span {

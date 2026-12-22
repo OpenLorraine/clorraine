@@ -39,7 +39,7 @@ use crate::ops::ScalarType;
 use crate::consts::ConstFolder;
 use crate::load::{DeclKind, Loaded, Module};
 
-use super::super::facts::graph::Graph;
+use super::super::graph::Graph;
 use super::super::facts::{ByValue, DeclFields};
 use super::super::{Ty, TyKind};
 use super::{resolve_ty_folded, resolve_ty_with, resolve_ty_with_alias, type_param_names, TypeTable};

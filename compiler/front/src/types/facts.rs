@@ -26,13 +26,13 @@ use super::{Ty, TyKind};
 
 pub(crate) mod cycles;
 pub(crate) mod defs;
-pub(crate) mod graph;
 pub(crate) mod summary;
 #[cfg(test)]
 mod engine_tests;
 pub(crate) mod witness;
+pub(crate) mod worklist;
 
-use graph::Worklist;
+use worklist::Worklist;
 
 /// Which type parameters each struct declaration holds by value.
 ///
