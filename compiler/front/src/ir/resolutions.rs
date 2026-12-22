@@ -27,15 +27,9 @@ pub(super) fn collect(
 ) {
     let names = Names::new(declarations, loaded);
     let mut resolved: BTreeMap<String, Resolutions> = BTreeMap::new();
-    for function in ownership.functions.iter().chain(ownership.initializer_functions.values()) {
-        let table = resolved.entry(function.module.clone()).or_default();
-        names.graph(function, table);
-    }
-    for (module, function) in &ownership.initializer_functions {
-        // An initializer's names are read in the module it initializes.
-        if *module != function.module {
-            names.graph(function, resolved.entry(module.clone()).or_default());
-        }
+    let functions = ownership.functions.iter().map(|function| (&function.module, function));
+    for (module, function) in functions.chain(&ownership.initializer_functions) {
+        names.graph(module, function, resolved.entry(module.clone()).or_default());
     }
     let bodies = concrete.bodies().iter().map(|body| &ownership.functions[body.function()].module).zip(plan.bodies());
     for (module, plan) in bodies.chain(plan.initializer_bodies()) {
@@ -92,8 +86,7 @@ impl<'a> Names<'a> {
     }
 
     /// Records every callee and dotted value of one graph.
-    fn graph(&self, function: &Function, table: &mut Resolutions) {
-        let module = &function.module;
+    fn graph(&self, module: &str, function: &Function, table: &mut Resolutions) {
         for block in &function.blocks {
             for instr in &block.statements {
                 if let Statement::Call { callee, .. } = &instr.statement {
@@ -275,5 +268,46 @@ impl<'a> Names<'a> {
             [only] => Some(((*only).clone(), rest.to_vec())),
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ir::decls::GlobalDecl;
+    use crate::types::Ty;
+
+    /// Records with one integer binding per `(module, name)`.
+    fn bindings(ids: &[(&str, &str)]) -> Declarations {
+        let mut declarations = Declarations::default();
+        for (module, name) in ids {
+            declarations.globals.insert(GlobalId::new(*module, *name), GlobalDecl { ty: Ty::i32_ty(), volatile: false });
+        }
+        declarations
+    }
+
+    /// What the dotted `name` stands for in module `m`, as `module.name|fields`.
+    fn global(declarations: &Declarations, name: &str) -> Option<String> {
+        let loaded = Loaded { modules: BTreeMap::new() };
+        let segments: Vec<String> = name.split('.').map(str::to_owned).collect();
+        match Names::new(declarations, &loaded).value_name("m", &segments) {
+            ValueName::Global { id, fields } => Some(format!("{}.{}|{}", id.module, id.name, fields.join("."))),
+            ValueName::Unresolved => None,
+            other => panic!("a binding or nothing, not {other:?}"),
+        }
+    }
+
+    /// The lowering turns most reads of a binding into places, so few names
+    /// reach this search; its order is still the one the emitted C follows.
+    #[test]
+    fn a_binding_is_searched_by_its_longest_module_then_here_then_everywhere() {
+        let declarations = bindings(&[("a", "b"), ("a.b", "c"), ("m", "a"), ("m", "x"), ("n", "x"), ("n", "only"), ("p", "two"), ("q", "two")]);
+        assert_eq!(global(&declarations, "a.b.c.d").as_deref(), Some("a.b.c|d"), "the longest module prefix");
+        assert_eq!(global(&declarations, "a.b.z").as_deref(), Some("a.b|z"), "a module wins over a binding of its name");
+        assert_eq!(global(&declarations, "a.z").as_deref(), Some("m.a|z"), "the reading module's binding and its field");
+        assert_eq!(global(&declarations, "x").as_deref(), Some("m.x|"), "the reading module's before another's");
+        assert_eq!(global(&declarations, "only.f").as_deref(), Some("n.only|f"), "the only one elsewhere");
+        assert_eq!(global(&declarations, "two"), None, "one of two is not guessed");
+        assert_eq!(global(&declarations, "none"), None);
     }
 }

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 21:33
-> **Progress**: 28/89 tasks (31%)
+> **Last Updated**: 2026-12-22 21:47
+> **Progress**: 29/89 tasks (33%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -144,7 +144,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07
 **Objective**: Prove the copies
 
-- [ ] 2.3.1 Test each record's order and resolver, each lookup order, a missing entry, the module the entry and slice lookups start from, and the kept import-alias literal (#352) — `compiler/tests/typed_c_emission_impl_test.rs`
+- [x] 2.3.1 Test each record's order and resolver, each lookup order, a missing entry, the module the entry and slice lookups start from, and the kept import-alias literal (#352) — `compiler/tests/declaration_records_impl_test.rs`, `compiler/front/src/ir/resolutions.rs` ✅ (completed: 2026-12-22 21:47)
 - [ ] 2.3.2 Lift the hold, run the phase gate and review — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
