@@ -310,7 +310,10 @@ impl<'a> Emitter<'a> {
             .map(|module| format!("    cl_init_{}();", mangle_module(module)))
             .collect();
         let entry = self.declarations.entry.as_ref();
-        let main = entry.map(|entry| self.function_symbol(&entry.function));
+        // The call is always spelled `main`. A function that only an import
+        // names `main` then reaches a symbol nothing declares, so the C build
+        // fails instead of the program running that function (issue #349).
+        let main = entry.map(|entry| self.user_symbol(&entry.function.module, "main"));
         // A module-private function is emitted `static`, so a helper no caller
         // reaches would fail `-Wunused-function`. Referencing each private
         // function once from the entry stub keeps the definition used without

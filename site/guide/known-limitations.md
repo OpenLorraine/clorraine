@@ -292,6 +292,15 @@ Examples include:
   (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
   array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
+- A function of another module used as a value (`c.m`) can read a local named
+  `c` that the same function declares later or in a closed block; when that
+  local has a callable field `m`, the wrong function runs without a warning
+  (issue #358).
+- These are accepted but fail the C build: a `String` passed on to a
+  capturing closure that takes `str` (issue #357), a generic library function
+  called through an import alias (issue #360), a callable field of a binding
+  named like its own module (issue #361), and modules named `a.b` and `a_b`
+  in one program (issue #362).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.

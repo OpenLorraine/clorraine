@@ -225,18 +225,25 @@ fn should_read_a_value_name_as_an_enum_then_a_function_then_a_binding() {
 #[test]
 fn should_look_for_the_entry_from_the_module_of_the_last_body() {
     let main = ("m.clo", "module m;\nimport { z } from z;\nfunc main(): i32 { return z() - 3; }\n");
-    let plain = records(&[main, ("z.clo", "module z;\nexport func z(): i32 { return 3; }\n")]);
+    let (plain, plain_c) = emitted(&[main, ("z.clo", "module z;\nexport func z(): i32 { return 3; }\n")], |_| {});
     let entry = plain.entry.expect("an entry");
     assert_eq!(entry.function, function("m", "main"), "the only main of the program");
     assert_eq!(entry.span, plain.functions[&function("m", "main")].span);
+    assert!(plain_c.contains("    return cl_m_main();\n"), "{plain_c}");
     // Bodies are written in module order, so `z` holds the last one, and its
     // import answers for the name first.
-    let aliased = records(&[
-        main,
-        ("o.clo", "module o;\nexport func helper(): i32 { return 3; }\n"),
-        ("z.clo", "module z;\nimport { helper as main } from o;\nexport func z(): i32 { return main(); }\n"),
-    ]);
+    let (aliased, aliased_c) = emitted(
+        &[
+            main,
+            ("o.clo", "module o;\nexport func helper(): i32 { return 3; }\n"),
+            ("z.clo", "module z;\nimport { helper as main } from o;\nexport func z(): i32 { return main(); }\n"),
+        ],
+        |_| {},
+    );
     assert_eq!(aliased.entry.expect("an entry").function, function("o", "helper"));
+    // The stub must not call `helper`: that C builds and runs the wrong
+    // function, while an undeclared name stops the build.
+    assert!(aliased_c.contains("    return cl_o_main();\n"), "{aliased_c}");
 }
 
 #[test]

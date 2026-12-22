@@ -1,0 +1,5 @@
+module Fixtures.TypedC.EntryAliasStart;
+
+export func start(): i32 {
+    return 3;
+}

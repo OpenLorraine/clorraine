@@ -1,0 +1,11 @@
+// The module whose body is written last imports a function under the name of
+// the program's entry. The entry stub's lookup starts there, so its text is
+// compared with the previous compiler's; it must never call the import.
+// cli: compiler/tests/fixtures/typed_c_emission/modules/entry_alias_last.clo compiler/tests/fixtures/typed_c_emission/modules/entry_alias_start.clo
+module Fixtures.TypedC.EntryAlias;
+
+import { again } from Fixtures.TypedC.EntryAliasLast;
+
+func main(): i32 {
+    return again() - 3;
+}

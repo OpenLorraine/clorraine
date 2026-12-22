@@ -1,0 +1,8 @@
+module Fixtures.TypedC.EntryAliasLast;
+
+import { start as main } from Fixtures.TypedC.EntryAliasStart;
+
+export func again(): i32 {
+    let twice = [] (n: i32) => n * 2;
+    return main() + twice(0);
+}

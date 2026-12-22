@@ -43,15 +43,6 @@ pub(super) fn collect(
             names.callee(module, &format!("cl_box_alloc__{}", type_key(element)), table);
         }
     }
-    // A hook call is written as a call of its wrapper, which passes its
-    // arguments the way the wrapped `ffi` function takes them.
-    for hook in &ownership.hook_wrappers {
-        for (module, table) in &mut resolved {
-            if table.callees.contains_key(&hook.name) {
-                names.callee(module, &hook.callee, table);
-            }
-        }
-    }
     declarations.resolutions = resolved;
 }
 
