@@ -31,6 +31,10 @@ node_modules/
 /demo/*.gif
 /demo/out/
 
+# Scratch files written by the file-copier corpus program
+/corpus-in.txt
+/corpus-out.txt
+
 # Python bytecode from the benchmark harness
 __pycache__/
 *.pyc
