@@ -172,12 +172,12 @@ impl Emitter<'_> {
                     declarator(ty, &temp, self.types),
                     self.empty_state(ty)
                 ));
-                let call = self.call_with_destination_form(self.call_form(arm),
+                let call = self.call_text(self.call_form(arm),
                     callee,
                     &self.value_call_type_args(arm, type_args),
                     args,
                     receiver.as_deref(),
-                    &temp,
+                    Some(&temp),
                 );
                 self.push(&format!("                {call};"));
                 self.refresh_array_save(arm, target, save);
@@ -195,7 +195,7 @@ impl Emitter<'_> {
                         declarator(ty, &temp, self.types),
                         self.empty_state(ty)
                     ));
-                    let call = self.closure_call_with_destination(
+                    let call = self.call_closure_text(
                         self.call_form(arm),
                         callable,
                         call_args,

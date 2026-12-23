@@ -121,5 +121,3 @@ pub(super) fn widen_text_view(value: CExpr, value_ty: &Ty, target: &Ty) -> CExpr
     }
     value
 }
-
-pub(super) use super::ctree::print::escape_c_string;

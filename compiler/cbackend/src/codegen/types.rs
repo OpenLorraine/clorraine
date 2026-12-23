@@ -282,21 +282,33 @@ pub(super) fn scalar_c_type(scalar: ScalarType) -> &'static str {
     }
 }
 
-/// The initializer that puts a value in its empty state.
+/// The form of the initializer that puts a value in its empty state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EmptyState {
+    /// The null value of a pointer or handle.
+    Null,
+    /// The all-zero pattern of a struct or array: `{0}`.
+    Zeroed,
+    /// The number zero.
+    Zero,
+}
+
+/// The empty state of a type.
 ///
 /// A droppable type's empty state is the all-zero pattern, so a hoisted
 /// declaration starts safe and a later drop is a no-op. An enum is a scalar
 /// typedef in C, so its empty state is `0` like any other scalar; braces
 /// around it would fail a strict C build.
-pub(super) fn empty_state(ty: &Ty) -> String {
+pub(super) fn empty_state(ty: &Ty) -> EmptyState {
     match &ty.kind {
-        TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString | TyKind::Func(_) => "NULL".to_owned(),
+        TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString | TyKind::Func(_) => EmptyState::Null,
         // The null literal's shape spells its empty state the way its
         // declaration type does, so the two agree.
-        TyKind::Unknown if ty.nullable => "NULL".to_owned(),
-        TyKind::Str | TyKind::StaticStr | TyKind::Struct(..) | TyKind::Closure(_) => "{0}".to_owned(),
-        TyKind::Array { .. } => "{0}".to_owned(),
-        _ => "0".to_owned(),
+        TyKind::Unknown if ty.nullable => EmptyState::Null,
+        TyKind::Str | TyKind::StaticStr | TyKind::Struct(..) | TyKind::Closure(_) | TyKind::Array { .. } => {
+            EmptyState::Zeroed
+        }
+        _ => EmptyState::Zero,
     }
 }
 
@@ -360,21 +372,21 @@ mod tests {
 
     #[test]
     fn empty_states_match_the_drop_contract() {
-        assert_eq!(empty_state(&Ty::handle("File")), "NULL");
-        assert_eq!(empty_state(&Ty::i32_ty()), "0");
+        assert_eq!(empty_state(&Ty::handle("File")), EmptyState::Null);
+        assert_eq!(empty_state(&Ty::i32_ty()), EmptyState::Zero);
         assert_eq!(
             empty_state(&Ty {
                 kind: TyKind::Enum("Color".to_owned()),
                 nullable: false,
             }),
-            "0"
+            EmptyState::Zero
         );
         assert_eq!(
             empty_state(&Ty {
                 kind: TyKind::Str,
                 nullable: false,
             }),
-            "{0}"
+            EmptyState::Zeroed
         );
     }
 

@@ -322,11 +322,15 @@ impl<'a> Emitter<'a> {
     /// A function-pointer type recurses so a nested enum or function pointer
     /// keeps the same spelling the trampoline and wrapper use.
     pub(in crate::codegen) fn ffi_c_type(&self, ty: &Ty) -> String {
-        let ty = self.substitute(ty);
-        if let TyKind::Func(signature) = &ty.kind {
+        if let TyKind::Func(signature) = &self.substitute(ty).kind {
             return self.ffi_function_pointer_type(signature);
         }
-        crate::abi::ffi_type_with(&ty, &|name| {
+        print::ty(&self.ffi_ctype(ty), "an ffi type")
+    }
+
+    /// The node of [`Self::ffi_c_type`].
+    pub(in crate::codegen) fn ffi_ctype(&self, ty: &Ty) -> CType {
+        crate::abi::ffi_ctype(&self.substitute(ty), &|name| {
             self.declarations.enums.get(name).and_then(|decl| decl.abi_backing.as_ref()).and_then(scalar_of)
         })
     }

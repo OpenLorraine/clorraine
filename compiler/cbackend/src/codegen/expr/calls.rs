@@ -1,73 +1,66 @@
-//! Calls, closures, templates, and array and struct literal rendering.
+//! Calls, closures, templates, and array and struct literals.
 
 use clc_front::backend::ir::{CallForm, CaptureKind, LambdaId, OperandSite, Place, Statement, TextForm, Value, ValueKind};
 use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
-use super::super::render::escape_c_string;
-use super::super::names::called_hook;
+use super::super::ctree::expr::{CExpr, ListForm, PrefixToken};
 use super::super::ctree::ident::{CIdent, CTypeName};
-use super::super::ctree::print::bridge_text;
-use super::super::types::{c_type, type_key};
+use super::super::ctree::print;
+use super::super::ctree::ty::CType;
+use super::super::names::called_hook;
+use super::super::render::{builtin_cast, byte_pointer, runtime_call};
+use super::super::types::{type_key, value_type};
 use super::super::Emitter;
+use super::captured;
 
 impl<'a> Emitter<'a> {
-    /// Renders a call to a user function, an FFI function, or a helper.
-    ///
-    /// A call whose callee is a `func`-typed field renders the field as the
-    /// callable expression and passes no receiver argument; every other call
-    /// resolves the callee name to a C symbol. An unresolved callee name is
-    /// spelled as-is.
-    /// Renders a call using its planned invocation form when known.
-    pub(in crate::codegen) fn call_with_form(
+    /// The text of [`Self::call`], for a part of the emitter that builds no
+    /// nodes.
+    pub(in crate::codegen) fn call_text(
         &self,
         form: Option<&CallForm>,
-        callee: &str,
-        type_args: &[Ty],
-        args: &[Value],
-        receiver: Option<&Value>,
-    ) -> String {
-        self.render_call(callee, type_args, args, receiver, None, form)
-    }
-
-    /// Renders a call whose by-value fixed-array result goes to a destination.
-    ///
-    /// C cannot return an array by value, so a fixed-array-returning function
-    /// takes the caller's destination as one extra trailing argument. The
-    /// destination is appended after the rendered arguments.
-    pub(in crate::codegen) fn call_with_destination(
-        &self,
-        callee: &str,
-        type_args: &[Ty],
-        args: &[Value],
-        receiver: Option<&Value>,
-        destination: &str,
-    ) -> String {
-        self.render_call(callee, type_args, args, receiver, Some(destination), None)
-    }
-
-    /// Renders a destination call using its planned invocation form when known.
-    pub(in crate::codegen) fn call_with_destination_form(
-        &self,
-        form: Option<&CallForm>,
-        callee: &str,
-        type_args: &[Ty],
-        args: &[Value],
-        receiver: Option<&Value>,
-        destination: &str,
-    ) -> String {
-        self.render_call(callee, type_args, args, receiver, Some(destination), form)
-    }
-
-    /// Renders a call, optionally appending one trailing destination argument.
-    pub(super) fn render_call(
-        &self,
         callee: &str,
         type_args: &[Ty],
         args: &[Value],
         receiver: Option<&Value>,
         destination: Option<&str>,
-        form: Option<&CallForm>,
     ) -> String {
+        let destination = destination.map(|text| CExpr::verbatim(text.to_owned()));
+        print::expr(&self.call(form, callee, type_args, args, receiver, destination), self.body_owner())
+    }
+
+    /// The text of [`Self::call_closure`], for a part of the emitter that builds
+    /// no nodes.
+    pub(in crate::codegen) fn call_closure_text(
+        &self,
+        form: Option<&CallForm>,
+        callable: &Value,
+        args: &[Value],
+        destination: Option<&str>,
+    ) -> String {
+        let destination = destination.map(|text| CExpr::verbatim(text.to_owned()));
+        print::expr(&self.call_closure(form, callable, args, destination), self.body_owner())
+    }
+
+    /// A call to a user function, an FFI function, or a helper, in its planned
+    /// invocation form when known.
+    ///
+    /// A call whose callee is a `func`-typed field takes the field as the
+    /// callable expression and passes no receiver argument; every other call
+    /// resolves the callee name to a C symbol. An unresolved callee name is
+    /// spelled as-is.
+    ///
+    /// C cannot return an array by value, so a function that returns a fixed
+    /// array takes the caller's `destination` as one extra trailing argument.
+    pub(super) fn call(
+        &self,
+        form: Option<&CallForm>,
+        callee: &str,
+        type_args: &[Ty],
+        args: &[Value],
+        receiver: Option<&Value>,
+        destination: Option<CExpr>,
+    ) -> CExpr {
         // A synchronous hook call goes through its generated wrapper. The
         // wrapper's own parameters are the original `ffi` declaration's, so
         // the original arguments cross by the `ffi` ABI, and each appended
@@ -87,21 +80,11 @@ impl<'a> Emitter<'a> {
                     .collect(),
                 returns: Box::new(wrapper.returns.clone()),
             });
-            let mut rendered: Vec<String> = Vec::new();
-            if !original.is_empty() {
-                rendered.push(self.call_arguments_with(
-                    &wrapper.callee,
-                    &[],
-                    original,
-                    Some(&ffi_ty),
-                    true,
-                ));
-            }
-            for extra in extras {
-                rendered.push(format!("({}).env", self.value_text(extra)));
-            }
-            let argument_list = rendered.join(", ");
-            return format!("{callee}({argument_list})");
+            let mut arguments = self.call_arguments(&wrapper.callee, &[], original, Some(&ffi_ty), true);
+            arguments.extend(
+                extras.iter().map(|extra| CExpr::member(CExpr::group(self.value(extra)), CIdent::runtime("env"))),
+            );
+            return CExpr::call(CExpr::name(CIdent::hook_wrapper(wrapper.id)), arguments);
         }
         // A call through a func value takes its parameter types and modes from
         // the value's own signature, so a `borrow` parameter and a `str`
@@ -117,33 +100,22 @@ impl<'a> Emitter<'a> {
             Some(CallForm::ClosureParam) | None if receiver.is_none() => self.closure_param_type(callee),
             _ => None,
         };
-        let mut rendered: Vec<String> = Vec::new();
-        if let Some(TyKind::Closure(closure)) = closure_param.as_ref().map(|ty| &ty.kind) {
-            rendered.extend(self.closure_arguments(args, Some(&closure.params)));
-        } else if !args.is_empty() {
-            rendered.push(self.call_arguments(callee, type_args, args, func_ty.as_ref()));
-        }
-        if let Some(destination) = destination {
-            rendered.push(destination.to_owned());
-        }
-        let argument_list = rendered.join(", ");
+        let mut arguments = match closure_param.as_ref().map(|ty| &ty.kind) {
+            Some(TyKind::Closure(closure)) => self.closure_arguments(args, Some(&closure.params)),
+            _ => self.call_arguments(callee, type_args, args, func_ty.as_ref(), false),
+        };
+        arguments.extend(destination);
         if let Some(receiver) = receiver {
-            let target = self.value_text(receiver);
-            return format!("({target})({argument_list})");
+            return CExpr::call(CExpr::group(self.value(receiver)), arguments);
         }
         if closure_param.is_some() {
-            let callable = self.place_text(&Place::param(callee));
-            return if argument_list.is_empty() {
-                format!("(({callable}).fn(({callable}).env))")
-            } else {
-                format!("(({callable}).fn(({callable}).env, {argument_list}))")
-            };
+            return callable_call(self.place(&Place::param(callee)), arguments);
         }
         // A func-typed binding shadows a module function of the same written
         // name, so the call goes through the binding's own C local before any
         // function or helper name is resolved.
-        if let Some(spelled) = self.func_binding_spelling(callee) {
-            return format!("{spelled}({argument_list})");
+        if let Some(binding) = self.func_binding(callee) {
+            return CExpr::call(binding, arguments);
         }
         if let Some(decl) = self.called_function(callee) {
             // The resolved declaration's own name spells the symbol: a name
@@ -155,23 +127,20 @@ impl<'a> Emitter<'a> {
                 let keys: Vec<String> = type_args.iter().map(type_key).collect();
                 self.instance_symbol(&decl.id.name, &keys.join("_"))
             };
-            return format!("{symbol}({argument_list})");
+            return CExpr::call(CExpr::name(symbol), arguments);
         }
         // A func-typed local is called through its own C spelling, so the
         // compiler's local names map resolves it. An `ffi` call, qualified or
         // not, names the declaration's own C symbol. The free `panic` call is
         // the runtime helper; every other unresolved name is a compiler-known
         // helper spelled as-is.
-        let spelled = self
-            .local_names
-            .get(callee)
-            .map(CIdent::as_str)
-            .or_else(|| self.called_ffi(callee).map(|decl| decl.id.name.as_str()))
-            .unwrap_or(match callee {
-                "panic" if receiver.is_none() => "cl_panic",
-                _ => callee,
-            });
-        format!("{spelled}({argument_list})")
+        let name = match (self.local_names.get(callee), self.called_ffi(callee)) {
+            (Some(local), _) => local.clone(),
+            (None, Some(decl)) => CIdent::ffi(&decl.id.name),
+            (None, None) if callee == "panic" => CIdent::runtime("cl_panic"),
+            (None, None) => CIdent::ffi(callee),
+        };
+        CExpr::call(CExpr::name(name), arguments)
     }
 
     /// The concrete type arguments of the call `value` in the body being
@@ -217,7 +186,7 @@ impl<'a> Emitter<'a> {
         ty.is_closure().then_some(ty)
     }
 
-    /// The C spelling of a func-typed name the callee refers to.
+    /// The func-typed name the callee refers to.
     ///
     /// A func-typed binding shadows a module function of the same written
     /// name. The binding is found by its IR spelling, which the lowering puts
@@ -227,7 +196,7 @@ impl<'a> Emitter<'a> {
     /// func-typed binding is reached through the environment, and a
     /// module-level func-typed global resolves to its own symbol, so neither
     /// call falls through to a same-named function or a bare name.
-    pub(super) fn func_binding_spelling(&self, callee: &str) -> Option<String> {
+    fn func_binding(&self, callee: &str) -> Option<CExpr> {
         let function = self.function?;
         let declared = function
             .locals
@@ -241,7 +210,7 @@ impl<'a> Emitter<'a> {
             );
         for (name, ty) in declared {
             if name == callee && matches!(self.substitute(ty).kind, TyKind::Func(_)) {
-                return Some(self.local_names.get(name).map_or(name.as_str(), CIdent::as_str).to_owned());
+                return Some(CExpr::name(self.local_ident(name)));
             }
         }
         if let Some(site) = function.lambda_site {
@@ -251,13 +220,13 @@ impl<'a> Emitter<'a> {
                         // A copied capture is the field itself; a borrow
                         // capture holds the enclosing frame's address, so the
                         // call dereferences the field first.
-                        let member = super::super::member_c_name(callee);
-                        return Some(match capture.mode {
-                            CaptureKind::Copy => format!("(__env->{member})"),
+                        let field = captured(callee);
+                        return Some(CExpr::group(match capture.mode {
+                            CaptureKind::Copy => field,
                             CaptureKind::ReadOnlyBorrow | CaptureKind::WriteBorrow => {
-                                format!("(*__env->{member})")
+                                CExpr::prefix(PrefixToken::Dereference, field)
                             }
-                        });
+                        }));
                     }
                 }
             }
@@ -266,26 +235,25 @@ impl<'a> Emitter<'a> {
         // a qualified or imported spelling names the exact binding, and a
         // bare name is taken only when the current module declares it or a
         // single module does.
-        self.callee(callee).global.as_ref().map(|id| self.global_symbol(id).as_str().to_owned())
+        self.callee(callee).global.as_ref().map(|id| CExpr::name(self.global_symbol(id)))
     }
 
-    /// Renders a lambda value.
+    /// A lambda value.
     ///
     /// A capture-less lambda is a plain C function pointer, so it is the lifted
     /// function's name. A capturing lambda is a two-word struct holding the
     /// function pointer and the address of a stack environment built inline; the
     /// environment is valid for the synchronous call that receives it. A lambda
     /// in a generic body names the active instance's specialization.
-    pub(super) fn closure_value(&self, value: &Value, captures: &[Value]) -> String {
+    pub(super) fn closure_value(&self, value: &Value, captures: &[Value]) -> CExpr {
         let lambda = self.closure_lambda(value);
-        let symbol = CIdent::lambda(lambda.site, lambda.instance.as_deref());
+        let function = CExpr::name(CIdent::lambda(lambda.site, lambda.instance.as_deref()));
         if captures.is_empty() {
-            return symbol.as_str().to_owned();
+            return function;
         }
-        let closure_type = CTypeName::closure(lambda.site, lambda.instance.as_deref());
-        let closure_type = closure_type.as_str();
-        let environment = self.environment_literal(&lambda, captures);
-        format!("(({closure_type}){{ {symbol}, &({environment}) }})")
+        let words = vec![function, self.environment_address(&lambda, captures)];
+        let callable = CType::name(CTypeName::closure(lambda.site, lambda.instance.as_deref()));
+        CExpr::group(CExpr::compound(callable, CExpr::list(ListForm::Spaced, words)))
     }
 
     /// The lifted lambda the closure value `value` names.
@@ -307,19 +275,19 @@ impl<'a> Emitter<'a> {
         LambdaId { site, instance }
     }
 
-    /// Renders a closure call, optionally passing a fixed-array destination.
+    /// A closure call, optionally passing a fixed-array destination.
     ///
     /// A lifted function with a by-value fixed-array return takes the caller's
     /// destination as one extra trailing argument, after the environment and
     /// the lambda's own arguments, exactly like a named call's hidden
     /// out-parameter.
-    pub(in crate::codegen) fn closure_call_with_destination(
+    pub(super) fn call_closure(
         &self,
         form: Option<&CallForm>,
         callable: &Value,
         args: &[Value],
-        destination: Option<&str>,
-    ) -> String {
+        destination: Option<CExpr>,
+    ) -> CExpr {
         // A closure's parameters live on the recorded closure site or on the
         // two-word value's own type. They are what the argument renderer needs
         // to widen an owned `String` to a `str` parameter, exactly as a named
@@ -339,94 +307,57 @@ impl<'a> Emitter<'a> {
             .closure_form(callable)
             .map(|form| form.params.clone())
             .or_else(params_from_ty);
-        let mut rendered: Vec<String> = self.closure_arguments(args, params.as_deref());
-        if let Some(destination) = destination {
-            rendered.push(destination.to_owned());
-        }
-        let argument_list = rendered.join(", ");
+        let mut arguments = self.closure_arguments(args, params.as_deref());
+        arguments.extend(destination);
         if matches!(form, Some(CallForm::ClosureLiteral)) {
             if let ValueKind::Call { args: captures, .. } = &callable.kind {
                 let lambda = self.closure_lambda(callable);
-                let symbol = CIdent::lambda(lambda.site, lambda.instance.as_deref());
-                if captures.is_empty() {
-                    return format!("{symbol}({argument_list})");
+                if !captures.is_empty() {
+                    arguments.insert(0, self.environment_address(&lambda, captures));
                 }
-                let environment = self.environment_literal(&lambda, captures);
-                return if argument_list.is_empty() {
-                    format!("{symbol}(&({environment}))")
-                } else {
-                    format!("{symbol}(&({environment}), {argument_list})")
-                };
+                let function = CIdent::lambda(lambda.site, lambda.instance.as_deref());
+                return CExpr::call(CExpr::name(function), arguments);
             }
         }
-        let callable_c = self.value_text(callable);
+        let target = self.value(callable);
         if matches!(self.substitute(&callable.ty).kind, TyKind::Func(_)) {
-            return format!("({callable_c})({argument_list})");
+            return CExpr::call(CExpr::group(target), arguments);
         }
-        if argument_list.is_empty() {
-            format!("(({callable_c}).fn(({callable_c}).env))")
-        } else {
-            format!("(({callable_c}).fn(({callable_c}).env, {argument_list}))")
-        }
+        callable_call(target, arguments)
     }
 
-    /// Renders an environment struct literal holding one capture per field.
+    /// The address of an environment struct literal holding one capture per
+    /// field.
+    fn environment_address(&self, lambda: &LambdaId, captures: &[Value]) -> CExpr {
+        let fields = captures.iter().map(|capture| self.capture_initializer(capture)).collect();
+        let environment = CIdent::environment(lambda.site, lambda.instance.as_deref());
+        let literal = CExpr::compound(
+            CType::name(CTypeName::tagged(&environment)),
+            CExpr::list(ListForm::Spaced, fields),
+        );
+        CExpr::prefix(PrefixToken::AddressOf, CExpr::group(CExpr::group(literal)))
+    }
+
+    /// One capture value for the environment literal.
     ///
     /// A fixed-array capture cannot initialize its array field from a
     /// whole-array expression — C has no array assignment — so the field is
     /// initialized element by element from the captured place. Every other
-    /// capture renders as one expression.
-    pub(super) fn environment_literal(
-        &self,
-        lambda: &LambdaId,
-        captures: &[Value],
-    ) -> String {
-        let fields: Vec<String> = captures
-            .iter()
-            .map(|capture| self.capture_initializer(capture))
-            .collect();
-        let environment_type = CIdent::environment(lambda.site, lambda.instance.as_deref());
-        format!("((struct {environment_type}){{ {} }})", fields.join(", "))
-    }
-
-    /// Renders one capture value for the environment literal.
-    pub(super) fn capture_initializer(&self, capture: &Value) -> String {
+    /// capture is one expression.
+    fn capture_initializer(&self, capture: &Value) -> CExpr {
         let ty = self.substitute(&capture.ty);
-        if ty.is_fixed_array() {
-            if let ValueKind::Place(place) = &capture.kind {
-                return self.array_elements_literal(&self.place_text(place), &ty);
+        match (&capture.kind, &ty.kind) {
+            (ValueKind::Place(place), TyKind::Array { extents, .. }) if ty.is_fixed_array() => {
+                let extents: Vec<usize> = extents.iter().map(|extent| extent.unwrap_or(0)).collect();
+                array_elements(self.place(place), &extents)
             }
+            _ => self.value(capture),
         }
-        self.value_text(capture)
     }
 
-    /// Renders an array place as a brace-enclosed element list.
+    /// A planned template call as a string builder call.
     ///
-    /// A multi-extent array nests one brace per extent, so the emitted
-    /// initializer matches the field's own C shape.
-    pub(super) fn array_elements_literal(&self, c_name: &str, ty: &Ty) -> String {
-        let TyKind::Array { element, extents } = &ty.kind else {
-            return c_name.to_owned();
-        };
-        let extent = extents.first().and_then(|size| *size).unwrap_or(0);
-        if extents.len() > 1 {
-            let nested = Ty::array((**element).clone(), extents[1..].to_vec());
-            let parts: Vec<String> = (0..extent)
-                .map(|index| {
-                    self.array_elements_literal(&format!("{c_name}[{index}]"), &nested)
-                })
-                .collect();
-            return format!("{{ {} }}", parts.join(", "));
-        }
-        let parts: Vec<String> = (0..extent)
-            .map(|index| format!("{c_name}[{index}]"))
-            .collect();
-        format!("{{ {} }}", parts.join(", "))
-    }
-
-    /// Renders a planned template call as a string builder call.
-    ///
-    /// Literal arguments render as byte parts; placeholder arguments carry
+    /// Literal arguments become byte parts; placeholder arguments carry
     /// their conversion form in the concrete body plan and their ownership in
     /// the cast marker. Integer placeholders become scalar pieces that the
     /// shim formats directly into the result, so they allocate no temporary
@@ -436,120 +367,121 @@ impl<'a> Emitter<'a> {
     /// safety of the previous lowering. A `float` keeps the documented `%g`
     /// conversion and its one temporary. Any other formattable type falls
     /// back to the explicit converter.
-    pub(super) fn template_call(&self, args: &[Value]) -> String {
-        let mut parts: Vec<String> = Vec::new();
+    pub(super) fn template_call(&self, args: &[Value]) -> CExpr {
+        let mut parts: Vec<CExpr> = Vec::new();
         for arg in args {
             match &arg.kind {
                 ValueKind::Str(text) if text.is_empty() => {}
-                ValueKind::Str(text) => parts.push(format!(
-                    "cl_str_part_bytes((const u8 *){}, {}u)",
-                    escape_c_string(text.as_bytes()),
-                    text.len()
-                )),
+                ValueKind::Str(text) => {
+                    let bytes = CType::pointer(CType::name(CTypeName::builtin("const u8")));
+                    parts.push(runtime_call(
+                        "cl_str_part_bytes",
+                        vec![
+                            CExpr::cast(bytes, CExpr::string(text.as_bytes())),
+                            CExpr::unsigned_integer(text.len() as i128),
+                        ],
+                    ));
+                }
                 ValueKind::Cast { to, value: inner } if to.starts_with("__cl_template_") => {
-                    let site = self.sites.site(arg);
-                    let owned = self
-                        .body_plan
-                        .zip(site)
-                        .is_some_and(|(plan, site)| plan.template_owned(site));
-                    let form = self
-                        .body_plan
-                        .and_then(|plan| {
-                            let site = self.sites.site(arg)?;
-                            plan.template_form(site).cloned()
-                        })
-                        .unwrap_or(TextForm::Unresolved);
-                    let value = self.value_text(inner);
-                    let part = match form {
-                        TextForm::Str => format!(
-                            "cl_str_part_owned(cl_text_str(({value}).ptr, ({value}).len))"
-                        ),
-                        TextForm::StringCopy => {
-                            if owned {
-                                format!("cl_str_part_owned({value})")
-                            } else {
-                                format!("cl_str_part_owned(cl_string_copy({value}))")
-                            }
-                        }
-                        TextForm::I32 => format!("cl_str_part_i32((i32)({value}))"),
-                        TextForm::U32 => format!("cl_str_part_u32((u32)({value}))"),
-                        TextForm::Bool => format!("cl_str_part_bool((int)({value}))"),
-                        TextForm::F64 => format!("cl_str_part_f64((double)({value}))"),
-                        TextForm::Other(_) | TextForm::Unresolved => {
-                            format!("cl_str_part_owned({})", bridge_text(&self.text_form_value(inner, &form)))
-                        }
-                    };
-                    parts.push(part);
+                    parts.push(self.template_part(arg, inner));
                 }
                 _ => debug_assert!(false, "a template argument must be literal text or a placeholder marker"),
             }
         }
-        format!(
-            "cl_string_concat((ClStrPart[]){{ {} }}, {}u)",
-            parts.join(", "),
-            parts.len()
-        )
+        let count = CExpr::unsigned_integer(parts.len() as i128);
+        let array = CType::open_array(CType::name(CTypeName::builtin("ClStrPart")));
+        let parts = CExpr::compound(array, CExpr::list(ListForm::Spaced, parts));
+        runtime_call("cl_string_concat", vec![parts, count])
     }
 
-    /// Renders an array literal as a C brace list.
-    ///
-    /// Each element renders through its store spelling, so a view element
-    /// widens an owned source exactly as a store does and its owner keeps the
-    /// single release; a literal element keeps its own brace list.
-    pub(in crate::codegen) fn array_literal(&self, ty: &Ty, elements: &[Value], fill: &Option<Box<Value>>) -> String {
-        let element_ty = ty.iterated_element();
-        if elements.is_empty() {
-            if let Some(fill) = fill {
-                return format!("{{ {} }}", self.store_text(fill, &element_ty));
+    /// The piece of a template that the placeholder `marker` around `value`
+    /// adds.
+    fn template_part(&self, marker: &Value, value: &Value) -> CExpr {
+        let planned = self.body_plan.zip(self.sites.site(marker));
+        let owned = planned.is_some_and(|(plan, site)| plan.template_owned(site));
+        let form = planned
+            .and_then(|(plan, site)| plan.template_form(site).cloned())
+            .unwrap_or(TextForm::Unresolved);
+        let scalar = |name, scalar| {
+            runtime_call(name, vec![builtin_cast(scalar, CExpr::group(self.value(value)))])
+        };
+        match form {
+            TextForm::I32 => scalar("cl_str_part_i32", "i32"),
+            TextForm::U32 => scalar("cl_str_part_u32", "u32"),
+            TextForm::Bool => scalar("cl_str_part_bool", "int"),
+            TextForm::F64 => scalar("cl_str_part_f64", "double"),
+            TextForm::StringCopy if owned => runtime_call("cl_str_part_owned", vec![self.value(value)]),
+            TextForm::Str | TextForm::StringCopy | TextForm::Other(_) | TextForm::Unresolved => {
+                runtime_call("cl_str_part_owned", vec![self.text_form_value(value, &form)])
             }
         }
-        let items: Vec<String> = elements
-            .iter()
-            .map(|element| self.store_text(element, &element_ty))
-            .collect();
-        format!("{{ {} }}", items.join(", "))
     }
 
-    /// Renders a struct literal with its fields in declaration order.
+    /// An array literal as a C brace list.
+    ///
+    /// Each element takes its store form, so a view element widens an owned
+    /// source exactly as a store does and its owner keeps the single release;
+    /// a literal element keeps its own brace list.
+    pub(super) fn array_literal(&self, ty: &Ty, elements: &[Value], fill: Option<&Value>) -> CExpr {
+        let element_ty = ty.iterated_element();
+        let written = if elements.is_empty() { fill.into_iter().collect() } else { elements.iter().collect::<Vec<_>>() };
+        let items = written.into_iter().map(|element| self.store_value(element, &element_ty)).collect();
+        CExpr::list(ListForm::Spaced, items)
+    }
+
+    /// A struct literal with its fields in declaration order.
     ///
     /// The cast names the literal's concrete type so a generic instantiation
     /// takes its instantiated C struct. A field the literal omits gets the
     /// field type's empty state: the instance's type arguments are substituted
     /// (so a nested generic field becomes a zero state, not a scalar `0`), and
     /// the active generic context's substitution is applied on top.
-    pub(super) fn struct_literal(&self, ty: &Ty, name: &str, fields: &[(String, Value)]) -> String {
+    pub(super) fn struct_literal(&self, ty: &Ty, name: &str, fields: &[(String, Value)]) -> CExpr {
         // A literal written through an import alias names a struct nothing
         // declares; its written fields are then the only ones known.
         let declared = self.declarations.structs.get(name).map(|decl| decl.fields.as_slice()).unwrap_or_default();
-        let mut values: Vec<String> = Vec::new();
-        for field in declared.iter().map(|field| field.name.as_str()) {
-            match fields.iter().find(|(written, _)| written == field) {
-                Some((_, value)) => {
-                    let text = self.value_text(value);
-                    // A text view's pointer member at a raw field destination
-                    // spells the sanctioned cast, exactly as a store does.
-                    let field_ty = self.field_type(ty, field);
-                    values.push(if self.raw_text_view_pointer(value, &field_ty) {
-                        format!("(u8 *)({text})")
-                    } else {
-                        text
-                    });
-                }
-                None => {
-                    let empty = self.empty_state(&self.field_type(ty, field));
-                    values.push(empty);
-                }
-            }
-        }
-        if declared.is_empty() {
-            for (_, value) in fields {
-                values.push(self.value_text(value));
-            }
-        }
-        let cast = match &ty.kind {
-            TyKind::Struct(..) => c_type(ty, self.types),
-            _ => format!("Cl{name}"),
+        let values = if declared.is_empty() {
+            fields.iter().map(|(_, value)| self.value(value)).collect()
+        } else {
+            declared
+                .iter()
+                .map(|field| {
+                    let field_ty = self.field_type(ty, &field.name);
+                    match fields.iter().find(|(written, _)| *written == field.name) {
+                        // A text view's pointer member at a raw field
+                        // destination spells the sanctioned cast, exactly as a
+                        // store does.
+                        Some((_, value)) if self.raw_text_view_pointer(value, &field_ty) => {
+                            byte_pointer(self.value(value))
+                        }
+                        Some((_, value)) => self.value(value),
+                        None => self.empty_value(&field_ty),
+                    }
+                })
+                .collect()
         };
-        format!("({cast}){{ {} }}", values.join(", "))
+        let concrete = match &ty.kind {
+            TyKind::Struct(..) => value_type(ty, self.types),
+            _ => CType::name(CTypeName::nominal(name)),
+        };
+        CExpr::compound(concrete, CExpr::list(ListForm::Spaced, values))
     }
+}
+
+/// A call through the two-word value of a capturing lambda: its function word
+/// called with its environment word first.
+fn callable_call(callable: CExpr, mut arguments: Vec<CExpr>) -> CExpr {
+    let word = |name| CExpr::member(CExpr::group(callable.clone()), CIdent::runtime(name));
+    arguments.insert(0, word("env"));
+    CExpr::group(CExpr::call(word("fn"), arguments))
+}
+
+/// The elements of an array object as a brace list, one brace per extent, so
+/// the initializer matches the array's own C shape.
+fn array_elements(array: CExpr, extents: &[usize]) -> CExpr {
+    let Some((extent, inner)) = extents.split_first() else {
+        return array;
+    };
+    let element = |index: usize| array_elements(CExpr::index(array.clone(), CExpr::integer(index as i128)), inner);
+    CExpr::list(ListForm::Spaced, (0..*extent).map(element).collect())
 }

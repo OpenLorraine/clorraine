@@ -282,7 +282,7 @@ Statement::StorePointer { pointer, value } => {
         if callee == "$cl_closure_call__" && receiver.is_none() {
             if let Some((callable, call_args)) = args.split_first() {
                 let destination = result.map(|place| self.place_text(place));
-                let call = self.closure_call_with_destination(
+                let call = self.call_closure_text(
                     call_form,
                     callable,
                     call_args,
@@ -310,13 +310,13 @@ Statement::StorePointer { pointer, value } => {
         if array_result {
             if let Some(place) = result {
                 let destination = self.place_text(place);
-                let call = self.call_with_destination_form(
+                let call = self.call_text(
                     call_form,
                     callee,
                     type_args,
                     args,
                     receiver,
-                    &destination,
+                    Some(&destination),
                 );
                 self.push(&format!("    {call};"));
             } else if let Some(ty) = self.callee_result_type(callee, receiver) {
@@ -327,13 +327,13 @@ Statement::StorePointer { pointer, value } => {
                     declarator(&ty, &dest, self.types),
                     self.empty_state(&ty)
                 ));
-                let call = self.call_with_destination_form(
+                let call = self.call_text(
                     call_form,
                     callee,
                     type_args,
                     args,
                     receiver,
-                    &dest,
+                    Some(&dest),
                 );
                 self.push(&format!("        {call};"));
                 if self.statement_plan().is_some_and(super::plan::transfers) {
@@ -343,7 +343,7 @@ Statement::StorePointer { pointer, value } => {
             }
             return;
         }
-        let call = self.call_with_form(call_form, callee, type_args, args, receiver);
+        let call = self.call_text(call_form, callee, type_args, args, receiver, None);
         let prefix = match result {
             Some(place) => format!("{} = ", self.place_text(place)),
             None => String::new(),

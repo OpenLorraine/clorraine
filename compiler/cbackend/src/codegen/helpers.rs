@@ -8,13 +8,13 @@ use clc_front::backend::span::{FileId, Span};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::Emitter;
-use super::ctree::expr::CExpr;
+use super::ctree::expr::{CExpr, ListForm};
 use super::ctree::ident::CIdent;
 use super::ctree::print;
 use super::ctree::stmt::{Line, LineNode};
 use super::ctree::ty::CDeclarator;
 use super::names::substitute_in;
-use super::types::{function_type, parameter_type, type_key};
+use super::types::{function_type, parameter_type, type_key, EmptyState};
 use super::types;
 
 impl<'a> Emitter<'a> {
@@ -87,45 +87,47 @@ impl<'a> Emitter<'a> {
             })
     }
 
-    /// The empty-state initializer of a type under the selected profile.
+    /// True when the profile's null value is the integer constant `0`.
     ///
     /// The hosted-amiga ABI declares `BPTR`, the file/lock handle type, as an
     /// integer, so a pointer constant would not convert to it. The integer
-    /// constant `0` is the null value for both an integer and a pointer handle,
-    /// so the hosted profile replaces the `NULL` empty state with it. The
-    /// freestanding profile keeps the same spelling for consistency with the
-    /// provisional ABI; every other type keeps its fixed empty state.
-    pub(crate) fn empty_state(&self, ty: &Ty) -> String {
-        let base = types::empty_state(ty);
-        if matches!(self.profile, Profile::HostedAmiga | Profile::HostedAmiga13 | Profile::Freestanding)
-            && base == "NULL"
-        {
-            "0".to_owned()
-        } else {
-            base
-        }
+    /// constant is the null value of an integer and of a pointer handle alike.
+    /// The freestanding profile keeps the same spelling for consistency with
+    /// the provisional ABI. The host profile keeps `NULL`, which the emitted C
+    /// and its tests pin.
+    pub(crate) fn null_is_integer(&self) -> bool {
+        matches!(self.profile, Profile::HostedAmiga | Profile::HostedAmiga13 | Profile::Freestanding)
     }
 
-    /// The null literal under the selected profile.
-    ///
-    /// See [`Self::empty_state`]: the hosted-amiga and freestanding ABIs use the
-    /// integer constant `0` as the null spelling. The host profile keeps
-    /// `NULL`, which the emitted C and its tests pin.
-    pub(crate) fn null_literal(&self) -> &'static str {
-        if matches!(self.profile, Profile::HostedAmiga | Profile::HostedAmiga13 | Profile::Freestanding) {
-            "0"
-        } else {
-            "NULL"
-        }
-    }
-
-    /// The null value of a pointer or handle: the node of
-    /// [`Self::null_literal`].
+    /// The null value of a pointer or handle under the selected profile.
     pub(crate) fn null_constant(&self) -> CExpr {
-        match self.null_literal() {
-            "0" => CExpr::integer(0),
-            null => CExpr::name(CIdent::runtime(null)),
+        if self.null_is_integer() {
+            CExpr::integer(0)
+        } else {
+            CExpr::name(CIdent::runtime("NULL"))
         }
+    }
+
+    /// The text of [`Self::null_constant`], for a part of the emitter that
+    /// builds no nodes.
+    pub(crate) fn null_literal(&self) -> String {
+        print::expr(&self.null_constant(), self.body_owner())
+    }
+
+    /// The initializer that puts a value of type `ty` in its empty state under
+    /// the selected profile.
+    pub(crate) fn empty_value(&self, ty: &Ty) -> CExpr {
+        match types::empty_state(ty) {
+            EmptyState::Null => self.null_constant(),
+            EmptyState::Zeroed => CExpr::list(ListForm::Tight, vec![CExpr::integer(0)]),
+            EmptyState::Zero => CExpr::integer(0),
+        }
+    }
+
+    /// The text of [`Self::empty_value`], for a part of the emitter that builds
+    /// no nodes.
+    pub(crate) fn empty_state(&self, ty: &Ty) -> String {
+        print::expr(&self.empty_value(ty), self.body_owner())
     }
 
     /// The source line of the byte at `offset` in `file`, for a `#line`

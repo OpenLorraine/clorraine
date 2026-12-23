@@ -283,12 +283,12 @@ impl<'a> Emitter<'a> {
         ));
         let call = if callee == "$cl_closure_call__" && receiver.is_none() {
             if let Some((callable, call_args)) = args.split_first() {
-                self.closure_call_with_destination(form, callable, call_args, Some(&temp))
+                self.call_closure_text(form, callable, call_args, Some(&temp))
             } else {
-                self.call_with_destination(callee, type_args, args, receiver, &temp)
+                self.call_text(None, callee, type_args, args, receiver, Some(&temp))
             }
         } else {
-            self.call_with_destination(callee, type_args, args, receiver, &temp)
+            self.call_text(None, callee, type_args, args, receiver, Some(&temp))
         };
         self.push(&format!("        {call};"));
         if !fresh_temp {

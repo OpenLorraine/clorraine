@@ -154,10 +154,10 @@ impl<'a> Emitter<'a> {
                 ))
             }
             ValueKind::StructLit { name, fields } => {
-                CExpr::verbatim(self.struct_literal(&self.substitute(&value.ty), name, fields))
+                self.struct_literal(&self.substitute(&value.ty), name, fields)
             }
             ValueKind::ArrayLit { elements, fill } => {
-                CExpr::verbatim(self.array_literal(&self.substitute(&value.ty), elements, fill))
+                self.array_literal(&self.substitute(&value.ty), elements, fill.as_deref())
             }
             ValueKind::SliceView {
                 source,
@@ -210,21 +210,18 @@ impl<'a> Emitter<'a> {
                 receiver,
             } => {
                 if callee.starts_with("$cl_closure__") {
-                    return CExpr::verbatim(self.closure_value(value, args));
+                    return self.closure_value(value, args);
                 }
                 if callee == "$cl_closure_call__" {
                     return match args.split_first() {
-                        Some((callable, call_args)) => CExpr::verbatim(self.closure_call_with_destination(
-                            self.call_form(value),
-                            callable,
-                            call_args,
-                            None,
-                        )),
+                        Some((callable, call_args)) => {
+                            self.call_closure(self.call_form(value), callable, call_args, None)
+                        }
                         None => CExpr::integer(0),
                     };
                 }
                 if callee == "$cl_template__" {
-                    return CExpr::verbatim(self.template_call(args));
+                    return self.template_call(args);
                 }
                 if callee == "$cl_text__" {
                     let plan = self.body_plan;
@@ -249,13 +246,14 @@ impl<'a> Emitter<'a> {
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_element(site)))
                     .map(|element| CIdent::helper(Helper::BoxAlloc(&type_key(element))));
                 let callee = box_callee.as_deref().unwrap_or(callee);
-                CExpr::verbatim(self.call_with_form(
+                self.call(
                     self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
-                ))
+                    None,
+                )
             }
             // A staged-out form never reaches a valid compile; the fallback
             // keeps the emitter total.

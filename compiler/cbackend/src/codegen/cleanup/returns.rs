@@ -465,12 +465,12 @@ impl<'a> Emitter<'a> {
                 // destination the enclosing function returns through. The
                 // callable field's receiver is checked exactly as an argument
                 // is, so a runtime receiver index traps before the call.
-                let call = self.call_with_destination_form(self.call_form(value),
+                let call = self.call_text(self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
-                    "__cl_ret",
+                    Some("__cl_ret"),
                 );
                 self.push(&format!("    {call};"));
             }
@@ -479,7 +479,7 @@ impl<'a> Emitter<'a> {
                 // caller's out-parameter, after the environment and the
                 // lambda's own arguments.
                 if let Some((callable, call_args)) = args.split_first() {
-                    let call = self.closure_call_with_destination(
+                    let call = self.call_closure_text(
                         self.call_form(value),
                         callable,
                         call_args,
@@ -602,7 +602,7 @@ impl<'a> Emitter<'a> {
         let ret = self.return_ty.clone();
         match &ret.kind {
             TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString | TyKind::Func(_) => {
-                self.null_literal().to_owned()
+                self.null_literal()
             }
             // A view returns its zero value through the helper emitted with the
             // view typedefs; the C99-subset contract forbids a compound literal.

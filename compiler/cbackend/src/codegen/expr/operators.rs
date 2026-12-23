@@ -167,7 +167,7 @@ impl<'a> Emitter<'a> {
             // A view's empty state is its zero value; the helper is emitted
             // with the view typedefs so no compound literal is needed.
             CExpr::call(CExpr::name(helper), Vec::new())
-        } else if self.null_literal() == "0"
+        } else if self.null_is_integer()
             && matches!(ty.kind, TyKind::CString | TyKind::Raw(_))
         {
             CExpr::cast(value_type(&ty, self.types), CExpr::integer(0))
