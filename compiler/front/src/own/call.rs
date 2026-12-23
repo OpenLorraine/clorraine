@@ -13,15 +13,10 @@ use super::lower::fixed_array_extent;
 use super::place::deref_rooted;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
-    /// The length of the longest leading module path in a qualified name.
-    ///
-    /// A module path must name a loaded module; a single-segment module (`m`)
-    /// counts as much as a nested one (`a.b`). The search runs from the longest
-    /// candidate down so a nested module wins over its parent's prefix.
-    pub(super) fn module_prefix_len(&self, segments: &[String]) -> Option<usize> {
-        (1..segments.len())
-            .rev()
-            .find(|split| self.loaded.has_module(&segments[..*split].join(".")))
+    /// The length of the leading module path of a qualified name whose head no
+    /// local shadows; see [`crate::init_graph::module_path_len`].
+    fn module_prefix_len(&self, segments: &[String]) -> Option<usize> {
+        crate::init_graph::module_path_len(self.loaded, self.module, segments)
     }
 
     /// True when a call's callee is a dot-call with a value receiver.
@@ -153,12 +148,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // The module path wins for the receiver exactly as it does for
                 // a read (Ch 10 MOD-13); a lexical binding still shadows it.
                 if self.lookup(head).is_none() {
-                    // A receiver path that names a loaded module is a module
-                    // path, not a binding: a parent module's same-spelled
-                    // export must not become the receiver of the call.
-                    if name.segments[..method].len() >= 2
-                        && self.loaded.has_module(&name.segments[..method].join("."))
-                    {
+                    // A path that reaches the method in a module has no
+                    // receiver: a parent module's same-spelled export must
+                    // not become one.
+                    if self.module_prefix_len(&name.segments) == Some(method) {
                         return None;
                     }
                     if let Some((id, fields)) = self.dotted_global(&name.segments[..method]) {
@@ -236,25 +229,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if !self.is_dot_call(callee) {
                     return None;
                 }
-                let last = name.segments.len() - 1;
-                let ty = self.receiver_path_type(&name.segments[..last])?;
-                Some(self.member_type(&ty, &name.segments[last]))
+                let ty = self.receiver_path_type(&name.segments)?;
+                Some(self.member_type(&ty, name.segments.last()?))
             }
             _ => None,
         }
     }
 
-    /// The type of a dotted receiver path.
+    /// The type of the receiver of the dotted callee `callee`, whose last
+    /// segment is the called member.
     ///
     /// A local or module binding is the head and the rest are its fields. A
     /// path whose leading segments spell a module resolves the binding after
     /// them, so `m.a.holder` reads module `m.a`'s binding even though the path
     /// itself mentions no name.
-    pub(super) fn receiver_path_type(&self, segments: &[String]) -> Option<Ty> {
+    pub(super) fn receiver_path_type(&self, callee: &[String]) -> Option<Ty> {
+        let (_, segments) = callee.split_last()?;
         let (first, rest) = segments.split_first()?;
-        // A receiver path that names a loaded module is a module qualifier, not
-        // a binding, unless a lexical binding shadows the head.
-        if self.lookup(first).is_none() && self.loaded.has_module(&segments.join(".")) {
+        // A receiver path that names the module of the called declaration is a
+        // module qualifier, not a binding, unless a local shadows the head.
+        if self.lookup(first).is_none() && self.module_prefix_len(callee) == Some(segments.len()) {
             return None;
         }
         // The module path wins for a receiver exactly as it does for a read

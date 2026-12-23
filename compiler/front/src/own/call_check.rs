@@ -1872,7 +1872,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Member { base, .. } => self.ty(base),
             ExprKind::Qualified(name) if name.segments.len() >= 2 => {
                 let last = name.segments.len() - 1;
-                if let Some(ty) = self.receiver_path_type(&name.segments[..last]) {
+                if let Some(ty) = self.receiver_path_type(&name.segments) {
                     return ty;
                 }
                 let Some(head) = name.segments.first() else {

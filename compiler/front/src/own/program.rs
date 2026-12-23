@@ -513,7 +513,7 @@ struct InitializerCall<'a> {
 }
 
 /// Classifies an initializer callee the way the call checker does.
-fn initializer_call<'a>(callee: &'a Expr, loaded: &Loaded) -> Option<InitializerCall<'a>> {
+fn initializer_call<'a>(callee: &'a Expr, module: &Module, loaded: &Loaded) -> Option<InitializerCall<'a>> {
     match &callee.kind {
         ExprKind::Name(name) => Some(InitializerCall {
             written: name.clone(),
@@ -523,7 +523,7 @@ fn initializer_call<'a>(callee: &'a Expr, loaded: &Loaded) -> Option<Initializer
         }),
         ExprKind::Qualified(name) if name.segments.len() >= 2 => {
             let simple = name.segments.last()?.clone();
-            if let Some(split) = longest_module_prefix(loaded, &name.segments) {
+            if let Some(split) = crate::init_graph::module_path_len(loaded, module, &name.segments) {
                 if split + 1 == name.segments.len() {
                     return Some(InitializerCall {
                         written: name.segments.join("."),
@@ -661,7 +661,7 @@ fn check_initializer_call<'a>(
     sema: &SemaOutput,
     diagnostics: &mut Diagnostics,
 ) {
-    let Some(call) = initializer_call(callee, loaded) else {
+    let Some(call) = initializer_call(callee, module, loaded) else {
         return;
     };
     // A func-typed global is the callee value, not a free function. Judge its
@@ -1128,13 +1128,6 @@ fn receiver_has_field(ty: &Ty, field_name: &str, sema: &SemaOutput) -> bool {
     sema.table
         .struct_fields(struct_name)
         .is_some_and(|fields| fields.iter().any(|(name, _)| name == field_name))
-}
-
-/// The length of the longest leading module path in a qualified name.
-fn longest_module_prefix(loaded: &Loaded, segments: &[String]) -> Option<usize> {
-    (1..segments.len())
-        .rev()
-        .find(|split| loaded.has_module(&segments[..*split].join(".")))
 }
 
 /// Rejects a `?` suffix on a struct field whose type cannot be empty.

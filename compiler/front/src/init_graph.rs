@@ -56,6 +56,35 @@ pub fn resolve_name_global(loaded: &Loaded, module: &Module, name: &str) -> Opti
     resolve_segments(loaded, module, &segments)
 }
 
+/// The number of leading segments of a dotted name that spell a module, as
+/// `module` reads the name.
+///
+/// The longest prefix whose module declares the next segment wins, so a
+/// nested module wins over its parent's prefix. A prefix that only happens to
+/// spell a module reaches nothing in it, and must not hide a binding of
+/// `module` with the name of the first segment: `b.g` is a field of the
+/// binding `b` when no module `b` declares `g`. Without such a binding the
+/// name is a module path that does not resolve.
+pub fn module_path_len(loaded: &Loaded, module: &Module, segments: &[String]) -> Option<usize> {
+    let longest = |accepts: &dyn Fn(&str, &str) -> bool| {
+        (1..segments.len()).rev().find(|split| {
+            let path = segments[..*split].join(".");
+            loaded.has_module(&path) && accepts(&path, &segments[*split])
+        })
+    };
+    let declares = |path: &str, name: &str| {
+        if path == module.name {
+            module.decl(name).is_some()
+        } else {
+            loaded.module_exports(path, name)
+        }
+    };
+    longest(&declares).or_else(|| {
+        let head = segments.first()?;
+        resolve_name_global(loaded, module, head).is_none().then(|| longest(&|_, _| true))?
+    })
+}
+
 /// The direct module-level bindings an initializer expression reads.
 ///
 /// Only the reads written in the expression count: a call to a function that

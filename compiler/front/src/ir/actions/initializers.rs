@@ -774,7 +774,7 @@ fn resolve_call<'e>(
         ExprKind::Name(name) => declared(loaded, sema, module, name, type_args).map(|found| (found, Receiver::None)),
         ExprKind::Qualified(path) if path.segments.len() >= 2 => {
             let last = path.segments.last().map(String::as_str).unwrap_or_default();
-            match module_prefix(loaded, &path.segments) {
+            match crate::init_graph::module_path_len(loaded, module, &path.segments) {
                 Some(split) if split + 1 == path.segments.len() => loaded
                     .module(&path.segments[..split].join("."))
                     .and_then(|target| declared_in(sema, target, last, type_args))
@@ -839,11 +839,6 @@ fn declared_in(sema: &SemaOutput, module: &Module, name: &str, type_args: &[crat
             .map(|decl| (decl.params.iter().map(|param| param.mode).collect(), Vec::new())),
         _ => None,
     })
-}
-
-/// The length of the longest leading module path of `segments`.
-fn module_prefix(loaded: &Loaded, segments: &[String]) -> Option<usize> {
-    (1..segments.len()).rev().find(|split| loaded.has_module(&segments[..*split].join(".")))
 }
 
 /// The declared parameter modes of a named callee: a function of the module

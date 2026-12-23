@@ -63,7 +63,7 @@ fn receiver(loaded: &Loaded, sema: &SemaOutput, module: &Module, callee: &Expr) 
         ExprKind::Member { base, .. } => Some(type_of(sema, base).unwrap_or_else(Ty::unknown)),
         ExprKind::Qualified(name) if name.segments.len() >= 2 => {
             let segments = &name.segments[..name.segments.len() - 1];
-            if segments.len() >= 2 && loaded.has_module(&segments.join(".")) {
+            if crate::init_graph::module_path_len(loaded, module, &name.segments) == Some(segments.len()) {
                 return None;
             }
             let path = crate::ast::QualifiedName { segments: segments.to_vec(), span: Span::default() };

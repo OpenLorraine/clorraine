@@ -294,10 +294,9 @@ Examples include:
   (issue #353).
 - A name can reach a local that is not in scope, one of a closed block or one
   declared later, and the wrong code runs without a warning: a call through
-  an import alias (issue #363), a module-qualified or aliased enum member
-  (issue #364), and a callable field of a binding named like a module (issue
-  #361). Without such a local the last two fail the C build. Do not reuse the
-  name of a module or an import alias for a local.
+  an import alias (issue #363) and a module-qualified or aliased enum member
+  (issue #364). Without such a local the second fails the C build. Do not
+  reuse the name of a module or an import alias for a local.
 - A module that an initializer names only in a qualified call
   (`let x: i32 = zz.f(1);`) is not initialized first; import the function
   (issue #365).
