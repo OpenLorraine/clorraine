@@ -3,7 +3,7 @@
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
 > **Last Updated**: 2026-12-23 15:56
-> **Progress**: 55/99 tasks (56%)
+> **Progress**: 56/99 tasks (57%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -235,7 +235,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Checkpoint
 
 - [x] 4.3.1 Test each type and declarator route of `types.rs` from its `Ty`, and each form of the sink — `compiler/tests/typed_c_emission_impl_test.rs` ✅ (completed: 2026-12-23 11:00)
-- [ ] 4.3.2 Measure compiler time and memory; run the phase gate and review; judge `expr.rs` again — `05-findings.md`
+- [x] 4.3.2 Measure compiler time and memory; run the phase gate and review; judge `expr.rs` again — `05-findings.md` ✅ (completed: 2026-12-23 15:56)
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
 **Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54); `make asan` once, because Step 4.0 changed ownership rules
@@ -244,7 +244,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 5: Statements converted
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: commit `6dd9b9e5`, the close of phase 4
 > **Reasoning**: xhigh — text comparisons that decide ownership work become tree operations
 
 ### Step 5.1: Specification tests

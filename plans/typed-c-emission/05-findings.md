@@ -228,6 +228,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **All suites at the first fix** (`cargo test --workspace --no-fail-fast`, 6,493 tests): red were the six cases of RV-451 and `should_accept_a_thousand_term_plus_chain`, which reached its 10 s limit under a load of 16 on 4 cores. That program takes the same CPU time on the baseline (3.08 s in a debug build, 0.35 s in a release build).
 - **Memory audit at `9fa36557` and of the fixed rules:** no regression of memory safety. 1,936 programs that let views escape, 93 of module initializers and 856 ownership shapes under AddressSanitizer; 10,854 programs compared with the phase base, 6,798 accepted by both, none with different C. Of 4,751 programs the reviewed compiler rejects, the fixed one accepts 60, all clean. A `static str` now counts as a view that cannot end (`FactId::CanHoldEndingView`), apart from the facts the borrow rules read.
 
+- **Closed (4.3.2)** by the lighter close of AR-54, at `6dd9b9e5`: every workspace suite (221 suites, 6,504 tests, no failure), the emission comparison (2,322 identical), `make asan` (57 suites, 2,485 tests, no failure) and the three reviews. The later commits up to the close are phase 5 steps with their own checks.
+
 ## Phase 5: statements converted
 
 - **Stores that may name their own source (5.1.1, ST-42):** nine cases in `typed_c_emission_spec_test.rs` with a handle that counts its releases, on the host, under AddressSanitizer and on m68k. All pass on today's emitter.
