@@ -66,13 +66,11 @@ impl<'a> Emitter<'a> {
                     format!("{symbol}.{}", super::super::member_path(fields.iter().map(String::as_str)))
                 };
             }
-            _ => {}
+            ir::ValueName::Unresolved => {}
         }
-        let base = self
-            .local_names
-            .get(first)
-            .cloned()
-            .unwrap_or_else(|| super::super::sanitize_identifier(first));
+        // Nothing declares the name, so it is written as it stands: a hook's
+        // generated trampoline, or a spelling the C build then rejects.
+        let base = super::super::sanitize_identifier(first);
         if segments.len() == 1 {
             base
         } else {

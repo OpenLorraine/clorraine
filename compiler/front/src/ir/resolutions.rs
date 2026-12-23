@@ -12,7 +12,7 @@ use super::actions::ActionPlan;
 use super::concrete::{for_each_operand, ConcreteProgram};
 use super::decls::{Callee, Declarations, FfiId, FunctionId, Resolutions, ValueName};
 use super::{Function, GlobalId, Statement, Value, ValueKind};
-use crate::load::Loaded;
+use crate::load::{DeclKind, Loaded};
 use crate::own::OwnershipOutput;
 use crate::types::{type_key, TyKind};
 
@@ -56,6 +56,8 @@ pub(super) struct Names<'a> {
     ffi: BTreeMap<&'a str, Vec<&'a FfiId>>,
     /// The module-level bindings of each simple name, by module.
     globals: BTreeMap<&'a str, Vec<&'a GlobalId>>,
+    /// How many modules declare an enum of each name.
+    enums: BTreeMap<&'a str, usize>,
 }
 
 impl<'a> Names<'a> {
@@ -73,7 +75,13 @@ impl<'a> Names<'a> {
         for id in declarations.globals.keys() {
             globals.entry(&id.name).or_default().push(id);
         }
-        Self { declarations, loaded, functions, ffi, globals }
+        let mut enums: BTreeMap<&str, usize> = BTreeMap::new();
+        for module in loaded.modules.values() {
+            for (name, _) in module.decls.iter().filter(|(_, decl)| matches!(decl.kind, DeclKind::Enum)) {
+                *enums.entry(name).or_default() += 1;
+            }
+        }
+        Self { declarations, loaded, functions, ffi, globals, enums }
     }
 
     /// Records every callee and dotted value of one graph.
@@ -214,11 +222,16 @@ impl<'a> Names<'a> {
 
     /// What a dotted name in a value position stands for in `module`.
     ///
-    /// An enum name wins over everything. A function is a value only when it
-    /// is not generic. A module-level binding is found last.
+    /// An enum name wins over everything, a full or aliased one first. A
+    /// function is a value only when it is not generic. A module-level binding
+    /// is found last.
     fn value_name(&self, module: &str, segments: &[String]) -> ValueName {
         let Some((first, rest)) = segments.split_first() else {
             return ValueName::Unresolved;
+        };
+        let (first, rest) = match self.enum_path(module, segments) {
+            Some((name, member)) => (name, std::slice::from_ref(member)),
+            None => (first, rest),
         };
         if let Some(decl) = self.declarations.enums.get(first) {
             let member = rest.join(".");
@@ -234,6 +247,30 @@ impl<'a> Names<'a> {
             Some((id, fields)) => ValueName::Global { id, fields },
             None => ValueName::Unresolved,
         }
+    }
+
+    /// The declared name and the member of an enum member written with its
+    /// module (`lib.Color.Red`) or through an import alias of the enum.
+    ///
+    /// The program's types tell enums apart by name only, so a name that
+    /// several modules declare has no answer here: one module's values would
+    /// meet the other's in a comparison. Such a member stays a name nothing
+    /// declares, and the C build fails instead of the program reading a
+    /// plausible wrong value.
+    fn enum_path<'s>(&'s self, module: &str, segments: &'s [String]) -> Option<(&'s String, &'s String)> {
+        let (member, path) = segments.split_last()?;
+        let (name, qualifier) = path.split_last()?;
+        let declares = |module: &str, name: &str| {
+            self.loaded.module(module).and_then(|module| module.decl(name)).is_some_and(|decl| matches!(decl.kind, DeclKind::Enum))
+        };
+        let declared = if qualifier.is_empty() {
+            let module = self.loaded.module(module).filter(|module| module.decl(name).is_none())?;
+            let binding = module.import(name).filter(|binding| binding.original != *name)?;
+            declares(&binding.module, &binding.original).then_some(&binding.original)?
+        } else {
+            declares(&qualifier.join("."), name).then_some(name)?
+        };
+        (self.enums.get(declared.as_str()) == Some(&1)).then_some((declared, member))
     }
 
     /// The module-level binding a dotted name reaches, with the fields after

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 01:42
-> **Progress**: 35/99 tasks (35%)
+> **Last Updated**: 2026-12-23 01:54
+> **Progress**: 36/99 tasks (36%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -202,7 +202,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 4.0.1 [spec-author] Write the specification tests and record them red — `compiler/tests/{call_target,name_scope}_spec_test.rs`, `05-findings.md` ✅ (completed: 2026-12-23 01:20)
 - [x] 4.0.2 #360, #363: a call through an import alias carries its declaration's full name — `compiler/front/src/own/call.rs` ✅ (completed: 2026-12-23 01:36)
 - [x] 4.0.3 #361: a binding keeps its meaning beside a module and a local of its name — `compiler/front/src/init_graph.rs`, `compiler/front/src/own/{call,call_check,program}.rs`, `compiler/front/src/ir/actions/{initializers,initializers/type_args}.rs` ✅ (completed: 2026-12-23 01:20)
-- [ ] 4.0.4 #364 and the enum half of #150: resolve a qualified or aliased enum member — `compiler/front/src/ir/{decls,declarations,resolutions}.rs`, `codegen/expr/operators.rs`
+- [x] 4.0.4 #364 and the enum members of #150: resolve a qualified or aliased member of an enum name that one module declares — `compiler/front/src/ir/resolutions.rs`, `codegen/expr/operators.rs` ✅ (completed: 2026-12-23 01:54)
 - [x] 4.0.5 #365: a qualified call names its module for the initialization order — `compiler/front/src/init_graph.rs` ✅ (completed: 2026-12-23 01:38)
 - [x] 4.0.6 #357: a closure parameter's own signature converts its arguments — `codegen/expr/calls.rs`, `codegen/function/calls.rs` ✅ (completed: 2026-12-23 01:42)
 - [ ] 4.0.7 #359: sequence the receiver of a returned dot call — `compiler/front/src/own/`

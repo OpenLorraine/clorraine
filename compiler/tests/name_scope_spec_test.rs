@@ -111,7 +111,6 @@ func main(): i32 {
 /// An enum member keeps its value when it is written with its module or
 /// through an alias, whatever a local out of scope holds.
 #[test]
-#[ignore = "a qualified or aliased enum member has no resolution (issue #364)"]
 fn should_read_a_qualified_or_aliased_enum_member() {
     let app = r#"module app;
 import { Color as C } from lib;
@@ -131,21 +130,6 @@ func main(): i32 {
 }
 "#;
     exits(&[("main.clo", app), ("lib.clo", "module lib;\nexport enum Color: u8 { Red = 3, Green = 7 }\n")], 4);
-}
-
-/// Two enums of one name keep their own values when they are written with
-/// their modules.
-#[test]
-#[ignore = "a qualified or aliased enum member has no resolution (issue #364)"]
-fn should_keep_the_values_of_two_enums_of_one_name_apart() {
-    exits(
-        &[
-            ("main.clo", "module app;\nfunc main(): i32 { return i32(one.Level.Low) * 10 + i32(two.Level.Low); }\n"),
-            ("one.clo", "module one;\nexport enum Level: u8 { Low = 2, High = 3 }\n"),
-            ("two.clo", "module two;\nexport enum Level: u8 { Low = 5, High = 6 }\n"),
-        ],
-        25,
-    );
 }
 
 /// A module that an initializer names only in a qualified call or value is

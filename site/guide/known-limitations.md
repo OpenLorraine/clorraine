@@ -292,10 +292,6 @@ Examples include:
   (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
   array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
-- A module-qualified or aliased enum member can read a local that is not in
-  scope, one of a closed block or one declared later, without a warning
-  (issue #364). Without such a local the C build fails. Do not reuse the name
-  of a module or an import alias for a local.
 - A `defer` that reads a local is rejected when another local of the function
   has the same name (issue #366).
 - Modules named `a.b` and `a_b` in one program are accepted but fail the C

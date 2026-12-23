@@ -128,6 +128,29 @@ fn should_take_an_enum_name_from_its_first_module_and_its_ffi_type_from_the_last
     assert_eq!(*value(&records, "b", "Level.Only"), ValueName::Enum { name: "Level".to_owned(), value: None });
 }
 
+/// A member written with its module or through an alias has the value of its
+/// enum. When two modules declare an enum of the name, the program's types
+/// mix them, so the member has no value and the C build fails.
+#[test]
+fn should_give_a_qualified_or_aliased_member_a_value_only_when_its_enum_is_the_only_one() {
+    let one = ("one.clo", "module one;\nexport enum Level: u8 { Low = 2 }\nexport enum Tint: u8 { Red = 6 }\n");
+    let main = ("m.clo", "module m;\nimport { Level as L, Tint as T } from one;\n\
+                          func main(): i32 { return i32(L.Low) + i32(one.Level.Low) + i32(T.Red) + i32(one.Tint.Red); }\n");
+    let member = |name: &str, value| ValueName::Enum { name: name.to_owned(), value: Some(value) };
+    let (alone, _) = emitted(&[main, one], |_| {});
+    for name in ["L.Low", "one.Level.Low"] {
+        assert_eq!(*value(&alone, "m", name), member("Level", 2), "{name}");
+    }
+    let (mixed, c) = emitted(&[main, one, ("two.clo", "module two;\nenum Level: u8 { Low = 5 }\n")], |_| {});
+    for name in ["L.Low", "one.Level.Low"] {
+        assert_eq!(*value(&mixed, "m", name), ValueName::Unresolved, "{name}");
+        assert!(c.contains(&format!("({name})")), "{name} stays a name the C build rejects");
+    }
+    for name in ["T.Red", "one.Tint.Red"] {
+        assert_eq!(*value(&mixed, "m", name), member("Tint", 6), "{name}");
+    }
+}
+
 #[test]
 fn should_resolve_a_field_through_its_alias_and_its_instance() {
     let records = records(&[
@@ -169,11 +192,12 @@ fn should_search_a_called_name_in_its_module_then_its_imports_then_everywhere() 
     let named = |module: &str, name: &str| callee(&records, module, name).function.clone();
     assert_eq!(named("a", "pick"), Some(function("a", "pick")), "the caller's own function");
     assert_eq!(named("b", "shared"), Some(function("b", "shared")), "the caller's own function");
-    assert_eq!(named("m", "choose"), Some(function("a", "pick")), "an import under its original name");
+    // The lowering writes an aliased call with its declaration's full name.
+    assert_eq!(named("m", "a.pick"), Some(function("a", "pick")), "an import under another name");
     assert_eq!(named("m", "shared"), Some(function("a", "shared")), "an import among several of the name");
     assert_eq!(named("m", "b.pick"), Some(function("b", "pick")), "a qualified name");
-    assert_eq!(callee(&records, "m", "choose").ffi, None);
-    assert_eq!(callee(&records, "m", "choose").global, None);
+    assert_eq!(callee(&records, "m", "a.pick").ffi, None);
+    assert_eq!(callee(&records, "m", "a.pick").global, None);
 }
 
 #[test]
