@@ -21,14 +21,16 @@ const FILL_COMPACT_THRESHOLD: usize = 16;
 const FILL_LOOP_THRESHOLD: usize = 64;
 
 
-use clc_front::backend::ir::{self, Operation, Place, Target, Statement, Value, ValueKind};
+use clc_front::backend::ir::{self, Operation, Place, RecipeId, Statement, Target, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 
 use clc_front::backend::types::Ty;
 
-use super::ctree::expr::{same_object, CExpr};
-use super::render::pointee;
-use super::types::declarator;
+use super::ctree::expr::{same_object, BinaryToken, CExpr};
+use super::ctree::stmt::CStmt;
+use super::render::{
+    address_of, byte_pointer, char_pointer, pointee, runtime_call, same_address, view_length, view_pointer, void_pointer,
+};
 use super::Emitter;
 
 mod array_fill;
@@ -76,7 +78,7 @@ Statement::StorePointer { pointer, value } => {
                     // identical source and target is a self-copy: the
                     // target's checks still run, but the aliasing copy and
                     // the clear are skipped.
-                    let target_c = CExpr::group(pointee(pointer_c.clone()));
+                    let target_c = CExpr::group(pointee(pointer_c));
                     // A run-time element target arrives as an address-of
                     // expression, not a `Place`; derive its storage qualifier
                     // from the addressed value so a volatile element still
@@ -91,32 +93,25 @@ Statement::StorePointer { pointer, value } => {
                     // An arm may lend the addressed place writably while the
                     // save holds its old value.
                     let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
+                    let mut target = ArrayTarget::object(target_c.clone());
+                    target.is_volatile = storage_volatile;
                     if self.move_names_storage(value) && self.move_is_stable_alias_source(value) {
-                        let value_c = self.value(value);
-                        if same_object(&target_c, &value_c) {
-                        } else {
+                        let source = self.value(value);
+                        if !same_object(&target_c, &source) {
                             // The source and target may name the same array
                             // through different pointer expressions. Compare
                             // the addresses first; a stable source needs no
                             // check rerun, so the inner assignment can keep its
                             // own value handling.
-                            self.push(&format!(
-                                "    if (((void *)&({target_c})) != ((void *)&({value_c}))) {{"
-                            ));
-                            let mut target = ArrayTarget::object(target_c.clone());
-                            target.is_volatile = storage_volatile;
-                            self.emit_fixed_array_assign_to(
-                                &target,
-                                &pointer_ty,
-                                value,
-                                true,
-                                literal_self_read,
-                            );
-                            self.push("    }");
+                            let addresses = [target_c, source].map(|side| CExpr::group(void_pointer(address_of(side))));
+                            let [target_address, source_address] = addresses;
+                            let distinct = CExpr::binary(BinaryToken::NotEqual, target_address, source_address);
+                            let body = self.nested(|emitter| {
+                                emitter.emit_fixed_array_assign_to(&target, &pointer_ty, value, true, literal_self_read);
+                            });
+                            self.statement(CStmt::branch(4, distinct, body, None));
                         }
                     } else {
-                        let mut target = ArrayTarget::object(target_c.clone());
-                        target.is_volatile = storage_volatile;
                         self.emit_fixed_array_assign_to(&target, &pointer_ty, value, true, literal_self_read);
                     }
                     self.move_destination = outer;
@@ -131,22 +126,21 @@ Statement::StorePointer { pointer, value } => {
                     };
                     let ty = self.substitute(&value.ty);
                     let dest = self.unique_local("__cl_store");
-                    self.push("    {");
-                    self.push(&format!(
-                        "        {} = {};",
-                        declarator(&ty, &dest, self.types),
-                        self.empty_state(&ty)
-                    ));
-                    self.emit_struct_literal_fields(&CExpr::named(&dest), &ty, fields);
-                    let owned = self.statement_plan().map(super::plan::transfers);
-                    if self.planned_only(owned) {
-                        self.emit_planned_release(&pointee(pointer_c.clone()), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
-                    }
-                    self.push(&format!("        *({pointer_c}) = {dest};"));
-                    if self.planned_only(owned) {
-                        self.emit_move_zero(&CExpr::named(&dest), &ty);
-                    }
-                    self.push("    }");
+                    let literal = CExpr::named(&dest);
+                    let target = pointee(pointer_c);
+                    self.block(4, |emitter| {
+                        emitter.declare(8, &ty, &dest, emitter.empty_value(&ty));
+                        emitter.emit_struct_literal_fields(&literal, &ty, fields);
+                        let owned = emitter.statement_plan().map(super::plan::transfers);
+                        if emitter.planned_only(owned) {
+                            let recipe = emitter.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty);
+                            emitter.emit_planned_release(&target, recipe, &pointer_ty);
+                        }
+                        emitter.assign(8, target.clone(), literal.clone());
+                        if emitter.planned_only(owned) {
+                            emitter.emit_move_zero(&literal, &ty);
+                        }
+                    });
                 } else if self.planned_only(self.statement_plan().map(super::plan::transfers)) {
                     // An owned conditional moves the chosen arm into the
                     // element per path, exactly as it does for a named
@@ -158,7 +152,7 @@ Statement::StorePointer { pointer, value } => {
                         else_value,
                     } = &value.kind
                     {
-                        let target_c = pointee(pointer_c.clone());
+                        let target_c = pointee(pointer_c);
                         // An arm may lend the addressed place writably while
                         // the save holds its old value.
                         let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
@@ -183,38 +177,20 @@ Statement::StorePointer { pointer, value } => {
                         // (`w.items[i] = w.items[i]`), so the object texts
                         // are compared first and an identical pair is a
                         // self-copy.
-                        let target_c = pointee(pointer_c.clone());
-                        let aliasable = self.move_names_storage(value);
-                        let value_c = if aliasable {
-                            Some(self.value(value))
-                        } else {
-                            None
-                        };
-                        let identical = value_c.as_ref().is_some_and(|value_c| same_object(&target_c, value_c));
-                        if !identical {
-                            if let Some(value_c) = &value_c {
-                                // The address comparison reads the source index,
-                                // so its bounds check runs first.
-                                self.push(&format!(
-                                    "    if (&({target_c}) != &({value_c})) {{"
-                                ));
+                        let target_c = pointee(pointer_c);
+                        let recipe = self.planned_save_recipe(&pointer_ty);
+                        let source = self.move_names_storage(value).then(|| self.value(value));
+                        match source {
+                            Some(source) if same_object(&target_c, &source) => {}
+                            // The address comparison reads the source index,
+                            // so its bounds check runs first.
+                            Some(source) => {
+                                let distinct = CExpr::binary(BinaryToken::NotEqual, address_of(target_c.clone()), address_of(source));
+                                let body =
+                                    self.nested(|emitter| emitter.emit_saved_pointee_store(&target_c, &pointer_ty, value, recipe));
+                                self.statement(CStmt::branch(4, distinct, body, None));
                             }
-                            let save = self.unique_local("__cl_save");
-                            self.push("    {");
-                            self.push(&format!(
-                                "        {} = {target_c};",
-                                declarator(&pointer_ty, &save, self.types)
-                            ));
-                            if !aliasable {
-                            }
-                            let lowered = self.store_value(value, &pointer_ty);
-                            self.emit_saved_store(&target_c, &pointer_ty, lowered, &CExpr::named(&save));
-                            self.emit_arm_source_moves(value, &pointer_ty);
-                            self.emit_planned_release(&CExpr::named(&save), self.planned_save_recipe(&pointer_ty), &pointer_ty);
-                            self.push("    }");
-                            if aliasable {
-                                self.push("    }");
-                            }
+                            None => self.emit_saved_pointee_store(&target_c, &pointer_ty, value, recipe),
                         }
                     } else {
                         // The replaced element owns a value, so it is released
@@ -224,18 +200,34 @@ Statement::StorePointer { pointer, value } => {
                         // — then reads the emptied storage instead of the freed
                         // one. The value's own source is emptied once the
                         // element holds it.
-                        self.emit_planned_release(&pointee(pointer_c.clone()), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty), &pointer_ty);
-                        let lowered = self.store_value(value, &pointer_ty);
-                        self.push(&format!("    *({pointer_c}) = {lowered};"));
+                        let target_c = pointee(pointer_c);
+                        let recipe = self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &pointer_ty);
+                        self.emit_planned_release(&target_c, recipe, &pointer_ty);
+                        let stored = self.store_value(value, &pointer_ty);
+                        self.assign(4, target_c, stored);
                         self.emit_arm_source_moves(value, &pointer_ty);
                     }
                 } else {
-                    let value_c = self.store_value(value, &pointer_ty);
-                    self.push(&format!("    *({pointer_c}) = {value_c};"));
+                    let stored = self.store_value(value, &pointer_ty);
+                    self.assign(4, pointee(pointer_c), stored);
                 }
             }
             _ => self.emit_other_statement_at(span, statement),
         }
+    }
+
+    /// Stores `value` through a pointer while a save holds the old value, and
+    /// releases the save with `recipe` afterwards.
+    fn emit_saved_pointee_store(&mut self, target_c: &CExpr, ty: &Ty, value: &Value, recipe: Option<RecipeId>) {
+        let local = self.unique_local("__cl_save");
+        let save = CExpr::named(&local);
+        self.block(4, |emitter| {
+            emitter.declare(8, ty, &local, target_c.clone());
+            let stored = emitter.store_value(value, ty);
+            emitter.emit_saved_store(target_c, ty, stored, &save);
+            emitter.emit_arm_source_moves(value, ty);
+            emitter.emit_planned_release(&save, recipe, ty);
+        });
     }
 
     /// Emits a call, a discarded expression statement, or a trap intrinsic.
@@ -257,39 +249,27 @@ Statement::StorePointer { pointer, value } => {
                 .body_plan
                 .and_then(|plan| self.stmt_site.as_ref().and_then(|site| plan.panic_form(site)))
                 .unwrap_or(clc_front::backend::ir::PanicForm::None);
-            let message = &args[0];
-            let value = self.value(message);
+            let message = self.value(&args[0]);
             let (pointer, length) = match form {
                 clc_front::backend::ir::PanicForm::String => (
-                    format!("cl_string_ptr({value})"),
-                    format!("cl_string_len({value})"),
+                    runtime_call("cl_string_ptr", vec![message.clone()]),
+                    runtime_call("cl_string_len", vec![message]),
                 ),
-                clc_front::backend::ir::PanicForm::Str => {
-                    (format!("({value}).ptr"), format!("({value}).len"))
-                }
+                clc_front::backend::ir::PanicForm::Str => (view_pointer(message.clone()), view_length(message)),
                 clc_front::backend::ir::PanicForm::CString => (
-                    format!("(u8 *)({value})"),
-                    format!("cl_cstring_len((char *)({value}))"),
+                    byte_pointer(message.clone()),
+                    runtime_call("cl_cstring_len", vec![char_pointer(message)]),
                 ),
-                clc_front::backend::ir::PanicForm::None => ("0".to_owned(), "0u".to_owned()),
+                clc_front::backend::ir::PanicForm::None => (CExpr::integer(0), CExpr::unsigned_integer(0)),
             };
-            self.push(&format!("    cl_panic({pointer}, {length});"));
+            self.call_runtime(4, "cl_panic", vec![pointer, length]);
             return;
         }
         if callee == "$cl_closure_call__" && receiver.is_none() {
             if let Some((callable, call_args)) = args.split_first() {
                 let destination = result.map(|place| self.place(place));
-                let call = self.call_closure(
-                    call_form,
-                    callable,
-                    call_args,
-                    destination.clone(),
-                );
-                let prefix = match &destination {
-                    Some(place) => format!("{place} = "),
-                    None => String::new(),
-                };
-                self.push(&format!("    {prefix}{call};"));
+                let call = self.call_closure(call_form, callable, call_args, destination.clone());
+                self.emit_result(4, destination, call);
                 return;
             }
         }
@@ -306,46 +286,35 @@ Statement::StorePointer { pointer, value } => {
         };
         if array_result {
             if let Some(place) = result {
-                let destination = self.place(place);
-                let call = self.call(
-                    call_form,
-                    callee,
-                    type_args,
-                    args,
-                    receiver,
-                    Some(destination),
-                );
-                self.push(&format!("    {call};"));
+                let destination = Some(self.place(place));
+                let call = self.call(call_form, callee, type_args, args, receiver, destination);
+                self.statement(CStmt::expression(4, call));
             } else if let Some(ty) = self.callee_result_type(callee, receiver) {
                 let dest = self.unique_local("__cl_discard");
-                self.push("    {");
-                self.push(&format!(
-                    "        {} = {};",
-                    declarator(&ty, &dest, self.types),
-                    self.empty_state(&ty)
-                ));
-                let call = self.call(
-                    call_form,
-                    callee,
-                    type_args,
-                    args,
-                    receiver,
-                    Some(CExpr::named(&dest)),
-                );
-                self.push(&format!("        {call};"));
-                if self.statement_plan().is_some_and(super::plan::transfers) {
-                    self.emit_planned_release(&CExpr::named(&dest), self.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &ty), &ty);
-                }
-                self.push("    }");
+                let discarded = CExpr::named(&dest);
+                self.block(4, |emitter| {
+                    emitter.declare(8, &ty, &dest, emitter.empty_value(&ty));
+                    let call = emitter.call(call_form, callee, type_args, args, receiver, Some(discarded.clone()));
+                    emitter.statement(CStmt::expression(8, call));
+                    if emitter.statement_plan().is_some_and(super::plan::transfers) {
+                        let recipe = emitter.planned_release_recipe(|target| matches!(target, Target::Pointee(_)), &ty);
+                        emitter.emit_planned_release(&discarded, recipe, &ty);
+                    }
+                });
             }
             return;
         }
         let call = self.call(call_form, callee, type_args, args, receiver, None);
-        let prefix = match result {
-            Some(place) => format!("{} = ", self.place(place)),
-            None => String::new(),
+        self.emit_result(4, result.map(|place| self.place(place)), call);
+    }
+
+    /// Adds `destination = call;`, or the call alone.
+    fn emit_result(&mut self, indent: usize, destination: Option<CExpr>, call: CExpr) {
+        let result = match destination {
+            Some(destination) => CExpr::assign(destination, call),
+            None => call,
         };
-        self.push(&format!("    {prefix}{call};"));
+        self.statement(CStmt::expression(indent, result));
     }
 
     /// Emits an assignment, with the save recipe looked up at the pinned
@@ -418,25 +387,22 @@ Statement::StorePointer { pointer, value } => {
         else_value: &Value,
         element_target: bool,
     ) {
-        let save = self.unique_local("__cl_save");
-        self.push("    {");
-        self.push(&format!(
-            "        {} = {};",
-            declarator(ty, &save, self.types),
-            target_c
-        ));
-        self.emit_planned_conditional_store(
-            target_c,
-            ty,
-            condition,
-            then_value,
-            else_value,
-            Some(&CExpr::named(&save)),
-            element_target,
-        );
-        let recipe = self.conditional_save_recipe(then_value, ty).or_else(|| self.planned_save_recipe(ty));
-        self.emit_planned_release(&CExpr::named(&save), recipe, ty);
-        self.push("    }");
+        let local = self.unique_local("__cl_save");
+        let save = CExpr::named(&local);
+        self.block(4, |emitter| {
+            emitter.declare(8, ty, &local, target_c.clone());
+            emitter.emit_planned_conditional_store(
+                target_c,
+                ty,
+                condition,
+                then_value,
+                else_value,
+                Some(&save),
+                element_target,
+            );
+            let recipe = emitter.conditional_save_recipe(then_value, ty).or_else(|| emitter.planned_save_recipe(ty));
+            emitter.emit_planned_release(&save, recipe, ty);
+        });
     }
 
     /// Moves `source` into `target` when the source, read through a raw
@@ -445,25 +411,29 @@ Statement::StorePointer { pointer, value } => {
     /// and the save released, or the duplicate save emptied.
     fn emit_raw_alias_move(&mut self, target: &Place, source: &Place, target_c: &CExpr, source_c: &CExpr) {
         let ty = self.resolved_place_ty(target);
-        let save = self.unique_local("__cl_save");
-        self.push("    {");
-        if ty.is_fixed_array() {
-            self.push(&format!("        {} = {};", declarator(&ty, &save, self.types), self.empty_state(&ty)));
-            self.push(&format!("        memcpy(&({save}), &({target_c}), sizeof({save}));"));
-            self.push(&format!("        memcpy(&({target_c}), &({source_c}), sizeof({save}));"));
-        } else {
-            self.push(&format!("        {} = {target_c};", declarator(&ty, &save, self.types)));
-            self.push(&format!("        {target_c} = {source_c};"));
-        }
-        self.push(&format!(
-            "        if (((void *)(&({source_c}))) == ((void *)(&({target_c})))) {{"
-        ));
-        self.emit_move_zero(&CExpr::named(&save), &ty);
-        self.push("        } else {");
-        let source_ty = self.resolved_place_ty(source);
-        self.emit_move_zero_place(source, source_c, &source_ty);
-        self.emit_planned_release(&CExpr::named(&save), self.planned_save_recipe(&ty), &ty);
-        self.push("        }");
-        self.push("    }");
+        let local = self.unique_local("__cl_save");
+        let save = CExpr::named(&local);
+        self.block(4, |emitter| {
+            if ty.is_fixed_array() {
+                emitter.declare(8, &ty, &local, emitter.empty_value(&ty));
+                for (to, from) in [(&save, target_c), (target_c, source_c)] {
+                    let copy = vec![address_of(to.clone()), address_of(from.clone()), CExpr::size_of(save.clone())];
+                    emitter.call_runtime(8, "memcpy", copy);
+                }
+            } else {
+                emitter.declare(8, &ty, &local, target_c.clone());
+                emitter.assign(8, target_c.clone(), source_c.clone());
+            }
+            emitter.branch(
+                8,
+                same_address(address_of(source_c.clone()), address_of(target_c.clone())),
+                |emitter| emitter.emit_move_zero(&save, &ty),
+                |emitter| {
+                    let source_ty = emitter.resolved_place_ty(source);
+                    emitter.emit_move_zero_place(source, source_c, &source_ty);
+                    emitter.emit_planned_release(&save, emitter.planned_save_recipe(&ty), &ty);
+                },
+            );
+        });
     }
 }

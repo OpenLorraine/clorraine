@@ -7,6 +7,7 @@ use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::{scalar_bits, Ty, TyKind};
 
+use super::super::ctree::ident::CIdent;
 use super::super::types::declarator;
 use super::super::Emitter;
 
@@ -37,7 +38,7 @@ impl<'a> Emitter<'a> {
         value: &Value,
         volatile: bool,
         local_taken: &BTreeSet<String>,
-    ) -> Option<String> {
+    ) -> Option<CIdent> {
         if volatile || matches!(self.profile, Profile::Freestanding) {
             return None;
         }
@@ -103,7 +104,7 @@ impl<'a> Emitter<'a> {
             self.push(&format!("        {},", row.join(", ")));
         }
         self.push("    };");
-        Some(name)
+        Some(CIdent::generated(&name, |_| false))
     }
 
 }

@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 15:56
-> **Progress**: 56/99 tasks (57%)
+> **Last Updated**: 2026-12-23 16:10
+> **Progress**: 57/99 tasks (58%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -265,7 +265,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 5.2.2 Arms and targets — `codegen/{arms,array_arms}.rs`, `codegen/function/{array_target,queries}.rs` ✅ (completed: 2026-12-23 15:39)
 - [x] 5.2.3 Scalar and struct stores — `codegen/function/{assign,conditional_move,take_moves,struct_store}.rs` ✅ (completed: 2026-12-23 15:49)
 - [x] 5.2.4 Array stores and fills — `codegen/function/{array_store,array_fill,zero_fill}.rs` ✅ (completed: 2026-12-23 15:56)
-- [ ] 5.2.5 Statement dispatch and calls — `codegen/function.rs`, `codegen/function/{statements,calls}.rs`
+- [x] 5.2.5 Statement dispatch and calls — `codegen/function.rs`, `codegen/function/{statements,calls}.rs` ✅ (completed: 2026-12-23 16:10)
 - [ ] 5.2.6 Cleanup and returns — `codegen/cleanup.rs`, `codegen/cleanup/returns.rs`
 - [ ] 5.2.7 Control flow and the discarded first walk — `codegen/control.rs`
 

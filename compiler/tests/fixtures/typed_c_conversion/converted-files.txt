@@ -12,11 +12,14 @@ expr/calls.rs
 expr/constants.rs
 expr/operators.rs
 expr/resolve.rs
+function.rs
 function/array_fill.rs
 function/array_store.rs
 function/array_target.rs
 function/assign.rs
+function/calls.rs
 function/conditional_move.rs
+function/statements.rs
 function/struct_store.rs
 function/take_moves.rs
 function/views.rs

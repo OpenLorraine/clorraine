@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 
 use clc_front::backend::ir::{self, Operation, Target, Statement, Value, ValueKind};
-use clc_front::backend::types::TyKind;
+use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::ctree::stmt::CStmt;
-use super::super::ctree::expr::{same_object, CExpr};
-use super::super::types::declarator;
+use super::super::ctree::expr::{same_object, BinaryToken, CExpr};
+use super::super::render::{address_of, builtin_cast};
 use super::super::Emitter;
 use super::ArrayTarget;
+
 impl<'a> Emitter<'a> {
     // -- statements -----------------------------------------------------------
 
@@ -48,7 +49,7 @@ impl<'a> Emitter<'a> {
                 if let ValueKind::StructLit { name, fields } = &value.kind {
                     if self.struct_literal_needs_stores(name, fields) {
                         let target_c = self.place(target);
-                        self.push(&format!("    cl_zero(&{target_c});"));
+                        self.emit_zero(&target_c);
                         self.emit_struct_literal_fields(&target_c, &ty, fields);
                         return;
                     }
@@ -62,21 +63,18 @@ impl<'a> Emitter<'a> {
                 // adopted bytes are copied; the previous contents are still
                 // never released.
                 if ty.is_fixed_array() {
-                    let array = ArrayTarget::object(target_c.clone());
+                    let array = ArrayTarget::object(target_c);
                     // A selection between arrays is not an lvalue; it already
                     // decays to the chosen array's first element.
                     let source = if matches!(value.kind, ValueKind::Conditional { .. }) {
-                        value_c.clone()
+                        value_c
                     } else {
                         self.array_source_address(value, &value_c)
                     };
-                    self.push(&format!(
-                        "    memcpy({}, {source}, {});",
-                        array.address, array.bytes
-                    ));
+                    self.copy_array(4, &array, source);
                     return;
                 }
-                self.push(&format!("    {target_c} = {value_c};"));
+                self.assign(4, target_c, value_c);
             }
             Statement::Assign { target, value } => {
                 // A value-position integer update stores its result into a
@@ -125,10 +123,7 @@ impl<'a> Emitter<'a> {
                             ) {
                                 let target_c = self.place(target);
                                 let array_target = self.array_target(target, &target_c);
-                                self.push(&format!(
-                                    "    memcpy({}, {name}, {});",
-                                    array_target.address, array_target.bytes
-                                ));
+                                self.copy_array(4, &array_target, CExpr::name(name));
                                 return;
                             }
                         }
@@ -205,8 +200,8 @@ impl<'a> Emitter<'a> {
                         self.resolved_place_ty(source),
                         ValueKind::Place(source.clone()),
                     );
-                    let lowered = self.store_value(&source_value, &resolved_target);
-                    self.push(&format!("    {target_c} = {lowered};"));
+                    let stored = self.store_value(&source_value, &resolved_target);
+                    self.assign(4, target_c, stored);
                     return;
                 }
                 let target_c = self.place(target);
@@ -240,9 +235,10 @@ impl<'a> Emitter<'a> {
                     return;
                 }
                 if runtime_source {
-                    self.push(&format!("    if (&({target_c}) != &({source_c})) {{"));
-                    self.emit_move_place(target, source, &target_c, &source_c);
-                    self.push("    }");
+                    let distinct =
+                        CExpr::binary(BinaryToken::NotEqual, address_of(target_c.clone()), address_of(source_c.clone()));
+                    let body = self.nested(|emitter| emitter.emit_move_place(target, source, &target_c, &source_c));
+                    self.statement(CStmt::branch(4, distinct, body, None));
                 } else {
                     self.emit_move_place(target, source, &target_c, &source_c);
                 }
@@ -305,18 +301,7 @@ impl<'a> Emitter<'a> {
                 if let ValueKind::StructLit { fields, .. } = &value.kind {
                     if self.fixed_array_field_needs_stores(fields) {
                         let ty = self.substitute(&value.ty);
-                        let dest = self.unique_local("__cl_discard");
-                        self.push("    {");
-                        self.push(&format!(
-                            "        {} = {};",
-                            declarator(&ty, &dest, self.types),
-                            self.empty_state(&ty)
-                        ));
-                        self.emit_struct_literal_fields(&CExpr::named(&dest), &ty, fields);
-                        if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
-                        }
-                        self.push("    }");
+                        self.discard_through(&ty, |emitter, dest| emitter.emit_struct_literal_fields(dest, &ty, fields), |_, _| {});
                         return;
                     }
                 }
@@ -332,58 +317,21 @@ impl<'a> Emitter<'a> {
                     // statement-local destination too. The `(void)` read keeps
                     // the destination from tripping the unused-variable
                     // warning when its elements are duplicable.
-                    if let ValueKind::Call {
-                        callee,
-                        type_args,
-                        args,
-                        receiver,
-                    } = &value.kind
-                    {
-                        if callee == "$cl_closure_call__" {
-                            if let Some((callable, call_args)) = args.split_first() {
-                                let ty = self.substitute(&value.ty);
-                                let dest = self.unique_local("__cl_discard");
-                                self.push("    {");
-                                self.push(&format!(
-                                    "        {} = {};",
-                                    declarator(&ty, &dest, self.types),
-                                    self.empty_state(&ty)
-                                ));
-                                let call = self.call_closure(
-                                    self.call_form(value),
-                                    callable,
-                                    call_args,
-                                    Some(CExpr::named(&dest)),
-                                );
-                                self.push(&format!("        {call};"));
-                                if let Some(recipe) = self.discard_release_recipe() {
-                                    self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
-                                }
-                                self.push("    }");
-                                return;
-                            }
-                        }
+                    if let ValueKind::Call { callee, .. } = &value.kind {
                         let ty = self.substitute(&value.ty);
-                        let dest = self.unique_local("__cl_discard");
-                        self.push("    {");
-                        self.push(&format!(
-                            "        {} = {};",
-                            declarator(&ty, &dest, self.types),
-                            self.empty_state(&ty)
-                        ));
-                        let call = self.call(self.call_form(value),
-                            callee,
-                            &self.value_call_type_args(value, type_args),
-                            args,
-                            receiver.as_deref(),
-                            Some(CExpr::named(&dest)),
+                        let closure = callee == "$cl_closure_call__";
+                        self.discard_through(
+                            &ty,
+                            |emitter, dest| {
+                                if let Some(call) = emitter.call_into(value, dest) {
+                                    emitter.statement(CStmt::expression(8, call));
+                                }
+                                if !closure {
+                                    emitter.emit_ignored(8, dest.clone());
+                                }
+                            },
+                            |_, _| {},
                         );
-                        self.push(&format!("        {call};"));
-                        self.push(&format!("        (void)({dest});"));
-                        if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
-                        }
-                        self.push("    }");
                         return;
                     }
                     if let ValueKind::Conditional {
@@ -422,33 +370,21 @@ impl<'a> Emitter<'a> {
                             ops.iter().any(|op| matches!(op, Operation::Store { target: Target::Pointee(_), .. }))
                         });
                         if self.planned_only(stored) {
-                            let dest = self.unique_local("__cl_discard");
-                            self.push("    {");
-                            self.push(&format!(
-                                "        {} = {};",
-                                declarator(&ty, &dest, self.types),
-                                self.empty_state(&ty)
-                            ));
-                            self.emit_struct_conditional_assign(
-                                &CExpr::named(&dest),
+                            self.discard_through(
                                 &ty,
-                                condition,
-                                then_value,
-                                else_value,
+                                |emitter, dest| {
+                                    emitter.emit_struct_conditional_assign(dest, &ty, condition, then_value, else_value);
+                                },
+                                |emitter, dest| emitter.emit_ignored(8, dest.clone()),
                             );
-                            if let Some(recipe) = self.discard_release_recipe() {
-                                self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
-                            } else {
-                                self.push(&format!("        (void)({dest});"));
-                            }
-                            self.push("    }");
                         } else {
-                            let condition_c = self.value(condition);
-                            self.push(&format!("    if ({condition_c}) {{"));
-                            self.emit_place_use_marker(then_value);
-                            self.push("    } else {");
-                            self.emit_place_use_marker(else_value);
-                            self.push("    }");
+                            let condition = self.value(condition);
+                            self.branch(
+                                4,
+                                condition,
+                                |emitter| emitter.emit_place_use_marker(then_value),
+                                |emitter| emitter.emit_place_use_marker(else_value),
+                            );
                         }
                         return;
                     }
@@ -464,8 +400,8 @@ impl<'a> Emitter<'a> {
                     self.emit_place_use_marker_at(value, 4);
                     return;
                 }
-                let value_c = self.value(value);
-                self.push(&format!("    (void)({value_c});"));
+                let ignored = self.value(value);
+                self.emit_ignored(4, ignored);
             }
             Statement::ReleaseTemp(release) => {
                 self.emit_statement_line(span);
@@ -492,4 +428,29 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Builds a discarded value in a statement-local destination that `fill`
+    /// writes, and releases it with the recipe the plan names. `unreleased`
+    /// writes what the block needs when the plan names none.
+    fn discard_through(
+        &mut self,
+        ty: &Ty,
+        fill: impl FnOnce(&mut Self, &CExpr),
+        unreleased: impl FnOnce(&mut Self, &CExpr),
+    ) {
+        let local = self.unique_local("__cl_discard");
+        let dest = CExpr::named(&local);
+        self.block(4, |emitter| {
+            emitter.declare(8, ty, &local, emitter.empty_value(ty));
+            fill(emitter, &dest);
+            match emitter.discard_release_recipe() {
+                Some(recipe) => emitter.emit_typed_release(&dest, recipe, ty),
+                None => unreleased(emitter, &dest),
+            }
+        });
+    }
+
+    /// Adds `(void)(value);`: the value is evaluated and not used.
+    fn emit_ignored(&mut self, indent: usize, value: CExpr) {
+        self.statement(CStmt::expression(indent, builtin_cast("void", CExpr::group(value))));
+    }
 }
