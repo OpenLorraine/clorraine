@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 01:54
-> **Progress**: 36/99 tasks (36%)
+> **Last Updated**: 2026-12-23 02:00
+> **Progress**: 37/99 tasks (37%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -205,7 +205,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 4.0.4 #364 and the enum members of #150: resolve a qualified or aliased member of an enum name that one module declares — `compiler/front/src/ir/resolutions.rs`, `codegen/expr/operators.rs` ✅ (completed: 2026-12-23 01:54)
 - [x] 4.0.5 #365: a qualified call names its module for the initialization order — `compiler/front/src/init_graph.rs` ✅ (completed: 2026-12-23 01:38)
 - [x] 4.0.6 #357: a closure parameter's own signature converts its arguments — `codegen/expr/calls.rs`, `codegen/function/calls.rs` ✅ (completed: 2026-12-23 01:42)
-- [ ] 4.0.7 #359: sequence the receiver of a returned dot call — `compiler/front/src/own/`
+- [x] 4.0.7 #359: sequence the receiver of a returned dot call — `compiler/front/src/own/` ✅ (completed: 2026-12-23 02:00)
 - [ ] 4.0.8 #366: a deferred block reads its own binding — `compiler/front/src/own/`
 - [ ] 4.0.9 Move the typing rules out of the type vocabulary — `compiler/front/src/types/{ty,rules}.rs`
 

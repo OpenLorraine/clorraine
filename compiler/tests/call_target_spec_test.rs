@@ -82,7 +82,6 @@ func main(): i32 {
 /// A dot call on a call result is returned like the same call written in the
 /// free form, whether the result is a plain or an owned value.
 #[test]
-#[ignore = "the receiver of a returned dot call stays nested (issue #359)"]
 fn should_return_a_dot_call_on_a_call_result() {
     exits(
         r#"module m;

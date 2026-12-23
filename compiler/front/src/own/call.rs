@@ -469,6 +469,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             self.aliased_callee_path(&name).unwrap_or(name)
         };
+        // An operand evaluated on every path settles its effects into
+        // statements before the call; a conditional one keeps its deferred
+        // form.
+        let eager_operands = self.defer_move_outs == 0
+            && (!self.in_loop_condition || self.loop_condition_statements);
         // The dot receiver is the call's argument position zero, so its
         // evaluation position matters exactly like a written argument's: an
         // update in the receiver must run where it is written, and an update in
@@ -696,6 +701,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     value
                 };
+                // The receiver is an argument, so a call in it settles into a
+                // statement of its own like a call in a written argument.
+                let value = if eager_operands {
+                    self.settle_argument_effect(value)
+                } else {
+                    value
+                };
                 arg_types.push(value.ty.clone());
                 values.push(value);
             }
@@ -704,10 +716,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // arguments. A call or other effect form producing the function value
         // settles into a statement temporary in eager positions, so the outer
         // call reads a pure receiver and evaluation order stays left-to-right.
-        let eager_receiver = self.defer_move_outs == 0
-            && (!self.in_loop_condition || self.loop_condition_statements);
         let receiver = match receiver {
-            Some(value) if eager_receiver => Some(self.settle_argument_effect(value)),
+            Some(value) if eager_operands => Some(self.settle_argument_effect(value)),
             other => other,
         };
         // An update inside an argument runs at its own position: evaluation
@@ -867,9 +877,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 value
             };
-            let value = if self.defer_move_outs == 0
-                && (!self.in_loop_condition || self.loop_condition_statements)
-            {
+            let value = if eager_operands {
                 self.settle_argument_effect(value)
             } else {
                 value
