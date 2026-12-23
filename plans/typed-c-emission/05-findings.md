@@ -254,6 +254,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Statement files (5.2.2 to 5.2.7):** all build nodes; `self.push(` is left only in `function/entry.rs` and the program files. `else if` chains and nested `if` up to the parser's limits give the baseline's bytes.
 - **Layout (5.3.1):** the fixture `flow_layout.clo` and a test pin the labels at column 0, the way from rung to rung, the labels of two copies of one deferred block, the flag-first `do` loop, the loops tested in their body and the clauses of a `switch`. The comparison has 2,331 jobs with it.
 - **Forced comparisons repeated (5.3.2)** on `same_c`, `same_object` and `names_object`: the table of 5.1.3 holds row by row. The two halves of comparison 1 cover each other in the nine cases (either alone forced to "different" changes nothing, both together fail two), and over 3,783 programs `names_object` never says yes alone.
+- **Gate (5.3.2)** at `36b162b4`: every workspace suite (221 suites, 6,515 tests, no failure), the emission comparison (2,331 identical) and `make drop-helpers` in its three legs (5 suites under AddressSanitizer with the fuzzer smoke matrix, the hosted-amiga corpus, 31 runtime faults), all with no failure. The reviews are recorded below when they are done.
 
 ## Phase 6: program level
 

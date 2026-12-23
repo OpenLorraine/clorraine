@@ -309,7 +309,7 @@ impl<'a> Emitter<'a> {
 
     /// Adds `if (sizeof(&name)) { }`, which counts as a use of `name` also
     /// when it is an array parameter.
-    fn mark_address_used(&mut self, name: &CIdent) {
+    pub(in crate::codegen) fn mark_address_used(&mut self, name: &CIdent) {
         self.mark_used(4, CExpr::prefix(PrefixToken::AddressOf, CExpr::named(name)));
     }
 

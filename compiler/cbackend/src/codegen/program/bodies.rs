@@ -1,17 +1,11 @@
-//! Function-body dispatch, hook support, the entry stub and lifted emissions.
+//! Function-body dispatch, the entry stub and lifted emissions.
 
-use std::collections::BTreeSet;
+use clc_front::backend::ir::{self, ConcreteBody, Origin};
 
-use clc_front::backend::ir::{
-    self, CallbackPlan, ConcreteBody, HookPlan, Origin,
-};
-use clc_front::backend::types::{Ty, TyKind};
-
-use super::super::types::{
-    c_type,
-};
+use super::super::ctree::expr::CExpr;
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};
-use super::super::ctree::print;
+use super::super::ctree::item::Storage;
+use super::super::ctree::stmt::CStmt;
 use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::Emitter;
 
@@ -41,238 +35,8 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Writes the callback environment stack, trampolines, and wrappers.
-    ///
-    /// The stack is a linked list of caller-frame nodes; no heap allocation is
-    /// involved. One trampoline is emitted per capturing callback and one
-    /// wrapper per hook call site. Both are `static`: they are reached only
-    /// through the generated call, never by name from another unit.
-    pub(in crate::codegen) fn emit_hook_support(&mut self) {
-        let wrappers = self.hooks();
-        if wrappers.is_empty() {
-            return;
-        }
-        // The environment-stack support exists for the program's hook
-        // lambdas, so each of its items is mapped to the first one's line.
-        let first_site = wrappers
-            .first()
-            .and_then(|wrapper| wrapper.callbacks.first())
-            .map(|callback| callback.closure.id);
-        let support_line = |emitter: &mut Self| {
-            if let Some(site) = first_site {
-                emitter.emit_lambda_line_directive(site);
-            }
-        };
-        support_line(self);
-        self.push("struct ClHookEnvNode {");
-        self.push("    unsigned long id;");
-        self.push("    void *env;");
-        self.push("    struct ClHookEnvNode *prev;");
-        self.push("};");
-        support_line(self);
-        self.push("static struct ClHookEnvNode *cl_hook_env_top;");
-        support_line(self);
-        self.push(
-            "static void cl_hook_env_push(struct ClHookEnvNode *node, unsigned long id, void *env)",
-        );
-        self.push("{");
-        self.push("    node->id = id;");
-        self.push("    node->env = env;");
-        self.push("    node->prev = cl_hook_env_top;");
-        self.push("    cl_hook_env_top = node;");
-        self.push("}");
-        support_line(self);
-        self.push("static void cl_hook_env_pop(struct ClHookEnvNode *node)");
-        self.push("{");
-        self.push("    cl_hook_env_top = node->prev;");
-        self.push("}");
-        support_line(self);
-        self.push("static void *cl_hook_env_find(unsigned long id)");
-        self.push("{");
-        self.push("    struct ClHookEnvNode *node = cl_hook_env_top;");
-        self.push("    while (node) {");
-        self.push("        if (node->id == id) { return node->env; }");
-        self.push("        node = node->prev;");
-        self.push("    }");
-        self.push("    return 0;");
-        self.push("}");
-        self.push("");
-        let mut emitted_trampolines = BTreeSet::new();
-        for wrapper in wrappers {
-            for callback in &wrapper.callbacks {
-                if !emitted_trampolines.insert(callback.hook_id) {
-                    continue;
-                }
-                self.emit_hook_trampoline(callback);
-            }
-        }
-        for wrapper in wrappers {
-            self.emit_hook_wrapper(wrapper);
-        }
-    }
-
-    /// The C symbol of one callback trampoline.
-    pub(super) fn hook_trampoline_symbol(&self, callback: &CallbackPlan) -> CIdent {
-        CIdent::hook_trampoline(callback.hook_id)
-    }
-
-    /// The exact declared signature of one callback trampoline.
-    ///
-    /// The trampoline is the function pointer the C hook receives, so its
-    /// parameters and return use the `ffi` ABI spelling. The accepted
-    /// signature set guarantees the lifted lambda's language spelling is
-    /// ABI-compatible; on m68k `LONG` and `i32` are distinct C spellings of
-    /// the same width, and only the ABI spelling converts to the hook's
-    /// function-pointer type without a warning.
-    pub(super) fn hook_trampoline_signature(&self, callback: &CallbackPlan) -> CDeclarator {
-        let closure = &callback.closure;
-        let params = self.numbered_parameters("a", closure.params.iter());
-        let ty = CType::function(self.named_ffi_type(&closure.returns), params);
-        CDeclarator::named(ty, self.hook_trampoline_symbol(callback))
-    }
-
-    /// Parameters of `ffi` types, named by `prefix` and their positions.
-    fn numbered_parameters<'t>(&self, prefix: &'static str, types: impl Iterator<Item = &'t Ty>) -> Vec<CDeclarator> {
-        types.enumerate().map(|(index, ty)| CDeclarator::named(self.named_ffi_type(ty), CIdent::numbered(prefix, index))).collect()
-    }
-
-    /// The C ABI type of an `ffi` type, where the parameters of a function
-    /// pointer have names.
-    fn named_ffi_type(&self, ty: &Ty) -> CType {
-        match &self.substitute(ty).kind {
-            TyKind::Func(signature) => {
-                let params = self.numbered_parameters("a", signature.params.iter().map(|param| &param.ty));
-                CType::pointer(CType::function(self.named_ffi_type(&signature.returns), params))
-            }
-            _ => self.ffi_ctype(ty),
-        }
-    }
-
-    /// Writes the trampoline that finds its environment and calls the lambda.
-    pub(super) fn emit_hook_trampoline(&mut self, callback: &CallbackPlan) {
-        let signature = self.hook_trampoline_signature(callback);
-        let environment = CIdent::environment(callback.hook_id, None);
-        let lambda = CIdent::lambda(callback.hook_id, None);
-        self.emit_lambda_line_directive(callback.closure.id);
-        self.push(&format!("static {}", print::declarator(&signature, "a hook")));
-        self.push("{");
-        self.push(&format!(
-            "    struct {environment} *__env = (struct {environment} *)cl_hook_env_find({});",
-            callback.hook_id
-        ));
-        self.push("    if (!__env) {");
-        self.push(
-            "        cl_trap(\"E11215\", \"callback invoked after its C hook returned\");",
-        );
-        self.push("    }");
-        let arguments: Vec<String> = callback
-            .closure
-            .params
-            .iter()
-            .enumerate()
-            .map(|(index, ty)| {
-                let name = format!("a{index}");
-                let language = c_type(&self.substitute(ty), self.types);
-                let abi = self.ffi_c_type(ty);
-                if language == abi {
-                    name
-                } else if matches!(ty.kind, TyKind::Func(_)) {
-                    // A function-pointer parameter uses the same
-                    // `void (*)(void)` intermediate the call boundary uses,
-                    // so the strict `-Wcast-function-type` warning stays off.
-                    format!("({language})(void (*)(void))({name})")
-                } else {
-                    format!("({language})({name})")
-                }
-            })
-            .collect();
-        let arguments = if arguments.is_empty() {
-            "__env".to_owned()
-        } else {
-            format!("__env, {}", arguments.join(", "))
-        };
-        if callback.closure.returns.is_void() {
-            self.push(&format!("    {lambda}({arguments});"));
-        } else {
-            let language = c_type(
-                &self.substitute(&callback.closure.returns),
-                self.types,
-            );
-            let abi = self.ffi_c_type(&callback.closure.returns);
-            let cast = if language == abi {
-                String::new()
-            } else {
-                format!("({abi})")
-            };
-            self.push(&format!("    return {cast}{lambda}({arguments});"));
-        }
-        self.push("}");
-        self.push("");
-    }
-
-    /// The signature of a hook wrapper.
-    ///
-    /// The original `ffi` parameters keep their ABI spelling, so the wrapper
-    /// forwards exactly what the C prototype expects. Each callback adds one
-    /// pointer to its generated environment struct.
-    pub(super) fn hook_wrapper_signature(&self, wrapper: &HookPlan) -> CDeclarator {
-        let mut params = self.numbered_parameters("p", wrapper.params.iter());
-        for (index, callback) in wrapper.callbacks.iter().enumerate() {
-            let environment = CTypeName::tagged(&CIdent::environment(callback.hook_id, None));
-            params.push(CDeclarator::named(CType::attached_pointer(CType::name(environment)), CIdent::numbered("env", index)));
-        }
-        let ty = CType::function(self.named_ffi_type(&wrapper.returns), params);
-        CDeclarator::named(ty, CIdent::hook_wrapper(wrapper.id))
-    }
-
-    /// Writes one wrapper that installs the callback environments and forwards.
-    pub(super) fn emit_hook_wrapper(&mut self, wrapper: &HookPlan) {
-        let signature = self.hook_wrapper_signature(wrapper);
-        if let Some(callback) = wrapper.callbacks.first() {
-            self.emit_lambda_line_directive(callback.closure.id);
-        }
-        self.push(&format!("static {}", print::declarator(&signature, "a hook")));
-        self.push("{");
-        if !wrapper.returns.is_void() {
-            self.push(&format!(
-                "    {};",
-                print::declarator(&CDeclarator::named(self.named_ffi_type(&wrapper.returns), CIdent::runtime("__cl_hook_result")), "a hook")
-            ));
-        }
-        for (index, callback) in wrapper.callbacks.iter().enumerate() {
-            self.push(&format!("    struct ClHookEnvNode n{index};"));
-            self.push(&format!(
-                "    cl_hook_env_push(&n{index}, {}, env{index});",
-                callback.hook_id
-            ));
-        }
-        let args: Vec<String> = (0..wrapper.params.len())
-            .map(|index| format!("p{index}"))
-            .collect();
-        let call = format!("{}({})", wrapper.callee, args.join(", "));
-        if wrapper.returns.is_void() {
-            self.push(&format!("    {call};"));
-        } else {
-            self.push(&format!("    __cl_hook_result = {call};"));
-        }
-        for index in (0..wrapper.callbacks.len()).rev() {
-            self.push(&format!("    cl_hook_env_pop(&n{index});"));
-        }
-        if !wrapper.returns.is_void() {
-            self.push("    return __cl_hook_result;");
-        }
-        self.push("}");
-        self.push("");
-    }
-
     /// Writes the `int main(void)` stub that runs inits then the user `main`.
     pub(in crate::codegen) fn emit_entry_stub(&mut self) {
-        let inits: Vec<String> = self
-            .declarations
-            .init_order
-            .iter()
-            .map(|module| format!("    {}();", CIdent::helper(Helper::ModuleInit(module))))
-            .collect();
         let entry = self.declarations.entry.as_ref();
         // The call is always spelled `main`. A function that only an import
         // names `main` then reaches a symbol nothing declares, so the C build
@@ -289,20 +53,17 @@ impl<'a> Emitter<'a> {
         if let Some(entry) = entry {
             self.emit_line_directive(entry.span);
         }
-        self.push("int main(void)");
-        self.push("{");
-        for line in inits {
-            self.push(&line);
-        }
-        for symbol in references {
-            self.push(&format!("    if (sizeof(&{symbol})) {{ }}"));
-        }
-        match main {
-            Some(symbol) => self.push(&format!("    return {symbol}();")),
-            None => self.push("    return 0;"),
-        }
-        self.push("}");
-        self.push("");
+        let signature = CDeclarator::named(CType::function(CType::name(CTypeName::builtin("int")), Vec::new()), CIdent::runtime("main"));
+        self.define(Storage::External, signature, |emitter| {
+            let call = |name| CExpr::call(CExpr::name(name), Vec::new());
+            for module in &emitter.declarations.init_order {
+                emitter.statement(CStmt::expression(4, call(CIdent::helper(Helper::ModuleInit(module)))));
+            }
+            for symbol in &references {
+                emitter.mark_address_used(symbol);
+            }
+            emitter.statement(CStmt::ret(4, Some(main.map_or(CExpr::integer(0), call))));
+        });
     }
 
     /// The C symbols of every module-private function and generic instance.
@@ -326,7 +87,6 @@ impl<'a> Emitter<'a> {
         }
         symbols
     }
-
 
     /// The lifted lambda emissions this program needs, in the front end's
     /// order.

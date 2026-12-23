@@ -32,8 +32,11 @@ function/zero_fill.rs
 helpers.rs
 names.rs
 plan.rs
+program.rs
+program/bodies.rs
 program/constant_arrays.rs
 program/declarations.rs
+program/hooks.rs
 program/init_functions.rs
 program/init_helpers.rs
 program/prelude.rs
