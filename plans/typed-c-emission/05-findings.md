@@ -40,6 +40,10 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-404 | 4.0 | MINOR | init_graph.rs, a module named by a written type | fixed |
 | RV-405 | 4.0 | MINOR | ir/resolutions.rs, a mixed enum member finds another answer | fixed |
 | RV-406 | 4.0 | MINOR | known limitations, `case` labels | fixed |
+| RV-421 | 4.0 | CRITICAL | own/lower, a returned view behind two calls reads freed memory (regression of #359) | fixed |
+| RV-422 | 4.0 | MAJOR | own/generics.rs, #360 in an initializer | fixed |
+| RV-423 | 4.0 | MAJOR | init_graph.rs, a module named inside a lambda | deferred: #367, needs a ruling |
+| RV-424 | 4.0 | MAJOR | own/lower/owners.rs, escapes through an alias or a full name | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -171,6 +175,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Shared rules:** five copies of the module-path rule and two of the module order are one function each in `init_graph.rs`; the typing rules left the type vocabulary (`types/rules.rs`), a pure move.
 - **Correctness review at `dd91bad7`:** 3 major, 3 minor; two of the major ones were regressions of `ca539866`. What a module path reaches was decided in three places by three rules; `Loaded::path_reaches` is now the one rule for the resolver, the checker and the lowering. Three specification cases and one record case were red at `dd91bad7` first.
 - **Older defects found by it:** #367 (needs a ruling: does a lambda in an initializer name a module?), #368, #369.
+- **Memory audit at `dd91bad7`:** 2,475 probes; 1 critical, 3 major. Fixed at `3b7bae13`. The lead ran the auditor's 2,473 programs on the fixed compiler: none that ran before is rejected, 6 give the new initialization order, 50 that used freed memory on both compilers are now rejected with `E10030`, 89 that stopped the debug compiler now run.
+- **Older defects found by it:** #370 to #373 (memory and ownership), #374, #375; #307 and #367 extended.
 
 ## Phase 4: types and expressions converted
 
