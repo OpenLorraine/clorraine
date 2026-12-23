@@ -6,7 +6,6 @@ use clc_front::backend::types::Ty;
 
 use super::super::ctree::expr::CExpr;
 use super::super::render::address_of;
-use super::super::types::declarator;
 use super::super::Emitter;
 impl<'a> Emitter<'a> {
     /// Drops the previous value of an assignment target before it is overwritten.
@@ -101,37 +100,34 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        let condition_c = self.value(condition);
-        self.push(&format!("    if ({condition_c}) {{"));
-        self.emit_scalar_conditional_arm(target_c, ty, then_value);
-        self.push("    } else {");
-        self.emit_scalar_conditional_arm(target_c, ty, else_value);
-        self.push("    }");
+        let condition = self.value(condition);
+        self.branch(
+            4,
+            condition,
+            |emitter| emitter.emit_scalar_conditional_arm(target_c, ty, then_value),
+            |emitter| emitter.emit_scalar_conditional_arm(target_c, ty, else_value),
+        );
     }
 
     /// Emits one scalar arm, recursing through a nested conditional.
-    pub(in crate::codegen) fn emit_scalar_conditional_arm(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
-        self.emit_scalar_conditional_arm_inner(target_c, ty, arm);
-    }
-
-    /// One scalar arm behind [`Self::emit_scalar_conditional_arm`].
-    fn emit_scalar_conditional_arm_inner(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
+    fn emit_scalar_conditional_arm(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
         if let ValueKind::Conditional {
             condition,
             then_value,
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
-            self.push(&format!("        if ({condition_c}) {{"));
-            self.emit_scalar_conditional_arm(target_c, ty, then_value);
-            self.push("        } else {");
-            self.emit_scalar_conditional_arm(target_c, ty, else_value);
-            self.push("        }");
+            let condition = self.value(condition);
+            self.branch(
+                8,
+                condition,
+                |emitter| emitter.emit_scalar_conditional_arm(target_c, ty, then_value),
+                |emitter| emitter.emit_scalar_conditional_arm(target_c, ty, else_value),
+            );
             return;
         }
-        let lowered = self.store_value(arm, ty);
-        self.push(&format!("        {target_c} = {lowered};"));
+        let stored = self.store_value(arm, ty);
+        self.assign(8, target_c.clone(), stored);
     }
 
     pub(super) fn emit_assign_with_recipe(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value, ty: Ty, save_recipe: Option<clc_front::backend::ir::RecipeId>) {
@@ -240,9 +236,8 @@ impl<'a> Emitter<'a> {
             }
         }
         if !self.planned_only(planned_owned) {
-            let target_c = self.place(target);
-            let lowered = self.store_value(value, &ty);
-            self.push(&format!("    {target_c} = {lowered};"));
+            let stored = self.store_value(value, &ty);
+            self.assign(4, self.place(target), stored);
             return;
         }
         let target_c = self.place(target);
@@ -263,50 +258,38 @@ impl<'a> Emitter<'a> {
             // reads may run after the release (`f = OpenFile()` closes the old
             // file first).
             self.emit_planned_place_release(target);
-            let lowered = self.store_value(value, &ty);
-            self.push(&format!("    {target_c} = {lowered};"));
+            let stored = self.store_value(value, &ty);
+            self.assign(4, target_c, stored);
         } else if !reads_target {
             // A right-hand side that may reach the old value is evaluated
             // before the release (`s = stringOf(v)` with `v` a view of `s`
             // must read `v` first): the new value waits in a scratch local,
             // the old value is released, and the scratch value is stored.
             let fresh = self.unique_local("__cl_new");
-            self.push("    {");
-            let lowered = self.store_value(value, &ty);
-            self.push(&format!(
-                "        {} = {lowered};",
-                declarator(&ty, &fresh, self.types)
-            ));
-            self.emit_planned_place_release(target);
-            self.push(&format!("        {target_c} = {fresh};"));
-            self.push("    }");
+            self.block(4, |emitter| {
+                emitter.declare(8, &ty, &fresh, emitter.store_value(value, &ty));
+                emitter.emit_planned_place_release(target);
+                emitter.assign(8, target_c, CExpr::named(&fresh));
+            });
         } else {
             // The right-hand side reads the target (`f = dup(borrow f)`), so the
             // old value must survive until the right-hand side has been
             // evaluated. Save it, store the new value, then release the saved
             // old value.
-            let save = self.unique_local("__cl_save");
-            self.push("    {");
-            self.push(&format!(
-                "        {} = {};",
-                declarator(&ty, &save, self.types),
-                target_c
-            ));
-            let lowered = self.store_value(value, &ty);
-            self.emit_saved_store(&target_c, &ty, lowered, &CExpr::named(&save));
-            if moves_pointee {
-                // The raw source may name the destination's own storage. The
-                // source move then clears the saved duplicate instead of the
-                // destination, so the moved value stays in place.
-                self.emit_arm_source_moves_with_target(
-                    value,
-                    &ty,
-                    Some(&target_c),
-                    Some(&CExpr::named(&save)),
-                );
-            }
-            self.emit_planned_release(&CExpr::named(&save), save_recipe, &ty);
-            self.push("    }");
+            let local = self.unique_local("__cl_save");
+            let save = CExpr::named(&local);
+            self.block(4, |emitter| {
+                emitter.declare(8, &ty, &local, target_c.clone());
+                let stored = emitter.store_value(value, &ty);
+                emitter.emit_saved_store(&target_c, &ty, stored, &save);
+                if moves_pointee {
+                    // The raw source may name the destination's own storage. The
+                    // source move then clears the saved duplicate instead of the
+                    // destination, so the moved value stays in place.
+                    emitter.emit_arm_source_moves_with_target(value, &ty, Some(&target_c), Some(&save));
+                }
+                emitter.emit_planned_release(&save, save_recipe, &ty);
+            });
         }
         if moves_pointee && !reads_target {
             self.emit_arm_source_moves(value, &ty);
@@ -370,9 +353,7 @@ impl<'a> Emitter<'a> {
                 let target_ty = self.resolved_place_ty(target);
                 self.array_param_bytes(target_c, &target_ty)
             };
-            self.push(&format!(
-                "    memcpy({target_value}, {source_value}, {bytes});"
-            ));
+            self.call_runtime(4, "memcpy", vec![target_value, source_value, bytes]);
         } else if clc_front::backend::types::is_null_shaped(&self.resolved_place_ty(source))
             && !clc_front::backend::types::is_null_shaped(&self.resolved_place_ty(target))
             && self.carries_null_value(&self.resolved_place_ty(target))
@@ -381,9 +362,9 @@ impl<'a> Emitter<'a> {
             // value: a view target needs its zero view and a handle
             // target its null, not the shape's `void *`.
             let empty = self.null_value(&self.resolved_place_ty(target));
-            self.push(&format!("    {target_c} = {empty};"));
+            self.assign(4, target_c.clone(), empty);
         } else {
-            self.push(&format!("    {target_c} = {source_c};"));
+            self.assign(4, target_c.clone(), source_c.clone());
         }
         // A move whose source type does not own at this instantiation
         // is a plain copy: the source stays intact for a duplicable

@@ -1,14 +1,14 @@
 //! Take-alias moves, address helpers and arm source moves.
 
-
 use clc_front::backend::ir::{self, Place, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::Ty;
 
-use super::super::ctree::expr::{same_c, CExpr};
-use super::super::render::{address_of, pointee};
-use super::super::types::declarator;
+use super::super::ctree::expr::{same_c, BinaryToken, CExpr};
+use super::super::ctree::stmt::CStmt;
+use super::super::render::{address_of, builtin_cast, pointee, same_address};
 use super::super::Emitter;
+
 impl<'a> Emitter<'a> {
     /// The rendered address of a consumed raw-deref value.
     ///
@@ -97,51 +97,36 @@ impl<'a> Emitter<'a> {
         let Some(address) = self.take_capture_address(value) else {
             return;
         };
-        let source = format!("((unsigned long)({address}))");
         // A C-adjusted array parameter's name is the array address, so
         // `sizeof(*address)` measures one element; use the whole array extent.
-        let source_size = if ty.is_fixed_array() {
-            match &value.kind {
-                ValueKind::Place(place) if self.is_array_param_place(place) => {
-                    self.array_param_bytes(&self.place(place), ty)
-                }
-                _ => CExpr::size_of(pointee(address.clone())),
+        let source_size = match &value.kind {
+            ValueKind::Place(place) if ty.is_fixed_array() && self.is_array_param_place(place) => {
+                self.array_param_bytes(&self.place(place), ty)
             }
-        } else {
-            CExpr::size_of(pointee(address.clone()))
+            _ => CExpr::size_of(pointee(address.clone())),
         };
-        let source_end = format!("({source} + (unsigned long)({source_size}))");
+        let source = Extent::new(address.clone(), source_size);
         for capture in &captures {
+            let set = |emitter: &mut Self, indent, offset, length| {
+                emitter.assign(indent, CExpr::named(&capture.flag), CExpr::integer(1));
+                emitter.assign(indent, CExpr::named(&capture.offset), offset);
+                emitter.assign(indent, CExpr::named(&capture.length), length);
+            };
             if same_c(&address, &capture.address) {
                 // The named place is the destination itself; a runtime
                 // comparison would compare the same expression and trip the
                 // strict build's tautological-compare warning.
-                self.push(&format!("    {} = 1;", capture.flag));
-                self.push(&format!("    {} = 0;", capture.offset));
-                self.push(&format!("    {} = {};", capture.length, capture.save_bytes));
+                set(self, 4, CExpr::integer(0), capture.save_bytes.clone());
                 continue;
             }
-            let destination = format!("((unsigned long)({}))", capture.address);
-            let destination_end =
-                format!("({destination} + (unsigned long)({}))", capture.save_bytes);
-            let contains = format!(
-                "((({source} >= {destination}) && ({source} < {destination_end})) || \
-                 (({destination} >= {source}) && ({destination} < {source_end})))"
-            );
-            let start = format!("(({source} > {destination}) ? {source} : {destination})");
-            let end =
-                format!("(({source_end} < {destination_end}) ? {source_end} : {destination_end})");
-            self.push(&format!("    if ({contains}) {{"));
-            self.push(&format!("        {} = 1;", capture.flag));
-            self.push(&format!(
-                "        {} = ({start}) - ({destination});",
-                capture.offset
-            ));
-            self.push(&format!(
-                "        {} = ({end}) - ({start});",
-                capture.length
-            ));
-            self.push("    }");
+            let destination = Extent::new(capture.address.clone(), capture.save_bytes.clone());
+            let start = pick(BinaryToken::Greater, &source.start, &destination.start);
+            let end = pick(BinaryToken::Less, &source.end, &destination.end);
+            let distance = |to: &CExpr, from: &CExpr| {
+                CExpr::binary(BinaryToken::Subtract, CExpr::group(to.clone()), CExpr::group(from.clone()))
+            };
+            let body = self.nested(|emitter| set(emitter, 8, distance(&start, &destination.start), distance(&end, &start)));
+            self.statement(CStmt::branch(4, source.meets(&destination), body, None));
         }
     }
 
@@ -184,18 +169,21 @@ impl<'a> Emitter<'a> {
             self.emit_planned_take_capture(arm, ty);
         }
         let self_alias = target.zip(save).and_then(|(target, save)| {
-            self.deref_value_address(arm)
-                .map(|address| (address, target.clone(), save.clone()))
+            self.deref_value_address(arm).map(|address| (same_address(address, address_of(target.clone())), save))
         });
-        if let Some((address, target, _)) = &self_alias {
-            self.push(&format!(
-                "    if (((void *)({address})) == ((void *)(&({target})))) {{"
-            ));
-            if let Some(save) = save {
-                self.emit_move_zero(save, ty);
-            }
-            self.push("    } else {");
+        match self_alias {
+            Some((aliased, save)) => self.branch(
+                4,
+                aliased,
+                |emitter| emitter.emit_move_zero(save, ty),
+                |emitter| emitter.empty_arm_source(arm, ty),
+            ),
+            None => self.empty_arm_source(arm, ty),
         }
+    }
+
+    /// Empties the storage of the arm `arm` where its plan does.
+    fn empty_arm_source(&mut self, arm: &Value, ty: &Ty) {
         // A source is emptied where its plan empties it: in a body, the
         // operations of the arm or the nested value being moved; in a module
         // initializer, the plan's emptyings of its own slots.
@@ -246,9 +234,6 @@ impl<'a> Emitter<'a> {
             }
             _ => {}
         }
-        if self_alias.is_some() {
-            self.push("    }");
-        }
     }
 
     /// Emits a fixed-array assignment whose right-hand side is a call.
@@ -277,33 +262,57 @@ impl<'a> Emitter<'a> {
             self.emit_reassigned_target_drop(target);
         }
         let temp = self.unique_local("__cl_call");
-        self.push("    {");
-        self.push(&format!(
-            "        {} = {};",
-            declarator(ty, &temp, self.types),
-            self.empty_state(ty)
-        ));
-        let call = if callee == "$cl_closure_call__" && receiver.is_none() {
-            if let Some((callable, call_args)) = args.split_first() {
-                self.call_closure(form, callable, call_args, Some(CExpr::named(&temp)))
-            } else {
-                self.call(None, callee, type_args, args, receiver, Some(CExpr::named(&temp)))
+        let result = CExpr::named(&temp);
+        self.block(4, |emitter| {
+            emitter.declare(8, ty, &temp, emitter.empty_value(ty));
+            let destination = Some(result.clone());
+            let call = match args.split_first() {
+                Some((callable, call_args)) if callee == "$cl_closure_call__" && receiver.is_none() => {
+                    emitter.call_closure(form, callable, call_args, destination)
+                }
+                _ => emitter.call(None, callee, type_args, args, receiver, destination),
+            };
+            emitter.statement(CStmt::expression(8, call));
+            if !fresh_temp {
+                emitter.emit_reassigned_target_drop(target);
             }
-        } else {
-            self.call(None, callee, type_args, args, receiver, Some(CExpr::named(&temp)))
-        };
-        self.push(&format!("        {call};"));
-        if !fresh_temp {
-            self.emit_reassigned_target_drop(target);
-        }
-        let target_c = self.place(target);
-        let target = self.array_target(target, &target_c);
-        self.push(&format!(
-            "        memcpy({}, &({temp}), {});",
-            target.address, target.bytes
-        ));
-        self.emit_move_zero(&CExpr::named(&temp), ty);
-        self.push("    }");
+            let target = emitter.array_target(target, &emitter.place(target));
+            emitter.copy_array(8, &target, address_of(result.clone()));
+            emitter.emit_move_zero(&result, ty);
+        });
+    }
+}
+
+/// The bytes of an object as a range of integer addresses.
+struct Extent {
+    /// The address of the first byte.
+    start: CExpr,
+    /// The address after the last byte.
+    end: CExpr,
+}
+
+impl Extent {
+    /// The `bytes` bytes from `address` on.
+    fn new(address: CExpr, bytes: CExpr) -> Self {
+        let integer = |value| builtin_cast("unsigned long", CExpr::group(value));
+        let start = CExpr::group(integer(address));
+        let end = CExpr::group(CExpr::binary(BinaryToken::Add, start.clone(), integer(bytes)));
+        Self { start, end }
     }
 
+    /// Whether the two ranges share a byte: one starts inside the other.
+    fn meets(&self, other: &Self) -> CExpr {
+        let starts_in = |inner: &Self, outer: &Self| {
+            let after = CExpr::group(CExpr::binary(BinaryToken::GreaterEqual, inner.start.clone(), outer.start.clone()));
+            let before = CExpr::group(CExpr::binary(BinaryToken::Less, inner.start.clone(), outer.end.clone()));
+            CExpr::group(CExpr::binary(BinaryToken::LogicalAnd, after, before))
+        };
+        CExpr::group(CExpr::binary(BinaryToken::LogicalOr, starts_in(self, other), starts_in(other, self)))
+    }
+}
+
+/// `left` when it compares so with `right`, otherwise `right`.
+fn pick(comparison: BinaryToken, left: &CExpr, right: &CExpr) -> CExpr {
+    let test = CExpr::group(CExpr::binary(comparison, left.clone(), right.clone()));
+    CExpr::group(CExpr::conditional(test, left.clone(), right.clone()))
 }

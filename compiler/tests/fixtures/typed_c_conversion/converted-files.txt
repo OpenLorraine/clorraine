@@ -13,6 +13,10 @@ expr/constants.rs
 expr/operators.rs
 expr/resolve.rs
 function/array_target.rs
+function/assign.rs
+function/conditional_move.rs
+function/struct_store.rs
+function/take_moves.rs
 function/views.rs
 helpers.rs
 names.rs

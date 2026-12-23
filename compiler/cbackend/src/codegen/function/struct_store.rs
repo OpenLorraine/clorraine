@@ -6,7 +6,7 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::ctree::expr::CExpr;
 use super::super::ctree::ident::CIdent;
-use super::super::types::{declarator, is_struct_view};
+use super::super::types::is_struct_view;
 use super::super::Emitter;
 use super::{ArrayTarget};
 impl<'a> Emitter<'a> {
@@ -77,14 +77,15 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        let condition_c = self.value(condition);
-        self.push(&format!("    if ({condition_c}) {{"));
+        let condition = self.value(condition);
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
-        self.emit_struct_value_store_arm(target_c, ty, then_value);
-        self.push("    } else {");
-        self.emit_struct_value_store_arm(target_c, ty, else_value);
-        self.push("    }");
+        self.branch(
+            4,
+            condition,
+            |emitter| emitter.emit_struct_value_store_arm(target_c, ty, then_value),
+            |emitter| emitter.emit_struct_value_store_arm(target_c, ty, else_value),
+        );
     }
 
     /// Stores one arm of a duplicable struct conditional into the target.
@@ -92,12 +93,7 @@ impl<'a> Emitter<'a> {
     /// A struct literal that needs stores is built in a fresh local first, so
     /// a field that reads the target still sees the old value. Every other arm
     /// is a plain struct assignment.
-    pub(in crate::codegen) fn emit_struct_value_store_arm(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
-        self.emit_struct_value_store_arm_inner(target_c, ty, arm);
-    }
-
-    /// One arm behind [`Self::emit_struct_value_store_arm`].
-    fn emit_struct_value_store_arm_inner(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
+    fn emit_struct_value_store_arm(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
         // A nested conditional selects its own arm; emit the same branch and
         // per-arm store recursively, so a call-filled fixed-array field keeps
         // its hidden destination on the evaluated path.
@@ -113,20 +109,16 @@ impl<'a> Emitter<'a> {
         if let ValueKind::StructLit { name, fields } = &arm.kind {
             if self.struct_literal_needs_stores(name, fields) {
                 let local = self.unique_local("__cl_arm");
-                self.push("        {");
-                self.push(&format!(
-                    "            {} = {};",
-                    declarator(ty, &local, self.types),
-                    self.empty_state(ty)
-                ));
-                self.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
-                self.push(&format!("            {target_c} = {local};"));
-                self.push("        }");
+                self.block(8, |emitter| {
+                    emitter.declare(12, ty, &local, emitter.empty_value(ty));
+                    emitter.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
+                    emitter.assign(12, target_c.clone(), CExpr::named(&local));
+                });
                 return;
             }
         }
-        let arm_c = self.store_value(arm, ty);
-        self.push(&format!("        {target_c} = {arm_c};"));
+        let stored = self.store_value(arm, ty);
+        self.assign(8, target_c.clone(), stored);
     }
 
     /// True when a literal holds a fixed-array field with no C initializer form.
@@ -300,16 +292,12 @@ impl<'a> Emitter<'a> {
             return;
         }
         let local = self.unique_local("__cl_lit");
-        self.push("    {");
-        self.push(&format!(
-            "        {} = {};",
-            declarator(ty, &local, self.types),
-            self.empty_state(ty)
-        ));
-        self.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
-        self.emit_planned_place_release(target);
-        self.push(&format!("        {target_c} = {local};"));
-        self.push("    }");
+        self.block(4, |emitter| {
+            emitter.declare(8, ty, &local, emitter.empty_value(ty));
+            emitter.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
+            emitter.emit_planned_place_release(target);
+            emitter.assign(8, target_c, CExpr::named(&local));
+        });
     }
 
     /// Stores every field of a struct literal into a rendered C lvalue, in
@@ -395,8 +383,8 @@ impl<'a> Emitter<'a> {
             // view field is stored by its declared type.
             let declared = self.field_type(ty, name);
             let stored_ty = if is_struct_view(&declared) { &declared } else { &field_ty };
-            let lowered = self.store_value(field, stored_ty);
-            self.push(&format!("    {field_c} = {lowered};"));
+            let stored = self.store_value(field, stored_ty);
+            self.assign(4, field_c, stored);
             if owned {
                 self.emit_arm_source_moves(field, &field_ty);
             }

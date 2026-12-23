@@ -1,12 +1,15 @@
-//! Expression-form conditional moves and consumed arm stores.
-
+//! Owned conditional stores and the record of what a `take` consumed.
 
 use clc_front::backend::ir::Value;
 use clc_front::backend::types::Ty;
 
-use super::super::ctree::expr::CExpr;
+use super::super::ctree::expr::{BinaryToken, CExpr};
+use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::stmt::CStmt;
+use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::render::address_of;
 use super::super::{Emitter, TakeCapture};
+
 impl<'a> Emitter<'a> {
     /// Emits an owned conditional store through one branch per arm.
     ///
@@ -67,58 +70,72 @@ impl<'a> Emitter<'a> {
                 length: self.unique_local("__cl_take_len"),
             })
         });
-        let has_capture = capture.is_some();
-        if let Some(capture) = &capture {
-            self.push(&format!("    bool {} = 0;", capture.flag));
-            self.push(&format!("    unsigned long {} = 0;", capture.offset));
-            self.push(&format!("    unsigned long {} = 0;", capture.length));
-        }
-        let alias_capture = capture.clone();
-        let mut live_captures = self.take_capture.clone();
-        if let Some(capture) = capture {
-            live_captures.push(capture);
-        }
-        let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        let condition_c = self.value(condition);
-        if has_capture {
-            // The condition is evaluated once into a local so the alias range
-            // is settled before the branches: the consumed subrange of the
-            // save is cleared before an arm can restore or overwrite it. The
-            // local is unique because a source binding may already use the
-            // generated spelling.
-            let cond_local = self.unique_local("__cl_cond");
-            self.push(&format!("    bool {cond_local} = {condition_c};"));
-            if let Some(capture) = &alias_capture {
-                self.push(&format!("    if ({}) {{", capture.flag));
-                self.push(&format!(
-                    "        memset((char *)({}) + ({}), 0, ({}));",
-                    capture.save_base, capture.offset, capture.length
-                ));
-                self.push("    }");
-            }
-            self.push(&format!("        if ({cond_local}) {{"));
-        } else {
-            self.push(&format!("        if ({condition_c}) {{"));
-        }
+        let outer = self.open_capture(4, capture.as_ref());
+        let condition = self.settled_condition(4, condition, capture.as_ref());
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
-        self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
-        self.push("        } else {");
-        self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
-        self.push("        }");
+        self.branch(
+            8,
+            condition,
+            |emitter| emitter.emit_conditional_move_arm(target_c, ty, then_value, save, element_target),
+            |emitter| emitter.emit_conditional_move_arm(target_c, ty, else_value, save, element_target),
+        );
         // An arm that consumes the destination through a raw pointer records
         // its alias only while the arm runs, so the saved subrange is checked
         // again after the branch. A condition take already settled it above;
         // the second clear is then a no-op.
-        if let Some(capture) = &alias_capture {
-            self.push(&format!("    if ({}) {{", capture.flag));
-            self.push(&format!(
-                "        memset((char *)({}) + ({}), 0, ({}));",
-                capture.save_base, capture.offset, capture.length
-            ));
-            self.push("    }");
-        }
-        self.take_capture = saved_capture;
+        self.clear_consumed(4, capture.as_ref());
+        self.take_capture = outer;
     }
 
+    /// Declares the locals of `capture`, makes it live beside the captures of
+    /// the enclosing stores, and returns those.
+    pub(super) fn open_capture(&mut self, indent: usize, capture: Option<&TakeCapture>) -> Vec<TakeCapture> {
+        if let Some(capture) = capture {
+            for (ty, local) in [("bool", &capture.flag), ("unsigned long", &capture.offset), ("unsigned long", &capture.length)] {
+                self.declare_builtin(indent, ty, local, CExpr::integer(0));
+            }
+        }
+        let live = self.take_capture.iter().chain(capture).cloned().collect();
+        std::mem::replace(&mut self.take_capture, live)
+    }
+
+    /// The condition of a store whose destination `capture` watches.
+    ///
+    /// The condition is evaluated once into a local so the consumed range is
+    /// settled before the branches: that part of the save is cleared before an
+    /// arm can restore or overwrite it. The local is unique because a source
+    /// binding may already use the generated spelling. Without a capture the
+    /// condition stands in the branch itself.
+    pub(super) fn settled_condition(&mut self, indent: usize, condition: &Value, capture: Option<&TakeCapture>) -> CExpr {
+        let condition = self.value(condition);
+        if capture.is_none() {
+            return condition;
+        }
+        let local = self.unique_local("__cl_cond");
+        self.declare_builtin(indent, "bool", &local, condition);
+        self.clear_consumed(indent, capture);
+        CExpr::name(local)
+    }
+
+    /// Clears the part of the save that a `take` consumed, if one did: the
+    /// callee has released it already.
+    pub(super) fn clear_consumed(&mut self, indent: usize, capture: Option<&TakeCapture>) {
+        let Some(capture) = capture else {
+            return;
+        };
+        let body = self.nested(|emitter| {
+            let bytes = CExpr::cast(CType::pointer(CType::name(CTypeName::builtin("char"))), CExpr::group(capture.save_base.clone()));
+            let start = CExpr::binary(BinaryToken::Add, bytes, CExpr::group(CExpr::named(&capture.offset)));
+            let length = CExpr::group(CExpr::named(&capture.length));
+            emitter.call_runtime(indent + 4, "memset", vec![start, CExpr::integer(0), length]);
+        });
+        self.statement(CStmt::branch(indent, CExpr::named(&capture.flag), body, None));
+    }
+
+    /// Declares `local` with a type C itself defines.
+    fn declare_builtin(&mut self, indent: usize, ty: &'static str, local: &CIdent, value: CExpr) {
+        let declared = CDeclarator::named(CType::name(CTypeName::builtin(ty)), local.clone());
+        self.statement(CStmt::declaration(indent, declared, Some(value)));
+    }
 }
