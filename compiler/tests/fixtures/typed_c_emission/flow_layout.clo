@@ -1,0 +1,83 @@
+// The layout of the C that control flow becomes: the labels of a cleanup
+// ladder and of each copy of a deferred block, and loops whose test runs
+// inside the body.
+// profiles: host hosted-amiga hosted-amiga-13
+module Fixtures.TypedC.FlowLayout;
+
+import { println } from std.io;
+import { String, stringOf } from std.text;
+
+// Two scopes are left early, so each one takes a rung of the ladder.
+func ladder(n: i32): i32 {
+    let outer: String = stringOf("outer");
+    if (n > 1) {
+        let inner: String = stringOf("inner");
+        if (n > 2) {
+            return 7;
+        }
+        println(inner);
+    }
+    println(outer);
+    return n;
+}
+
+// The condition makes a text on every test, so the loop keeps labels. It
+// stands in a deferred block whose scope is left on two ways, so each copy of
+// the block has labels of its own.
+func copies(n: i32): i32 {
+    let total: i32 = 0;
+    for (let i: i32 = 0; i < n; i++) {
+        defer {
+            let k: i32 = 0;
+            while (len($"{k}{n}") < 3) {
+                k = k + 50;
+            }
+            total = total + k;
+        }
+        if (i == 3) {
+            continue;
+        }
+        total = total + 1;
+    }
+    return total;
+}
+
+func tested(limit: usize): i32 {
+    let values: i32[4] = [0, 2, 3, 9];
+    let i: usize = 0;
+    let sum: i32 = 0;
+    do {
+        sum = sum + values[i];
+        i = i + 1;
+        if (sum == 5) {
+            continue;
+        }
+        sum = sum + 1;
+    } while (values[i] < 9 && i < limit);
+    while (values[i] > 0) {
+        i = i - 1;
+    }
+    for (let j: usize = 0; values[j] < 9; j++) {
+        sum = sum + 1;
+    }
+    return sum;
+}
+
+func chosen(n: i32): i32 {
+    let r: i32 = 0;
+    switch (n) {
+        case 1:
+        case 2:
+            r = 2;
+        case 3:
+            r = r + 3;
+            break;
+        default:
+            r = 9;
+    }
+    return r;
+}
+
+export func main(): i32 {
+    return ladder(3) + copies(5) + tested(3) + chosen(2);
+}

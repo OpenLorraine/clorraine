@@ -370,3 +370,89 @@ fn should_emit_the_expected_c_shape_when_a_fixture_is_compiled_on_host() {
         failures.join("\n")
     );
 }
+
+/// Pieces of the C of `flow_layout.clo`, by the function they belong to.
+///
+/// The columns are part of the C: a label stands at column 0 wherever its
+/// block is, and the statements of a loop or a branch keep the columns of
+/// their own emitter code, not those of the nesting.
+const FLOW_LAYOUT: &[(&str, &[&str])] = &[
+    (
+        "ladder",
+        &[
+            // An early return enters the ladder at the innermost scope, and
+            // each rung goes on at the one around it.
+            "    if ((n > 2)) {\n    __cl_ret = 7;\n    goto __cl_c1;\n    } else {\n    }\n",
+            "    goto __cl_c2;\n__cl_c1:\n    if (inner) { FreeString(inner); }\n    inner = NULL;\n    goto __cl_c2;\n\
+             __cl_c2:\n    if (outer) { FreeString(outer); }\n    outer = NULL;\n    return __cl_ret;\n    return __cl_ret;\n",
+        ],
+    ),
+    (
+        "copies",
+        &[
+            // The loop around the deferred block has one set of labels.
+            "    goto __cl_b1;\n__cl_b1:\n    if ((i < n)) goto __cl_b2; else goto __cl_b4;\n__cl_b2:\n",
+            // Each copy of the block has its own, and leaves it for the same
+            // label of the loop.
+            "    if ((i == 3)) {\n    k = 0;\n    goto __cl_b6__1;\n__cl_b6__1:\n",
+            "    if (__cl_tmp0) goto __cl_b7__1; else goto __cl_b8__1;\n__cl_b7__1:\n    k = (i32)((u32)k + (u32)50);\n    \
+             goto __cl_b6__1;\n__cl_b8__1:\n    total = (i32)((u32)total + (u32)k);\n    goto __cl_b3;\n    } else {\n    }\n",
+            "    k = 0;\n    goto __cl_b6__2;\n__cl_b6__2:\n",
+            "    if (__cl_tmp0) goto __cl_b7__2; else goto __cl_b8__2;\n__cl_b7__2:\n    k = (i32)((u32)k + (u32)50);\n    \
+             goto __cl_b6__2;\n__cl_b8__2:\n    total = (i32)((u32)total + (u32)k);\n    goto __cl_b3;\n__cl_b3:\n",
+        ],
+    ),
+    (
+        "tested",
+        &[
+            // A `do` loop whose test needs statements runs it at the top of
+            // every iteration but the first.
+            "    {\n        i32 __cl_first_1 = 0;\n        for (;;) {\n            if (__cl_first_1) {\n",
+            "                if (!(__cl_tmp0)) break;\n            }\n            __cl_first_1 = 1;\n",
+            "    if ((sum == 5)) {\n    continue;\n    } else {\n    }\n    sum = (i32)((u32)sum + (u32)1);\n    continue;\n        }\n    }\n",
+            "    while (1) {\n",
+            "    if (!(__cl_tmp2)) break;\n    i = (i - 1);\n    continue;\n    }\n",
+            "    for (; ; j = (j + 1u)) {\n",
+            "    if (!(__cl_tmp3)) break;\n    sum = (i32)((u32)sum + (u32)1);\n    continue;\n    }\n    return sum;\n",
+        ],
+    ),
+    (
+        "chosen",
+        &[
+            "    switch (n)\n    {\n    case 1: {\n    }\n    /* fallthrough */\n    case 2: {\n    r = 2;\n    }\n    /* fallthrough */\n    \
+             case 3: {\n    r = (i32)((u32)r + (u32)3);\n    break;\n    }\n    /* fallthrough */\n    default: {\n    r = 9;\n    break;\n    }\n    }\n    \
+             return r;\n",
+        ],
+    ),
+];
+
+/// The lines between the braces of the function `name` of `module`, without
+/// the `#line` directives.
+fn function_body(emitted: &str, module: &str, name: &str) -> String {
+    let header = format!("cl_{}_{name}(", module.replace('.', "_"));
+    let mut lines = emitted.lines().skip_while(|line| !line.contains(&header) || line.ends_with(';'));
+    assert!(lines.next().is_some(), "no definition of {header}");
+    assert_eq!(lines.next(), Some("{"), "the body of {header} opens on the next line");
+    lines
+        .take_while(|line| *line != "}")
+        .filter(|line| !line.starts_with("#line"))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+#[test]
+fn should_lay_out_labels_ladders_and_deferred_copies() {
+    let root = repo_root();
+    let entries = list_entries(&root);
+    let entry = entries.iter().find(|entry| entry.file_name == "flow_layout.clo").expect("the fixture flow_layout.clo");
+    let scratch = ScratchDir::new("layout");
+    let emitted = compile_entry(&scratch, &root, entry, HOST_PROFILE, false).unwrap_or_else(|failure| panic!("{failure}"));
+    for (name, pieces) in FLOW_LAYOUT {
+        let body = function_body(&emitted, "Fixtures.TypedC.FlowLayout", name);
+        let mut rest = body.as_str();
+        for piece in *pieces {
+            let at = rest.find(piece).unwrap_or_else(|| panic!("the C of `{name}` lacks, or has too early,\n{piece}\nin\n{body}"));
+            rest = &rest[at + piece.len()..];
+        }
+    }
+}

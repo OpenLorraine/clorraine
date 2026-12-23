@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 16:55
-> **Progress**: 59/99 tasks (60%)
+> **Last Updated**: 2026-12-23 17:01
+> **Progress**: 60/99 tasks (61%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -274,7 +274,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07
 **Objective**: Checkpoint
 
-- [ ] 5.3.1 Test label, ladder and defer-copy layout forms — `compiler/tests/typed_c_emission_impl_test.rs`
+- [x] 5.3.1 Test label, ladder and defer-copy layout forms — `compiler/tests/typed_c_emission_impl_test.rs` ✅ (completed: 2026-12-23 17:01)
 - [ ] 5.3.2 Repeat 5.1.3 with `same_c`, `same_object` and `names_object` forced each way; run the phase gate, `make drop-helpers` and review — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
