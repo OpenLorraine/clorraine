@@ -270,7 +270,8 @@ pub fn run(args: Vec<String>) -> i32 {
             // The emitter writes the prepared bodies, in their order, with
             // their concrete types, planned parameter forms and planned
             // ownership operations.
-            codegen::emit(lowered, &program, plan.for_backend(), kind, crate::backend::Reports::new(&mut analyzed.diagnostics))
+            let reports = crate::backend::Reports::new(&mut analyzed.diagnostics);
+            codegen::emit(lowered, &program, plan.for_backend(), kind, reports, c_nesting_bound())
         }
         _ => String::new(),
     };
@@ -326,6 +327,19 @@ fn profile_available(name: &str, diagnostics: &mut Diagnostics) -> bool {
 /// A release build has no verifier and ignores it.
 fn verifier_fault_requested() -> bool {
     cfg!(debug_assertions) && std::env::var_os("CLORRAINE_FORCE_IR_VERIFIER").is_some_and(|value| value == "1")
+}
+
+/// How many levels the emitted C may nest.
+///
+/// A debug build lowers the printer's bound to one level, so its internal error
+/// can be exercised: `CLORRAINE_FORCE_C_NESTING=1`. A release build ignores it.
+fn c_nesting_bound() -> u32 {
+    let forced = cfg!(debug_assertions) && std::env::var_os("CLORRAINE_FORCE_C_NESTING").is_some_and(|value| value == "1");
+    if forced {
+        1
+    } else {
+        codegen::ctree::print::MAX_NESTING
+    }
 }
 
 #[cfg(test)]

@@ -183,10 +183,6 @@ impl Printer {
                 self.out.push_str("continue;\n");
             }
             StmtKind::Line(line) => self.line_node(line),
-            StmtKind::Verbatim(text) => {
-                self.out.push_str(text);
-                self.out.push('\n');
-            }
         }
     }
 
@@ -236,5 +232,4 @@ impl Printer {
             self.out.push_str("/* fallthrough */\n");
         }
     }
-
 }

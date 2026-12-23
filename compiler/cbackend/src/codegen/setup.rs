@@ -11,9 +11,10 @@ use clc_front::backend::types::Ty;
 
 use super::ctree::ident::{CIdent, Helper};
 use super::ctree::item::CItem;
-use super::ctree::ty::CType;
+use super::ctree::print;
 use super::ctree::sink::Sink;
 use super::ctree::stmt::LineNode;
+use super::ctree::ty::CType;
 use super::Emitter;
 use super::names::{
     BUILTIN_MISMATCH_HELP, FIXED_PRELUDE_HELPERS, GENERATED_CLASH_HELP, GENERATED_HELPER_FAMILIES,
@@ -63,7 +64,7 @@ impl<'a> Emitter<'a> {
             ownership: program.ownership(),
             sources: program.sources(),
             profile,
-            sink: Sink::default(),
+            sink: Sink::new(print::MAX_NESTING),
             line_paths: BTreeMap::new(),
             reserved_symbols: BTreeSet::new(),
             user_symbols: BTreeSet::new(),
@@ -220,8 +221,9 @@ impl<'a> Emitter<'a> {
     /// True when a GCC compile leg of the profile has a built-in function of
     /// the binding's name whose type differs from the binding's prototype.
     pub(super) fn mismatches_builtin(&self, decl: &ir::FfiDecl) -> bool {
-        let returns = self.ffi_c_type(&decl.returns);
-        let params: Vec<String> = decl.params.iter().map(|param| self.ffi_c_type(&param.ty)).collect();
+        let spelled = |ty: &Ty| print::ty(&self.ffi_ctype(ty), &decl.id.name);
+        let returns = spelled(&decl.returns);
+        let params: Vec<String> = decl.params.iter().map(|param| spelled(&param.ty)).collect();
         mismatches_builtin(&decl.id.name, &returns, &params, self.profile)
     }
 

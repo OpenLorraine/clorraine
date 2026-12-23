@@ -36,6 +36,7 @@ fn emitted(modules: &[(&str, &str)], change: impl FnOnce(&mut Declarations) + Se
             plan.for_backend(),
             Profile::Host,
             Reports::new(&mut diagnostics),
+            clc::codegen::ctree::print::MAX_NESTING,
         );
         (declarations, c)
     })

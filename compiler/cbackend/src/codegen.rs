@@ -48,7 +48,7 @@ mod updates;
 #[doc(hidden)]
 pub mod test_support;
 
-pub use names::escape_c_name;
+pub use ctree::ident::escape_c_name;
 pub(in crate::codegen) use names::substitute_in;
 
 /// One cleanup activation that is currently emitting.
@@ -313,15 +313,19 @@ pub(super) struct TakeCapture {
 /// `concrete` lists the bodies to write, in emission order, each with its
 /// symbol key, its substitution and the concrete types of its slots; `plan`
 /// holds each body's plan (its parameter forms among them) and the passing
-/// form of every other formal the program spells.
+/// form of every other formal the program spells. C that nests deeper than
+/// `nesting` levels stops the compiler with an internal error; the driver
+/// passes [`ctree::print::MAX_NESTING`].
 pub fn emit(
     program: Lowered<'_>,
     concrete: &ConcreteProgram,
     plan: PlanView<'_>,
     profile: Profile,
     reports: Reports<'_>,
+    nesting: u32,
 ) -> String {
-    let emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
+    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
+    emitter.sink = ctree::sink::Sink::new(nesting);
     emitter.run()
 }
 
@@ -363,7 +367,7 @@ impl<'a> Emitter<'a> {
             .functions
             .values()
             .filter(|decl| !decl.type_params.is_empty())
-            .map(|decl| format!("cl_{}__", decl.id.name))
+            .map(|decl| CIdent::instance_symbol(&decl.id.name, "", |_| false, |_| false).as_str().to_owned())
             .collect();
         self.generated_symbols = self.generated_helper_symbols();
     }

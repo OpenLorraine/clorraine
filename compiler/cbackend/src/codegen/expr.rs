@@ -233,7 +233,7 @@ impl<'a> Emitter<'a> {
                     .body_plan
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_element(site)))
                     .map(|element| CIdent::helper(Helper::BoxAlloc(&type_key(element))));
-                let callee = box_callee.as_deref().unwrap_or(callee);
+                let callee = box_callee.as_ref().map_or(callee.as_str(), CIdent::as_str);
                 self.call(
                     self.call_form(value),
                     callee,

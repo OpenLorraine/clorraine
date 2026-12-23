@@ -11,8 +11,9 @@ use super::print;
 use super::stmt::{CStmt, LineNode};
 
 /// The text of the unit so far and the statement lists that are still open.
-#[derive(Default)]
 pub(in crate::codegen) struct Sink {
+    /// The deepest item the sink prints.
+    bound: u32,
     /// The printed text.
     out: String,
     /// The open statement lists, the innermost last.
@@ -22,6 +23,11 @@ pub(in crate::codegen) struct Sink {
 }
 
 impl Sink {
+    /// An empty unit whose items nest at most `bound` levels deep.
+    pub(in crate::codegen) fn new(bound: u32) -> Self {
+        Self { bound, out: String::new(), lists: Vec::new(), discarding: false }
+    }
+
     /// Adds a `#line` node: a statement of the innermost open list, or a line
     /// of the unit.
     pub(in crate::codegen) fn line(&mut self, node: LineNode) {
@@ -47,7 +53,7 @@ impl Sink {
     pub(in crate::codegen) fn item(&mut self, node: &CItem) {
         if !self.discarding {
             let owner = node.name().map_or("the unit", |name| name.as_str());
-            print::append_item(&mut self.out, node, owner);
+            print::append_item(&mut self.out, node, self.bound, owner);
         }
     }
 
@@ -87,7 +93,11 @@ impl Sink {
 
 #[cfg(test)]
 mod tests {
+    use super::super::expr::CExpr;
+    use super::super::ident::{CIdent, CTypeName};
+    use super::super::item::Storage;
     use super::super::stmt::Line;
+    use super::super::ty::{CDeclarator, CType};
     use super::*;
 
     /// A statement line of `main.clo`.
@@ -102,7 +112,7 @@ mod tests {
 
     #[test]
     fn should_print_an_item_at_once_and_a_line_where_it_belongs() {
-        let mut sink = Sink::default();
+        let mut sink = Sink::new(print::MAX_NESTING);
         sink.line(LineNode::Item(Line::new("main.clo", 1)));
         sink.item(&CItem::comment("before"));
         sink.open_list();
@@ -114,7 +124,7 @@ mod tests {
 
     #[test]
     fn should_give_a_nested_list_to_its_opener() {
-        let mut sink = Sink::default();
+        let mut sink = Sink::new(print::MAX_NESTING);
         sink.open_list();
         sink.statement(leave(4));
         sink.open_list();
@@ -126,7 +136,7 @@ mod tests {
 
     #[test]
     fn should_keep_nothing_of_a_planning_walk() {
-        let mut sink = Sink::default();
+        let mut sink = Sink::new(print::MAX_NESTING);
         sink.discard(true);
         assert!(sink.is_discarding());
         sink.item(&CItem::blank());
@@ -141,7 +151,7 @@ mod tests {
 
     #[test]
     fn should_end_an_open_line_once() {
-        let mut sink = Sink::default();
+        let mut sink = Sink::new(print::MAX_NESTING);
         sink.end_line();
         sink.item(&CItem::runtime("text"));
         sink.end_line();
@@ -150,15 +160,25 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "internal compiler error: C printer: nesting deeper than 1 levels in cl_f")]
+    fn should_stop_at_its_own_bound_and_name_the_item() {
+        let mut sink = Sink::new(1);
+        sink.item(&CItem::comment("no nesting"));
+        let ty = CType::function(CType::name(CTypeName::builtin("i32")), Vec::new());
+        let body = vec![CStmt::ret(4, Some(CExpr::integer(0)))];
+        sink.item(&CItem::function(Storage::Static, CDeclarator::named(ty, CIdent::runtime("cl_f")), body));
+    }
+
+    #[test]
     #[should_panic(expected = "a C statement outside a function body")]
     fn should_take_a_statement_only_inside_a_body() {
-        Sink::default().statement(CStmt::break_loop(4));
+        Sink::new(print::MAX_NESTING).statement(CStmt::break_loop(4));
     }
 
     #[test]
     #[should_panic(expected = "a C statement list is still open")]
     fn should_not_finish_inside_a_body() {
-        let mut sink = Sink::default();
+        let mut sink = Sink::new(print::MAX_NESTING);
         sink.open_list();
         sink.finish();
     }

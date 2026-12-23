@@ -518,14 +518,6 @@ impl CExpr {
     }
 }
 
-/// An expression reads as its text in the parts of the emitter that build no
-/// statement nodes yet.
-impl std::fmt::Display for CExpr {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&print::expr(self, "an expression"))
-    }
-}
-
 /// True when both expressions print the same C text.
 ///
 /// Equality is defined on the printed text, not on the tree shape: a negative

@@ -259,3 +259,5 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 ## Phase 6: program level
 
 - **Red (6.1.2):** ST-31 finds 102 places that build text outside the printer, ST-35 finds 7 uses of a bridge, ST-05b gets no error because the fault does not exist. The controls of ST-31 (each form found, comments and unit tests skipped, a function allowed in one file only) pass.
+- **Program level (6.2.1 to 6.2.5):** every declaration, helper and function is an item. The compiler named each bridge as unused after 6.2.3, so 6.2.4 and 6.2.5 only delete. ST-05b, ST-31 and ST-35 pass when run with `--ignored`; their holds go with 6.3.2. The one listed difference (AR-44): `LONG (*pick(LONG))(LONG);` where the baseline wrote `LONG (*)(LONG) pick(LONG);`, which GCC rejects; no compared job holds such a declaration.
+- **A slip the comparison caught (6.2.2):** the release helper of an array of library handles was first written `struct Library * *__cl_p`; the stars touch in the baseline (`CType::attached`).

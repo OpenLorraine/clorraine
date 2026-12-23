@@ -1,4 +1,4 @@
-//! C identifier spelling, escaping, and the reserved-name tables.
+//! The reserved-name tables, and which names must be escaped.
 
 use std::collections::BTreeMap;
 
@@ -21,104 +21,13 @@ pub(super) fn called_hook<'a>(hooks: &'a [HookPlan], callee: &str) -> Option<&'a
     hooks.iter().find(|wrapper| CIdent::hook_wrapper(wrapper.id).as_str() == callee)
 }
 
-/// Turns a name into the bytes of a C identifier.
-///
-/// Every byte that cannot appear in an identifier, and a leading digit,
-/// becomes `_`, so an IR spelling such as `give#0` becomes `give_0`. The
-/// result is not checked against C's keywords or the unit's names; a source
-/// name takes [`source_c_name`] for that. An empty name, which no source can
-/// write, becomes `_0`, so the result is always an identifier.
-pub(crate) fn sanitize_identifier(name: &str) -> String {
-    let mut result = String::new();
-    for (index, ch) in name.chars().enumerate() {
-        let valid = ch == '_' || ch.is_ascii_alphanumeric();
-        if !valid || (index == 0 && ch.is_ascii_digit()) {
-            result.push('_');
-        } else {
-            result.push(ch);
-        }
-    }
-    if result.is_empty() {
-        return "_0".to_owned();
-    }
-    result
-}
-
-/// The first of `base`, `base_1`, `base_2`, … that `taken` does not hold.
-///
-/// For a source name (`source` true) the counter also steps over a C keyword
-/// or a listed unit name, so a de-duplicated source spelling never lands on a
-/// header name. `base` itself is never such a name: an escaped spelling is
-/// kept apart from the list by the list's own invariant.
-pub(super) fn first_free_spelling(base: String, taken: impl Fn(&str) -> bool, source: bool) -> String {
-    let mut candidate = base.clone();
-    let mut counter = 1;
-    while taken(&candidate) || (source && counter_must_skip(&candidate)) {
-        candidate = format!("{base}_{counter}");
-        counter += 1;
-    }
-    candidate
-}
-
-/// The C spelling of a name the program wrote: a local, a parameter, a struct
-/// field, or a captured binding.
-///
-/// The name is sanitized and then escaped with [`escape_c_name`], so a name C
-/// or the unit's headers would read differently gets the stable `_0` suffix
-/// and every other name keeps its source spelling.
-pub(crate) fn source_c_name(name: &str) -> String {
-    escape_c_name(&sanitize_identifier(name))
-}
-
-/// The C spelling of a member: a struct field or a closure environment's
-/// capture field.
-///
-/// Every place that writes a member name after `.` or `->`, or as the field
-/// of `offsetof`, spells it here, so a struct definition and every access to
-/// it agree without knowing the struct's type. The spelling is the escaped
-/// source name and takes no counter: member names are unique within their
-/// struct, and the escape is injective. The members of the runtime's own
-/// structs (a view's `ptr` and `len`, a callable's `fn` and `env`) are in no
-/// escape class, so they pass through unchanged.
-pub(crate) fn member_c_name(name: &str) -> String {
-    source_c_name(name)
-}
-
-/// The escaped spelling of a C identifier.
-///
-/// A name is escaped when it, or the name left after removing one or more
-/// trailing `_<digits>` groups, is a C keyword, an identifier C reserves for
-/// the implementation, or a name the emitted unit's headers and runtime
-/// define or declare (the committed list). An escaped name gains `_0`; every
-/// other name is returned unchanged.
-///
-/// The rule is injective. Appending a fixed suffix is injective, and an
-/// escaped result is itself escaped-shaped (its root is the escaped name), so
-/// it can never equal a name that is kept. `_0` also stays apart from the
-/// uniqueness counter, which starts at `_1`. The empty name, which no source
-/// can write, is `_0`.
-///
-/// So `count` stays `count`, `int` becomes `int_0`, `int_0` becomes
-/// `int_0_0`, `EOF_2` becomes `EOF_2_0`, `__LINE__` becomes `__LINE___0`, and
-/// the empty name becomes `_0`.
-pub fn escape_c_name(name: &str) -> String {
-    if name.is_empty() {
-        return "_0".to_owned();
-    }
-    if is_escaped_shape(name) {
-        format!("{name}_0")
-    } else {
-        name.to_owned()
-    }
-}
-
 /// True when `name`, or `name` with one or more trailing `_<digits>` groups
 /// removed, is in one of the three escape classes.
 ///
 /// The stripped roots matter because a counter or an escape suffix appends a
 /// `_<digits>` group: `EOF_2` must be escaped as well, or a source `EOF_2`
 /// could meet the counter's second spelling of a source `EOF`.
-fn is_escaped_shape(name: &str) -> bool {
+pub(super) fn is_escaped_shape(name: &str) -> bool {
     let mut root = name;
     loop {
         if in_escape_class(root) {
@@ -154,7 +63,7 @@ fn in_escape_class(name: &str) -> bool {
 /// A reserved-shaped candidate is not stepped over. Every spelling built on a
 /// reserved name keeps that shape (`__LINE___0`, `__LINE___0_1`), so skipping
 /// it would never end; the escape accepts the same shape for the same reason.
-fn counter_must_skip(name: &str) -> bool {
+pub(super) fn counter_must_skip(name: &str) -> bool {
     is_c_keyword(name) || is_listed_c_name(name)
 }
 
@@ -513,40 +422,6 @@ mod tests {
     }
 
     #[test]
-    fn escaped_names_keep_or_suffix_as_documented() {
-        assert_eq!(escape_c_name("count"), "count");
-        assert_eq!(escape_c_name("int"), "int_0");
-        assert_eq!(escape_c_name("int_0"), "int_0_0");
-        assert_eq!(escape_c_name("EOF_2"), "EOF_2_0");
-        assert_eq!(escape_c_name("__LINE__"), "__LINE___0");
-        assert_eq!(escape_c_name(""), "_0");
-    }
-
-    #[test]
-    fn identifiers_are_sanitized_for_c() {
-        assert_eq!(sanitize_identifier("value"), "value");
-        assert_eq!(sanitize_identifier("_tmp"), "_tmp");
-        assert_eq!(sanitize_identifier("2fast"), "_fast");
-        assert_eq!(sanitize_identifier("a-b"), "a_b");
-    }
-
-    #[test]
-    fn c_keywords_receive_a_stable_suffix() {
-        assert_eq!(source_c_name("int"), "int_0");
-        assert_eq!(source_c_name("return"), "return_0");
-        assert_eq!(source_c_name("while"), "while_0");
-        // Sanitizing only replaces bytes; the keyword check belongs to the
-        // source-name spelling.
-        assert_eq!(sanitize_identifier("int"), "int");
-    }
-
-    #[test]
-    fn an_empty_name_still_yields_a_valid_identifier() {
-        assert_eq!(sanitize_identifier(""), "_0");
-        assert_eq!(source_c_name(""), "_0");
-    }
-
-    #[test]
     fn the_in_place_search_finds_exactly_the_listed_names() {
         let listed: BTreeSet<&str> = C_NAMES.lines().collect();
         assert!(listed.len() > 1000, "the list is read whole");
@@ -563,23 +438,5 @@ mod tests {
         assert!(!is_listed_c_name(""));
         assert!(!is_listed_c_name("\u{1}"));
         assert!(!is_listed_c_name("\u{7f}"));
-    }
-
-    #[test]
-    fn the_source_counter_steps_over_listed_names() {
-        // `DAY` is kept, but `DAY_1` through `DAY_7` are header macros, so a
-        // second source `DAY` in one function must not be spelled `DAY_1`.
-        assert!(is_listed_c_name("DAY_1") && is_listed_c_name("DAY_7"));
-        assert!(!is_listed_c_name("DAY") && !is_listed_c_name("DAY_8"));
-        let taken = |candidate: &str| candidate == "DAY";
-        assert_eq!(first_free_spelling("DAY".to_owned(), taken, true), "DAY_8");
-        // A generated name keeps the plain counter.
-        assert_eq!(first_free_spelling("DAY".to_owned(), taken, false), "DAY_1");
-        // A reserved-shaped base is accepted as is, so the loop ends.
-        let reserved = |candidate: &str| candidate == "__LINE___0";
-        assert_eq!(
-            first_free_spelling("__LINE___0".to_owned(), reserved, true),
-            "__LINE___0_1"
-        );
     }
 }

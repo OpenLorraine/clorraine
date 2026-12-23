@@ -109,13 +109,13 @@ pub(super) fn float_literal(value: f64) -> String {
     }
 }
 
-/// Rejects a root depth past [`MAX_NESTING`] with the fixed internal error.
+/// Rejects a root depth past `bound` with the fixed internal error.
 ///
 /// `owner` names the function or item the tree belongs to, so the message
 /// says where the compiler gave up.
-fn check_bound(depth: u32, owner: &str) {
-    if depth > MAX_NESTING {
-        panic!("internal compiler error: C printer: nesting deeper than {MAX_NESTING} levels in {owner}");
+fn check_bound(depth: u32, bound: u32, owner: &str) {
+    if depth > bound {
+        panic!("internal compiler error: C printer: nesting deeper than {bound} levels in {owner}");
     }
 }
 
@@ -131,7 +131,7 @@ fn check_bound(depth: u32, owner: &str) {
 /// assert_eq!(expr(&sum, "f"), "1 + 2");
 /// ```
 pub fn expr(node: &CExpr, owner: &str) -> String {
-    check_bound(node.depth(), owner);
+    check_bound(node.depth(), MAX_NESTING, owner);
     let mut printer = Printer::new();
     printer.expr(node);
     printer.out
@@ -185,7 +185,7 @@ pub fn declarator(node: &CDeclarator, _owner: &str) -> String {
 /// assert_eq!(statements(&[statement], "f"), "    return 0;\n");
 /// ```
 pub fn statements(nodes: &[CStmt], owner: &str) -> String {
-    check_bound(nodes.iter().map(CStmt::depth).max().unwrap_or(0), owner);
+    check_bound(nodes.iter().map(CStmt::depth).max().unwrap_or(0), MAX_NESTING, owner);
     let mut printer = Printer::new();
     for node in nodes {
         printer.stmt(node);
@@ -207,13 +207,14 @@ pub fn statements(nodes: &[CStmt], owner: &str) -> String {
 /// ```
 pub fn item(node: &CItem, owner: &str) -> String {
     let mut out = String::new();
-    append_item(&mut out, node, owner);
+    append_item(&mut out, node, MAX_NESTING, owner);
     out
 }
 
-/// Prints `node` as [`item`] does, at the end of `out`.
-pub(super) fn append_item(out: &mut String, node: &CItem, owner: &str) {
-    check_bound(node.root_depth(), owner);
+/// Prints `node` as [`item`] does, at the end of `out` and within `bound`
+/// levels.
+pub(super) fn append_item(out: &mut String, node: &CItem, bound: u32, owner: &str) {
+    check_bound(node.root_depth(), bound, owner);
     let mut printer = Printer::at_the_end_of(out);
     printer.item(node);
     *out = printer.out;

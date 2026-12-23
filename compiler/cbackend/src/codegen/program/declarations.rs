@@ -8,7 +8,6 @@ use clc_front::backend::types::{substitute_instance, type_component, Ty};
 use super::super::ctree::expr::{CExpr, PrefixToken};
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};
 use super::super::ctree::item::{CItem, CMember, Storage};
-use super::super::ctree::print;
 use super::super::ctree::stmt::CStmt;
 use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::render::runtime_call;
@@ -267,12 +266,6 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn ffi_function_type(&self, decl: &ir::FfiDecl) -> CType {
         let params = decl.params.iter().map(|param| CDeclarator::unnamed(self.ffi_ctype(&param.ty))).collect();
         CType::function(self.ffi_ctype(&decl.returns), params)
-    }
-
-    /// The text of [`Self::ffi_ctype`]: the key of the committed table of
-    /// GCC's built-in functions.
-    pub(in crate::codegen) fn ffi_c_type(&self, ty: &Ty) -> String {
-        print::ty(&self.ffi_ctype(ty), "an ffi type")
     }
 
     /// The C ABI type of an `ffi` type, resolving an enum's backing scalar.

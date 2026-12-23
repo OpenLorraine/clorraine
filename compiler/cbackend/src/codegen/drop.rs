@@ -41,7 +41,7 @@ impl<'a> Emitter<'a> {
     /// the outermost release of a value, whose recipe a planned operation or
     /// record names.
     pub(super) fn emit_typed_release(&mut self, target: &CExpr, recipe: RecipeId, ty: &Ty) {
-        debug_assert!(self.releases_type(recipe, ty), "the release of {target} names the recipe of its value's type");
+        debug_assert!(self.releases_type(recipe, ty), "a release names the recipe of its value's type");
         self.emit_release(target, recipe);
     }
 

@@ -190,8 +190,6 @@ pub(super) enum StmtKind {
     Continue,
     /// A `#line` directive.
     Line(LineNode),
-    /// One finished line of C from an emitter part that builds no nodes yet.
-    Verbatim(String),
 }
 
 /// A C statement.
@@ -523,13 +521,6 @@ impl CStmt {
     /// ```
     pub fn line(node: LineNode) -> Self {
         CStmt::node(0, StmtKind::Line(node), 1)
-    }
-
-    /// One finished line of C, without its newline, printed as it is.
-    ///
-    /// Its nesting is not known, so it counts as a node without children.
-    pub(super) fn verbatim(text: String) -> Self {
-        CStmt::node(0, StmtKind::Verbatim(text), 1)
     }
 
     /// The kind this statement holds, for the printer.
