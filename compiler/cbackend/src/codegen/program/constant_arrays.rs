@@ -7,8 +7,11 @@ use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::{scalar_bits, Ty, TyKind};
 
+use super::super::ctree::expr::{CExpr, ListForm};
 use super::super::ctree::ident::CIdent;
-use super::super::types::declarator;
+use super::super::ctree::stmt::CStmt;
+use super::super::ctree::ty::CDeclarator;
+use super::super::types::declared_type;
 use super::super::Emitter;
 
 use super::init_helpers::guard_free_constant;
@@ -87,24 +90,16 @@ impl<'a> Emitter<'a> {
         // A user `ffi` declaration is a literal C symbol, and a block-scope
         // template with the same spelling would shadow it inside a function.
         // Advance the counter until the reserved prefix is free.
-        let mut name = format!("__cl_ctmpl_{}", self.init_templates);
-        while self.is_taken_symbol(&name) || local_taken.contains(&name) {
+        let mut name = CIdent::constant_table(self.init_templates);
+        while self.is_taken_symbol(name.as_str()) || local_taken.contains(name.as_str()) {
             self.init_templates += 1;
-            name = format!("__cl_ctmpl_{}", self.init_templates);
+            name = CIdent::constant_table(self.init_templates);
         }
         self.init_templates += 1;
         let array_ty = Ty::array(element.as_ref().clone(), vec![Some(extent)]);
-        let declaration = declarator(&array_ty, &name, self.types);
-        let values: Vec<String> = elements
-            .iter()
-            .map(|element| self.store_text(element, element_ty))
-            .collect();
-        self.push(&format!("    static const {declaration} = {{"));
-        for row in values.chunks(8) {
-            self.push(&format!("        {},", row.join(", ")));
-        }
-        self.push("    };");
-        Some(CIdent::generated(&name, |_| false))
+        let table = CDeclarator::named(declared_type(&array_ty, self.types), name.clone());
+        let values = elements.iter().map(|element| self.store_value(element, element_ty)).collect();
+        self.statement(CStmt::constant(4, table, CExpr::list(ListForm::Rows { indent: 4 }, values)));
+        Some(name)
     }
-
 }

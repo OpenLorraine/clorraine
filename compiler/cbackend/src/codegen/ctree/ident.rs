@@ -105,6 +105,17 @@ impl CIdent {
         CIdent(format!("__cl_tmp{index}"))
     }
 
+    /// The constant table with the given number: `__cl_ctmpl_<number>`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// assert_eq!(CIdent::constant_table(3).as_str(), "__cl_ctmpl_3");
+    /// ```
+    pub fn constant_table(number: usize) -> Self {
+        CIdent(format!("__cl_ctmpl_{number}"))
+    }
+
     /// The cleanup ladder label with the given number: `__cl_c<number>`.
     ///
     /// # Example
@@ -531,6 +542,7 @@ mod tests {
         assert_eq!(CIdent::temp(12).as_str(), "__cl_tmp12");
         assert_eq!(CIdent::cleanup_label(0).as_str(), "__cl_c0");
         assert_eq!(CIdent::cleanup_label(27).as_str(), "__cl_c27");
+        assert_eq!(CIdent::constant_table(12).as_str(), "__cl_ctmpl_12");
         assert_eq!(CIdent::block_label(3, None).as_str(), "__cl_b3");
         assert_eq!(CIdent::block_label(3, Some(1)).as_str(), "__cl_b3__1");
     }

@@ -10,6 +10,7 @@ use clc_front::backend::types::{Ty, TyKind};
 use super::Emitter;
 use super::ctree::expr::{CExpr, ListForm};
 use super::ctree::ident::CIdent;
+use super::ctree::item::{CItem, Storage};
 use super::ctree::print;
 use super::ctree::stmt::{CStmt, Line, LineNode};
 use super::ctree::ty::CDeclarator;
@@ -24,6 +25,20 @@ impl<'a> Emitter<'a> {
     /// Writes one line of C.
     pub(crate) fn push(&mut self, line: &str) {
         self.sink.text_line(line);
+    }
+
+    /// Writes a file-scope item that is no function.
+    pub(super) fn item(&mut self, node: &CItem) {
+        self.sink.item(node, "the unit");
+    }
+
+    /// Writes a function whose statements `write` adds, and an empty line.
+    pub(super) fn define(&mut self, storage: Storage, signature: CDeclarator, write: impl FnOnce(&mut Self)) {
+        let body = self.nested(write);
+        let name = signature.name().cloned();
+        let owner = name.as_ref().map_or("a function", CIdent::as_str);
+        self.sink.item(&CItem::function(storage, signature, body), owner);
+        self.item(&CItem::blank());
     }
 
     /// Adds a statement to the open body.
@@ -276,8 +291,8 @@ impl<'a> Emitter<'a> {
         self.used_names.extend(generated_names(temps));
     }
 
-    /// The signature of a non-generic function.
-    pub(super) fn function_signature(&self, decl: &ir::FunctionDecl) -> String {
+    /// The storage and the signature of a non-generic function.
+    pub(super) fn function_signature(&self, decl: &ir::FunctionDecl) -> (Storage, CDeclarator) {
         let symbol = self.function_symbol(&decl.id);
         let forms = self.declared_plan(&decl.id).map(BodyPlan::parameter_forms);
         self.signature_with_symbol(decl, &BTreeMap::new(), forms, &symbol)
@@ -296,7 +311,7 @@ impl<'a> Emitter<'a> {
         self.plans.get(position)
     }
 
-    /// Builds a full C function signature.
+    /// Builds the storage and the C signature of a function.
     ///
     /// `forms` are the planned parameter forms of the function's prepared
     /// body; a declaration with none (it has no lowered body) takes the
@@ -307,8 +322,8 @@ impl<'a> Emitter<'a> {
         subst: &BTreeMap<String, Ty>,
         forms: Option<&[ParameterForm]>,
         symbol: &CIdent,
-    ) -> String {
-        let storage = if decl.exported { "" } else { "static " };
+    ) -> (Storage, CDeclarator) {
+        let storage = if decl.exported { Storage::External } else { Storage::Static };
         let ret = substitute_in(&decl.returns, subst);
         let mut params: Vec<CDeclarator> = Vec::new();
         for (index, (param, c_name)) in decl.params.iter().zip(self.param_c_names(decl)).enumerate() {
@@ -318,8 +333,7 @@ impl<'a> Emitter<'a> {
                 .unwrap_or_else(|| self.types.forms.form(&ty, param.mode));
             params.push(CDeclarator::named(parameter_type(&ty, form, self.types), c_name));
         }
-        let signature = CDeclarator::named(function_type(&ret, params, self.types), symbol.clone());
-        format!("{storage}{}", print::declarator(&signature, symbol))
+        (storage, CDeclarator::named(function_type(&ret, params, self.types), symbol.clone()))
     }
 
     /// The C names of a declaration's parameters, in order.

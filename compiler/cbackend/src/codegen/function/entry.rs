@@ -5,13 +5,15 @@ use std::collections::BTreeSet;
 use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm};
 use clc_front::backend::types::{Ty, TyKind};
 
+use super::super::ctree::expr::{CExpr, PrefixToken};
 use super::super::ctree::ident::CIdent;
-use super::super::ctree::print;
+use super::super::ctree::item::Storage;
 use super::super::ctree::ty::CDeclarator;
-use super::super::types::{declarator, declared_type, environment_parameter, function_type};
-use super::super::Emitter;
 use super::super::plan::releases_place;
+use super::super::types::{declared_type, environment_parameter, function_type};
+use super::super::Emitter;
 use super::unread::unread_locals;
+
 impl<'a> Emitter<'a> {
     // -- function emission ---------------------------------------------------
 
@@ -22,61 +24,12 @@ impl<'a> Emitter<'a> {
     /// symbol key (none for a non-generic function) and the concrete types of
     /// its parameters, return, locals and temporaries.
     pub(in crate::codegen) fn emit_function(&mut self, decl: &'a ir::FunctionDecl, body: &'a ConcreteBody, plan: &'a BodyPlan) {
-        self.subst = body.substitution().clone();
-        self.instance_key = body.key().map(str::to_owned);
-        self.used_names.clear();
-        self.local_names.clear();
-        self.pointer_params.clear();
-        self.scope_actions.clear();
-        self.deferred_at.clear();
-        self.cleanup_at = None;
-        self.rungs.clear();
-        self.labels.clear();
-        self.used_rung_labels.clear();
-        self.deferred_result_store = false;
-        self.result_var = None;
-        self.reachable.clear();
-        self.emitted.clear();
-        self.pending_labels.clear();
-        self.defer_copies.clear();
-        self.active_defers.clear();
-        self.cleanup_frames.clear();
-        self.label_copy = 0;
-        self.copy_region = None;
-        self.loop_entry.clear();
-
         let function = &self.ownership.functions()[body.function()];
-        self.seed_generated_names(function.temps.len());
-        self.function = Some(function);
-        self.body = Some(body);
-        self.body_plan = Some(plan);
-        self.sites = ir::SiteIndex::of(function);
-        self.current_module = decl.id.module.clone();
-        self.return_ty = body.return_type().clone();
-        // A by-value fixed-array return is written into the hidden trailing
-        // out-parameter, so the caller's destination is the result variable on
-        // every path, with or without a cleanup ladder.
-        if plan.hidden_result() {
-            self.result_var = Some(CIdent::runtime("__cl_ret"));
-        }
-
-        let param_names = self.unique_param_names(
-            function.temps.len(),
-            function.params.iter().map(|param| param.name.as_str()),
-        );
-        for ((param, form), c_name) in function.params.iter().zip(plan.parameter_forms()).zip(param_names) {
-            self.used_names.insert(c_name.as_str().to_owned());
-            self.local_names.insert(param.name.clone(), c_name);
+        let has_cleanup = self.open_prepared_body(function, body, plan, &decl.id.module);
+        for (param, form) in function.params.iter().zip(plan.parameter_forms()) {
             if *form == ParameterForm::ByPointer {
                 self.pointer_params.insert(param.name.clone());
             }
-        }
-        self.name_locals(function);
-
-        self.collect_cleanup(function);
-        let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
-        if has_cleanup && !self.return_ty.is_void() {
-            self.result_var = Some(CIdent::runtime("__cl_ret"));
         }
         self.check_stack_frame(function, body, decl.name_span);
 
@@ -84,17 +37,14 @@ impl<'a> Emitter<'a> {
             Some(key) => self.instance_symbol(&decl.id.name, key),
             None => self.function_symbol(&decl.id),
         };
-        let signature = self.signature_with_symbol(decl, &self.subst, Some(plan.parameter_forms()), &symbol);
+        let (storage, signature) = self.signature_with_symbol(decl, &self.subst, Some(plan.parameter_forms()), &symbol);
         // The header and the hoisted declarations belong to the `func` line;
         // the body's statements map their own lines.
         self.emit_line_directive(decl.span);
-        self.push(&signature);
-        self.push("{");
-        self.emit_local_declarations(function, body);
-        self.emit_structured_body(function, has_cleanup);
-        self.push("}");
-        self.push("");
-
+        self.define(storage, signature, |emitter| {
+            emitter.emit_local_declarations(function, body);
+            emitter.emit_structured_body(function, has_cleanup);
+        });
         self.function = None;
     }
 
@@ -115,16 +65,75 @@ impl<'a> Emitter<'a> {
         let capturing = self
             .closure(site)
             .is_some_and(|closure| !closure.captures.is_empty());
+        let has_cleanup = self.open_prepared_body(function, body, plan, &function.module);
 
-        // The shared emission has neither a substitution nor an instance key;
-        // a specialized emission installs both so every type and closure name
-        // resolves to the instance.
+        let symbol = CIdent::lambda(site, body.key());
+        let signature = self.lifted_signature(body, site, capturing, &symbol);
+        // The lifted function carries its lambda's span: the ownership stage
+        // numbers a capture-less lambda's site on its own, so the site number
+        // does not name a semantic lambda site.
+        if let Some(span) = function.lambda_span {
+            self.emit_line_directive(span);
+        }
+        self.define(Storage::Static, signature, |emitter| {
+            emitter.emit_local_declarations(function, body);
+            if capturing {
+                // The environment parameter is only read when the body touches a
+                // capture, so name it to keep `-Wunused-parameter` quiet.
+                emitter.mark_address_used(&CIdent::runtime("__env"));
+            }
+            emitter.emit_structured_body(function, has_cleanup);
+        });
+        self.function = None;
+    }
+
+    /// Opens the prepared body of `function` and returns whether it has a
+    /// cleanup.
+    ///
+    /// The shared emission has neither a substitution nor an instance key; a
+    /// specialized one installs both, so every type and closure name resolves
+    /// to the instance.
+    fn open_prepared_body(&mut self, function: &'a ir::Function, body: &'a ConcreteBody, plan: &'a BodyPlan, module: &str) -> bool {
+        self.open_body(function);
         self.subst = body.substitution().clone();
         self.instance_key = body.key().map(str::to_owned);
+        self.body = Some(body);
+        self.body_plan = Some(plan);
+        self.current_module = module.to_owned();
+        self.return_ty = body.return_type().clone();
+        // A by-value fixed-array return is written into the hidden trailing
+        // out-parameter, so the caller's destination is the result variable on
+        // every path, with or without a cleanup ladder.
+        if plan.hidden_result() {
+            self.result_var = Some(CIdent::runtime("__cl_ret"));
+        }
+        let param_names = self.unique_param_names(
+            function.temps.len(),
+            function.params.iter().map(|param| param.name.as_str()),
+        );
+        for (param, c_name) in function.params.iter().zip(param_names) {
+            self.used_names.insert(c_name.as_str().to_owned());
+            self.local_names.insert(param.name.clone(), c_name);
+        }
+        self.name_locals(function);
+
+        self.collect_cleanup(function);
+        let has_cleanup = self.has_cleanup();
+        if has_cleanup && !self.return_ty.is_void() {
+            self.result_var = Some(CIdent::runtime("__cl_ret"));
+        }
+        has_cleanup
+    }
+
+    /// Opens the body of `function`: forgets what belonged to the body written
+    /// before and reserves the names the emitter generates.
+    pub(in crate::codegen) fn open_body(&mut self, function: &'a ir::Function) {
         self.used_names.clear();
         self.seed_generated_names(function.temps.len());
         self.local_names.clear();
         self.pointer_params.clear();
+        self.stmt_site = None;
+        self.store_ops = None;
         self.scope_actions.clear();
         self.deferred_at.clear();
         self.cleanup_at = None;
@@ -142,57 +151,13 @@ impl<'a> Emitter<'a> {
         self.label_copy = 0;
         self.copy_region = None;
         self.loop_entry.clear();
-
         self.function = Some(function);
-        self.body = Some(body);
-        self.body_plan = Some(plan);
         self.sites = ir::SiteIndex::of(function);
-        self.current_module = function.module.clone();
-        self.return_ty = body.return_type().clone();
-        // A by-value fixed-array return is written into the hidden trailing
-        // out-parameter, so the caller's destination is the result on every
-        // path, with or without a cleanup ladder.
-        if plan.hidden_result() {
-            self.result_var = Some(CIdent::runtime("__cl_ret"));
-        }
+    }
 
-        let param_names = self.unique_param_names(
-            function.temps.len(),
-            function.params.iter().map(|param| param.name.as_str()),
-        );
-        for (param, c_name) in function.params.iter().zip(param_names) {
-            self.used_names.insert(c_name.as_str().to_owned());
-            self.local_names.insert(param.name.clone(), c_name);
-        }
-        self.name_locals(function);
-
-        self.collect_cleanup(function);
-        let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
-        if has_cleanup && !self.return_ty.is_void() {
-            self.result_var = Some(CIdent::runtime("__cl_ret"));
-        }
-
-        let symbol = CIdent::lambda(site, body.key());
-        let signature = self.lifted_signature(body, site, capturing, &symbol);
-        // The lifted function carries its lambda's span: the ownership stage
-        // numbers a capture-less lambda's site on its own, so the site number
-        // does not name a semantic lambda site.
-        if let Some(span) = function.lambda_span {
-            self.emit_line_directive(span);
-        }
-        self.push(&signature);
-        self.push("{");
-        self.emit_local_declarations(function, body);
-        if capturing {
-            // The environment parameter is only read when the body touches a
-            // capture, so name it to keep `-Wunused-parameter` quiet.
-            self.push("    if (sizeof(&__env)) { }");
-        }
-        self.emit_structured_body(function, has_cleanup);
-        self.push("}");
-        self.push("");
-
-        self.function = None;
+    /// True when a scope of the open body owns a cleanup.
+    pub(in crate::codegen) fn has_cleanup(&self) -> bool {
+        self.scope_actions.values().any(|actions| !actions.is_empty())
     }
 
     /// Gives every local of `function` its C name in the local-name table.
@@ -235,7 +200,7 @@ impl<'a> Emitter<'a> {
         site: usize,
         capturing: bool,
         symbol: &CIdent,
-    ) -> String {
+    ) -> CDeclarator {
         let function = &self.ownership.functions()[body.function()];
         let param_names = self.unique_param_names(
             function.temps.len(),
@@ -248,7 +213,7 @@ impl<'a> Emitter<'a> {
             .zip(param_names)
             .map(|(ty, c_name)| CDeclarator::named(declared_type(ty, self.types), c_name));
         let signature = function_type(body.return_type(), env.into_iter().chain(params).collect(), self.types);
-        format!("static {}", print::declarator(&CDeclarator::named(signature, symbol.clone()), symbol))
+        CDeclarator::named(signature, symbol.clone())
     }
 
     /// The declared type of one compiler temporary.
@@ -285,8 +250,7 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             let c_name = self.local_ident(&local.name);
-            let empty = self.empty_state(ty);
-            self.push(&format!("    {} = {};", declarator(ty, &c_name, self.types), empty));
+            self.declare(4, ty, &c_name, self.empty_value(ty));
             // A local the emitted code never reads would otherwise fail
             // `-Wunused-but-set-variable` under `-Werror`, because the hoisted
             // declaration initializes it. A `sizeof` test marks the value as
@@ -295,7 +259,7 @@ impl<'a> Emitter<'a> {
             // accept a bare `(void)` cast, but vbcc reports it as a
             // no-effect statement, so the standard cast is not used here.
             if unread.contains(&local.name) {
-                self.push(&format!("    if (sizeof({c_name})) {{ }}"));
+                self.mark_used(4, CExpr::name(c_name));
             }
         }
         for (index, ty) in body.temp_types().iter().enumerate() {
@@ -309,22 +273,15 @@ impl<'a> Emitter<'a> {
                     | TyKind::CString
                     | TyKind::Func(_)
             );
-            let empty = if pointer_like {
-                "0".to_owned()
-            } else {
-                self.empty_state(ty)
-            };
-            self.push(&format!(
-                "    {} = {};",
-                declarator(ty, &format!("__cl_tmp{index}"), self.types),
-                empty
-            ));
+            let empty = if pointer_like { CExpr::integer(0) } else { self.empty_value(ty) };
+            let temp = CIdent::temp(index);
+            self.declare(4, ty, &temp, empty);
             // A compiler temporary may only be written on a path that never
             // reads it, so mark it deliberately used to keep the emitted C
             // free of `-Wunused-but-set-variable`. A `sizeof` test is used
             // instead of a `(void)` cast because vbcc flags the cast as a
             // no-effect statement.
-            self.push(&format!("    if (sizeof(__cl_tmp{index})) {{ }}"));
+            self.mark_used(4, CExpr::name(temp));
         }
         if let Some(result) = self.result_var.clone() {
             // A fixed-array result is the hidden out-parameter the caller
@@ -333,11 +290,10 @@ impl<'a> Emitter<'a> {
             // panics, so it is marked used to keep the emitted C free of
             // `-Wunused-parameter`. Every other result is a hoisted local.
             if self.return_ty.is_fixed_array() {
-                self.push("    if (sizeof(&__cl_ret)) { }");
+                self.mark_address_used(&result);
             } else {
                 let ret = self.return_ty.clone();
-                let empty = self.empty_state(&ret);
-                self.push(&format!("    {} = {};", declarator(&ret, &result, self.types), empty));
+                self.declare(4, &ret, &result, self.empty_value(&ret));
             }
         }
         // Reference every parameter so an unused one does not fail the
@@ -347,9 +303,14 @@ impl<'a> Emitter<'a> {
         // avoids `-Wsizeof-array-argument` for an array parameter. A used
         // parameter is unaffected by the extra statement.
         for param in &function.params {
-            let c_name = self.local_ident(&param.name);
-            self.push(&format!("    if (sizeof(&{c_name})) {{ }}"));
+            self.mark_address_used(&self.local_ident(&param.name));
         }
+    }
+
+    /// Adds `if (sizeof(&name)) { }`, which counts as a use of `name` also
+    /// when it is an array parameter.
+    fn mark_address_used(&mut self, name: &CIdent) {
+        self.mark_used(4, CExpr::prefix(PrefixToken::AddressOf, CExpr::named(name)));
     }
 
     /// Reports W10004 when the summed frame of the function is too large.
@@ -366,5 +327,4 @@ impl<'a> Emitter<'a> {
             );
         }
     }
-
 }

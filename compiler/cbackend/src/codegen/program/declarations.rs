@@ -9,6 +9,7 @@ use super::super::types::{
     c_type, declarator, declared_type, environment_parameter, function_type, scalar_of, type_key,
 };
 use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::item::{CItem, Storage};
 use super::super::ctree::print;
 use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::Emitter;
@@ -241,12 +242,12 @@ impl<'a> Emitter<'a> {
 
     /// Writes a prototype for every emitted function and `ffi` declaration.
     pub(in crate::codegen) fn emit_prototypes(&mut self) {
-        let mut lines: Vec<String> = Vec::new();
+        let mut prototypes: Vec<(Storage, CDeclarator)> = Vec::new();
         for decl in self.declarations.functions.values() {
             if !decl.type_params.is_empty() {
                 continue;
             }
-            lines.push(format!("{};", self.function_signature(decl)));
+            prototypes.push(self.function_signature(decl));
         }
         for (body, name, key) in self.instance_bodies() {
             let Some(decl) = self.origin_function(body.origin()) else {
@@ -254,10 +255,7 @@ impl<'a> Emitter<'a> {
             };
             let symbol = self.instance_symbol(name, key);
             let forms = self.instance_plan(name, key).map(BodyPlan::parameter_forms);
-            lines.push(format!(
-                "{};",
-                self.signature_with_symbol(decl, body.substitution(), forms, &symbol)
-            ));
+            prototypes.push(self.signature_with_symbol(decl, body.substitution(), forms, &symbol));
         }
         // A lifted lambda is used from the body that writes it, which is
         // printed before the lifted function's own definition, so it needs a
@@ -265,11 +263,10 @@ impl<'a> Emitter<'a> {
         // concrete types so they match the creation site's value.
         for emission in self.lifted_emissions() {
             let symbol = emission.symbol();
-            lines.push(format!(
-                "{};",
-                self.lifted_signature(emission.body, emission.site, emission.capturing, &symbol)
-            ));
+            let signature = self.lifted_signature(emission.body, emission.site, emission.capturing, &symbol);
+            prototypes.push((Storage::Static, signature));
         }
+        let mut lines: Vec<String> = Vec::new();
         // A synchronous hook's trampoline and wrapper are used from the body
         // that writes the call, so both need a prototype before the bodies.
         let mut hook_trampolines = BTreeSet::new();
@@ -294,8 +291,11 @@ impl<'a> Emitter<'a> {
         for decl in &self.declarations.ffi {
             lines.push(format!("{};", self.ffi_signature(decl)));
         }
-        if lines.is_empty() {
+        if prototypes.is_empty() && lines.is_empty() {
             return;
+        }
+        for (storage, signature) in prototypes {
+            self.item(&CItem::prototype(storage, signature));
         }
         for line in lines {
             self.push(&line);

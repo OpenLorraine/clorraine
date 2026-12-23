@@ -250,7 +250,7 @@ impl CDeclarator {
     }
 
     /// The declared name, when the declarator has one; for the printer.
-    pub(super) fn name(&self) -> Option<&CIdent> {
+    pub(in crate::codegen) fn name(&self) -> Option<&CIdent> {
         self.name.as_ref()
     }
 }

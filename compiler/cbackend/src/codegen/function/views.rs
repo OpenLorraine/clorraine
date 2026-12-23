@@ -4,7 +4,6 @@ use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::ctree::expr::CExpr;
-use super::super::ctree::print;
 use super::super::render::{byte_pointer, char_pointer, runtime_call, widen_text_view};
 use super::super::types::is_struct_view;
 use super::super::Emitter;
@@ -75,12 +74,6 @@ impl<'a> Emitter<'a> {
         let handle = self.value(value);
         let view = runtime_call("cl_string_view", vec![handle.clone()]);
         Some(CExpr::group(CExpr::conditional(handle, view, self.null_value(target))))
-    }
-
-    /// The text of [`Self::store_value`], for a part of the emitter that builds
-    /// no nodes.
-    pub(in crate::codegen) fn store_text(&self, value: &Value, ty: &Ty) -> String {
-        print::expr(&self.store_value(value, ty), self.body_owner())
     }
 
     /// A value for a store into a target of type `ty`.

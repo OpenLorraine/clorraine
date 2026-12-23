@@ -1,7 +1,14 @@
 //! Module initializer functions rendered from the front end's IR bodies.
 
-use super::super::ctree::ident::{CIdent, Helper};
-use super::super::types::declarator;
+use std::collections::BTreeSet;
+
+use clc_front::backend::ir;
+use clc_front::backend::types::Ty;
+
+use super::super::ctree::expr::CExpr;
+use super::super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::super::ctree::item::Storage;
+use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -10,7 +17,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_init_functions(&mut self) {
         self.body = None;
         self.body_plan = None;
-        self.sites = clc_front::backend::ir::SiteIndex::default();
+        self.sites = ir::SiteIndex::default();
         for module_name in &self.declarations.init_order {
             if let Some(function) = self.ownership.initializer_function(module_name) {
                 self.emit_ir_init_function(module_name, function);
@@ -22,100 +29,65 @@ impl<'a> Emitter<'a> {
 
     /// Writes an empty initializer for a module with no module-level bindings.
     fn emit_empty_init_function(&mut self, module_name: &str) {
+        self.define_initializer(module_name, |_| {});
+    }
+
+    /// Writes the initializer of a module at the line of its declaration.
+    fn define_initializer(&mut self, module_name: &str, write: impl FnOnce(&mut Self)) {
         if let Some(span) = self.declarations.module(module_name).map(|module| module.span) {
             self.emit_line_directive(span);
         }
-        self.push(&format!(
-            "static void {}(void)",
-            CIdent::helper(Helper::ModuleInit(module_name))
-        ));
-        self.push("{");
-        self.push("}");
-        self.push("");
+        let ty = CType::function(CType::name(CTypeName::builtin("void")), Vec::new());
+        let signature = CDeclarator::named(ty, CIdent::helper(Helper::ModuleInit(module_name)));
+        self.define(Storage::Static, signature, write);
     }
 
     /// Writes an IR-lowered initializer body with the ordinary IR statement
     /// renderer.
-    fn emit_ir_init_function(&mut self, module_name: &str, function: &'a clc_front::backend::ir::Function) {
-        if let Some(span) = self.declarations.module(module_name).map(|module| module.span) {
-            self.emit_line_directive(span);
-        }
-        self.push(&format!(
-            "static void {}(void)",
-            CIdent::helper(Helper::ModuleInit(module_name))
-        ));
-        self.push("{");
-        self.used_names.clear();
-        self.local_names.clear();
-        self.pointer_params.clear();
-        self.function = Some(function);
-        self.seed_generated_names(function.temps.len());
+    fn emit_ir_init_function(&mut self, module_name: &str, function: &'a ir::Function) {
+        self.open_body(function);
         self.name_locals(function);
         self.body = None;
         self.module_initializer = true;
         self.body_plan = self.action.and_then(|plan| plan.initializer_body(module_name));
-        self.sites = clc_front::backend::ir::SiteIndex::of(function);
         self.current_module = module_name.to_owned();
-        self.return_ty = clc_front::backend::types::Ty::void();
+        self.return_ty = Ty::void();
         self.subst.clear();
-        let mut written = std::collections::BTreeSet::new();
-        for local in &function.locals {
-            if !written.insert(local.name.clone()) {
-                continue;
-            }
-            let ty = self.substitute(&local.ty);
-            let c_name = self.local_ident(&local.name);
-            let empty = self.empty_state(&ty);
-            self.push(&format!("    {} = {};", declarator(&ty, &c_name, self.types), empty));
-            self.push(&format!("    if (sizeof({c_name})) {{ }}"));
-        }
-        for (index, ty) in function.temps.iter().enumerate() {
-            let ty = self.substitute(ty);
-            let empty = self.empty_state(&ty);
-            self.push(&format!(
-                "    {} = {};",
-                declarator(&ty, &format!("__cl_tmp{index}"), self.types),
-                empty
-            ));
-            self.push(&format!("    if (sizeof(__cl_tmp{index})) {{ }}"));
-        }
-        self.stmt_site = None;
-        self.store_ops = None;
-        self.scope_actions.clear();
-        self.deferred_at.clear();
-        self.cleanup_at = None;
-        self.rungs.clear();
-        self.labels.clear();
-        self.used_rung_labels.clear();
-        self.deferred_result_store = false;
-        self.result_var = None;
-        self.reachable.clear();
-        self.emitted.clear();
-        self.pending_labels.clear();
-        self.defer_copies.clear();
-        self.active_defers.clear();
-        self.cleanup_frames.clear();
-        self.label_copy = 0;
-        self.copy_region = None;
-        self.loop_entry.clear();
         self.collect_cleanup(function);
-        let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
-        if function.blocks.len() > 1 || has_cleanup {
-            self.emit_structured_body(function, has_cleanup);
-        } else {
-            self.sink.open_list();
+        let has_cleanup = self.has_cleanup();
+        self.define_initializer(module_name, |emitter| {
+            emitter.declare_initializer_locals(function);
+            if function.blocks.len() > 1 || has_cleanup {
+                emitter.emit_structured_body(function, has_cleanup);
+                return;
+            }
             for instr in &function.blocks[function.entry].statements {
                 match &instr.statement {
-                    clc_front::backend::ir::Statement::Nop
-                    | clc_front::backend::ir::Statement::ScopeEnd { .. } => {}
-                    statement => self.emit_statement(instr.span, statement),
+                    ir::Statement::Nop | ir::Statement::ScopeEnd { .. } => {}
+                    statement => emitter.emit_statement(instr.span, statement),
                 }
             }
-            self.print_body();
-        }
+        });
         self.function = None;
         self.module_initializer = false;
-        self.push("}");
-        self.push("");
+    }
+
+    /// Declares the locals and temporaries of an initializer in their empty
+    /// state, each marked as used.
+    fn declare_initializer_locals(&mut self, function: &ir::Function) {
+        let mut written = BTreeSet::new();
+        for local in function.locals.iter().filter(|local| written.insert(local.name.clone())) {
+            self.declare_used(&local.ty, self.local_ident(&local.name));
+        }
+        for (index, ty) in function.temps.iter().enumerate() {
+            self.declare_used(ty, CIdent::temp(index));
+        }
+    }
+
+    /// Declares `name` in its empty state and marks it as used.
+    fn declare_used(&mut self, ty: &Ty, name: CIdent) {
+        let ty = self.substitute(ty);
+        self.declare(4, &ty, &name, self.empty_value(&ty));
+        self.mark_used(4, CExpr::name(name));
     }
 }

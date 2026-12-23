@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 17:16
-> **Progress**: 62/99 tasks (63%)
+> **Last Updated**: 2026-12-23 17:27
+> **Progress**: 63/99 tasks (64%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -300,7 +300,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-03 §2, §4
 **Objective**: One byte-identical step and commit per task
 
-- [ ] 6.2.1 Bodies, initializers, constant arrays — `codegen/function/entry.rs`, `codegen/program/{init_functions,constant_arrays}.rs`
+- [x] 6.2.1 Bodies, initializers, constant arrays — `codegen/function/entry.rs`, `codegen/program/{init_functions,constant_arrays}.rs` ✅ (completed: 2026-12-23 17:27)
 - [ ] 6.2.2 Typedefs, struct units, declarations; an `ffi` function returning a function pointer prints a valid prototype (AR-44), with a test — `codegen/program/{typedefs,struct_units,declarations}.rs`
 - [ ] 6.2.3 Drop and box helpers, hooks, entry stub — `codegen/program.rs`, `codegen/program/bodies.rs`
 - [ ] 6.2.4 The run order, runtime text items, print-and-drop per function — `codegen/setup.rs`, `codegen/test_support.rs`

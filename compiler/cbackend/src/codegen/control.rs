@@ -107,7 +107,7 @@ impl<'a> Emitter<'a> {
         self.emit_walk(function, has_cleanup);
     }
 
-    /// Walks the whole body once and prints its statements.
+    /// Walks the whole body once and adds its statements.
     ///
     /// Only the labels an earlier walk recorded, the names it took and the
     /// loop table outlive a walk.
@@ -119,10 +119,8 @@ impl<'a> Emitter<'a> {
         self.copy_region = None;
         self.used_rung_labels.clear();
         self.deferred_result_store = false;
-        self.sink.open_list();
         self.emit_regions(function, has_cleanup);
         self.emit_closing_return();
-        self.print_body();
     }
 
     /// Records the reachable blocks and the entry of every structured loop.
