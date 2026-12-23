@@ -199,3 +199,13 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Bridges now:** `Verbatim` is made in `expr/calls.rs` (a caller's destination), `types.rs` (a declared name) and the sink; `bridge_text` is read in `control.rs`.
 - **Tests (4.3.1):** every type and declarator route from its `Ty` in `codegen_internals_impl_test.rs`, beside the type tests already there; the sink's forms in its own module, because no other crate can name it.
 - **`expr.rs`, judged again (4.3.2):** split. After the conversion its 737 lines held two concerns: the resolver of instance types (275 lines, no call into the builders, used by seven other files) moved to `expr/resolve.rs`; 463 lines are left.
+- **Compile time and memory (4.3.2),** release builds measured one after another on an idle machine, 30 workloads of `bench-compile`. The rebuilt baseline is bit-identical to the one of phase 1. Files: `build/perf/g4/compile-{8e3204e1,e2e5bf1f,phase4}.json`, `wrappers-*.json`.
+
+| | G4 baseline `8e3204e1` | phase 4 start `e2e5bf1f` | phase 4 end `1b1cda31` |
+|---|---:|---:|---:|
+| CPU, sum of the workloads (best run) | 5,927 ms | 5,762 ms | 5,972 ms |
+| CPU, geometric mean against the baseline | 1 | 0.967 | 1.003 |
+| Peak memory, geometric mean against the baseline | 1 | 1.006 | 1.011 |
+| 512 wrappers, median CPU / peak memory | 4,092 ms / 646,928 KB | 3,916 ms / 647,316 KB | 4,080 ms / 647,588 KB |
+
+  The phase costs 3.7 % CPU: a statement emitter prints every expression it embeds, and the statement is printed again from its line. Phases 5 and 6 remove that second pass.
