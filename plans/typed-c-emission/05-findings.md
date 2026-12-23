@@ -276,6 +276,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 | 512 wrappers, CPU / peak memory | 3,886 ms / 646,684 KB | 3,895 ms / 647,180 KB | 4,078 ms / 647,708 KB |
 
   The forecast of phase 4, that phases 5 and 6 would win its 3.7 % back, was wrong. The examples and benchmarks take the same time as before (within 1.3 ms); the cost sits in generated programs with thousands of structs or statements (a ring of 5,000 structs: +71 ms, about 14 µs per struct), where each declaration is a tree before it is text. AR-26 sets no limit.
+- **Gate (6.3.2)** at `2b0678d1`, with the fix of #378: every workspace suite (220 suites, 6,522 tests, no failure) and the emission comparison (2,331 identical).
 
 ## Owner rulings of 2026-12-23
 
