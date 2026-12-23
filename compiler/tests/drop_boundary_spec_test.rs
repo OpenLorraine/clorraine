@@ -907,11 +907,35 @@ fn calls_fn(body: &str, name: &str) -> bool {
     })
 }
 
-/// Whether a result type is spelled C text (or nothing), which hands on no
-/// key or type to compare.
+/// The result types that are spelled C: text, an identifier or an expression of
+/// the emitter's C tree.
+const SPELLED: [&str; 3] = ["String", "CIdent", "CExpr"];
+
+/// Whether a result type is spelled C (or nothing), which hands on no key or
+/// type to compare. Only the exact names count: an alias can stand for
+/// anything.
 fn spelled_result(result: &str) -> bool {
     let text: String = result.chars().filter(|c| !c.is_whitespace()).collect();
-    text.is_empty() || text == "String" || text == "Option<String>"
+    let plain = text.strip_prefix("Option<").and_then(|rest| rest.strip_suffix('>')).unwrap_or(&text);
+    text.is_empty() || SPELLED.contains(&plain)
+}
+
+/// Backend files outside the C tree that define or import something else under
+/// a name of [`SPELLED`].
+fn borrowed_tree_names(tree: &Tree) -> Vec<String> {
+    let mut found = Vec::new();
+    for (file, source) in tree.backend.iter().filter(|(file, _)| !file.starts_with("codegen/ctree/")) {
+        let code = without_test_items(&strip(source));
+        for name in SPELLED {
+            for keyword in ["type", "struct", "enum", "union", "trait", "as"] {
+                let taken = format!("{keyword} {name}");
+                if code.match_indices(&taken).any(|(at, _)| !code[at + taken.len()..].starts_with(ident_char) && !code[..at].ends_with(ident_char)) {
+                    found.push(format!("{file}: {taken}"));
+                }
+            }
+        }
+    }
+    found
 }
 
 /// The backend functions that read a helper's key or a recipe's type, and
@@ -1430,6 +1454,31 @@ fn only_the_helper_and_recipe_spelling_reads_keys_and_recipe_types() {
         assert!(readers.iter().any(|((_, found), _)| found == name), "the scan finds {name} reading keys or types: {readers:?}");
     }
     assert!(receivers.iter().any(|((_, found), _)| found == "emit_box_helpers"), "the scan follows a read into the helper emission: {receivers:?}");
+    assert_eq!(borrowed_tree_names(&tree), Vec::<String>::new(), "only the C tree defines the names of its nodes");
+}
+
+/// A function that reads a key and returns spelled C hands nothing on; one
+/// with any other result does, also when an alias gives the result an innocent
+/// name or a node's name.
+#[test]
+fn only_spelled_c_keeps_a_key_from_being_handed_on() {
+    let receivers = |result: &str, items: &str| {
+        let source = format!(
+            "{items}\nfn symbol(helper: HelperRef<'_>) -> {result} {{ spell(helper.key()) }}\nfn emit(helper: HelperRef<'_>) {{ let used = symbol(helper); }}\n"
+        );
+        let tree = Tree { facade: Vec::new(), record: String::new(), front: Vec::new(), backend: vec![("codegen/probe.rs".to_owned(), source)] };
+        let (readers, receivers) = key_and_type_users(&tree);
+        assert_eq!(readers.len(), 1, "{result}: the read is found");
+        (receivers.into_iter().map(|((_, name), _)| name).collect::<Vec<_>>(), borrowed_tree_names(&tree))
+    };
+    for spelled in ["String", "Option<String>", "CIdent", "Option<CIdent>", "CExpr", "Option<CExpr>"] {
+        assert_eq!(receivers(spelled, "").0, Vec::<String>::new(), "{spelled} is spelled C");
+    }
+    for handed_on in ["bool", "Option<bool>", "&str", "Answer", "Vec<CExpr>", "(CExpr, bool)", "Option<Option<CExpr>>", "CExprs"] {
+        assert_eq!(receivers(handed_on, "type Answer = bool;").0, ["emit"], "{handed_on} hands the key on");
+    }
+    assert_eq!(receivers("CExpr", "type CExpr = bool;").1, ["codegen/probe.rs: type CExpr"]);
+    assert_eq!(receivers("CIdent", "use other::Answer as CIdent;").1, ["codegen/probe.rs: as CIdent"]);
 }
 
 /// The non-IR part of the record only shrinks from its baseline: no entry
