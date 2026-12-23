@@ -28,7 +28,8 @@ pub(super) fn write_declarator_to(out: &mut String, declarator: &CDeclarator) {
 /// `inner` is the name and every construct already placed around it. A pointer
 /// adds its star before that text; an array or function adds its brackets or
 /// parameter list after it. `attached` is true only when the extents of an
-/// unnamed array must touch the base name (`ClStrPart[]`, `i32[3]`).
+/// unnamed array must touch what stands before them (`ClStrPart[]`, `i32[3]`,
+/// `void *[3]`).
 fn write_type_with(out: &mut String, ty: &CType, inner: String, attached: bool) {
     match ty.kind() {
         TypeKind::Name(name) => {
@@ -50,10 +51,11 @@ fn write_type_with(out: &mut String, ty: &CType, inner: String, attached: bool) 
             match current.kind() {
                 TypeKind::Name(_) => {
                     let mut text = inner;
-                    for attached in chain {
+                    for (position, star_attached) in chain.into_iter().enumerate() {
+                        let touches = star_attached || (attached && position == 0);
                         let mut starred = String::with_capacity(text.len() + 2);
                         starred.push('*');
-                        if !attached && !text.is_empty() {
+                        if !touches && !text.is_empty() {
                             starred.push(' ');
                         }
                         starred.push_str(&text);

@@ -9,9 +9,8 @@ use clc_front::backend::ir::{CheckCode, Value, ValueKind};
 use clc_front::backend::span::Span;
 
 use super::ctree::expr::{CExpr, PrefixToken};
-use super::ctree::ident::CIdent;
 use super::ctree::stmt::CStmt;
-use super::render::binary_token;
+use super::render::{binary_token, runtime_call};
 
 impl<'a> super::Emitter<'a> {
     /// The C expression of a pure planned fault condition.
@@ -44,9 +43,9 @@ impl<'a> super::Emitter<'a> {
                 operand,
             } => CExpr::prefix(PrefixToken::Not, CExpr::group(self.condition(operand))),
             ValueKind::IsNaN(inner) => {
-                CExpr::call(CExpr::name(CIdent::runtime("cl_isnan")), vec![self.condition(inner)])
+                runtime_call("cl_isnan", vec![self.condition(inner)])
             }
-            _ => CExpr::verbatim(self.value(condition)),
+            _ => self.value(condition),
         }
     }
 
@@ -67,7 +66,7 @@ impl<'a> super::Emitter<'a> {
     pub(in crate::codegen) fn emit_check(&mut self, span: Span, code: CheckCode, condition: &Value) {
         self.emit_statement_line(span);
         let texts = [code.diagnostic(), code.message()].map(|text| CExpr::string(text.as_bytes())).to_vec();
-        let trap = CExpr::call(CExpr::name(CIdent::runtime("cl_trap")), texts);
+        let trap = runtime_call("cl_trap", texts);
         let check = CStmt::short_branch(4, self.condition(condition), CStmt::expression(0, trap), None);
         self.sink.statement(check);
     }

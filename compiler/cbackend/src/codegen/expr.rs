@@ -1,6 +1,6 @@
 //! Expression emission.
 //!
-//! The emitter translates an [`ir::Value`] to a C expression. Runtime checks
+//! The emitter translates an [`ir::Value`] to a C expression node. Runtime checks
 //! are separate planned `Statement::Check` statements emitted before the
 //! statements that need them, and abort without running the cleanup ladder, so
 //! a fault never reaches generated cleanup. Because the values come from the
@@ -11,9 +11,12 @@ use clc_front::backend::ast::{BinaryOp, UnaryOp};
 use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, TextForm, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::render::{element_type, escape_c_string, float_literal, index_text};
-use super::types::{c_type, declarator, points_to_row_or_function, type_key};
-use super::ctree::ident::{CIdent, Helper};
+use super::ctree::expr::{BinaryToken, CExpr, ListForm, PrefixToken};
+use super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::ctree::print;
+use super::ctree::ty::CType;
+use super::render::{binary_token, builtin_cast, element_type, indexed, runtime_call, view_length, view_pointer};
+use super::types::{type_key, value_type};
 use super::Emitter;
 
 mod calls;
@@ -25,65 +28,76 @@ pub(in crate::codegen) use constants::{constant_fill_integer, constant_integer};
 impl<'a> Emitter<'a> {
     // -- values --------------------------------------------------------------
 
-    /// Renders a value whose evaluation is conditional.
+    /// The C expression of a value whose evaluation is conditional.
     ///
     /// The right operand of `&&`/`||` and the arms of `?:` are evaluated only
-    /// when the controlling test selects them, so the conditional spelling
-    /// keeps that ordering explicit in the emitted expression.
-    pub(in crate::codegen) fn conditional_value(&self, value: &Value) -> String {
+    /// when the controlling test selects them, so the conditional form keeps
+    /// that ordering explicit in the emitted expression.
+    pub(in crate::codegen) fn conditional_value(&self, value: &Value) -> CExpr {
         match &value.kind {
             ValueKind::Binary {
                 op: BinaryOp::LogicalAnd,
                 left,
                 right,
-            } => format!(
-                "({} ? {} : 0)",
+            } => CExpr::group(CExpr::conditional(
                 self.conditional_value(left),
-                self.conditional_value(right)
-            ),
+                self.conditional_value(right),
+                CExpr::integer(0),
+            )),
             ValueKind::Binary {
                 op: BinaryOp::LogicalOr,
                 left,
                 right,
-            } => format!(
-                "({} ? 1 : {})",
+            } => CExpr::group(CExpr::conditional(
                 self.conditional_value(left),
-                self.conditional_value(right)
-            ),
+                CExpr::integer(1),
+                self.conditional_value(right),
+            )),
             ValueKind::Conditional {
                 condition,
                 then_value,
                 else_value,
             } => {
                 let result = self.substitute(&value.ty);
-                format!(
-                    "({} ? {} : {})",
+                CExpr::group(CExpr::conditional(
                     self.conditional_value(condition),
-                    self.conditional_arm(then_value, &result),
-                    self.conditional_arm(else_value, &result)
-                )
+                    CExpr::verbatim(self.conditional_arm(then_value, &result)),
+                    CExpr::verbatim(self.conditional_arm(else_value, &result)),
+                ))
             }
             _ => self.value(value),
         }
     }
 
-    /// Renders a typed IR value as a C expression.
-    pub(super) fn value(&self, value: &Value) -> String {
+    /// The text of [`Self::value`], for a part of the emitter that builds no
+    /// nodes.
+    pub(super) fn value_text(&self, value: &Value) -> String {
+        print::expr(&self.value(value), self.body_owner())
+    }
+
+    /// The text of [`Self::place`], for a part of the emitter that builds no
+    /// nodes.
+    pub(super) fn place_text(&self, place: &Place) -> String {
+        print::expr(&self.place(place), self.body_owner())
+    }
+
+    /// The C expression of a typed IR value.
+    pub(super) fn value(&self, value: &Value) -> CExpr {
         match &value.kind {
             ValueKind::Place(place) => self.place(place),
             ValueKind::Int(number) => {
                 if *number < 0 {
-                    format!("{number}")
+                    CExpr::integer(*number)
                 } else {
                     self.int_literal(*number as u64, &self.substitute(&value.ty))
                 }
             }
-            ValueKind::Float(number) => float_literal(*number),
-            ValueKind::Char(byte) => format!("{byte}"),
-            ValueKind::Bool(flag) => if *flag { "1" } else { "0" }.to_owned(),
-            ValueKind::Null => self.null_value(&value.ty),
-            ValueKind::Str(text) => format!("cl_str({})", escape_c_string(text.as_bytes())),
-            ValueKind::Path(segments) => self.path(segments),
+            ValueKind::Float(number) => CExpr::float(*number),
+            ValueKind::Char(byte) => CExpr::integer(i128::from(*byte)),
+            ValueKind::Bool(flag) => CExpr::integer(i128::from(*flag)),
+            ValueKind::Null => CExpr::verbatim(self.null_value(&value.ty)),
+            ValueKind::Str(text) => runtime_call("cl_str", vec![CExpr::string(text.as_bytes())]),
+            ValueKind::Path(segments) => CExpr::verbatim(self.path(segments)),
             ValueKind::Member { base, name } => {
                 // A fixed array's `.len` is its structural extent, exactly as
                 // the `len` intrinsic folds it: there is no member to read and
@@ -92,46 +106,29 @@ impl<'a> Emitter<'a> {
                 // view member or structural extent is the one the instance
                 // selected.
                 let base_ty = self.resolved_value_ty(base);
-                if name == "len" {
-                    if let TyKind::Array { extents, .. } = &base_ty.kind {
-                        if extents.iter().all(Option::is_some) {
-                            let extent = extents.first().and_then(|size| *size).unwrap_or(0);
-                            return format!("{extent}");
-                        }
-                    }
+                if let Some(extent) = folded_length(&base_ty, name) {
+                    return extent;
                 }
-                let base_c = self.deref_base(base, self.value(base));
-                let member = super::member_c_name(name);
-                if matches!(base_ty.kind, TyKind::Raw(_)) {
-                    format!("{base_c}->{member}")
-                } else {
-                    format!("{base_c}.{member}")
-                }
+                select_member(&base_ty, self.selection_base(base), name)
             }
             ValueKind::Index { base, index } => {
-                let base_c = self.deref_base(base, self.value(base));
-                let index_c = self.value(index);
-                index_text(&self.resolved_value_ty(base), &base_c, &index_c)
+                indexed(&self.resolved_value_ty(base), self.selection_base(base), self.value(index))
             }
-            ValueKind::Unary { op, operand } => self.unary(*op, operand, value),
+            ValueKind::Unary { op, operand } => CExpr::verbatim(self.unary(*op, operand, value)),
             // A short-circuit operator evaluates its right operand only when
             // the left decides to, so the right operand uses the conditional
-            // spelling.
+            // form.
             ValueKind::Binary {
-                op: BinaryOp::LogicalAnd,
+                op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
                 left,
                 right,
-            } => format!("({} && {})", self.value(left), self.conditional_value(right)),
-            ValueKind::Binary {
-                op: BinaryOp::LogicalOr,
-                left,
-                right,
-            } => format!("({} || {})", self.value(left), self.conditional_value(right)),
-            ValueKind::Binary { op, left, right } => self.binary(*op, left, right, value),
+            } => CExpr::group(CExpr::binary(binary_token(*op), self.value(left), self.conditional_value(right))),
+            ValueKind::Binary { op, left, right } => CExpr::verbatim(self.binary(*op, left, right, value)),
             ValueKind::Cast { value: inner, .. } => {
                 let target = self.substitute(&value.ty);
+                let operand = CExpr::group(self.value(inner));
                 match &target.kind {
-                    TyKind::Void => format!("(void)({})", self.value(inner)),
+                    TyKind::Void => builtin_cast("void", operand),
                     _ if target.is_integer()
                         && matches!(self.resolved_value_ty(inner).kind, TyKind::Raw(_)) =>
                     {
@@ -139,13 +136,9 @@ impl<'a> Emitter<'a> {
                         // host's -Werror=pointer-to-int-cast. Route through
                         // uintptr_t, the standard pointer-sized integer, so
                         // the sanctioned explicit cast stays host-clean.
-                        format!(
-                            "({})(uintptr_t)({})",
-                            c_type(&target, self.types),
-                            self.value(inner)
-                        )
+                        CExpr::cast(value_type(&target, self.types), builtin_cast("uintptr_t", operand))
                     }
-                    _ => format!("({})({})", c_type(&target, self.types), self.value(inner)),
+                    _ => CExpr::cast(value_type(&target, self.types), operand),
                 }
             }
             ValueKind::Conditional {
@@ -154,17 +147,18 @@ impl<'a> Emitter<'a> {
                 else_value,
             } => {
                 let result = self.substitute(&value.ty);
-                format!(
-                    "({} ? {} : {})",
+                CExpr::group(CExpr::conditional(
                     self.value(condition),
-                    self.conditional_arm(then_value, &result),
-                    self.conditional_arm(else_value, &result)
-                )
+                    CExpr::verbatim(self.conditional_arm(then_value, &result)),
+                    CExpr::verbatim(self.conditional_arm(else_value, &result)),
+                ))
             }
             ValueKind::StructLit { name, fields } => {
-                self.struct_literal(&self.substitute(&value.ty), name, fields)
+                CExpr::verbatim(self.struct_literal(&self.substitute(&value.ty), name, fields))
             }
-            ValueKind::ArrayLit { elements, fill } => self.array_literal(&self.substitute(&value.ty), elements, fill),
+            ValueKind::ArrayLit { elements, fill } => {
+                CExpr::verbatim(self.array_literal(&self.substitute(&value.ty), elements, fill))
+            }
             ValueKind::SliceView {
                 source,
                 lo,
@@ -187,17 +181,11 @@ impl<'a> Emitter<'a> {
                 pointer,
                 length,
             } => {
-                let pointer = self.value(pointer);
-                let length = self.value(length);
-                match kind {
-                    RawViewKind::Str => {
-                        format!("((ClStr){{ {pointer}, (usize)({length}) }})")
-                    }
-                    RawViewKind::Slice => format!(
-                        "((ClSlice_{}){{ {pointer}, (usize)({length}) }})",
-                        type_key(&self.substitute(element))
-                    ),
-                }
+                let view = match kind {
+                    RawViewKind::Str => CTypeName::builtin("ClStr"),
+                    RawViewKind::Slice => CTypeName::slice(&type_key(&self.substitute(element))),
+                };
+                view_literal(view, self.value(pointer), self.value(length))
             }
             ValueKind::Len { value: inner, form } => {
                 let form = if *form == LenForm::Unresolved {
@@ -209,9 +197,12 @@ impl<'a> Emitter<'a> {
                 };
                 self.len_value(inner, form)
             }
-            ValueKind::SizeOf(ty) => self.size_of_type(ty),
+            ValueKind::SizeOf(ty) => CExpr::size_of_type(self.measured_type(ty)),
             ValueKind::OffsetOf { ty, field } => self.offset_of_field(ty, field),
-            ValueKind::IsNaN(inner) => format!("(cl_isnan((double)({})))", self.value(inner)),
+            ValueKind::IsNaN(inner) => {
+                let operand = builtin_cast("double", CExpr::group(self.value(inner)));
+                CExpr::group(runtime_call("cl_isnan", vec![operand]))
+            }
             ValueKind::Call {
                 callee,
                 type_args,
@@ -219,21 +210,21 @@ impl<'a> Emitter<'a> {
                 receiver,
             } => {
                 if callee.starts_with("$cl_closure__") {
-                    return self.closure_value(value, args);
+                    return CExpr::verbatim(self.closure_value(value, args));
                 }
                 if callee == "$cl_closure_call__" {
-                    if let Some((callable, call_args)) = args.split_first() {
-                        return self.closure_call_with_destination(
+                    return match args.split_first() {
+                        Some((callable, call_args)) => CExpr::verbatim(self.closure_call_with_destination(
                             self.call_form(value),
                             callable,
                             call_args,
                             None,
-                        );
-                    }
-                    return "0".to_owned();
+                        )),
+                        None => CExpr::integer(0),
+                    };
                 }
                 if callee == "$cl_template__" {
-                    return self.template_call(args);
+                    return CExpr::verbatim(self.template_call(args));
                 }
                 if callee == "$cl_text__" {
                     let plan = self.body_plan;
@@ -258,37 +249,38 @@ impl<'a> Emitter<'a> {
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_element(site)))
                     .map(|element| CIdent::helper(Helper::BoxAlloc(&type_key(element))));
                 let callee = box_callee.as_deref().unwrap_or(callee);
-                self.call_with_form(
+                CExpr::verbatim(self.call_with_form(
                     self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
-                )
+                ))
             }
             // A staged-out form never reaches a valid compile; the fallback
-            // keeps the renderer total.
-            ValueKind::Aggregate => "0".to_owned(),
-            ValueKind::Temp(id) => format!("__cl_tmp{id}"),
+            // keeps the emitter total.
+            ValueKind::Aggregate => CExpr::integer(0),
+            ValueKind::Temp(id) => CExpr::name(CIdent::temp(*id as usize)),
         }
     }
 
-    /// Renders a planned `text` conversion call for `arg`.
-    pub(super) fn text_form_value(&self, arg: &Value, form: &TextForm) -> String {
+    /// The planned `text` conversion call for `arg`.
+    pub(super) fn text_form_value(&self, arg: &Value, form: &TextForm) -> CExpr {
         let value = self.value(arg);
+        let converted = |name, scalar, value| runtime_call(name, vec![builtin_cast(scalar, CExpr::group(value))]);
         match form {
-            TextForm::Str => format!("cl_text_str(({value}).ptr, ({value}).len)"),
-            TextForm::StringCopy => format!("cl_string_copy({value})"),
-            TextForm::I32 => format!("cl_text_i32((i32)({value}))"),
-            TextForm::U32 => format!("cl_text_u32((u32)({value}))"),
-            TextForm::Bool => format!("cl_text_bool((int)({value}))"),
-            TextForm::F64 => format!("cl_text_f64((double)({value}))"),
-            TextForm::Other(key) => format!("cl_text_{key}({value})"),
-            TextForm::Unresolved => "0".to_owned(),
+            TextForm::Str => text_copy(value),
+            TextForm::StringCopy => runtime_call("cl_string_copy", vec![value]),
+            TextForm::I32 => converted("cl_text_i32", "i32", value),
+            TextForm::U32 => converted("cl_text_u32", "u32", value),
+            TextForm::Bool => converted("cl_text_bool", "int", value),
+            TextForm::F64 => converted("cl_text_f64", "double", value),
+            TextForm::Other(key) => CExpr::call(CExpr::name(CIdent::helper(Helper::Text(key))), vec![value]),
+            TextForm::Unresolved => CExpr::integer(0),
         }
     }
 
-    /// Renders a slice view from its source, bounds and concrete source form.
+    /// A slice view from its source, bounds and concrete source form.
     fn slice_view(
         &self,
         source: &Value,
@@ -296,175 +288,139 @@ impl<'a> Emitter<'a> {
         hi: &Value,
         element: &Ty,
         form: SliceForm,
-    ) -> String {
-        let source_c = self.value(source);
-        let pointer = match form {
-            SliceForm::FixedArray => source_c,
-            SliceForm::View | SliceForm::Unresolved => format!("({source_c}).ptr"),
+    ) -> CExpr {
+        let source = self.value(source);
+        let storage = match form {
+            SliceForm::FixedArray => source,
+            SliceForm::View | SliceForm::Unresolved => view_pointer(source),
         };
-        let lo_c = self.value(lo);
-        let hi_c = self.value(hi);
-        let offset = format!("({pointer}) + ({lo_c})");
-        format!(
-            "((ClSlice_{}){{ {offset}, (usize)(({hi_c}) - ({lo_c})) }})",
-            type_key(&self.substitute(element))
-        )
+        let lo = CExpr::group(self.value(lo));
+        let hi = CExpr::group(self.value(hi));
+        let start = CExpr::binary(BinaryToken::Add, CExpr::group(storage), lo.clone());
+        let view = CTypeName::slice(&type_key(&self.substitute(element)));
+        view_literal(view, start, CExpr::binary(BinaryToken::Subtract, hi, lo))
     }
 
-    /// Renders a `len` value in the form chosen by lowering or the concrete
-    /// body plan.
-    fn len_value(&self, inner: &Value, form: LenForm) -> String {
-        let inner_c = self.value(inner);
+    /// A `len` value in the form chosen by lowering or the concrete body
+    /// plan.
+    fn len_value(&self, inner: &Value, form: LenForm) -> CExpr {
+        let inner = self.value(inner);
         match form {
-            LenForm::ViewLen => format!("({inner_c}).len"),
-            LenForm::StringLen => format!("(cl_string_view({inner_c})).len"),
-            LenForm::CStringLen => format!("cl_cstring_len({inner_c})"),
-            LenForm::ArrayCount => format!("({inner_c}).count"),
-            LenForm::Extent(extent) => format!("{extent}"),
-            LenForm::Zero | LenForm::Unresolved => "0".to_owned(),
+            LenForm::ViewLen => view_length(inner),
+            LenForm::StringLen => view_length(runtime_call("cl_string_view", vec![inner])),
+            LenForm::CStringLen => runtime_call("cl_cstring_len", vec![inner]),
+            LenForm::ArrayCount => CExpr::member(CExpr::group(inner), CIdent::runtime("count")),
+            LenForm::Extent(extent) => CExpr::integer(extent as i128),
+            LenForm::Zero | LenForm::Unresolved => CExpr::integer(0),
         }
     }
 
-    /// Renders a `sizeof` of a concrete type.
+    /// The C type whose `sizeof` measures a concrete type.
     ///
-    /// A fixed array measures the whole type, spelled through the declarator
-    /// so a function-pointer element, or a pointer to a row or a function,
-    /// keeps the array's extents inside the pointer's parentheses: after them
-    /// they would extend the row and measure one pointer. The declarator folds a fixed array to its element for a
-    /// variable declaration, which would measure one element instead.
-    fn size_of_type(&self, ty: &Ty) -> String {
+    /// A fixed array measures the whole type. A value of it stands for its
+    /// element elsewhere, which would measure one element instead.
+    fn measured_type(&self, ty: &Ty) -> CType {
         let ty = self.substitute(ty);
         match &ty.kind {
             TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-                if matches!(element.kind, TyKind::Func(_)) || points_to_row_or_function(element) {
-                    format!("sizeof({})", declarator(&ty, "", self.types))
-                } else {
-                    let mut text = c_type(element, self.types);
-                    for extent in extents.iter().flatten() {
-                        text.push_str(&format!("[{extent}]"));
-                    }
-                    format!("sizeof({text})")
-                }
+                CType::attached_array(value_type(element, self.types), extents.iter().flatten().copied().collect())
             }
-            _ => format!("sizeof({})", c_type(&ty, self.types)),
+            _ => value_type(&ty, self.types),
         }
     }
 
-    /// Renders an `offsetof` of a concrete struct field.
-    fn offset_of_field(&self, ty: &Ty, field: &str) -> String {
+    /// The `offsetof` of a concrete struct field.
+    fn offset_of_field(&self, ty: &Ty, field: &str) -> CExpr {
         let ty = self.substitute(ty);
         if !matches!(ty.kind, TyKind::Struct(..)) {
-            return "0".to_owned();
+            return CExpr::integer(0);
         }
-        format!(
-            "offsetof({}, {})",
-            c_type(&ty, self.types),
-            super::member_c_name(field)
-        )
+        CExpr::offset_of(value_type(&ty, self.types), CIdent::member(field))
     }
 
-    /// Renders a base expression, parenthesizing a dereference.
+    /// The base of a member or element selection, grouping a dereference.
     ///
     /// C binds `*` below a member or element selection, so `*(p).f` reads a
     /// member of the pointer and `*(p)[i]` indexes the pointer. The selection
-    /// belongs to the pointee, so the dereference text is grouped first.
-    fn deref_base(&self, base: &Value, base_c: String) -> String {
-        if matches!(
-            base.kind,
+    /// belongs to the pointee, so the dereference is grouped first.
+    fn selection_base(&self, base: &Value) -> CExpr {
+        let whole = self.value(base);
+        match base.kind {
             ValueKind::Unary {
                 op: UnaryOp::Deref,
                 ..
-            }
-        ) {
-            format!("({base_c})")
-        } else {
-            base_c
+            } => CExpr::group(whole),
+            _ => whole,
         }
     }
 
-    /// Renders a place as a C lvalue or rvalue.
-    pub(super) fn place(&self, place: &Place) -> String {
-        let mut text = self.place_base(&place.base);
+    /// A place as a C lvalue or rvalue.
+    pub(super) fn place(&self, place: &Place) -> CExpr {
+        let mut whole = self.place_base(&place.base);
         let mut ty = self.substitute(&self.place_base_type(&place.base));
         for projection in &place.projections {
-            match projection {
+            let index = match projection {
                 Projection::Field(field) => {
                     // A fixed array has no members: `.len` is its structural
                     // extent, exactly as the `len` intrinsic and the member
                     // value fold it. The base evaluates nothing, so the
                     // spelling is the constant.
-                    if field == "len" {
-                        if let TyKind::Array { extents, .. } = &ty.kind {
-                            if extents.iter().all(Option::is_some) {
-                                let extent = extents.first().and_then(|size| *size).unwrap_or(0);
-                                text = format!("{extent}");
-                                ty = Ty::usize_ty();
-                                continue;
-                            }
-                        }
-                    }
-                    let through_raw = matches!(ty.kind, TyKind::Raw(_));
-                    let member = super::member_c_name(field);
-                    text = if through_raw {
-                        format!("{text}->{member}")
+                    if let Some(extent) = folded_length(&ty, field) {
+                        whole = extent;
+                        ty = Ty::usize_ty();
                     } else {
-                        format!("{text}.{member}")
-                    };
-                    ty = self.field_type(&ty, field);
+                        whole = select_member(&ty, whole, field);
+                        ty = self.field_type(&ty, field);
+                    }
+                    continue;
                 }
-                Projection::Element(Some(index)) => {
-                    text = index_text(&ty, &text, &index.to_string());
-                    ty = element_type(&ty);
-                }
-                Projection::ElementTemp(temp) => {
-                    text = index_text(&ty, &text, &format!("__cl_tmp{temp}"));
-                    ty = element_type(&ty);
-                }
-                Projection::Element(None) => {
-                    // A run-time index does not survive on a projected place;
-                    // the value forms carry it instead. A projected place only
-                    // reaches here as an assignment target the checker bounded,
-                    // so element zero keeps the C total.
-                    text = index_text(&ty, &text, "0");
-                    ty = element_type(&ty);
-                }
-            }
+                Projection::Element(Some(index)) => CExpr::integer(*index as i128),
+                Projection::ElementTemp(temp) => CExpr::name(CIdent::temp(*temp as usize)),
+                // A run-time index does not survive on a projected place;
+                // the value forms carry it instead. A projected place only
+                // reaches here as an assignment target the checker bounded,
+                // so element zero keeps the C total.
+                Projection::Element(None) => CExpr::integer(0),
+            };
+            whole = indexed(&ty, whole, index);
+            ty = element_type(&ty);
         }
-        text
+        whole
     }
 
-    /// The C spelling of a place's root.
-    fn place_base(&self, base: &PlaceBase) -> String {
+    /// The C expression of a place's root.
+    fn place_base(&self, base: &PlaceBase) -> CExpr {
+        let pointee = |pointer: CExpr| CExpr::group(CExpr::prefix(PrefixToken::Dereference, pointer));
         match base {
-            PlaceBase::Local(name) => self.local_ident(name).as_str().to_owned(),
+            PlaceBase::Local(name) => CExpr::name(self.local_ident(name)),
             PlaceBase::Param(name) => {
-                let c_name = self.local_ident(name).as_str().to_owned();
+                let param = CExpr::name(self.local_ident(name));
                 if self.pointer_params.contains(name) {
                     // A writable lend of a non-duplicable struct is a C
                     // pointer, so a member access dereferences first.
-                    format!("(*{c_name})")
+                    pointee(param)
                 } else {
-                    c_name
+                    param
                 }
             }
-            PlaceBase::Global(id) => self.global_symbol(id).as_str().to_owned(),
-            PlaceBase::Temp(id) => format!("__cl_tmp{id}"),
+            PlaceBase::Global(id) => CExpr::name(self.global_symbol(id)),
+            PlaceBase::Temp(id) => CExpr::name(CIdent::temp(*id as usize)),
             // A capture is reached through the lifted function's environment
             // parameter, which is always named `__env`. A pointer field is
             // dereferenced so a read or write reaches the capturing frame.
             PlaceBase::EnvField {
                 field, by_pointer, ..
             } => {
-                let member = super::member_c_name(field);
+                let capture = captured(field);
                 if *by_pointer {
-                    format!("(*__env->{member})")
+                    pointee(capture)
                 } else {
-                    format!("(__env->{member})")
+                    CExpr::group(capture)
                 }
             }
             // The temporary holds the address of the aliased element, so the
             // place is the dereferenced pointer.
-            PlaceBase::DerefTemp { temp, .. } => format!("(*__cl_tmp{temp})"),
+            PlaceBase::DerefTemp { temp, .. } => pointee(CExpr::name(CIdent::temp(*temp as usize))),
         }
     }
 
@@ -742,4 +698,42 @@ impl<'a> Emitter<'a> {
     pub(super) fn is_null_shaped(&self, value: &Value) -> bool {
         clc_front::backend::types::is_null_shaped(&self.resolved_value_ty(value))
     }
+}
+
+/// The structural extent a `.len` of a fixed array folds to; `None` for every
+/// other member and type.
+fn folded_length(base: &Ty, member: &str) -> Option<CExpr> {
+    match &base.kind {
+        TyKind::Array { extents, .. } if member == "len" && extents.iter().all(Option::is_some) => {
+            Some(CExpr::integer(extents.first().and_then(|size| *size).unwrap_or(0) as i128))
+        }
+        _ => None,
+    }
+}
+
+/// The member `name` of `base`, an object of type `ty` or a pointer to one.
+fn select_member(ty: &Ty, base: CExpr, name: &str) -> CExpr {
+    let member = CIdent::member(name);
+    if matches!(ty.kind, TyKind::Raw(_)) {
+        CExpr::arrow(base, member)
+    } else {
+        CExpr::member(base, member)
+    }
+}
+
+/// The field of the open lifted function's environment that holds the capture
+/// `name`.
+fn captured(name: &str) -> CExpr {
+    CExpr::arrow(CExpr::name(CIdent::runtime("__env")), CIdent::member(name))
+}
+
+/// A view built from its two members: `((T){ pointer, (usize)(length) })`.
+fn view_literal(view: CTypeName, pointer: CExpr, length: CExpr) -> CExpr {
+    let members = vec![pointer, builtin_cast("usize", CExpr::group(length))];
+    CExpr::group(CExpr::compound(CType::name(view), CExpr::list(ListForm::Spaced, members)))
+}
+
+/// An owned copy of the bytes of a text view.
+fn text_copy(view: CExpr) -> CExpr {
+    runtime_call("cl_text_str", vec![view_pointer(view.clone()), view_length(view)])
 }

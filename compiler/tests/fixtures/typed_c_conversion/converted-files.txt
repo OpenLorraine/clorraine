@@ -2,6 +2,7 @@
 # path per line. A listed file may wrap the text of a file that is not listed
 # yet, and never turns a node back into text. The list only grows.
 checks.rs
+expr.rs
 expr/constants.rs
 helpers.rs
 names.rs

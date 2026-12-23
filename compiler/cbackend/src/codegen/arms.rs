@@ -52,7 +52,7 @@ impl Emitter<'_> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
+            let condition_c = self.value_text(condition);
             self.push(&format!("            if ({condition_c}) {{"));
             self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
             self.push("            } else {");
@@ -60,7 +60,7 @@ impl Emitter<'_> {
             self.push("            }");
             return;
         }
-        if self.value(arm) == target_c || self.value(arm) == target_object_text(target_c) {
+        if self.value_text(arm) == target_c || self.value_text(arm) == target_object_text(target_c) {
             if let Some(save) = save {
                 self.push(&format!("            {target_c} = {save};"));
                 self.emit_move_zero(save, ty);
@@ -68,7 +68,7 @@ impl Emitter<'_> {
             return;
         }
         if element_target && self.move_is_projected_place(arm) {
-            let arm_c = self.value(arm);
+            let arm_c = self.value_text(arm);
             self.push(&format!(
                 "            if ((&({arm_c})) == (&({target_c}))) {{"
             ));
@@ -109,7 +109,7 @@ impl Emitter<'_> {
         }
         match &arm.kind {
             ValueKind::Call { .. } => {
-                let call = self.value(arm);
+                let call = self.value_text(arm);
                 // A call that may change the destination runs before the
                 // save is taken anew, then its result is stored.
                 if let Some(save) = self.refreshed_save(arm, target_c, save) {

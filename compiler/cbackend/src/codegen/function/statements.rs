@@ -47,7 +47,7 @@ impl<'a> Emitter<'a> {
                 let ty = self.substitute(&target.ty);
                 if let ValueKind::StructLit { name, fields } = &value.kind {
                     if self.struct_literal_needs_stores(name, fields) {
-                        let target_c = self.place(target);
+                        let target_c = self.place_text(target);
                         self.push(&format!("    cl_zero(&{target_c});"));
                         self.emit_struct_literal_fields(&target_c, &ty, fields);
                         return;
@@ -56,8 +56,8 @@ impl<'a> Emitter<'a> {
                 // An adopted copy may carry an index, slice, division, or
                 // float-cast check; its planned checks already ran before the
                 // store.
-                let target_c = self.place(target);
-                let value_c = self.value(value);
+                let target_c = self.place_text(target);
+                let value_c = self.value_text(value);
                 // A fixed-array instance has no C assignment form, so the
                 // adopted bytes are copied; the previous contents are still
                 // never released.
@@ -123,7 +123,7 @@ impl<'a> Emitter<'a> {
                                 volatile,
                                 &local_taken,
                             ) {
-                                let target_c = self.place(target);
+                                let target_c = self.place_text(target);
                                 let array_target = self.array_target(target, &target_c);
                                 self.push(&format!(
                                     "    memcpy({}, {name}, {});",
@@ -137,7 +137,7 @@ impl<'a> Emitter<'a> {
                         // has run; the shared fixed-array core saves them.
                         let reads_target = self.move_reads_target(value);
                         if reads_target {
-                            let target_c = self.place(target);
+                            let target_c = self.place_text(target);
                             let array_target = self.array_target(target, &target_c);
                             let literal_self_read = self.move_self_reads_target(value);
                             self.emit_fixed_array_assign_to(
@@ -200,7 +200,7 @@ impl<'a> Emitter<'a> {
                     && clc_front::backend::types::is_view_like(&resolved_target)
                     && !resolved_target.is_fixed_array()
                 {
-                    let target_c = self.place(target);
+                    let target_c = self.place_text(target);
                     let source_value = Value::new(
                         self.resolved_place_ty(source),
                         ValueKind::Place(source.clone()),
@@ -209,8 +209,8 @@ impl<'a> Emitter<'a> {
                     self.push(&format!("    {target_c} = {lowered};"));
                     return;
                 }
-                let target_c = self.place(target);
-                let source_c = self.place(source);
+                let target_c = self.place_text(target);
+                let source_c = self.place_text(source);
                 // The plan answers a move of an owned value into the very
                 // place that holds it with no work: the value is already
                 // where it belongs, so nothing is written.
@@ -256,7 +256,7 @@ impl<'a> Emitter<'a> {
                 // empties exactly as the top-level spelling does.
                 let ty = self.resolved_place_ty(place);
                 if self.planned_only(self.statement_plan().map(super::super::plan::clears)) {
-                    let source = self.place(place);
+                    let source = self.place_text(place);
                     self.emit_move_zero_place(place, &source, &ty);
                 }
             }
@@ -443,7 +443,7 @@ impl<'a> Emitter<'a> {
                             }
                             self.push("    }");
                         } else {
-                            let condition_c = self.value(condition);
+                            let condition_c = self.value_text(condition);
                             self.push(&format!("    if ({condition_c}) {{"));
                             self.emit_place_use_marker(then_value);
                             self.push("    } else {");
@@ -464,7 +464,7 @@ impl<'a> Emitter<'a> {
                     self.emit_place_use_marker_at(value, "    ");
                     return;
                 }
-                let value_c = self.value(value);
+                let value_c = self.value_text(value);
                 self.push(&format!("    (void)({value_c});"));
             }
             Statement::ReleaseTemp(release) => {

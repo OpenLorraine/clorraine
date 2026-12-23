@@ -16,7 +16,7 @@ impl<'a> Emitter<'a> {
     /// reads it, so a value that reads the target survives until the copy has
     /// run.
     pub(in crate::codegen) fn emit_fixed_array_assign(&mut self, target: &Place, ty: &Ty, value: &Value) {
-        let target_c = self.place(target);
+        let target_c = self.place_text(target);
         // An array target is storage a view binding or a loop alias can read
         // through another base, so the release waits for any named or aliased
         // read the right-hand side carries.
@@ -237,7 +237,7 @@ impl<'a> Emitter<'a> {
             self.push("    }");
             return;
         }
-        let value_c = self.value(value);
+        let value_c = self.value_text(value);
         if value_c == target.text {
             return;
         }
@@ -337,7 +337,7 @@ impl<'a> Emitter<'a> {
         save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         if !self.planned_only(self.store_owned()) {
-            let condition_c = self.value(condition);
+            let condition_c = self.value_text(condition);
             self.push(&format!("    if ({condition_c}) {{"));
             self.emit_fixed_array_assign_arm(
                 target,
@@ -400,7 +400,7 @@ impl<'a> Emitter<'a> {
             live_captures.push(capture);
         }
         let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        let condition_c = self.value(condition);
+        let condition_c = self.value_text(condition);
         if has_capture {
             // Settle the take range before either arm runs, exactly as the
             // scalar conditional store does: the condition runs once into a
@@ -484,7 +484,7 @@ impl<'a> Emitter<'a> {
             ));
             target = Some(ArrayTarget::object(&dest));
         }
-        let condition_c = self.value(condition);
+        let condition_c = self.value_text(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         self.emit_fixed_array_discard_arm(ty, then_value, target.as_ref());
         self.push("    } else {");
@@ -523,7 +523,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
+            let condition_c = self.value_text(condition);
             self.push(&format!("        if ({condition_c}) {{"));
             self.emit_fixed_array_discard_arm(ty, then_value, target);
             self.push("        } else {");
@@ -563,7 +563,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_place_use_marker_at(&mut self, value: &Value, indent: &str) {
         match &value.kind {
             ValueKind::Place(place) => {
-                let text = self.value(value);
+                let text = self.value_text(value);
                 let array_param = matches!(
                     &place.base,
                     PlaceBase::Param(name) if !self.pointer_params.contains(name)

@@ -50,7 +50,7 @@ impl Emitter<'_> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
+            let condition_c = self.value_text(condition);
             self.push(&format!("                if ({condition_c}) {{"));
             self.emit_fixed_array_assign_arm(
                 target,
@@ -70,7 +70,7 @@ impl Emitter<'_> {
             self.push("                }");
             return;
         }
-        if self.value(arm) == target.text {
+        if self.value_text(arm) == target.text {
             // The arm names the destination. Without a save the destination
             // already holds its own value; with one, the old value is restored
             // and the save emptied so the later release is a no-op.
@@ -87,7 +87,7 @@ impl Emitter<'_> {
         // self-copy even when it spells the object through a different
         // address form (`*(&(a[i]))` against `a[i]`). The arm's checks still
         // run, the saved value is restored, and no aliasing copy is emitted.
-        let arm_text = self.value(arm);
+        let arm_text = self.value_text(arm);
         if target_object_text(&target.text) == target_object_text(&arm_text) {
             if let Some(save) = save {
                 self.push(&format!(
@@ -104,7 +104,7 @@ impl Emitter<'_> {
         if save.is_some() && self.move_has_storage_root(arm) {
             // The arm may name the destination through another index spelling,
             // so the branch compares the storage addresses before copying.
-            let arm_c = self.value(arm);
+            let arm_c = self.value_text(arm);
             let arm_address = self.array_source_address(arm, &arm_c);
             self.push(&format!(
                 // The arm may be an adjusted array parameter (a pointer) and

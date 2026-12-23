@@ -20,13 +20,13 @@ impl<'a> Emitter<'a> {
             ValueKind::Unary {
                 op: UnaryOp::Deref,
                 operand,
-            } => Some(self.value(operand)),
+            } => Some(self.value_text(operand)),
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
                 // A projection rooted in a call result has no storage an
                 // address check could name: `&(<call>().field)` is not an
                 // lvalue, and re-rendering the call would repeat its effects.
                 if Self::value_is_addressable(value) {
-                    Some(format!("&({})", self.value(value)))
+                    Some(format!("&({})", self.value_text(value)))
                 } else {
                     None
                 }
@@ -72,7 +72,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn take_capture_address(&self, value: &Value) -> Option<String> {
         match &value.kind {
             ValueKind::Place(place) => {
-                Some(self.array_source_address(value, &self.place(place)))
+                Some(self.array_source_address(value, &self.place_text(place)))
             }
             _ => self.deref_value_address(value),
         }
@@ -101,7 +101,7 @@ impl<'a> Emitter<'a> {
         let source_size = if ty.is_fixed_array() {
             match &value.kind {
                 ValueKind::Place(place) if self.is_array_param_place(place) => {
-                    self.array_param_bytes(&self.place(place), ty)
+                    self.array_param_bytes(&self.place_text(place), ty)
                 }
                 _ => format!("sizeof(*({address}))"),
             }
@@ -208,11 +208,11 @@ impl<'a> Emitter<'a> {
         };
         match &arm.kind {
             ValueKind::Place(place) if planned_source => {
-                let source = self.value(arm);
+                let source = self.value_text(arm);
                 self.emit_move_zero_place(place, &source, ty);
             }
             ValueKind::Temp(_) => {
-                let source = self.value(arm);
+                let source = self.value_text(arm);
                 self.emit_move_zero(&source, ty);
             }
             // A raw-deref read used as a store value moves the pointee: the
@@ -222,7 +222,7 @@ impl<'a> Emitter<'a> {
                 op: UnaryOp::Deref,
                 operand,
             } => {
-                let source = format!("*({})", self.value(operand));
+                let source = format!("*({})", self.value_text(operand));
                 self.emit_move_zero(&source, ty);
             }
             // A projection is a move source only when it roots at storage the
@@ -231,7 +231,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Member { .. } | ValueKind::Index { .. }
                 if self.move_has_storage_root(arm) && planned_source =>
             {
-                let source = self.value(arm);
+                let source = self.value_text(arm);
                 self.emit_move_zero(&source, ty);
             }
             ValueKind::StructLit { fields, .. } => {
@@ -294,7 +294,7 @@ impl<'a> Emitter<'a> {
         if !fresh_temp {
             self.emit_reassigned_target_drop(target);
         }
-        let target_c = self.place(target);
+        let target_c = self.place_text(target);
         let target = self.array_target(target, &target_c);
         self.push(&format!(
             "        memcpy({}, &({temp}), {});",

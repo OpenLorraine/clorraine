@@ -71,7 +71,7 @@ impl<'a> Emitter<'a> {
         if !self.reads_stable_storage(value) || !self.needs_view_guard(value_ty, target) {
             return None;
         }
-        let text = self.value(value);
+        let text = self.value_text(value);
         Some(format!(
             "({text} ? cl_string_view({text}) : {})",
             self.null_value(target)
@@ -121,7 +121,7 @@ impl<'a> Emitter<'a> {
             if self.carries_null_shape(value) {
                 return empty;
             }
-            return format!("({}, {empty})", self.value(value));
+            return format!("({}, {empty})", self.value_text(value));
         }
         // The store's source type decides the view widening. A generic body
         // records an opaque member read, so the instance substitution resolves
@@ -137,7 +137,7 @@ impl<'a> Emitter<'a> {
         if let Some(guarded) = self.guarded_view_widening(value, &value_ty, ty) {
             return guarded;
         }
-        let text = self.value(value);
+        let text = self.value_text(value);
         let text = self.widen_text_view(text, &value_ty, ty);
         // A view's pointer member is a `const u8 *` in the C while a
         // `cstring` destination is a `char *`: the store spells the

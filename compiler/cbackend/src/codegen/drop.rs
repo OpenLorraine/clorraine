@@ -27,7 +27,7 @@ impl<'a> Emitter<'a> {
     /// twice does not release its value twice. That invariant matters most for
     /// a local in a loop body, whose per-iteration cleanup runs on each pass.
     pub(super) fn emit_place_release(&mut self, place: &Place, recipe: RecipeId) {
-        let c_name = self.place(place);
+        let c_name = self.place_text(place);
         let ty = self.resolved_place_ty(place);
         self.emit_typed_release(&c_name, recipe, &ty);
     }

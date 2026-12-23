@@ -400,6 +400,11 @@ mod tests {
                 "u8 *x[4]",
             ),
             (
+                CType::attached_array(CType::pointer(u8_ty()), vec![4]),
+                "u8 *[4]",
+                "u8 * x[4]",
+            ),
+            (
                 CType::attached_array(CType::pointer(row), vec![2]),
                 "i32 (*[2])[3]",
                 "i32 (*x[2])[3]",

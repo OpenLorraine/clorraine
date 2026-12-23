@@ -114,7 +114,7 @@ impl Emitter<'_> {
                             } else if matches!(arg.kind, ValueKind::Conditional { .. }) {
                                 self.conditional_arm(arg, expected)
                             } else {
-                                format!("({}, {empty})", self.value(arg))
+                                format!("({}, {empty})", self.value_text(arg))
                             }
                         }
                         None => self.argument_text(arg, expected),
@@ -234,12 +234,12 @@ impl Emitter<'_> {
             else_value,
         } = &value.kind
         {
-            let condition = self.value(condition);
+            let condition = self.value_text(condition);
             let then_text = self.conditional_address_text(then_value);
             let else_text = self.conditional_address_text(else_value);
             return format!("({condition} ? {then_text} : {else_text})");
         }
-        format!("&({})", self.value(value))
+        format!("&({})", self.value_text(value))
     }
 
     /// True when an uncontracted extern receives the argument as a view.
@@ -303,17 +303,17 @@ impl Emitter<'_> {
             // store spells. Every other raw argument was rejected before
             // emission.
             if matches!(self.resolved_value_ty(arg).kind, TyKind::Raw(_)) {
-                return format!("(char *)({})", self.value(arg));
+                return format!("(char *)({})", self.value_text(arg));
             }
         }
         // A text view's pointer member passed at a raw parameter spells the
         // sanctioned cast, exactly as the store does.
         if let Some(expected) = expected {
             if self.raw_text_view_pointer(arg, expected) {
-                return format!("(u8 *)({})", self.value(arg));
+                return format!("(u8 *)({})", self.value_text(arg));
             }
         }
-        let text = self.value(arg);
+        let text = self.value_text(arg);
         let arg_ty = self.resolved_value_ty(arg);
         let wants_str = expected.is_some_and(|expected| {
             matches!(

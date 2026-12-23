@@ -6,6 +6,7 @@ use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 use super::super::render::escape_c_string;
 use super::super::names::called_hook;
 use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::print::bridge_text;
 use super::super::types::{c_type, type_key};
 use super::super::Emitter;
 
@@ -97,7 +98,7 @@ impl<'a> Emitter<'a> {
                 ));
             }
             for extra in extras {
-                rendered.push(format!("({}).env", self.value(extra)));
+                rendered.push(format!("({}).env", self.value_text(extra)));
             }
             let argument_list = rendered.join(", ");
             return format!("{callee}({argument_list})");
@@ -127,11 +128,11 @@ impl<'a> Emitter<'a> {
         }
         let argument_list = rendered.join(", ");
         if let Some(receiver) = receiver {
-            let target = self.value(receiver);
+            let target = self.value_text(receiver);
             return format!("({target})({argument_list})");
         }
         if closure_param.is_some() {
-            let callable = self.place(&Place::param(callee));
+            let callable = self.place_text(&Place::param(callee));
             return if argument_list.is_empty() {
                 format!("(({callable}).fn(({callable}).env))")
             } else {
@@ -358,7 +359,7 @@ impl<'a> Emitter<'a> {
                 };
             }
         }
-        let callable_c = self.value(callable);
+        let callable_c = self.value_text(callable);
         if matches!(self.substitute(&callable.ty).kind, TyKind::Func(_)) {
             return format!("({callable_c})({argument_list})");
         }
@@ -393,10 +394,10 @@ impl<'a> Emitter<'a> {
         let ty = self.substitute(&capture.ty);
         if ty.is_fixed_array() {
             if let ValueKind::Place(place) = &capture.kind {
-                return self.array_elements_literal(&self.place(place), &ty);
+                return self.array_elements_literal(&self.place_text(place), &ty);
             }
         }
-        self.value(capture)
+        self.value_text(capture)
     }
 
     /// Renders an array place as a brace-enclosed element list.
@@ -458,7 +459,7 @@ impl<'a> Emitter<'a> {
                             plan.template_form(site).cloned()
                         })
                         .unwrap_or(TextForm::Unresolved);
-                    let value = self.value(inner);
+                    let value = self.value_text(inner);
                     let part = match form {
                         TextForm::Str => format!(
                             "cl_str_part_owned(cl_text_str(({value}).ptr, ({value}).len))"
@@ -475,7 +476,7 @@ impl<'a> Emitter<'a> {
                         TextForm::Bool => format!("cl_str_part_bool((int)({value}))"),
                         TextForm::F64 => format!("cl_str_part_f64((double)({value}))"),
                         TextForm::Other(_) | TextForm::Unresolved => {
-                            format!("cl_str_part_owned({})", self.text_form_value(inner, &form))
+                            format!("cl_str_part_owned({})", bridge_text(&self.text_form_value(inner, &form)))
                         }
                     };
                     parts.push(part);
@@ -524,7 +525,7 @@ impl<'a> Emitter<'a> {
         for field in declared.iter().map(|field| field.name.as_str()) {
             match fields.iter().find(|(written, _)| written == field) {
                 Some((_, value)) => {
-                    let text = self.value(value);
+                    let text = self.value_text(value);
                     // A text view's pointer member at a raw field destination
                     // spells the sanctioned cast, exactly as a store does.
                     let field_ty = self.field_type(ty, field);
@@ -542,7 +543,7 @@ impl<'a> Emitter<'a> {
         }
         if declared.is_empty() {
             for (_, value) in fields {
-                values.push(self.value(value));
+                values.push(self.value_text(value));
             }
         }
         let cast = match &ty.kind {

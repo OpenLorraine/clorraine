@@ -99,7 +99,7 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        let condition_c = self.value(condition);
+        let condition_c = self.value_text(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         self.emit_scalar_conditional_arm(target_c, ty, then_value);
         self.push("    } else {");
@@ -120,7 +120,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
+            let condition_c = self.value_text(condition);
             self.push(&format!("        if ({condition_c}) {{"));
             self.emit_scalar_conditional_arm(target_c, ty, then_value);
             self.push("        } else {");
@@ -169,7 +169,7 @@ impl<'a> Emitter<'a> {
                 else_value,
             } = &value.kind
             {
-                let target_c = self.place(target);
+                let target_c = self.place_text(target);
                 // An arm may move part of the destination out of it, or lend
                 // it writably, while the save holds the old value.
                 let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
@@ -196,7 +196,7 @@ impl<'a> Emitter<'a> {
         } = &value.kind
         {
             if self.conditional_struct_needs_stores(&ty, then_value, else_value) {
-                let target_c = self.place(target);
+                let target_c = self.place_text(target);
                 self.emit_struct_conditional_assign(
                     &target_c,
                     &ty,
@@ -216,7 +216,7 @@ impl<'a> Emitter<'a> {
             if self.needs_statement_discard(then_value)
                 || self.needs_statement_discard(else_value)
             {
-                let target_c = self.place(target);
+                let target_c = self.place_text(target);
                 if self.planned_only(planned_owned) {
                     self.emit_planned_conditional_assign(
                         &target_c,
@@ -238,12 +238,12 @@ impl<'a> Emitter<'a> {
             }
         }
         if !self.planned_only(planned_owned) {
-            let target_c = self.place(target);
+            let target_c = self.place_text(target);
             let lowered = self.store_text(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
             return;
         }
-        let target_c = self.place(target);
+        let target_c = self.place_text(target);
         // A raw-deref read used as an owned store value moves the pointee: the
         // source is emptied through its own address, exactly as the raw store's
         // value is emptied, so only the destination owns the moved value. A

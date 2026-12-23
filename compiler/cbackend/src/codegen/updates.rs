@@ -87,8 +87,8 @@ impl<'a> Emitter<'a> {
     /// the same-width unsigned type otherwise, then cast back to the place's
     /// type.
     pub(super) fn update_fill(&self, target: &Place, update: &IntegerUpdate<'_>) -> [CExpr; 2] {
-        let result = CExpr::verbatim(self.place(target));
-        let place = CExpr::verbatim(self.value(update.place));
+        let result = self.place(target);
+        let place = self.value(update.place);
         let unsigned = if scalar_bits(update.scalar) < 32 {
             CType::name(CTypeName::builtin("unsigned int"))
         } else {

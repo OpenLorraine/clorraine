@@ -59,7 +59,7 @@ Statement::StorePointer { pointer, value } => {
                 // The pointer expression carries the element's run-time index;
                 // its bounds check was emitted as a planned statement before
                 // this store and runs before the pointer is read.
-                let pointer_c = self.value(pointer);
+                let pointer_c = self.value_text(pointer);
                 // The pointer records the pointee type; a target recorded in a
                 // generic body resolves it through the address operand, so the
                 // owning and fixed-array branches see the instance's shape.
@@ -92,7 +92,7 @@ Statement::StorePointer { pointer, value } => {
                     // save holds its old value.
                     let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
                     if self.move_names_storage(value) && self.move_is_stable_alias_source(value) {
-                        let value_c = self.value(value);
+                        let value_c = self.value_text(value);
                         if target_object_text(&target_c) == target_object_text(&value_c) {
                         } else {
                             // The source and target may name the same array
@@ -186,7 +186,7 @@ Statement::StorePointer { pointer, value } => {
                         let target_c = format!("*({pointer_c})");
                         let aliasable = self.move_names_storage(value);
                         let value_c = if aliasable {
-                            Some(self.value(value))
+                            Some(self.value_text(value))
                         } else {
                             None
                         };
@@ -261,7 +261,7 @@ Statement::StorePointer { pointer, value } => {
                 .and_then(|plan| self.stmt_site.as_ref().and_then(|site| plan.panic_form(site)))
                 .unwrap_or(clc_front::backend::ir::PanicForm::None);
             let message = &args[0];
-            let value = self.value(message);
+            let value = self.value_text(message);
             let (pointer, length) = match form {
                 clc_front::backend::ir::PanicForm::String => (
                     format!("cl_string_ptr({value})"),
@@ -281,7 +281,7 @@ Statement::StorePointer { pointer, value } => {
         }
         if callee == "$cl_closure_call__" && receiver.is_none() {
             if let Some((callable, call_args)) = args.split_first() {
-                let destination = result.map(|place| self.place(place));
+                let destination = result.map(|place| self.place_text(place));
                 let call = self.closure_call_with_destination(
                     call_form,
                     callable,
@@ -309,7 +309,7 @@ Statement::StorePointer { pointer, value } => {
         };
         if array_result {
             if let Some(place) = result {
-                let destination = self.place(place);
+                let destination = self.place_text(place);
                 let call = self.call_with_destination_form(
                     call_form,
                     callee,
@@ -345,7 +345,7 @@ Statement::StorePointer { pointer, value } => {
         }
         let call = self.call_with_form(call_form, callee, type_args, args, receiver);
         let prefix = match result {
-            Some(place) => format!("{} = ", self.place(place)),
+            Some(place) => format!("{} = ", self.place_text(place)),
             None => String::new(),
         };
         self.push(&format!("    {prefix}{call};"));

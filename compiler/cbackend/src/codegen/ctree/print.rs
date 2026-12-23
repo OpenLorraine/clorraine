@@ -100,7 +100,7 @@ pub(crate) fn escape_c_string(bytes: &[u8]) -> String {
 /// ```ignore
 /// assert_eq!(float_literal(2.0), "2.0");
 /// ```
-pub(crate) fn float_literal(value: f64) -> String {
+pub(super) fn float_literal(value: f64) -> String {
     let text = format!("{value}");
     if text.contains('.') || text.contains('e') || text.contains('E') {
         text

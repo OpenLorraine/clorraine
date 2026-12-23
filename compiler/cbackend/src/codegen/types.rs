@@ -265,18 +265,6 @@ fn handle_type(name: &str) -> CType {
     abi::contract_type(name).unwrap_or_else(|| CType::name(CTypeName::nominal(&type_component(name))))
 }
 
-/// True for a pointer whose targets end in a fixed array or a function.
-///
-/// C writes such a pointer around the declared name (`T (*name)[M]`,
-/// `T (**name)(params)`), so a name, an extent or another star belongs inside
-/// its parentheses and can never be appended to its finished text.
-pub(super) fn points_to_row_or_function(ty: &Ty) -> bool {
-    let TyKind::Raw(target) = &ty.kind else {
-        return false;
-    };
-    target.is_fixed_array() || matches!(target.kind, TyKind::Func(_)) || points_to_row_or_function(target)
-}
-
 /// The C type of a scalar in generated code.
 pub(super) fn scalar_c_type(scalar: ScalarType) -> &'static str {
     match scalar {

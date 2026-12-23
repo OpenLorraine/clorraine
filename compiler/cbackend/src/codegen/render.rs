@@ -33,9 +33,19 @@ pub(super) fn view_pointer(view: CExpr) -> CExpr {
     CExpr::member(CExpr::group(view), CIdent::runtime("ptr"))
 }
 
-/// The text of [`indexed`], for a part of the emitter that builds no nodes.
-pub(super) fn index_text(ty: &Ty, base: &str, index: &str) -> String {
-    print::expr(&indexed(ty, CExpr::verbatim(base.to_owned()), CExpr::verbatim(index.to_owned())), "an index")
+/// The length member of a view: `(view).len`.
+pub(super) fn view_length(view: CExpr) -> CExpr {
+    CExpr::member(CExpr::group(view), CIdent::runtime("len"))
+}
+
+/// A call of a function the runtime or C itself defines.
+pub(super) fn runtime_call(name: &'static str, arguments: Vec<CExpr>) -> CExpr {
+    CExpr::call(CExpr::name(CIdent::runtime(name)), arguments)
+}
+
+/// A cast to a type the runtime or C itself defines: `(name)value`.
+pub(super) fn builtin_cast(name: &'static str, value: CExpr) -> CExpr {
+    CExpr::cast(CType::name(CTypeName::builtin(name)), value)
 }
 
 /// The element one indexing step binds.
@@ -101,4 +111,4 @@ pub(super) fn binary_text(op: BinaryOp, left: String, right: String) -> String {
     print::expr(&CExpr::group(whole), "an operator")
 }
 
-pub(super) use super::ctree::print::{escape_c_string, float_literal};
+pub(super) use super::ctree::print::escape_c_string;

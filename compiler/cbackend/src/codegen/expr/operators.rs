@@ -4,6 +4,8 @@ use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
 use clc_front::backend::ir::{self, Value, ValueKind};
 use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
+use super::super::ctree::expr::CExpr;
+use super::super::ctree::print::bridge_text;
 use super::super::render::{binary_text, unsigned_c, unsigned_scalar};
 use super::super::types::{c_type, is_struct_view, scalar_of, zero_view_helper};
 use super::super::Emitter;
@@ -11,8 +13,8 @@ use super::super::Emitter;
 use super::constants::constant_zero_value;
 
 impl<'a> Emitter<'a> {
-    /// Renders an integer literal with a suffix when it does not fit `int`.
-    pub(super) fn int_literal(&self, value: u64, ty: &Ty) -> String {
+    /// An integer literal, with a suffix when it does not fit `int`.
+    pub(super) fn int_literal(&self, value: u64, ty: &Ty) -> CExpr {
         let unsigned = matches!(
             ty.kind,
             TyKind::Scalar(
@@ -24,9 +26,9 @@ impl<'a> Emitter<'a> {
             )
         );
         if unsigned || value > i32::MAX as u64 {
-            format!("{value}u")
+            CExpr::unsigned_integer(i128::from(value))
         } else {
-            format!("{value}")
+            CExpr::integer(i128::from(value))
         }
     }
 
@@ -80,7 +82,7 @@ impl<'a> Emitter<'a> {
 
     /// Renders a unary operator, wrapping signed negation through unsigned.
     pub(super) fn unary(&self, op: UnaryOp, operand: &Value, whole: &Value) -> String {
-        let operand_c = self.value(operand);
+        let operand_c = self.value_text(operand);
         match op {
             UnaryOp::Not => format!("!({operand_c})"),
             UnaryOp::BitNot => {
@@ -222,7 +224,7 @@ impl<'a> Emitter<'a> {
             };
             return format!(
                 "({} ? {} : {})",
-                self.conditional_value(condition),
+                bridge_text(&self.conditional_value(condition)),
                 self.conditional_arm(then_value, &nested),
                 self.conditional_arm(else_value, &nested)
             );
@@ -238,7 +240,7 @@ impl<'a> Emitter<'a> {
         if let Some(guarded) = self.guarded_view_widening(value, &value_ty, result) {
             return guarded;
         }
-        let text = self.conditional_value(value);
+        let text = bridge_text(&self.conditional_value(value));
         let text = self.widen_text_view(text, &value_ty, result);
         // A text view's pointer member arm at a raw result spells the
         // sanctioned cast, exactly as a store does.
@@ -285,8 +287,8 @@ impl<'a> Emitter<'a> {
                 if !is_struct_view(&view_ty) {
                     return None;
                 }
-                let null_text = self.value(null_side);
-                let view_text = self.value(view);
+                let null_text = self.value_text(null_side);
+                let view_text = self.value_text(view);
                 return Some(format!("({null_text} {token} ({view_text}).ptr)"));
             }
         };
@@ -294,7 +296,7 @@ impl<'a> Emitter<'a> {
         if !is_struct_view(&ty) {
             return None;
         }
-        let text = self.value(view);
+        let text = self.value_text(view);
         Some(format!("(({text}).ptr {token} {})", self.null_literal()))
     }
 
@@ -311,14 +313,14 @@ impl<'a> Emitter<'a> {
             // reached; the expression itself must not spell `/ 0`, so it is a
             // typed zero placeholder of the result type.
             let ty = self.substitute(&whole.ty);
-            let left_c = self.value(left);
+            let left_c = self.value_text(left);
             return format!("((void)({left_c}), ({})0)", c_type(&ty, self.types));
         }
         if let Some(test) = self.view_null_test(op, left, right) {
             return test;
         }
-        let left_c = self.value(left);
-        let right_c = self.value(right);
+        let left_c = self.value_text(left);
+        let right_c = self.value_text(right);
         let ty = self.substitute(&whole.ty);
         // A compound store recorded in a generic body carries the opaque
         // destination type. The left operand names the destination place, whose

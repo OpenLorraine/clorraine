@@ -418,7 +418,7 @@ impl<'a> Emitter<'a> {
                 then_value,
                 else_value,
             } => {
-                let condition_c = self.value(condition);
+                let condition_c = self.value_text(condition);
                 self.push(&format!("    if ({condition_c}) {{"));
                 self.emit_fixed_array_return_arm(then_value);
                 self.push("    } else {");
@@ -493,7 +493,7 @@ impl<'a> Emitter<'a> {
                 // to copy. Keep the generic store, so an unsupported form fails
                 // the C compiler loudly rather than silently leaving the
                 // caller's destination untouched.
-                let lowered = self.value(value);
+                let lowered = self.value_text(value);
                 self.push(&format!("    __cl_ret = {lowered};"));
             }
         }

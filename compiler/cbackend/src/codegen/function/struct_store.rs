@@ -75,7 +75,7 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
     ) {
-        let condition_c = self.value(condition);
+        let condition_c = self.value_text(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
@@ -279,7 +279,7 @@ impl<'a> Emitter<'a> {
         ty: &Ty,
         fields: &[(String, Value)],
     ) {
-        let target_c = self.place(target);
+        let target_c = self.place_text(target);
         // A field that reads the target, or (for an owning type) one that may
         // reach the old value through what it reads, is built before the old
         // value is released, as a whole-value store is: the plan stages the

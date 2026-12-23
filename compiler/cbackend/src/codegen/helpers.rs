@@ -143,8 +143,13 @@ impl<'a> Emitter<'a> {
 
     /// Prints the open statement list as the body of the current function.
     pub(crate) fn print_body(&mut self) {
-        let owner = self.function.map(|function| function.name.as_str()).unwrap_or("a function body");
+        let owner = self.body_owner();
         self.sink.print_list(owner);
+    }
+
+    /// What the C being written belongs to, for the printer's errors.
+    pub(crate) fn body_owner(&self) -> &'a str {
+        self.function.map(|function| function.name.as_str()).unwrap_or("a function body")
     }
 
     /// Writes the `#line` directive of the hook support a capturing hook

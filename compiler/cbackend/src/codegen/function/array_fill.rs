@@ -22,7 +22,7 @@ impl<'a> Emitter<'a> {
         fill: &Option<Box<ir::Value>>,
     ) {
         let compact = self.fill_target_compactable(target);
-        let target_c = self.place(target);
+        let target_c = self.place_text(target);
         let target = self.array_target(target, &target_c);
         self.emit_array_assign_to(&target, ty, elements, fill, compact);
     }
@@ -639,7 +639,7 @@ impl<'a> Emitter<'a> {
     /// different object. A source with no place root has no original address.
     pub(in crate::codegen) fn array_alias_address(&self, value: &Value) -> Option<String> {
         match &value.kind {
-            ValueKind::Place(_) => Some(self.array_source_address(value, &self.value(value))),
+            ValueKind::Place(_) => Some(self.array_source_address(value, &self.value_text(value))),
             _ => None,
         }
     }
