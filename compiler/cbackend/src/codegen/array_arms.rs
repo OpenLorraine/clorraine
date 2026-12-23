@@ -108,6 +108,12 @@ impl Emitter<'_> {
                     self.copy_array(16, target, rhs.address.clone());
                     self.call_runtime(16, "memset", vec![rhs.address, CExpr::integer(0), target.bytes.clone()]);
                 } else {
+                    // The save owns the old elements. An element that is
+                    // stored on its own releases what it replaces, so the
+                    // destination holds nothing while the literal is built.
+                    if save.is_some() {
+                        self.clear_array(16, target);
+                    }
                     self.emit_array_assign_to(target, ty, elements, fill, false);
                 }
             }
@@ -141,6 +147,11 @@ impl Emitter<'_> {
             self.copy_array(indent, target, address_of(save.clone()));
             self.emit_move_zero(save, ty);
         }
+    }
+
+    /// Empties the array `target` without a release.
+    fn clear_array(&mut self, indent: usize, target: &ArrayTarget) {
+        self.call_runtime(indent, "memset", vec![target.address.clone(), CExpr::integer(0), target.bytes.clone()]);
     }
 
     /// Copies the bytes at `source` into the array `target`.

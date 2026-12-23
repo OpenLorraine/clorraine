@@ -918,6 +918,69 @@ func run(own: bool): void {
     );
 }
 
+/// An arm that builds a new array in place replaces every old element, which is
+/// released once: with elements that are chosen, called for or moved in, in a
+/// struct field, in a row chosen at run time and in a generic body.
+#[test]
+fn should_release_the_old_elements_once_when_an_arm_builds_the_array() {
+    stores(
+        "built-elements",
+        r#"func run(own: bool): void {
+    let a: Elem[2] = [elem(1), elem(2)];
+    let b: Elem[2] = [elem(3), elem(4)];
+    let c: Elem = elem(5);
+    let d: Elem = elem(6);
+    a = own ? [own ? c : d, elem(7)] : b;
+    println($"{a[0].n} {a[1].n} {tok_released()}");
+}"#,
+        "5 7 2\n3 4 9\n13\n",
+    );
+    stores(
+        "built-rows",
+        r#"func row(n: i32): Elem[2] { return [elem(n), elem(n + 1)]; }
+func run(own: bool): void {
+    let a: Elem[2][2] = [row(1), row(3)];
+    let moved: Elem[2] = row(5);
+    a = own ? [row(7), moved] : [row(9), [elem(11), own ? elem(12) : elem(13)]];
+    println($"{a[0][0].n} {a[0][1].n} {a[1][0].n} {a[1][1].n} {tok_released()}");
+}"#,
+        "7 8 5 6 4\n9 10 11 13 12\n18\n",
+    );
+    stores(
+        "built-fields",
+        r#"func run(own: bool): void {
+    let a: Pair[2] = [Pair { a: elem(1), b: elem(2) }, Pair { a: elem(3), b: elem(4) }];
+    let b: Pair[2] = [Pair { a: elem(5), b: elem(6) }, Pair { a: elem(7), b: elem(8) }];
+    a = own ? [Pair { a: own ? elem(9) : elem(10), b: elem(11) }, Pair { b: elem(12), a: elem(13) }] : b;
+    println($"{a[0].a.n} {a[0].b.n} {a[1].a.n} {a[1].b.n} {tok_released()}");
+}"#,
+        "9 11 13 12 4\n5 6 7 8 16\n20\n",
+    );
+    stores(
+        "built-slot",
+        r#"func run(own: bool): void {
+    let a: Elem[2][2] = [[elem(1), elem(2)], [elem(3), elem(4)]];
+    let i: i32 = at(1);
+    a[i] = own ? [own ? elem(5) : elem(6), elem(7)] : [elem(8), own ? elem(9) : elem(10)];
+    println($"{a[0][0].n} {a[1][0].n} {a[1][1].n} {tok_released()}");
+}"#,
+        "1 5 7 2\n1 8 10 8\n12\n",
+    );
+    stores(
+        "built-generic",
+        r#"func pick<T>(take a: T, take b: T, take c: T, take d: T, take e: T, own: bool): T[2] {
+    let both: T[2] = [a, b];
+    both = own ? [own ? c : d, e] : both;
+    return both;
+}
+func run(own: bool): void {
+    let e: Elem[2] = pick<Elem>(elem(1), elem(2), elem(3), elem(4), elem(5), own);
+    println($"{e[0].n} {e[1].n} {tok_released()}");
+}"#,
+        "3 5 3\n1 2 8\n10\n",
+    );
+}
+
 /// An array assigned to itself needs no copy, and C compilers reject one; an
 /// array assigned to another is copied.
 #[test]

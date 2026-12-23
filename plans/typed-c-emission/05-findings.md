@@ -282,3 +282,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.
 - **#379 (AR-56):** one sentence in chapter 10; `should_accept_two_modules_that_measure_types_of_each_other` pins it. A module reached only through the type of a value stays a documented limitation: the initializer writes none of its names.
+
+## Older defects fixed by ruling (AR-57)
+
+- **#389, a double free in safe code:** an arm that builds an array in place stored element by element into the destination while the save still held the same values; an element that is chosen, called for or moved in releases what it replaces, and the save released it again. The destination is emptied after the save. `should_release_the_old_elements_once_when_an_arm_builds_the_array` has five shapes; the first aborts on the old compiler. All 14 probe programs of the review are clean or rejected (`E10034`). The comparison set is unchanged, so the baseline stays `14535a6e`.
