@@ -306,6 +306,21 @@ Examples include:
   one program (issue #362), a callable field of a binding whose name a module
   shares when that module exports a value of the field's name (issue #368),
   and a function imported under the name of an `Array` method (issue #369).
+- `null` for a `static str?` field in a struct literal gives the fields after it
+  wrong values in a release build; give it `""` and assign `null` afterwards
+  (issue #380).
+- A store to a field of a slice element whose index has a side effect
+  (`ds[next()].n = 4;`) stops the compiler; put the index in a local first
+  (issue #381).
+- A function without `export` is reached from another module by its full path
+  when a type of the using module has the path's first name (issue #378).
+- A module that an initializer names only inside `sizeof` or `offsetof` is not
+  initialized first (issue #379).
+- A returned struct that can hold a view, from a call that gets a temporary for
+  a view parameter, is rejected with `E10030` even when the called function does
+  not keep the view.
+- A dot call can be judged with the parameter mode of an unrelated function of
+  the same name in another module (issue #376).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.

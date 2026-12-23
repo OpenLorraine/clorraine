@@ -75,7 +75,8 @@ enum Jump {
 impl<'a> Emitter<'a> {
     /// Emits the function body and its cleanup ladder as structured C.
     ///
-    /// The first walk keeps no output and records the surviving `goto` labels; the second walk prints the body with those labels known.
+    /// The first walk keeps no output and records the surviving `goto` labels;
+    /// the second walk writes the body with those labels known.
     pub(super) fn emit_structured_body(
         &mut self,
         function: &'a ir::Function,

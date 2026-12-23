@@ -88,7 +88,7 @@ impl<'a> Emitter<'a> {
         }
         // A call through a func value takes its parameter types and modes from
         // the value's own signature, so a `borrow` parameter and a `str`
-        // widening reach the argument renderer.
+        // widening reach the arguments.
         let func_ty = self.callee_func_type(callee, receiver);
         // A closure-typed parameter shadows a module function of the same
         // written name, exactly as a local does. Inside a monomorphized
@@ -289,9 +289,8 @@ impl<'a> Emitter<'a> {
         destination: Option<CExpr>,
     ) -> CExpr {
         // A closure's parameters live on the recorded closure site or on the
-        // two-word value's own type. They are what the argument renderer needs
-        // to widen an owned `String` to a `str` parameter, exactly as a named
-        // call does.
+        // two-word value's own type. The arguments need them to widen an
+        // owned `String` to a `str` parameter, exactly as a named call does.
         let params_from_ty = || match &self.substitute(&callable.ty).kind {
             TyKind::Closure(closure) => Some(closure.params.clone()),
             TyKind::Func(signature) => Some(

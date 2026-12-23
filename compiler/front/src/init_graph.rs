@@ -450,7 +450,10 @@ impl<'a> Collector<'a> {
                 self.walk(then_value);
                 self.walk(else_value);
             }
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => self.walk(value),
+            ExprKind::Cast { ty, value } | ExprKind::RawCast { ty, value } => {
+                self.walk_type(ty);
+                self.walk(value);
+            }
             ExprKind::StructLiteral { name, type_args, fields } => {
                 self.note_qualifier(name);
                 for ty in type_args {

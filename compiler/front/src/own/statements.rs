@@ -2736,8 +2736,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let temp_loans: Vec<LoanId> = if local_only {
                 Vec::new()
             } else {
-                let mut owners = self.carried_view_owners(&lowered, is_view_like(&returns));
-                owners.extend(self.carrier_return_owners(&lowered, &returns));
+                let mut owners = self.returned_view_owners(&lowered, &returns);
                 // An alias return lowers through a compiler temporary that
                 // names the container element, so the lowered chain roots at no
                 // binding. The source expression still names the alias, whose

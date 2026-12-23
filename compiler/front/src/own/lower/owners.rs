@@ -132,14 +132,32 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// owning position's projection of the same owner does not. An aggregate
     /// gates each of its positions by the declared field or element type, and
     /// a place contributes its generated-owner identity together with the
-    /// backings its binding carries.
+    /// backings its binding carries. A value that can hold neither a view nor a
+    /// pointer, such as a number read from a struct that also holds a view,
+    /// reads no backing.
     pub(in crate::own) fn carried_view_owners(
         &self,
         value: &Value,
         view_position: bool,
     ) -> BTreeSet<LoanOwner> {
         let mut owners = BTreeSet::new();
-        self.collect_carried_view_owners(value, view_position, &mut owners);
+        let table = &self.sema.table;
+        if view_position || table.can_hold_view(&value.ty) || table.can_hold_pointer(&value.ty) {
+            self.collect_carried_view_owners(value, view_position, &mut owners);
+        }
+        owners
+    }
+
+    /// The owners whose storage a returned value may still read.
+    ///
+    /// Only a result that can hold a view hands one to the caller: a number or
+    /// an owned value computed from a struct that carries a view does not.
+    pub(in crate::own) fn returned_view_owners(&self, value: &Value, returns: &Ty) -> BTreeSet<LoanOwner> {
+        if !self.sema.table.can_hold_view(returns) {
+            return BTreeSet::new();
+        }
+        let mut owners = self.carried_view_owners(value, is_view_like(returns));
+        owners.extend(self.carrier_return_owners(value, returns));
         owners
     }
 

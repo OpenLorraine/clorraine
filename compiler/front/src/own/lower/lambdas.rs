@@ -415,10 +415,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // this body releases, so their loans are created at the
                     // return and used after the cleanup: the liveness rule
                     // reports the escape.
-                    let mut owners =
-                        self.carried_view_owners(&returned, is_view_like(&self.returns));
-                    owners.extend(self.carrier_return_owners(&returned, &self.returns));
-                    let temp_loans: Vec<LoanId> = owners
+                    let temp_loans: Vec<LoanId> = self
+                        .returned_view_owners(&returned, &self.returns)
                         .into_iter()
                         .filter_map(|owner| {
                             self.record_view_loan(owner, LoanKind::Shared, value.span)

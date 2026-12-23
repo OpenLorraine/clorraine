@@ -182,6 +182,25 @@ fn should_reject_a_returned_view_of_a_temporary_behind_several_calls() {
     );
 }
 
+/// A number computed from a struct that also holds a view reads nothing after
+/// the call: it leaves a function, a lambda and a loop although the temporary
+/// the struct was made with is gone.
+#[test]
+fn should_accept_a_number_read_from_a_struct_made_with_a_temporary() {
+    let prelude = "module m;\nimport { String, stringOf, toCString } from std.text;\nstruct Held { text: cstring; n: i32; }\n\
+                   func own(n: i32): String { return stringOf(\"abcd\"); }\n\
+                   func mk(s: str, n: i32): Held { return Held { text: toCString(\"q\"), n: i32(len(s)) + n }; }\n";
+    for body in [
+        "let h: Held = mk(own(1), 1); return h.n;",
+        "return mk(own(1), 1).n;",
+        "let h: Held = mk(own(1), 1); let n: i32 = h.n; return n;",
+        "let n: i32 = 0; for (let i: i32 = 0; i < 2; i++) { let h: Held = mk(own(i), 1); n = h.n; } return n;",
+        "return ((k: i32) => { let h: Held = mk(own(k), 1); return h.n; })(1);",
+    ] {
+        exits(&format!("{prelude}func f(): i32 {{ {body} }}\nfunc main(): i32 {{ return f(); }}\n"), 5);
+    }
+}
+
 /// The escape of a view is judged by the called declaration, also when an
 /// import gives it another name.
 #[test]

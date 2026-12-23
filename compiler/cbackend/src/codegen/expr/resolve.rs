@@ -125,7 +125,7 @@ impl Emitter<'_> {
             }
             // The dotted spelling lowers to a place whose final projection is
             // the member read, so the type the projection selects from
-            // decides the base, exactly as the place renderer walks it.
+            // decides the base, exactly as `place` walks it.
             ValueKind::Place(place) => {
                 let Some((Projection::Field(name), rest)) = place.projections.split_last() else {
                     return false;
@@ -156,8 +156,8 @@ impl Emitter<'_> {
     /// A projection recorded in a generic body carries the opaque type: the
     /// field cannot be resolved until the instance's type arguments are known.
     /// The substituted base makes it concrete, so the projection resolves
-    /// through the same field lookup the place renderer walks and the `len`
-    /// fold sees the real type.
+    /// through the same field lookup `place` walks and the `len` fold sees the
+    /// real type.
     pub(in crate::codegen) fn resolved_value_ty(&self, value: &Value) -> Ty {
         let ty = self.substitute(&value.ty);
         if !ty.is_unknown() {
@@ -249,8 +249,8 @@ impl Emitter<'_> {
                 }
             }
             // A projected read carries the same opacity: the place's root
-            // type is substituted and its projections walk like the place
-            // renderer's, so `(*b).s` resolves through the instance.
+            // type is substituted and its projections walk as in `place`, so
+            // `(*b).s` resolves through the instance.
             ValueKind::Place(place) => {
                 let mut resolved = self.substitute(&self.place_base_type(&place.base));
                 for projection in &place.projections {
@@ -280,7 +280,7 @@ impl Emitter<'_> {
     ///
     /// A compiler temporary records the opaque type its generic body wrote; the
     /// instance's fill resolves it, exactly as the declaration does. Judging
-    /// the resolved type keeps a materialized `take` carrier from being rendered
+    /// the resolved type keeps a materialized `take` carrier from being written
     /// as the parameter's empty value just because the generic spelling was
     /// opaque and nullable.
     pub(in crate::codegen) fn is_null_shaped(&self, value: &Value) -> bool {

@@ -51,6 +51,14 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-445 | 4.0 (re-review) | MINOR | ir/verify/init_exprs.rs, a private function's mode | fixed |
 | RV-446 | 4.0 (re-review) | MINOR | init_graph.rs, a measured type orders modules | fixed |
 | RV-447 | 4.0 (re-review) | MINOR | own/call.rs, the mode of an unrelated function | #376 |
+| GT-401 | 4.0 (phase 4 gate) | MAJOR | load/mod.rs, a private function behind a type's name was no longer reached | fixed; the older rule against MOD-4 is #378 |
+| RV-451 | 4.0 (phase 4 review) | MAJOR | own/lower/owners.rs, a number read from a struct that holds a view is rejected (regression of RV-442) | fixed |
+| RV-452 | 4.0 (phase 4 review) | MAJOR | init_graph.rs, the type of a cast no longer names its module (regression of RV-446) | fixed |
+| RV-453 | 4.0 (phase 4 review) | MINOR | init_graph.rs, a measured type against the wording of chapter 10 | behavior of v1.5.0 kept; ruling asked in #379 |
+| RV-454 | 4.0 (phase 4 review) | MINOR | name_scope_spec_test.rs, no case for a private constant as an index | added |
+| RV-455 | 4 (phase 4 review) | MINOR | the converted-file test does not see `print::` in a converted file | fixed: the text entry points are listed by name |
+| RV-456 | 4 (phase 4 review) | MINOR | comments that name a renderer | fixed |
+| RV-457 | 4.0 (phase 4 review) | MAJOR | load/mod.rs, the first fix of GT-401 let a private function hide an enum member; never committed | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -209,3 +217,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 | 512 wrappers, median CPU / peak memory | 4,092 ms / 646,928 KB | 3,916 ms / 647,316 KB | 4,080 ms / 647,588 KB |
 
   The phase costs 3.7 % CPU: a statement emitter prints every expression it embeds, and the statement is printed again from its line. Phases 5 and 6 remove that second pass.
+- **Gate, first run at `9fa36557`:** stopped in `make check` after 22 min: `candidate_diagnostics_spec_test` had one red case, `should_keep_ordinary_qualified_function_resolution_inside_fold_only_arrays`, since `aa134ef6` of step 4.0. `path_reaches` refused every private function of another module; the case reaches two behind the name of an enum. The suite was not in the list the lead runs per task. The rule now refuses a private function only where it would hide a binding's field or where the path starts with an undeclared name. The case contradicts MOD-4 of `spec/10-modules.md`: #378 asks for the ruling. A change to the front end is checked with every workspace suite from here on, without stopping at the first failure.
+- **Correctness review at `9fa36557`:** no difference in the emitted C: 2,184 new shapes on the host, 546 of them on every profile, 5,090 older audit probes on two. Two major findings, both regressions of the front-end commit `735608db`, which no reviewer had seen. A value that can hold neither a view nor a pointer now carries no owner, and a result that cannot hold a view hands none out (`returned_view_owners`). `evaluation_order_and_temporaries_impl_test` was red (6 of 46) and is green.
+- **Emission audit at `9fa36557`:** 1,938 generated programs, 5,730 comparisons, no difference from the conversion; 6,328 programs of the test suites, 279 programs of several modules and 70 random module graphs differ only where a front-end fix changed the answer. Its major finding is RV-451.
+- **Older defects found by it:** #380 (a silent wrong value in release builds: a null `static str?` field in a struct literal), #381 (a panic), #382, #383; #362 and #374 extended. #380 waits for the owner (AR-29).
+- **All suites at the first fix** (`cargo test --workspace --no-fail-fast`, 6,493 tests): red were the six cases of RV-451 and `should_accept_a_thousand_term_plus_chain`, which reached its 10 s limit under a load of 16 on 4 cores. That program takes the same CPU time on the baseline (3.08 s in a debug build, 0.35 s in a release build).

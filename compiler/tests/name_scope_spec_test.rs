@@ -232,6 +232,26 @@ fn should_initialize_a_module_that_an_initializer_names_beside_a_binding_or_by_a
     exits(&[("main.clo", same), ("zz.clo", zz)], 5);
     let literal = "module app;\nlet x: i32 = zz.V { n: 3 }.size();\nfunc main(): i32 { return x; }\n";
     exits(&[("main.clo", literal), ("zz.clo", zz)], 12);
+    // The type of a cast names its module like any written type.
+    let bytes = "let s: str = \"\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\";";
+    let zz = "module zz;\nlet k: i32 = one() + 3;\nfunc one(): i32 { return 1; }\nexport struct V { n: i32; }\n\
+              export func size(v: V): i32 { return (v.n == 0 ? 1 : 1) * k; }\n";
+    for value in ["unsafe (*raw zz.V(s.ptr)).size()", "((n: i32) => unsafe (*raw zz.V(s.ptr)).size())(1)"] {
+        let cast = format!("module app;\n{bytes}\nlet x: i32 = {value};\nfunc main(): i32 {{ return x; }}\n");
+        exits(&[("main.clo", &cast), ("zz.clo", zz)], 4);
+    }
+}
+
+/// A private function does not take the place of an enum member that the same
+/// dotted name means, also when the enum is imported.
+#[test]
+fn should_read_an_enum_member_beside_a_private_function_of_a_module_of_the_enum_name() {
+    let private = ("mode.clo", "module Mode;\nfunc low(): i32 { return 40; }\n");
+    let body = "let early: Mode = Mode.low;\nfunc main(): i32 { let m: Mode = Mode.low; switch (m) { case Mode.low: return i32(m) + i32(early); default: return 9; } }\n";
+    let local = format!("module app;\nenum Mode: i32 {{ low = 1, high }}\n{body}");
+    exits(&[("main.clo", &local), private], 2);
+    let imported = format!("module app;\nimport {{ Mode }} from lib;\n{body}");
+    exits(&[("main.clo", &imported), private, ("lib.clo", "module lib;\nexport enum Mode: i32 { low = 1, high }\n")], 2);
 }
 
 /// A private function or constant of a module is not what a binding's field of
@@ -249,6 +269,19 @@ fn should_ignore_private_declarations_of_a_module_of_the_binding_name_in_initial
             ("b.clo", "module b;\nconst k: i32 = 5;\nfunc g(s: str): i32 { return k; }\nexport func z(): i32 { return g(\"z\"); }\n"),
         ],
         34,
+    );
+    // A constant index folds the field's name, and the private constant would
+    // be past the end.
+    exits(
+        &[
+            (
+                "main.clo",
+                "module app;\nstruct V { k: i32; }\nlet b: V = V { k: 1 };\n\
+                 func main(): i32 { let xs: i32[3] = [7, 8, 9]; return xs[b.k]; }\n",
+            ),
+            ("b.clo", "module b;\nconst k: i32 = 5;\nexport func z(): i32 { return k; }\n"),
+        ],
+        8,
     );
 }
 
