@@ -257,7 +257,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Gate (5.3.2)** at `36b162b4`: every workspace suite (221 suites, 6,515 tests, no failure), the emission comparison (2,331 identical) and `make drop-helpers` in its three legs (5 suites under AddressSanitizer with the fuzzer smoke matrix, the hosted-amiga corpus, 31 runtime faults), all with no failure. The reviews are recorded below when they are done.
 - **Correctness review:** no critical or major finding. RV-501 (minor): the converted-file rule did not see `emitter.push(` in a closure; no file held one, and 6.2.5 deleted the rule. About 3,600 further programs compared identical. Two older debug-build panics, both correct C in a release build: #384 (the verifier rejects a bare `return` after a condition that consumed an owned temporary) and #385 (a pointee store whose literal arm has an owned array field).
 - **Memory review:** no finding in the phase. 41,497 probes, 22,799 accepted with identical C, 13,365 run under AddressSanitizer with an exact allocation count. Nine older defects, each reproduced by the lead with release builds: #389 and #390 (double frees in safe code), #391, #392, #393, #397, #394, #395, #396. v1.4.0 and v1.5.0 have all of them except the leak of #390 and #397, which came after v1.5.0: a bisection over 279 commits names `45e78a08` for the leak and `3f99b0f5` for #397, both of the ANF lowering. They stop for the owner (AR-29).
-- **Emission review:** no finding. 10,584 programs, among them those of 198 test suites, 720 generated ones and 1,454 with the changed shapes; every job gives the baseline's C, exit status and messages, where 58 programs that differ from `14535a6e` by older front-end fixes were compared with the phase start. Six older shapes fail the C build, each reproduced by the lead: #398 and #399 (regressions since v1.5.0), #400, and two on #150. They fail visibly, so they are held for phase 8 (AR-29).
+- **Emission review:** no finding. 10,585 programs, among them those of 198 test suites, 720 generated ones and 1,454 with the changed shapes; every job gives the baseline's C, exit status and messages, where 58 programs that differ from `14535a6e` by older front-end fixes were compared with the phase start. Six older shapes fail the C build, each reproduced by the lead: #398 and #399 (regressions since v1.5.0), #400, and two on #150. They fail visibly, so they are held for phase 8 (AR-29).
 - **Closed (5.3.2)** at `36b162b4`: gate and three reviews done, no open finding.
 
 ## Phase 6: program level
@@ -266,6 +266,16 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Program level (6.2.1 to 6.2.5):** every declaration, helper and function is an item. The compiler named each bridge as unused after 6.2.3, so 6.2.4 and 6.2.5 only delete. ST-05b, ST-31 and ST-35 pass when run with `--ignored`; their holds go with 6.3.2. The one listed difference (AR-44): `LONG (*pick(LONG))(LONG);` where the baseline wrote `LONG (*)(LONG) pick(LONG);`, which GCC rejects; no compared job holds such a declaration.
 - **A slip the comparison caught (6.2.2):** the release helper of an array of library handles was first written `struct Library * *__cl_p`; the stars touch in the baseline (`CType::attached`).
 - **Deep programs (6.3.1):** ST-07 stands in the specification suite and the fixture set. Three deferred blocks that return under 250 `if`s each nest 750 levels, build under `-Werror` and run. Six blocks, the size the plan names, do not finish on the baseline either: each block doubles the C (#386).
+- **Compile time and memory (6.3.2),** release builds measured in turn, twice, best run of each; the machine was shared, so CPU time counts. Files: `build/perf/g4/p6-*.json`, `p6w-*.json`.
+
+| | G4 baseline `8e3204e1` | phase 4 start `e2e5bf1f` | phase 6 end `b9effd61` |
+|---|---:|---:|---:|
+| CPU, sum of 30 workloads | 5,863 ms | 5,769 ms | 6,048 ms |
+| CPU, geometric mean against the baseline | 1 | 0.979 | 1.022 |
+| Peak memory, geometric mean against the baseline | 1 | 1.003 | 1.032 |
+| 512 wrappers, CPU / peak memory | 3,886 ms / 646,684 KB | 3,895 ms / 647,180 KB | 4,078 ms / 647,708 KB |
+
+  The forecast of phase 4, that phases 5 and 6 would win its 3.7 % back, was wrong. The examples and benchmarks take the same time as before (within 1.3 ms); the cost sits in generated programs with thousands of structs or statements (a ring of 5,000 structs: +71 ms, about 14 µs per struct), where each declaration is a tree before it is text. AR-26 sets no limit.
 
 ## Owner rulings of 2026-12-23
 
