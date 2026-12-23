@@ -29,6 +29,25 @@ new issue a minimal reproduction, the expected and observed behavior, and the
 affected files. Closing, reopening, or editing other people's issues still
 needs the owner's approval.
 
+## Destructive commands
+
+**Double-check every command that deletes or overwrites before running it**:
+`rm`, `mv` or `cp` onto an existing file, `find -delete`, `rsync --delete`,
+`git clean`, `git reset --hard`, `git checkout -- <path>`, `git restore`, and
+force pushes. A failed `cd` once made `rm -f *` run in the repository root and
+delete tracked files; git cannot bring back untracked or ignored ones.
+
+1. Name the exact target by an explicit path. Never run `rm` on a bare `*` or
+   `.`, or on a path built from a variable that may be empty (use
+   `"${VAR:?}"`).
+2. Never let the target depend on a `cd` that can fail: use `cd DIR || exit 1`,
+   or a full path and no `cd`.
+3. List the target first (`ls`, `git status --short --ignored`,
+   `git clean -n`) and check that it holds only files this work created.
+   Anything else needs the owner's approval.
+4. If something was deleted by mistake, stop, restore what git has, and tell
+   the owner at once what was lost or may be lost.
+
 ## Advisors
 
 `advise` (the `/advise [graphics|os]` command, or the plain word in chat)
