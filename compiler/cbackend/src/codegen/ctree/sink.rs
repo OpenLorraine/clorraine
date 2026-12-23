@@ -47,7 +47,7 @@ impl Sink {
     }
 
     /// Adds a statement to the innermost open list.
-    fn statement(&mut self, node: CStmt) {
+    pub(in crate::codegen) fn statement(&mut self, node: CStmt) {
         if self.discarding {
             return;
         }

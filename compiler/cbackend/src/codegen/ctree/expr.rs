@@ -11,7 +11,6 @@
 //! only from [`CExpr::group`], never from a precedence guess.
 
 use super::super::function::target_object_text;
-use super::super::render::float_literal;
 use super::ident::CIdent;
 use super::print;
 use super::ty::CType;
@@ -156,6 +155,9 @@ pub(super) enum ExprKind {
     Compound(CType, CExpr),
     /// A braced initializer list in its stored form.
     List(ListForm, Vec<CExpr>),
+    /// The finished text of an expression from an emitter part that builds no
+    /// nodes yet.
+    Verbatim(String),
 }
 
 /// A C expression.
@@ -227,7 +229,7 @@ impl CExpr {
     /// assert_eq!(print::expr(&CExpr::float(2.0), "f"), "2.0");
     /// ```
     pub fn float(value: f64) -> Self {
-        CExpr::node(ExprKind::Float(float_literal(value)), 1)
+        CExpr::node(ExprKind::Float(print::float_literal(value)), 1)
     }
 
     /// A program string literal, escaped for C with its quotes included.
@@ -480,6 +482,12 @@ impl CExpr {
             depth = depth.max(element.depth);
         }
         CExpr::node(ExprKind::List(form, elements), 1 + depth)
+    }
+
+    /// The finished text of an expression from a part of the emitter that
+    /// builds no nodes yet.
+    pub(in crate::codegen) fn verbatim(text: String) -> Self {
+        CExpr::node(ExprKind::Verbatim(text), 1)
     }
 
     /// The kind this expression holds, for the printer.

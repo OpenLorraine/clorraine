@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use clc_front::backend::ir::{self, Operation, Target, Statement, Value, ValueKind};
 use clc_front::backend::types::TyKind;
 
+use super::super::ctree::stmt::CStmt;
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{ArrayTarget};
@@ -83,9 +84,8 @@ impl<'a> Emitter<'a> {
                 // written once, through the unsigned form.
                 if let Some(update) = self.integer_update(value) {
                     self.emit_statement_line(span);
-                    let target_c = self.place(target);
-                    for statement in self.update_fill_statements(&target_c, &update) {
-                        self.push(&format!("    {statement}"));
+                    for assignment in self.update_fill(target, &update) {
+                        self.sink.statement(CStmt::expression(4, assignment));
                     }
                     return;
                 }

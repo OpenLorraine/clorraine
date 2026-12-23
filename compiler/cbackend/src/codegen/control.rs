@@ -28,6 +28,7 @@ use clc_front::backend::ir::{
     self, BlockId, BranchShape, LoopKind, Statement, Terminator, Value,
 };
 
+use super::ctree::print::bridge_text;
 use super::Emitter;
 
 /// The enclosing `break` and `continue` targets while a region is emitted.
@@ -561,7 +562,7 @@ impl<'a> Emitter<'a> {
                 // A value-position integer update keeps its unsigned
                 // read-once, write-once form inside the header.
                 Statement::Assign { target, value } => match self.integer_update(value) {
-                    Some(update) => Some(self.update_fill_expression(&self.place(target), &update)),
+                    Some(update) => Some(bridge_text(&self.update_fill_expression(target, &update))),
                     None => Some(format!("{} = {}", self.place(target), self.value(value))),
                 },
                 _ => None,

@@ -93,6 +93,22 @@ pub(crate) fn escape_c_string(bytes: &[u8]) -> String {
     text
 }
 
+/// Formats a float literal with a decimal point or an exponent.
+///
+/// # Example
+///
+/// ```ignore
+/// assert_eq!(float_literal(2.0), "2.0");
+/// ```
+pub(crate) fn float_literal(value: f64) -> String {
+    let text = format!("{value}");
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
 /// Rejects a root depth past [`MAX_NESTING`] with the fixed internal error.
 ///
 /// `owner` names the function or item the tree belongs to, so the message
@@ -119,6 +135,12 @@ pub fn expr(node: &CExpr, owner: &str) -> String {
     let mut printer = Printer::new();
     printer.expr(node);
     printer.out
+}
+
+/// The text of an expression, for a part of the emitter that builds no nodes
+/// yet.
+pub(in crate::codegen) fn bridge_text(node: &CExpr) -> String {
+    expr(node, "an expression")
 }
 
 /// Prints a type as an unnamed declarator: `i32 *`, `i32 (*)[3]`.

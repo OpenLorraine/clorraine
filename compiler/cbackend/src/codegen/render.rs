@@ -1,30 +1,41 @@
-//! Pure C rendering helpers for the expression emitter.
+//! Small pure pieces of the expression emitter.
 //!
-//! These functions turn small pieces of the typed IR into C text and carry no
-//! emitter state: index spellings, the wrapping of signed arithmetic, operator
-//! tokens, and float literals. C string escaping lives in the C tree printer
-//! and is re-exported here. They are split from the expression emitter so each
-//! file stays focused and within the project size limit.
+//! These functions turn parts of the typed IR into parts of the C tree and
+//! read no emitter state: indexed accesses, operator tokens, and the unsigned
+//! types signed arithmetic runs through.
 
 use clc_front::backend::ast::{BinaryOp, ScalarType};
 use clc_front::backend::types::{Ty, TyKind};
 
+use super::ctree::expr::{BinaryToken, CExpr};
+use super::ctree::ident::{CIdent, CTypeName};
+use super::ctree::print;
+use super::ctree::ty::CType;
 use super::types::scalar_c_type;
 
-/// The C text of an indexed access, spelling the pointer of a view.
+/// An indexed access into `base`, an object of type `ty`.
 ///
 /// A string view and a slice view are structs whose `ptr` field addresses the
 /// view's element; for a slice of rows that pointer already carries the row
 /// extents, so an indexed access yields a whole row. Any other base is array
 /// or pointer storage indexed directly.
+pub(super) fn indexed(ty: &Ty, base: CExpr, index: CExpr) -> CExpr {
+    let storage = match &ty.kind {
+        TyKind::Str | TyKind::StaticStr => view_pointer(base),
+        TyKind::Array { extents, .. } if extents.iter().any(Option::is_none) => view_pointer(base),
+        _ => base,
+    };
+    CExpr::index(storage, index)
+}
+
+/// The pointer member of a view: `(view).ptr`.
+pub(super) fn view_pointer(view: CExpr) -> CExpr {
+    CExpr::member(CExpr::group(view), CIdent::runtime("ptr"))
+}
+
+/// The text of [`indexed`], for a part of the emitter that builds no nodes.
 pub(super) fn index_text(ty: &Ty, base: &str, index: &str) -> String {
-    match &ty.kind {
-        TyKind::Str | TyKind::StaticStr => format!("({base}).ptr[{index}]"),
-        TyKind::Array { extents, .. } if extents.iter().any(Option::is_none) => {
-            format!("({base}).ptr[{index}]")
-        }
-        _ => format!("{base}[{index}]"),
-    }
+    print::expr(&indexed(ty, CExpr::verbatim(base.to_owned()), CExpr::verbatim(index.to_owned())), "an index")
 }
 
 /// The element one indexing step binds.
@@ -47,43 +58,47 @@ pub(super) fn unsigned_scalar(scalar: ScalarType) -> ScalarType {
     }
 }
 
-/// The C typedef of an unsigned scalar.
+/// The C type the arithmetic of `scalar` runs through: the unsigned type of the
+/// same width, or the scalar itself when it is not a signed integer.
+pub(super) fn unsigned_type(scalar: ScalarType) -> CType {
+    CType::name(CTypeName::builtin(scalar_c_type(unsigned_scalar(scalar))))
+}
+
+/// The C typedef of an unsigned scalar, for a part of the emitter that builds
+/// no nodes.
 pub(super) fn unsigned_c(scalar: ScalarType) -> &'static str {
     scalar_c_type(scalar)
 }
 
 /// The C token of a binary operator.
-pub(super) fn binary_token(op: BinaryOp) -> &'static str {
+pub(super) fn binary_token(op: BinaryOp) -> BinaryToken {
     match op {
-        BinaryOp::LogicalOr => "||",
-        BinaryOp::LogicalAnd => "&&",
-        BinaryOp::BitOr => "|",
-        BinaryOp::BitXor => "^",
-        BinaryOp::BitAnd => "&",
-        BinaryOp::Eq => "==",
-        BinaryOp::Ne => "!=",
-        BinaryOp::Lt => "<",
-        BinaryOp::Le => "<=",
-        BinaryOp::Gt => ">",
-        BinaryOp::Ge => ">=",
-        BinaryOp::Shl => "<<",
-        BinaryOp::Shr => ">>",
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Div => "/",
-        BinaryOp::Rem => "%",
+        BinaryOp::LogicalOr => BinaryToken::LogicalOr,
+        BinaryOp::LogicalAnd => BinaryToken::LogicalAnd,
+        BinaryOp::BitOr => BinaryToken::BitOr,
+        BinaryOp::BitXor => BinaryToken::BitXor,
+        BinaryOp::BitAnd => BinaryToken::BitAnd,
+        BinaryOp::Eq => BinaryToken::Equal,
+        BinaryOp::Ne => BinaryToken::NotEqual,
+        BinaryOp::Lt => BinaryToken::Less,
+        BinaryOp::Le => BinaryToken::LessEqual,
+        BinaryOp::Gt => BinaryToken::Greater,
+        BinaryOp::Ge => BinaryToken::GreaterEqual,
+        BinaryOp::Shl => BinaryToken::ShiftLeft,
+        BinaryOp::Shr => BinaryToken::ShiftRight,
+        BinaryOp::Add => BinaryToken::Add,
+        BinaryOp::Sub => BinaryToken::Subtract,
+        BinaryOp::Mul => BinaryToken::Multiply,
+        BinaryOp::Div => BinaryToken::Divide,
+        BinaryOp::Rem => BinaryToken::Remainder,
     }
 }
 
-/// Formats a float literal with a decimal point.
-pub(super) fn float_literal(value: f64) -> String {
-    let text = format!("{value}");
-    if text.contains('.') || text.contains('e') || text.contains('E') {
-        text
-    } else {
-        format!("{text}.0")
-    }
+/// The text of `(left op right)`, for a part of the emitter that builds no
+/// nodes.
+pub(super) fn binary_text(op: BinaryOp, left: String, right: String) -> String {
+    let whole = CExpr::binary(binary_token(op), CExpr::verbatim(left), CExpr::verbatim(right));
+    print::expr(&CExpr::group(whole), "an operator")
 }
 
-pub(super) use super::ctree::print::escape_c_string;
+pub(super) use super::ctree::print::{escape_c_string, float_literal};

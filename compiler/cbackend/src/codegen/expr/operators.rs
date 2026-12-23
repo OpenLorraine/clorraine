@@ -4,7 +4,7 @@ use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
 use clc_front::backend::ir::{self, Value, ValueKind};
 use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
-use super::super::render::{binary_token, unsigned_c, unsigned_scalar};
+use super::super::render::{binary_text, unsigned_c, unsigned_scalar};
 use super::super::types::{c_type, is_struct_view, scalar_of, zero_view_helper};
 use super::super::Emitter;
 
@@ -408,6 +408,6 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        format!("({left_c} {} {right_c})", binary_token(op))
+        binary_text(op, left_c, right_c)
     }
 }

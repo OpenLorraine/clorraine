@@ -2,7 +2,7 @@
 //!
 //! The ownership pass stores a value-position `++`/`--` on an integer place
 //! into a fresh compiler temporary, and the consumer reads that temporary.
-//! This module renders the store. The arithmetic runs through the unsigned
+//! This module builds the store. The arithmetic runs through the unsigned
 //! type of the same width, exactly like `+` and `-` do: signed overflow is
 //! undefined in C, while the language defines `++` at the limit as a
 //! two's-complement wrap, and the host and vbcc builds pass no `-fwrapv`.
@@ -24,17 +24,20 @@
 //! ```
 
 use clc_front::backend::ast::{ScalarType, UnaryOp};
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty};
+use clc_front::backend::ir::{Place, Value, ValueKind};
+use clc_front::backend::types::{scalar_bits, Ty};
 
-use super::render::{unsigned_c, unsigned_scalar};
-use super::types::{c_type, scalar_of};
+use super::ctree::expr::{BinaryToken, CExpr};
+use super::ctree::ident::CTypeName;
+use super::ctree::ty::CType;
+use super::render::unsigned_type;
+use super::types::{scalar_of, value_type};
 use super::Emitter;
 
 /// An integer update that the emitter stores into a temporary.
 ///
 /// `place` is the updated operand (a local, a global, a member, an element,
-/// or a raw dereference); its C spelling is read and written once.
+/// or a raw dereference); it is read and written once.
 pub(super) struct IntegerUpdate<'v> {
     /// One of the four update operators.
     pub(super) op: UnaryOp,
@@ -76,49 +79,40 @@ impl<'a> Emitter<'a> {
     }
 
     /// The two C assignments that perform `update` and leave its result in
-    /// `temp`, without terminators.
+    /// `target`.
     ///
-    /// `place_c` is the place's C spelling; it appears once as a read and
-    /// once as a write target. The successor is computed in `unsigned int`
-    /// for a type narrower than 32 bits — the same-width unsigned type would
-    /// promote back to `int` — and in the same-width unsigned type otherwise,
-    /// then cast back to the place's type.
-    fn update_assignments(&self, temp: &str, update: &IntegerUpdate<'_>, place_c: &str) -> [String; 2] {
-        let ty_c = c_type(&update.ty, self.types);
+    /// The place appears once as a read and once as a write target. The
+    /// successor is computed in `unsigned int` for a type narrower than 32
+    /// bits (the same-width unsigned type would promote back to `int`) and in
+    /// the same-width unsigned type otherwise, then cast back to the place's
+    /// type.
+    pub(super) fn update_fill(&self, target: &Place, update: &IntegerUpdate<'_>) -> [CExpr; 2] {
+        let result = CExpr::verbatim(self.place(target));
+        let place = CExpr::verbatim(self.value(update.place));
         let unsigned = if scalar_bits(update.scalar) < 32 {
-            "unsigned int"
-        } else if is_signed_scalar(update.scalar) {
-            unsigned_c(unsigned_scalar(update.scalar))
+            CType::name(CTypeName::builtin("unsigned int"))
         } else {
-            unsigned_c(update.scalar)
+            unsigned_type(update.scalar)
         };
         let step = match update.op {
-            UnaryOp::PreIncrement | UnaryOp::PostIncrement => "+",
-            _ => "-",
+            UnaryOp::PreIncrement | UnaryOp::PostIncrement => BinaryToken::Add,
+            _ => BinaryToken::Subtract,
         };
-        let successor = |source: &str| format!("({ty_c})(({unsigned}){source} {step} ({unsigned})1)");
+        let successor = |source: CExpr| {
+            let one = CExpr::cast(unsigned.clone(), CExpr::integer(1));
+            let sum = CExpr::binary(step, CExpr::cast(unsigned.clone(), source), one);
+            CExpr::cast(value_type(&update.ty, self.types), CExpr::group(sum))
+        };
         match update.op {
             UnaryOp::PostIncrement | UnaryOp::PostDecrement => [
-                format!("{temp} = {place_c}"),
-                format!("{place_c} = {}", successor(temp)),
+                CExpr::assign(result.clone(), place.clone()),
+                CExpr::assign(place, successor(result)),
             ],
             _ => [
-                format!("{temp} = {}", successor(place_c)),
-                format!("{place_c} = {temp}"),
+                CExpr::assign(result.clone(), successor(place.clone())),
+                CExpr::assign(place, result),
             ],
         }
-    }
-
-    /// The C statements that perform `update` and leave its result in `temp`.
-    ///
-    /// Each statement ends with `;` and carries no indentation, so a caller
-    /// at any nesting depth adds its own.
-    pub(super) fn update_fill_statements(&self, temp: &str, update: &IntegerUpdate<'_>) -> Vec<String> {
-        let place_c = self.value(update.place);
-        self.update_assignments(temp, update, &place_c)
-            .into_iter()
-            .map(|assignment| format!("{assignment};"))
-            .collect()
     }
 
     /// The same update as one parenthesized comma expression.
@@ -126,10 +120,9 @@ impl<'a> Emitter<'a> {
     /// A conditionally evaluated operand (a short-circuit right side or a
     /// `?:` arm) and a C `for` header carry their effects as expressions.
     /// The expression's own value is not meant to be used: the consumer
-    /// reads `temp`, which holds the result once the expression has run.
-    pub(super) fn update_fill_expression(&self, temp: &str, update: &IntegerUpdate<'_>) -> String {
-        let place_c = self.value(update.place);
-        let [first, second] = self.update_assignments(temp, update, &place_c);
-        format!("({first}, {second})")
+    /// reads `target`, which holds the result once the expression has run.
+    pub(super) fn update_fill_expression(&self, target: &Place, update: &IntegerUpdate<'_>) -> CExpr {
+        let [first, second] = self.update_fill(target, update);
+        CExpr::group(CExpr::comma(first, second))
     }
 }
