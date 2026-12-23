@@ -109,7 +109,6 @@ fn should_name_text_built_outside_the_printer() {
 
 /// The backend writes C text in the printer and in no other place.
 #[test]
-#[ignore = "needs every file of the emitter to build nodes"]
 fn should_build_c_text_in_the_printer_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(BACKEND_SOURCES);
     let mut found = Vec::new();
@@ -134,7 +133,6 @@ fn should_read_identifiers_from_code_only() {
 /// No node carries finished C text and nothing turns a node back into text
 /// for another emitter function.
 #[test]
-#[ignore = "needs every file of the emitter to build nodes"]
 fn should_have_no_bridge_between_text_and_tree() {
     let mut bridges = Vec::new();
     for (path, text) in backend_files() {

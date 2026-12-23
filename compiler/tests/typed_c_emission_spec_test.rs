@@ -1244,7 +1244,6 @@ const FORCE_C_NESTING: &str = "CLORRAINE_FORCE_C_NESTING";
 /// internal error, which names the function, and writes no file. The first
 /// function of every unit is the prelude's `cl_str`.
 #[test]
-#[ignore = "needs the debug fault that lowers the printer's bound"]
 fn should_stop_at_the_nesting_bound_and_write_no_c() {
     let case = Case::new("nesting-bound", "module m;\nfunc main(): i32 { return 0; }\n");
     let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
