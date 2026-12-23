@@ -52,7 +52,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Verification
 
-> **Task verify** (AR-43): the workspace builds without warnings, the suites that read or pin what the task changes pass, and from phase 2 on the phase's **Emission** line holds. The **Verify (gate)** command of a phase runs in full at the phase end.
+> **Task verify** (AR-43): the workspace builds without warnings, the suites that read or pin what the task changes pass, and from phase 2 on the phase's **Emission** line holds. The **Verify (gate)** command of a phase runs in full at the phase end. **Phases 4 to 7** close without `make gate` (AR-54): their C is byte-identical, so its sanitizer and Amiga legs would run the same C again. A phase that changes an ownership rule adds `make asan`. Phase 8 runs the full gate, phase 9 `make verify`.
 
 ---
 
@@ -238,7 +238,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 4.3.2 Measure compiler time and memory; run the phase gate and review; judge `expr.rs` again — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
-**Verify (gate)**: `make gate BASE=<phase 4 baseline>`
+**Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54); `make asan` once, because Step 4.0 changed ownership rules
 
 ---
 
@@ -278,7 +278,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 5.3.2 Repeat 5.1.3 with `same_c`, `same_object` and `names_object` forced each way; run the phase gate, `make drop-helpers` and review — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
-**Verify (gate)**: `make gate BASE=<phase 5 baseline>`
+**Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54)
 
 ---
 
@@ -315,7 +315,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 6.3.2 Lift the holds of ST-05b, ST-31 and ST-35; measure time and memory; add the bound to both known-limitations pages; run the phase gate and review — `05-findings.md`, `docs/`, `site/`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
-**Verify (gate)**: `make gate BASE=<phase 6 baseline>`
+**Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54)
 
 ---
 
@@ -355,7 +355,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 7.3.2 Run the phase gate, `make dist-check` and the Windows cross check; review; judge the moved files — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
-**Verify (gate)**: `make gate BASE=<phase 7 baseline>`
+**Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54)
 
 ---
 

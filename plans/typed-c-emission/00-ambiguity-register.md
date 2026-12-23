@@ -1,6 +1,6 @@
 # Ambiguity Register: Typed C emission and `clc-ir` (G4, RD-04)
 
-> **Status**: ✅ GATE PASSED — all 48 items resolved (6 owner rulings, 38 delegated technical decisions, 4 project rules); AR-43 to AR-48 were added during execution
+> **Status**: ✅ GATE PASSED — all 48 items resolved (6 owner rulings, 38 delegated technical decisions, 4 project rules); AR-43 to AR-54 were added during execution
 > **Mode**: auto-design (`ad-20261222-rd04`) · **Policy version**: 1 · **Scope**: strict
 > **Last Updated**: 2026-12-22, amended by the [preflight](00-preflight-report.md) (PF references in the rows)
 > **CodeOps Artifact Schema**: 1
@@ -62,6 +62,7 @@
 | AR-51 | Stakeholder (runtime) | #367: does a module that only a lambda in an initializer names have to be initialized first? MOD-21 and MOD-22 can be read either way | Yes. `spec/10-modules.md` section 6 says so. Two modules whose stored lambdas name each other become an `E11100` cycle. Inside one module a lambda orders nothing (#377), because a binding may call itself | Owner, 2026-12-23 | ✅ Resolved |
 | AR-52 | Scope (runtime) | #370 to #373, older memory and ownership defects found by the reviews of Step 4.0 | They go to the correctness batch after this plan (T-15) and are documented until then | Owner, 2026-12-23 | ✅ Resolved |
 | AR-53 | Stakeholder (runtime) | #380 is an older silent wrong value found by the phase 4 emission audit (AR-29): a null `static str?` field in a struct literal shifts the fields after it in release builds | Fixed now, before the phase 4 gate runs again, with a specification test. In the expression form every field takes the store form of its declared type, as array elements do; in the field-by-field form only a view field does, because typing null handles there belongs to S4 and would change the comparison set now. That set emits the same C, so the emission baseline stays `14535a6e` | Owner, 2026-12-23 | ✅ Resolved |
+| AR-54 | Testing (runtime) | `make gate` took 51 to 84 minutes per phase; in phases 4 to 7 the emitted C is byte-identical, so most of it runs the same C again (narrows AR-43) | A small fix: affected suites and the emission comparison. A front-end fix: also every workspace suite once before the phase closes. The end of phases 4 to 7: every workspace suite and the emission comparison, plus `make asan` when the phase changed an ownership rule. The end of phase 8: the full gate. Phase 9: `make verify`. Accepted risk: a defect that only the Amiga or a sanitizer shows, in a program outside the comparison set, is found in phase 8 | Owner, 2026-12-23 | ✅ Resolved |
 
 ## Coverage Map
 
