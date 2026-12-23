@@ -163,3 +163,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Kept out:** a qualified member of an enum name that two modules declare stays unresolved and fails the C build, because half a fix of #148 would let one module disagree with itself (AR-40).
 - **Listed difference:** only `14535a6e` changes the C of the comparison set: 18 of 2,322 jobs, in the fixtures `ffi_aliased_enum` (`Tint.green` becomes `(2)`) and `import_aliases` (`State.on` becomes `(1)`). Neither built before. **The emission baseline is `14535a6e` from here on** (AR-50).
 - **Shared rules:** five copies of the module-path rule and two of the module order are one function each in `init_graph.rs`; the typing rules left the type vocabulary (`types/rules.rs`), a pure move.
+
+## Phase 4: types and expressions converted
+
+- **Held (4.1.1):** ST-35 (`typed_c_source_spec_test.rs`). No bridge exists yet, so it would pass today; the first bridge of 4.2.1 turns it red, and its red run is recorded there.
+- **Converted-file rule (4.1.2):** `typed_c_conversion_impl_test.rs` with an empty list. Its second test gives the rule one misplaced bridge of each kind and one inside `ctree`, and it reports exactly the first two.

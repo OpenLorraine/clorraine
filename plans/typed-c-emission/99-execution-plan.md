@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 02:18
-> **Progress**: 39/99 tasks (39%)
+> **Last Updated**: 2026-12-23 02:24
+> **Progress**: 41/99 tasks (41%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -214,8 +214,8 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-03 §1 · AR-14
 **Objective**: Hold the bridges
 
-- [ ] 4.1.1 [spec-author] Write ST-35, held; it turns red when 4.2.1 adds the bridges — `compiler/tests/typed_c_source_spec_test.rs`
-- [ ] 4.1.2 Add the converted-file rule with an empty list; record it red on a deliberate misplaced bridge — `compiler/tests/typed_c_emission_impl_test.rs`, `05-findings.md`
+- [x] 4.1.1 [spec-author] Write ST-35, held; it turns red when 4.2.1 adds the bridges — `compiler/tests/typed_c_source_spec_test.rs` ✅ (completed: 2026-12-23 02:24)
+- [x] 4.1.2 Add the converted-file rule with an empty list; record it red on a deliberate misplaced bridge — `compiler/tests/typed_c_conversion_impl_test.rs`, `05-findings.md` ✅ (completed: 2026-12-23 02:24)
 
 ### Step 4.2: Implementation
 
