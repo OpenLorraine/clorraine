@@ -1,10 +1,10 @@
 //! Where the emitter puts the C it writes.
 //!
-//! The unit is one text that grows from the top. File-scope lines and items
-//! are appended to it as they come. The statements of a function body are
-//! collected as nodes first and printed together, because the printer keeps
-//! one memory of the last source line per body. A planning walk runs the same
-//! emitter code while the sink keeps nothing.
+//! The unit is one text that grows from the top: each file-scope item is
+//! printed as it comes and its nodes are dropped. The statements of a function
+//! body are collected in lists first and become a part of their item, because
+//! the printer keeps one memory of the last source line per body. A planning
+//! walk runs the same emitter code while the sink keeps nothing.
 
 use super::item::CItem;
 use super::print;
@@ -22,20 +22,6 @@ pub(in crate::codegen) struct Sink {
 }
 
 impl Sink {
-    /// Adds one finished line of C, without its newline: a statement of the
-    /// innermost open list, or a line of the unit.
-    pub(in crate::codegen) fn text_line(&mut self, line: &str) {
-        if self.discarding {
-            return;
-        }
-        if self.lists.is_empty() {
-            self.out.push_str(line);
-            self.out.push('\n');
-        } else {
-            self.statement(CStmt::verbatim(line.to_owned()));
-        }
-    }
-
     /// Adds a `#line` node: a statement of the innermost open list, or a line
     /// of the unit.
     pub(in crate::codegen) fn line(&mut self, node: LineNode) {
@@ -82,15 +68,6 @@ impl Sink {
         self.lists.pop().unwrap_or_else(|| panic!("internal compiler error: no C statement list is open"))
     }
 
-    /// Closes the innermost list and prints it as one function body, or as a
-    /// part of one with its own memory of the last source line.
-    pub(in crate::codegen) fn print_list(&mut self, owner: &str) {
-        let list = self.close_list();
-        if !self.discarding {
-            print::append_statements(&mut self.out, &list, owner);
-        }
-    }
-
     /// Starts or ends a planning walk, whose C is not kept.
     pub(in crate::codegen) fn discard(&mut self, on: bool) {
         self.discarding = on;
@@ -118,43 +95,33 @@ mod tests {
         LineNode::Statement(Line::new("main.clo", number))
     }
 
-    #[test]
-    fn should_print_unit_lines_at_once_and_a_body_when_it_closes() {
-        let mut sink = Sink::default();
-        sink.line(LineNode::Item(Line::new("main.clo", 1)));
-        sink.text_line("void f(void)");
-        sink.text_line("{");
-        sink.open_list();
-        sink.line(at(2));
-        sink.text_line("    a();");
-        sink.line(at(2));
-        sink.text_line("    b();");
-        sink.print_list("f");
-        sink.text_line("}");
-        assert_eq!(sink.finish(), "#line 1 \"main.clo\"\nvoid f(void)\n{\n#line 2 \"main.clo\"\n    a();\n    b();\n}\n");
+    /// A `break;` at `indent` columns.
+    fn leave(indent: usize) -> CStmt {
+        CStmt::break_loop(indent)
     }
 
     #[test]
-    fn should_forget_the_last_line_between_two_bodies() {
+    fn should_print_an_item_at_once_and_a_line_where_it_belongs() {
         let mut sink = Sink::default();
-        for _ in 0..2 {
-            sink.open_list();
-            sink.line(at(4));
-            sink.print_list("f");
-        }
-        assert_eq!(sink.finish(), "#line 4 \"main.clo\"\n#line 4 \"main.clo\"\n");
+        sink.line(LineNode::Item(Line::new("main.clo", 1)));
+        sink.item(&CItem::comment("before"));
+        sink.open_list();
+        sink.line(at(2));
+        sink.statement(leave(4));
+        assert_eq!(print::statements(&sink.close_list(), "f"), "#line 2 \"main.clo\"\n    break;\n");
+        assert_eq!(sink.finish(), "#line 1 \"main.clo\"\n/* before */\n");
     }
 
     #[test]
     fn should_give_a_nested_list_to_its_opener() {
         let mut sink = Sink::default();
         sink.open_list();
-        sink.text_line("outer;");
+        sink.statement(leave(4));
         sink.open_list();
-        sink.text_line("inner;");
-        assert_eq!(print::statements(&sink.close_list(), "f"), "inner;\n");
-        sink.print_list("f");
-        assert_eq!(sink.finish(), "outer;\n");
+        sink.statement(leave(8));
+        assert_eq!(print::statements(&sink.close_list(), "f"), "        break;\n");
+        assert_eq!(print::statements(&sink.close_list(), "f"), "    break;\n");
+        assert_eq!(sink.finish(), "");
     }
 
     #[test]
@@ -162,15 +129,14 @@ mod tests {
         let mut sink = Sink::default();
         sink.discard(true);
         assert!(sink.is_discarding());
-        sink.text_line("line");
         sink.item(&CItem::blank());
         sink.open_list();
         sink.line(at(1));
-        sink.text_line("statement;");
-        sink.print_list("f");
+        sink.statement(leave(4));
+        assert!(sink.close_list().is_empty());
         sink.discard(false);
-        sink.text_line("kept");
-        assert_eq!(sink.finish(), "kept\n");
+        sink.item(&CItem::comment("kept"));
+        assert_eq!(sink.finish(), "/* kept */\n");
     }
 
     #[test]

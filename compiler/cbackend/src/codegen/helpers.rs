@@ -21,11 +21,6 @@ use super::types;
 impl<'a> Emitter<'a> {
     // -- shared helpers ------------------------------------------------------
 
-    /// Writes one line of C.
-    pub(crate) fn push(&mut self, line: &str) {
-        self.sink.text_line(line);
-    }
-
     /// Writes a file-scope item.
     pub(super) fn item(&mut self, node: &CItem) {
         self.sink.item(node);
@@ -205,17 +200,6 @@ impl<'a> Emitter<'a> {
     pub(crate) fn emit_statement_line(&mut self, span: Span) {
         let line = self.source_line(span.file, span.start as usize);
         self.sink.line(LineNode::Statement(line));
-    }
-
-    /// Prints the open statement list as the body of the current function.
-    pub(crate) fn print_body(&mut self) {
-        let owner = self.body_owner();
-        self.sink.print_list(owner);
-    }
-
-    /// What the C being written belongs to, for the printer's errors.
-    pub(crate) fn body_owner(&self) -> &'a str {
-        self.function.map(|function| function.name.as_str()).unwrap_or("a function body")
     }
 
     /// Writes the `#line` directive of the hook support a capturing hook

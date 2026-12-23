@@ -13,16 +13,23 @@ use clc_front::backend::{Lowered, Reports};
 use super::ctree::expr::CExpr;
 use super::ctree::ident::CIdent;
 use super::ctree::print;
+use super::ctree::ty::CDeclarator;
 use super::Emitter;
 
 /// The C type of `ty`.
 pub fn c_type(ty: &Ty) -> String {
-    super::types::c_type(ty, UNPLANNED)
+    print::ty(&super::types::value_type(ty, UNPLANNED), "a type")
 }
 
-/// The C declaration of `name` with type `ty`.
+/// The C declaration of `name` with type `ty`; an empty name gives the
+/// unnamed type.
 pub fn declarator(ty: &Ty, name: &str) -> String {
-    super::types::declarator(ty, name, UNPLANNED)
+    let ctype = super::types::declared_type(ty, UNPLANNED);
+    let declared = match name {
+        "" => CDeclarator::unnamed(ctype),
+        name => CDeclarator::named(ctype, CIdent::generated(name, |_| false)),
+    };
+    print::declarator(&declared, "a type")
 }
 
 /// The forms of a program that lends no struct in place: these helpers spell

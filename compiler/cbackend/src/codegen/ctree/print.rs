@@ -185,23 +185,12 @@ pub fn declarator(node: &CDeclarator, _owner: &str) -> String {
 /// assert_eq!(statements(&[statement], "f"), "    return 0;\n");
 /// ```
 pub fn statements(nodes: &[CStmt], owner: &str) -> String {
-    let mut out = String::new();
-    append_statements(&mut out, nodes, owner);
-    out
-}
-
-/// Prints `nodes` as [`statements`] does, at the end of `out`.
-pub(super) fn append_statements(out: &mut String, nodes: &[CStmt], owner: &str) {
-    let mut depth = 0;
-    for node in nodes {
-        depth = depth.max(node.depth());
-    }
-    check_bound(depth, owner);
-    let mut printer = Printer::at_the_end_of(out);
+    check_bound(nodes.iter().map(CStmt::depth).max().unwrap_or(0), owner);
+    let mut printer = Printer::new();
     for node in nodes {
         printer.stmt(node);
     }
-    *out = printer.out;
+    printer.out
 }
 
 /// Prints one file-scope item.

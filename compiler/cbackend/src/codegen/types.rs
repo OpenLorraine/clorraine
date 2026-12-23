@@ -14,7 +14,6 @@ use clc_front::backend::ir::{ParameterForm, ParameterForms};
 use clc_front::backend::types::{contains_param, type_component, FuncTy, Ty, TyKind};
 
 use super::ctree::ident::{CIdent, CTypeName, Helper};
-use super::ctree::print;
 use super::ctree::ty::{CDeclarator, CType};
 
 pub(super) use clc_front::backend::types::{type_key, view_element};
@@ -249,26 +248,6 @@ pub(super) fn function_type(returns: &Ty, mut params: Vec<CDeclarator>, table: S
     }
     CType::function(value_type(returns, table), params)
 }
-
-/// The text of [`value_type`], for a part of the emitter that builds no nodes.
-pub(super) fn c_type(ty: &Ty, table: Spelling<'_>) -> String {
-    print::ty(&value_type(ty, table), OWNER)
-}
-
-/// The text of a declaration of `name` with type `ty`, for a part of the
-/// emitter that builds no nodes; an empty name gives the unnamed type.
-pub(super) fn declarator(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
-    let ctype = declared_type(ty, table);
-    let declared = if name.is_empty() {
-        CDeclarator::unnamed(ctype)
-    } else {
-        CDeclarator::named(ctype, CIdent::verbatim(name))
-    };
-    print::declarator(&declared, OWNER)
-}
-
-/// What a type is called in the printer's errors.
-const OWNER: &str = "a type";
 
 /// The C type of a handle: its contract ABI type, or an opaque `Cl<Name>`.
 fn handle_type(name: &str) -> CType {

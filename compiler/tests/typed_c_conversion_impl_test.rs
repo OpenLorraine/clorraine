@@ -24,8 +24,6 @@ const TREE: &str = "ctree";
 /// converted yet. The list only shrinks.
 const TEXT_ENTRIES: &[(&str, &str)] = &[
     ("program/declarations.rs", "ffi_c_type"),
-    ("types.rs", "c_type"),
-    ("types.rs", "declarator"),
 ];
 
 /// The name of the function a source line defines, if it starts one.

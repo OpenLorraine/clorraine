@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 18:00
-> **Progress**: 65/99 tasks (66%)
+> **Last Updated**: 2026-12-23 18:22
+> **Progress**: 66/99 tasks (67%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -303,7 +303,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 6.2.1 Bodies, initializers, constant arrays — `codegen/function/entry.rs`, `codegen/program/{init_functions,constant_arrays}.rs` ✅ (completed: 2026-12-23 17:27)
 - [x] 6.2.2 Typedefs, struct units, declarations; an `ffi` function returning a function pointer prints a valid prototype (AR-44), with a test — `codegen/program/{typedefs,struct_units,declarations}.rs` ✅ (completed: 2026-12-23 17:48)
 - [x] 6.2.3 Drop and box helpers, hooks, entry stub — `codegen/program.rs`, `codegen/program/bodies.rs` ✅ (completed: 2026-12-23 18:00)
-- [ ] 6.2.4 The run order, runtime text items, print-and-drop per function — `codegen/setup.rs`, `codegen/test_support.rs`
+- [x] 6.2.4 The run order, runtime text items, print-and-drop per function — `codegen/setup.rs`, `codegen/test_support.rs` ✅ (completed: 2026-12-23 18:22)
 - [ ] 6.2.5 Delete the bridges, the converted-file rule and the unchecked print form; add the debug fault for the bound — `codegen/ctree/*`, `compiler/src/driver.rs`, `compiler/tests/typed_c_emission_impl_test.rs`
 
 ### Step 6.3: Implementation tests and hardening
