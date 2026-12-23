@@ -1236,3 +1236,27 @@ fn should_report_every_name_clash_in_order_and_write_no_c() {
         assert!(!case.scratch.path().join("clash.c").exists(), "{form:?}: a C file was written");
     }
 }
+
+/// The variable that lowers the printer's nesting bound in a debug build.
+const FORCE_C_NESTING: &str = "CLORRAINE_FORCE_C_NESTING";
+
+/// C nested deeper than the printer's bound stops the compiler with its
+/// internal error, which names the function, and writes no file. The first
+/// function of every unit is the prelude's `cl_str`.
+#[test]
+#[ignore = "needs the debug fault that lowers the printer's bound"]
+fn should_stop_at_the_nesting_bound_and_write_no_c() {
+    let case = Case::new("nesting-bound", "module m;\nfunc main(): i32 { return 0; }\n");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_clc"));
+    command.args(["--profile", "host", "-o", "bound.c"]).args(&case.sources).env(FORCE_C_NESTING, "1");
+    let stopped = run_bounded(case.tag, &mut command, case.scratch.path(), COMPILER_TIMEOUT);
+    let stderr = text(&stopped.stderr);
+    assert!(
+        stderr.contains("internal compiler error: C printer: nesting deeper than 1 levels in cl_str\n"),
+        "standard error:\n{}",
+        excerpt(&stderr)
+    );
+    assert_eq!(stopped.status.code(), Some(101), "exit status; stderr:\n{}", excerpt(&stderr));
+    assert!(!case.scratch.path().join("bound.c").exists(), "a C file was written");
+    case.emit("host", "bound.c");
+}

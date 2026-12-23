@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 17:01
-> **Progress**: 60/99 tasks (61%)
+> **Last Updated**: 2026-12-23 17:16
+> **Progress**: 62/99 tasks (63%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -292,8 +292,8 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-03 §4 · RD-04 AC2
 **Objective**: Specify the end state
 
-- [ ] 6.1.1 [spec-author] Write ST-31 and ST-05b, held — `compiler/tests/typed_c_source_spec_test.rs`, `compiler/tests/typed_c_emission_spec_test.rs`
-- [ ] 6.1.2 Run them and ST-35, and record red — `05-findings.md`
+- [x] 6.1.1 [spec-author] Write ST-31 and ST-05b, held — `compiler/tests/typed_c_source_spec_test.rs`, `compiler/tests/typed_c_emission_spec_test.rs` ✅ (completed: 2026-12-23 17:16)
+- [x] 6.1.2 Run them and ST-35, and record red — `05-findings.md` ✅ (completed: 2026-12-23 17:16)
 
 ### Step 6.2: Implementation
 
