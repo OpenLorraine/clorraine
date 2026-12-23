@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 18:59
-> **Progress**: 68/99 tasks (69%)
+> **Last Updated**: 2026-12-23 21:36
+> **Progress**: 69/99 tasks (70%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -275,7 +275,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Checkpoint
 
 - [x] 5.3.1 Test label, ladder and defer-copy layout forms — `compiler/tests/typed_c_emission_impl_test.rs` ✅ (completed: 2026-12-23 17:01)
-- [ ] 5.3.2 Repeat 5.1.3 with `same_c`, `same_object` and `names_object` forced each way; run the phase gate, `make drop-helpers` and review — `05-findings.md`
+- [x] 5.3.2 Repeat 5.1.3 with `same_c`, `same_object` and `names_object` forced each way; run the phase gate, `make drop-helpers` and review — `05-findings.md` ✅ (completed: 2026-12-23 21:36)
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
 **Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54)
@@ -284,7 +284,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 6: Program level converted, bridges removed
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: commit `36b162b4`, the end of phase 5
 > **Reasoning**: high — finishes the tree and turns the bound on
 
 ### Step 6.1: Specification tests

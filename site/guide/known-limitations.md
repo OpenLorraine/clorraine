@@ -321,7 +321,10 @@ Examples include:
 - These are accepted but fail the C build: modules named `a.b` and `a_b` in
   one program (issue #362), a callable field of a binding whose name a module
   shares when that module exports a value of the field's name (issue #368),
-  and a function imported under the name of an `Array` method (issue #369).
+  a function imported under the name of an `Array` method (issue #369), a
+  growable array of owned values stored into an element chosen at run time
+  (issue #398), and a generic call as a statement whose result is a fixed array
+  (issue #400).
 - A store to a field of a slice element whose index has a side effect
   (`ds[next()].n = 4;`) stops the compiler; put the index in a local first
   (issue #381).
