@@ -4,6 +4,8 @@
 use clc_front::backend::ir::Value;
 use clc_front::backend::types::Ty;
 
+use super::super::ctree::expr::CExpr;
+use super::super::render::address_of;
 use super::super::{Emitter, TakeCapture};
 impl<'a> Emitter<'a> {
     /// Emits an owned conditional store through one branch per arm.
@@ -15,7 +17,7 @@ impl<'a> Emitter<'a> {
     /// emptied, so the destination owns exactly one value.
     pub(in crate::codegen) fn emit_planned_conditional_assign(
         &mut self,
-        target_c: &str,
+        target_c: &CExpr,
         ty: &Ty,
         condition: &Value,
         then_value: &Value,
@@ -39,12 +41,12 @@ impl<'a> Emitter<'a> {
     /// through the same rule, so the arm that runs is the only one evaluated.
     pub(in crate::codegen) fn emit_planned_conditional_store(
         &mut self,
-        target_c: &str,
+        target_c: &CExpr,
         ty: &Ty,
         condition: &Value,
         then_value: &Value,
         else_value: &Value,
-        save: Option<&str>,
+        save: Option<&CExpr>,
         element_target: bool,
     ) {
         // A raw-deref `take` in the condition or either arm may consume the
@@ -58,9 +60,9 @@ impl<'a> Emitter<'a> {
             let owns = self.planned_only(planned_capture);
             owns.then(|| TakeCapture {
                 flag: self.unique_local("__cl_take_alias"),
-                address: format!("&({target_c})"),
-                save_base: format!("&({save})"),
-                save_bytes: format!("sizeof({save})"),
+                address: address_of(target_c.clone()),
+                save_base: address_of(save.clone()),
+                save_bytes: CExpr::size_of(save.clone()),
                 offset: self.unique_local("__cl_take_off"),
                 length: self.unique_local("__cl_take_len"),
             })
@@ -77,7 +79,7 @@ impl<'a> Emitter<'a> {
             live_captures.push(capture);
         }
         let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         if has_capture {
             // The condition is evaluated once into a local so the alias range
             // is settled before the branches: the consumed subrange of the

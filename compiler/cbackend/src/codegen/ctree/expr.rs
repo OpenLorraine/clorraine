@@ -155,9 +155,6 @@ pub(super) enum ExprKind {
     Compound(CType, CExpr),
     /// A braced initializer list in its stored form.
     List(ListForm, Vec<CExpr>),
-    /// The finished text of an expression from an emitter part that builds no
-    /// nodes yet.
-    Verbatim(String),
 }
 
 /// A C expression.
@@ -484,10 +481,21 @@ impl CExpr {
         CExpr::node(ExprKind::List(form, elements), 1 + depth)
     }
 
-    /// The finished text of an expression from a part of the emitter that
-    /// builds no nodes yet.
-    pub(in crate::codegen) fn verbatim(text: String) -> Self {
-        CExpr::node(ExprKind::Verbatim(text), 1)
+    /// The name `name` as an expression.
+    pub(in crate::codegen) fn named(name: &CIdent) -> Self {
+        CExpr::name(name.clone())
+    }
+
+    /// This expression as the base of a member or element selection.
+    ///
+    /// A selection binds tighter than a prefix operator, so a dereference or an
+    /// address is grouped first: `(*p).x`. Every other base stands as it is.
+    pub(in crate::codegen) fn suffixable(self) -> Self {
+        if matches!(self.kind(), ExprKind::Prefix(PrefixToken::Dereference | PrefixToken::AddressOf, _)) {
+            CExpr::group(self)
+        } else {
+            self
+        }
     }
 
     /// The kind this expression holds, for the printer.
@@ -508,6 +516,14 @@ impl CExpr {
     /// ```
     pub(super) fn depth(&self) -> u32 {
         self.depth
+    }
+}
+
+/// An expression reads as its text in the parts of the emitter that build no
+/// statement nodes yet.
+impl std::fmt::Display for CExpr {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&print::bridge_text(self))
     }
 }
 

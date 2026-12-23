@@ -4,6 +4,8 @@
 use clc_front::backend::ir::{self, Operation, Place, Target, Value, ValueKind};
 use clc_front::backend::types::Ty;
 
+use super::super::ctree::expr::CExpr;
+use super::super::render::address_of;
 use super::super::types::declarator;
 use super::super::Emitter;
 impl<'a> Emitter<'a> {
@@ -93,13 +95,13 @@ impl<'a> Emitter<'a> {
     /// copied to the destination.
     pub(in crate::codegen) fn emit_scalar_conditional_assign(
         &mut self,
-        target_c: &str,
+        target_c: &CExpr,
         ty: &Ty,
         condition: &Value,
         then_value: &Value,
         else_value: &Value,
     ) {
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         self.emit_scalar_conditional_arm(target_c, ty, then_value);
         self.push("    } else {");
@@ -108,19 +110,19 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emits one scalar arm, recursing through a nested conditional.
-    pub(in crate::codegen) fn emit_scalar_conditional_arm(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
+    pub(in crate::codegen) fn emit_scalar_conditional_arm(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
         self.emit_scalar_conditional_arm_inner(target_c, ty, arm);
     }
 
     /// One scalar arm behind [`Self::emit_scalar_conditional_arm`].
-    fn emit_scalar_conditional_arm_inner(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
+    fn emit_scalar_conditional_arm_inner(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
         if let ValueKind::Conditional {
             condition,
             then_value,
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value_text(condition);
+            let condition_c = self.value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
             self.emit_scalar_conditional_arm(target_c, ty, then_value);
             self.push("        } else {");
@@ -128,7 +130,7 @@ impl<'a> Emitter<'a> {
             self.push("        }");
             return;
         }
-        let lowered = self.store_text(arm, ty);
+        let lowered = self.store_value(arm, ty);
         self.push(&format!("        {target_c} = {lowered};"));
     }
 
@@ -169,7 +171,7 @@ impl<'a> Emitter<'a> {
                 else_value,
             } = &value.kind
             {
-                let target_c = self.place_text(target);
+                let target_c = self.place(target);
                 // An arm may move part of the destination out of it, or lend
                 // it writably, while the save holds the old value.
                 let outer = std::mem::replace(&mut self.move_destination, Some(target_c.clone()));
@@ -196,7 +198,7 @@ impl<'a> Emitter<'a> {
         } = &value.kind
         {
             if self.conditional_struct_needs_stores(&ty, then_value, else_value) {
-                let target_c = self.place_text(target);
+                let target_c = self.place(target);
                 self.emit_struct_conditional_assign(
                     &target_c,
                     &ty,
@@ -216,7 +218,7 @@ impl<'a> Emitter<'a> {
             if self.needs_statement_discard(then_value)
                 || self.needs_statement_discard(else_value)
             {
-                let target_c = self.place_text(target);
+                let target_c = self.place(target);
                 if self.planned_only(planned_owned) {
                     self.emit_planned_conditional_assign(
                         &target_c,
@@ -238,12 +240,12 @@ impl<'a> Emitter<'a> {
             }
         }
         if !self.planned_only(planned_owned) {
-            let target_c = self.place_text(target);
-            let lowered = self.store_text(value, &ty);
+            let target_c = self.place(target);
+            let lowered = self.store_value(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
             return;
         }
-        let target_c = self.place_text(target);
+        let target_c = self.place(target);
         // A raw-deref read used as an owned store value moves the pointee: the
         // source is emptied through its own address, exactly as the raw store's
         // value is emptied, so only the destination owns the moved value. A
@@ -261,7 +263,7 @@ impl<'a> Emitter<'a> {
             // reads may run after the release (`f = OpenFile()` closes the old
             // file first).
             self.emit_planned_place_release(target);
-            let lowered = self.store_text(value, &ty);
+            let lowered = self.store_value(value, &ty);
             self.push(&format!("    {target_c} = {lowered};"));
         } else if !reads_target {
             // A right-hand side that may reach the old value is evaluated
@@ -270,7 +272,7 @@ impl<'a> Emitter<'a> {
             // the old value is released, and the scratch value is stored.
             let fresh = self.unique_local("__cl_new");
             self.push("    {");
-            let lowered = self.store_text(value, &ty);
+            let lowered = self.store_value(value, &ty);
             self.push(&format!(
                 "        {} = {lowered};",
                 declarator(&ty, &fresh, self.types)
@@ -290,8 +292,8 @@ impl<'a> Emitter<'a> {
                 declarator(&ty, &save, self.types),
                 target_c
             ));
-            let lowered = self.store_text(value, &ty);
-            self.emit_saved_store(&target_c, &ty, &lowered, &save);
+            let lowered = self.store_value(value, &ty);
+            self.emit_saved_store(&target_c, &ty, &lowered, &CExpr::named(&save));
             if moves_pointee {
                 // The raw source may name the destination's own storage. The
                 // source move then clears the saved duplicate instead of the
@@ -300,10 +302,10 @@ impl<'a> Emitter<'a> {
                     value,
                     &ty,
                     Some(&target_c),
-                    Some(&save),
+                    Some(&CExpr::named(&save)),
                 );
             }
-            self.emit_planned_release(&save, save_recipe, &ty);
+            self.emit_planned_release(&CExpr::named(&save), save_recipe, &ty);
             self.push("    }");
         }
         if moves_pointee && !reads_target {
@@ -333,7 +335,7 @@ impl<'a> Emitter<'a> {
     ///
     /// The caller has already rendered the two places and decided whether the
     /// move needs the runtime self-slot guard.
-    pub(in crate::codegen) fn emit_move_place(&mut self, target: &Place, source: &Place, target_c: &str, source_c: &str) {
+    pub(in crate::codegen) fn emit_move_place(&mut self, target: &Place, source: &Place, target_c: &CExpr, source_c: &CExpr) {
         // A source read through a raw pointer may be the destination itself:
         // the plan saves the old value and compares the addresses.
         let ops = self.statement_plan();
@@ -351,19 +353,19 @@ impl<'a> Emitter<'a> {
             let target_param = self.is_array_param_place(target);
             let source_param = self.is_array_param_place(source);
             let target_value = if target_param {
-                target_c.to_owned()
+                target_c.clone()
             } else {
-                format!("&({target_c})")
+                address_of(target_c.clone())
             };
             let source_value = if source_param {
-                source_c.to_owned()
+                source_c.clone()
             } else {
-                format!("&({source_c})")
+                address_of(source_c.clone())
             };
             let bytes = if !target_param {
-                format!("sizeof({target_c})")
+                CExpr::size_of(target_c.clone())
             } else if !source_param {
-                format!("sizeof({source_c})")
+                CExpr::size_of(source_c.clone())
             } else {
                 let target_ty = self.resolved_place_ty(target);
                 self.array_param_bytes(target_c, &target_ty)
@@ -378,7 +380,7 @@ impl<'a> Emitter<'a> {
             // A null-shaped source lowers to the target's own empty
             // value: a view target needs its zero view and a handle
             // target its null, not the shape's `void *`.
-            let empty = self.null_text(&self.resolved_place_ty(target));
+            let empty = self.null_value(&self.resolved_place_ty(target));
             self.push(&format!("    {target_c} = {empty};"));
         } else {
             self.push(&format!("    {target_c} = {source_c};"));

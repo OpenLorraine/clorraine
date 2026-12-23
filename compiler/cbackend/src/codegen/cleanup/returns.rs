@@ -6,6 +6,8 @@ use clc_front::backend::ir::{self, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::control::FlowContext;
+use super::super::ctree::expr::CExpr;
+use super::super::ctree::ident::CIdent;
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -34,7 +36,7 @@ impl<'a> Emitter<'a> {
         if let Some(value) = value {
             if self.return_ty.is_fixed_array() {
                 if let Some(result) = self.result_var.clone() {
-                    self.emit_superseded_result_release(&result);
+                    self.emit_superseded_result_release(&CExpr::named(&result));
                 }
                 self.emit_fixed_array_return(value);
             } else {
@@ -104,10 +106,10 @@ impl<'a> Emitter<'a> {
                 if !value_stored {
                     // A returned `String` widens to the `str` view the return
                     // type declares, exactly as a store into a `str` place does.
-                    let lowered = self.store_text(value, &ret_ty);
+                    let lowered = self.store_value(value, &ret_ty);
                     match self.result_var.clone() {
                         Some(result) => {
-                            self.emit_superseded_result_release(&result);
+                            self.emit_superseded_result_release(&CExpr::named(&result));
                             self.push(&format!("    {result} = {lowered};"));
                             // Returning an owned value transfers it to the
                             // caller, so the source is emptied before the
@@ -227,9 +229,9 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
-            self.emit_superseded_result_release(&result);
+            self.emit_superseded_result_release(&CExpr::named(&result));
             self.emit_planned_conditional_assign(
-                &result,
+                &CExpr::named(&result),
                 ret_ty,
                 condition,
                 then_value,
@@ -244,7 +246,7 @@ impl<'a> Emitter<'a> {
             "        {decl} = {};",
             self.empty_state(ret_ty)
         ));
-        self.emit_planned_conditional_assign(&local, ret_ty, condition, then_value, else_value);
+        self.emit_planned_conditional_assign(&CExpr::named(&local), ret_ty, condition, then_value, else_value);
         self.emit_temp_releases(releases);
         self.emit_deferred_return_cleanup(deferred, ctx);
         self.push(&format!("        return {local};"));
@@ -268,8 +270,8 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
-            self.emit_superseded_result_release(&result);
-            self.emit_struct_literal_fields(&result, ret_ty, fields);
+            self.emit_superseded_result_release(&CExpr::named(&result));
+            self.emit_struct_literal_fields(&CExpr::named(&result), ret_ty, fields);
             return false;
         }
         let local = self.unique_local("__cl_return");
@@ -279,7 +281,7 @@ impl<'a> Emitter<'a> {
             "        {decl} = {};",
             self.empty_state(ret_ty)
         ));
-        self.emit_struct_literal_fields(&local, ret_ty, fields);
+        self.emit_struct_literal_fields(&CExpr::named(&local), ret_ty, fields);
         self.emit_temp_releases(releases);
         self.emit_deferred_return_cleanup(deferred, ctx);
         self.push(&format!("        return {local};"));
@@ -305,8 +307,8 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) -> bool {
         if let Some(result) = self.result_var.clone() {
-            self.emit_superseded_result_release(&result);
-            self.emit_struct_conditional_assign(&result, ret_ty, condition, then_value, else_value);
+            self.emit_superseded_result_release(&CExpr::named(&result));
+            self.emit_struct_conditional_assign(&CExpr::named(&result), ret_ty, condition, then_value, else_value);
             return false;
         }
         let local = self.unique_local("__cl_return");
@@ -316,7 +318,7 @@ impl<'a> Emitter<'a> {
             "        {decl} = {};",
             self.empty_state(ret_ty)
         ));
-        self.emit_struct_conditional_assign(&local, ret_ty, condition, then_value, else_value);
+        self.emit_struct_conditional_assign(&CExpr::named(&local), ret_ty, condition, then_value, else_value);
         self.emit_temp_releases(releases);
         self.emit_deferred_return_cleanup(deferred, ctx);
         self.push(&format!("        return {local};"));
@@ -335,7 +337,7 @@ impl<'a> Emitter<'a> {
     /// defer can preempt a return anywhere), or once a return inside a
     /// deferred body has been written. The release is null-safe; a return the
     /// plan gives no continuation keeps its unchanged shape.
-    fn emit_superseded_result_release(&mut self, result: &str) {
+    fn emit_superseded_result_release(&mut self, result: &CExpr) {
         let continuation = self
             .return_site
             .as_ref()
@@ -418,7 +420,7 @@ impl<'a> Emitter<'a> {
                 then_value,
                 else_value,
             } => {
-                let condition_c = self.value_text(condition);
+                let condition_c = self.value(condition);
                 self.push(&format!("    if ({condition_c}) {{"));
                 self.emit_fixed_array_return_arm(then_value);
                 self.push("    } else {");
@@ -427,8 +429,8 @@ impl<'a> Emitter<'a> {
             }
             ValueKind::ArrayLit { elements, fill } => {
                 let destination = super::super::function::ArrayTarget::parameter(
-                    "__cl_ret",
-                    self.array_param_bytes("__cl_ret", &ty),
+                    returned_array(),
+                    self.array_param_bytes(&returned_array(), &ty),
                 );
                 self.emit_array_assign_to(&destination, &ty, elements, fill, true);
             }
@@ -447,8 +449,8 @@ impl<'a> Emitter<'a> {
                 // destination is the hidden out-parameter, never the source, so
                 // `reads_target` is fixed false.
                 let destination = super::super::function::ArrayTarget::parameter(
-                    "__cl_ret",
-                    self.array_param_bytes("__cl_ret", &ty),
+                    returned_array(),
+                    self.array_param_bytes(&returned_array(), &ty),
                 );
                 let ops = self.arm_plan(value).map(|arm| arm.operations.as_slice()).or_else(|| self.part_plan(value));
                 let outer = std::mem::replace(&mut self.store_ops, ops);
@@ -465,12 +467,12 @@ impl<'a> Emitter<'a> {
                 // destination the enclosing function returns through. The
                 // callable field's receiver is checked exactly as an argument
                 // is, so a runtime receiver index traps before the call.
-                let call = self.call_text(self.call_form(value),
+                let call = self.call(self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
-                    Some("__cl_ret"),
+                    Some(returned_array()),
                 );
                 self.push(&format!("    {call};"));
             }
@@ -479,11 +481,11 @@ impl<'a> Emitter<'a> {
                 // caller's out-parameter, after the environment and the
                 // lambda's own arguments.
                 if let Some((callable, call_args)) = args.split_first() {
-                    let call = self.call_closure_text(
+                    let call = self.call_closure(
                         self.call_form(value),
                         callable,
                         call_args,
-                        Some("__cl_ret"),
+                        Some(returned_array()),
                     );
                     self.push(&format!("    {call};"));
                 }
@@ -493,7 +495,7 @@ impl<'a> Emitter<'a> {
                 // to copy. Keep the generic store, so an unsupported form fails
                 // the C compiler loudly rather than silently leaving the
                 // caller's destination untouched.
-                let lowered = self.value_text(value);
+                let lowered = self.value(value);
                 self.push(&format!("    __cl_ret = {lowered};"));
             }
         }
@@ -624,4 +626,9 @@ impl<'a> Emitter<'a> {
             _ => "0".to_owned(),
         }
     }
+}
+
+/// The hidden parameter a function with a fixed-array result writes through.
+fn returned_array() -> CExpr {
+    CExpr::name(CIdent::runtime("__cl_ret"))
 }

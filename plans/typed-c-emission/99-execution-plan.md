@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 11:00
-> **Progress**: 48/99 tasks (48%)
+> **Last Updated**: 2026-12-23 15:27
+> **Progress**: 52/99 tasks (53%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -252,16 +252,16 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-02 §6 · AR-15, AR-36
 **Objective**: Pin the comparisons first
 
-- [ ] 5.1.1 [spec-author] Write ST-42; the suite reads `RDC_ASAN` — `compiler/tests/typed_c_emission_spec_test.rs`
-- [ ] 5.1.2 [spec-author] Teach the "spelled C" rule the tree result types, with its control (AR-03; 03-04 §3) — `compiler/tests/drop_boundary_spec_test.rs`
-- [ ] 5.1.3 Run the programs on today's emitter (they must pass) and with each text comparison forced to true and to false (each site must fail at least once); record both — `05-findings.md`
+- [x] 5.1.1 [spec-author] Write ST-42; the suite reads `RDC_ASAN` — `compiler/tests/typed_c_emission_spec_test.rs` ✅ (completed: 2026-12-23 15:27)
+- [x] 5.1.2 [spec-author] Teach the "spelled C" rule the tree result types, with its control (AR-03; 03-04 §3) — `compiler/tests/drop_boundary_spec_test.rs` ✅ (completed: 2026-12-23 15:27)
+- [x] 5.1.3 Run the programs on today's emitter (they must pass) and with each text comparison forced to true and to false (each site must fail at least once); record both — `05-findings.md` ✅ (completed: 2026-12-23 15:27)
 
 ### Step 5.2: Implementation
 
 **Reference**: 03-03 §2, §3
 **Objective**: One byte-identical step and commit per task
 
-- [ ] 5.2.1 Releases — `codegen/drop.rs`
+- [x] 5.2.1 Releases — `codegen/drop.rs` ✅ (completed: 2026-12-23 15:27)
 - [ ] 5.2.2 Arms and targets — `codegen/{arms,array_arms}.rs`, `codegen/function/{array_target,queries}.rs`
 - [ ] 5.2.3 Scalar and struct stores — `codegen/function/{assign,conditional_move,take_moves,struct_store}.rs`
 - [ ] 5.2.4 Array stores and fills — `codegen/function/{array_store,array_fill,zero_fill}.rs`

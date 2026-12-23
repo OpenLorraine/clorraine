@@ -13,7 +13,6 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::ctree::expr::{BinaryToken, CExpr, ListForm, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName, Helper};
-use super::ctree::print;
 use super::ctree::ty::CType;
 use super::render::{binary_token, builtin_cast, element_type, indexed, runtime_call, view_length, view_pointer};
 use super::types::{type_key, value_type};
@@ -68,18 +67,6 @@ impl<'a> Emitter<'a> {
             }
             _ => self.value(value),
         }
-    }
-
-    /// The text of [`Self::value`], for a part of the emitter that builds no
-    /// nodes.
-    pub(super) fn value_text(&self, value: &Value) -> String {
-        print::expr(&self.value(value), self.body_owner())
-    }
-
-    /// The text of [`Self::place`], for a part of the emitter that builds no
-    /// nodes.
-    pub(super) fn place_text(&self, place: &Place) -> String {
-        print::expr(&self.place(place), self.body_owner())
     }
 
     /// The C expression of a typed IR value.

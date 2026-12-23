@@ -5,6 +5,8 @@ use clc_front::backend::ir::{self, Place, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::Ty;
 
+use super::super::ctree::expr::{same_c, CExpr};
+use super::super::render::{address_of, pointee};
 use super::super::types::declarator;
 use super::super::Emitter;
 impl<'a> Emitter<'a> {
@@ -15,18 +17,18 @@ impl<'a> Emitter<'a> {
     /// element, whose address is taken from the projection. The store compares
     /// this address with the saved destination, so only a value of the
     /// destination's own type is a candidate (the caller filters by type).
-    pub(in crate::codegen) fn deref_value_address(&self, value: &Value) -> Option<String> {
+    pub(in crate::codegen) fn deref_value_address(&self, value: &Value) -> Option<CExpr> {
         match &value.kind {
             ValueKind::Unary {
                 op: UnaryOp::Deref,
                 operand,
-            } => Some(self.value_text(operand)),
+            } => Some(self.value(operand)),
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
                 // A projection rooted in a call result has no storage an
                 // address check could name: `&(<call>().field)` is not an
                 // lvalue, and re-rendering the call would repeat its effects.
                 if Self::value_is_addressable(value) {
-                    Some(format!("&({})", self.value_text(value)))
+                    Some(address_of(self.value(value)))
                 } else {
                     None
                 }
@@ -69,10 +71,10 @@ impl<'a> Emitter<'a> {
     /// A raw-deref take names its pointee through the pointer; a named-place
     /// take names the place itself. A fixed-array parameter already is the
     /// array's address, so it takes no address-of operator.
-    pub(in crate::codegen) fn take_capture_address(&self, value: &Value) -> Option<String> {
+    pub(in crate::codegen) fn take_capture_address(&self, value: &Value) -> Option<CExpr> {
         match &value.kind {
             ValueKind::Place(place) => {
-                Some(self.array_source_address(value, &self.place_text(place)))
+                Some(self.array_source_address(value, &self.place(place)))
             }
             _ => self.deref_value_address(value),
         }
@@ -101,16 +103,16 @@ impl<'a> Emitter<'a> {
         let source_size = if ty.is_fixed_array() {
             match &value.kind {
                 ValueKind::Place(place) if self.is_array_param_place(place) => {
-                    self.array_param_bytes(&self.place_text(place), ty)
+                    self.array_param_bytes(&self.place(place), ty)
                 }
-                _ => format!("sizeof(*({address}))"),
+                _ => CExpr::size_of(pointee(address.clone())),
             }
         } else {
-            format!("sizeof(*({address}))")
+            CExpr::size_of(pointee(address.clone()))
         };
         let source_end = format!("({source} + (unsigned long)({source_size}))");
         for capture in &captures {
-            if address == capture.address {
+            if same_c(&address, &capture.address) {
                 // The named place is the destination itself; a runtime
                 // comparison would compare the same expression and trip the
                 // strict build's tautological-compare warning.
@@ -167,8 +169,8 @@ impl<'a> Emitter<'a> {
         &mut self,
         arm: &Value,
         ty: &Ty,
-        target: Option<&str>,
-        save: Option<&str>,
+        target: Option<&CExpr>,
+        save: Option<&CExpr>,
     ) {
         // A null-shaped arm lowers to the destination's own empty value, so it
         // read no storage the store must empty.
@@ -183,7 +185,7 @@ impl<'a> Emitter<'a> {
         }
         let self_alias = target.zip(save).and_then(|(target, save)| {
             self.deref_value_address(arm)
-                .map(|address| (address, target.to_owned(), save.to_owned()))
+                .map(|address| (address, target.clone(), save.clone()))
         });
         if let Some((address, target, _)) = &self_alias {
             self.push(&format!(
@@ -208,11 +210,11 @@ impl<'a> Emitter<'a> {
         };
         match &arm.kind {
             ValueKind::Place(place) if planned_source => {
-                let source = self.value_text(arm);
+                let source = self.value(arm);
                 self.emit_move_zero_place(place, &source, ty);
             }
             ValueKind::Temp(_) => {
-                let source = self.value_text(arm);
+                let source = self.value(arm);
                 self.emit_move_zero(&source, ty);
             }
             // A raw-deref read used as a store value moves the pointee: the
@@ -222,7 +224,7 @@ impl<'a> Emitter<'a> {
                 op: UnaryOp::Deref,
                 operand,
             } => {
-                let source = format!("*({})", self.value_text(operand));
+                let source = pointee(self.value(operand));
                 self.emit_move_zero(&source, ty);
             }
             // A projection is a move source only when it roots at storage the
@@ -231,7 +233,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Member { .. } | ValueKind::Index { .. }
                 if self.move_has_storage_root(arm) && planned_source =>
             {
-                let source = self.value_text(arm);
+                let source = self.value(arm);
                 self.emit_move_zero(&source, ty);
             }
             ValueKind::StructLit { fields, .. } => {
@@ -283,24 +285,24 @@ impl<'a> Emitter<'a> {
         ));
         let call = if callee == "$cl_closure_call__" && receiver.is_none() {
             if let Some((callable, call_args)) = args.split_first() {
-                self.call_closure_text(form, callable, call_args, Some(&temp))
+                self.call_closure(form, callable, call_args, Some(CExpr::named(&temp)))
             } else {
-                self.call_text(None, callee, type_args, args, receiver, Some(&temp))
+                self.call(None, callee, type_args, args, receiver, Some(CExpr::named(&temp)))
             }
         } else {
-            self.call_text(None, callee, type_args, args, receiver, Some(&temp))
+            self.call(None, callee, type_args, args, receiver, Some(CExpr::named(&temp)))
         };
         self.push(&format!("        {call};"));
         if !fresh_temp {
             self.emit_reassigned_target_drop(target);
         }
-        let target_c = self.place_text(target);
+        let target_c = self.place(target);
         let target = self.array_target(target, &target_c);
         self.push(&format!(
             "        memcpy({}, &({temp}), {});",
             target.address, target.bytes
         ));
-        self.emit_move_zero(&temp, ty);
+        self.emit_move_zero(&CExpr::named(&temp), ty);
         self.push("    }");
     }
 

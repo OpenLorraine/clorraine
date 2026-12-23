@@ -57,7 +57,7 @@ impl<'a> Emitter<'a> {
         // out-parameter, so the caller's destination is the result variable on
         // every path, with or without a cleanup ladder.
         if plan.hidden_result() {
-            self.result_var = Some("__cl_ret".to_owned());
+            self.result_var = Some(CIdent::runtime("__cl_ret"));
         }
 
         let param_names = self.unique_param_names(
@@ -76,7 +76,7 @@ impl<'a> Emitter<'a> {
         self.collect_cleanup(function);
         let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
         if has_cleanup && !self.return_ty.is_void() {
-            self.result_var = Some("__cl_ret".to_owned());
+            self.result_var = Some(CIdent::runtime("__cl_ret"));
         }
         self.check_stack_frame(function, body, decl.name_span);
 
@@ -154,7 +154,7 @@ impl<'a> Emitter<'a> {
         // out-parameter, so the caller's destination is the result on every
         // path, with or without a cleanup ladder.
         if plan.hidden_result() {
-            self.result_var = Some("__cl_ret".to_owned());
+            self.result_var = Some(CIdent::runtime("__cl_ret"));
         }
 
         let param_names = self.unique_param_names(
@@ -170,7 +170,7 @@ impl<'a> Emitter<'a> {
         self.collect_cleanup(function);
         let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
         if has_cleanup && !self.return_ty.is_void() {
-            self.result_var = Some("__cl_ret".to_owned());
+            self.result_var = Some(CIdent::runtime("__cl_ret"));
         }
 
         let symbol = CIdent::lambda(site, body.key());

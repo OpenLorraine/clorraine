@@ -19,6 +19,7 @@ use clc_front::backend::{Lowered, Ownership, Reports, Sources};
 use clc_front::backend::types::Ty;
 
 use cleanup::Action;
+use ctree::expr::CExpr;
 use ctree::ident::CIdent;
 use ctree::sink::Sink;
 use types::Spelling;
@@ -212,7 +213,7 @@ pub(super) struct Emitter<'a> {
     /// unchanged shape.
     pub(super) deferred_result_store: bool,
     /// Name of the result variable, set when the function has a ladder.
-    pub(super) result_var: Option<String>,
+    pub(super) result_var: Option<CIdent>,
     /// The open function's return type.
     pub(super) return_ty: Ty,
     /// Blocks reachable from the open function's entry.
@@ -273,10 +274,10 @@ pub(super) struct Emitter<'a> {
     /// each store clears its own saved subrange before its arms run. A store
     /// restores the stack it found when it finishes.
     pub(super) take_capture: Vec<TakeCapture>,
-    /// The C text of the destination of the owned conditional store being
+    /// The destination of the owned conditional store being
     /// written: an arm whose plan takes the save again before its store does
     /// so only for this destination.
-    pub(super) move_destination: Option<String>,
+    pub(super) move_destination: Option<CExpr>,
     /// The diagnostic sink, for the large-stack-frame warning.
     reports: Reports<'a>,
     /// The struct definitions this unit emits, in definition order, built
@@ -294,11 +295,11 @@ pub(super) struct TakeCapture {
     /// The value is a C address expression, not an lvalue: a fixed-array
     /// parameter is already the array address and cannot take its own
     /// address, while a scalar destination is rendered as `&(lvalue)`.
-    pub(super) address: String,
+    pub(super) address: CExpr,
     /// The saved copy's base address.
-    pub(super) save_base: String,
+    pub(super) save_base: CExpr,
     /// The saved copy's byte count, which is also the destination's extent.
-    pub(super) save_bytes: String,
+    pub(super) save_bytes: CExpr,
     /// The first byte of the save that the take consumed.
     pub(super) offset: CIdent,
     /// The number of bytes the take consumed.

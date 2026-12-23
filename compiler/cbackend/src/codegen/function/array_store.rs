@@ -5,6 +5,8 @@ use clc_front::backend::ir::{Operation, Place, PlaceBase, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::Ty;
 
+use super::super::ctree::expr::{same_c, CExpr};
+use super::super::render::address_of;
 use super::super::types::declarator;
 use super::super::{Emitter, TakeCapture};
 use super::ArrayTarget;
@@ -16,7 +18,7 @@ impl<'a> Emitter<'a> {
     /// reads it, so a value that reads the target survives until the copy has
     /// run.
     pub(in crate::codegen) fn emit_fixed_array_assign(&mut self, target: &Place, ty: &Ty, value: &Value) {
-        let target_c = self.place_text(target);
+        let target_c = self.place(target);
         // An array target is storage a view binding or a loop alias can read
         // through another base, so the release waits for any named or aliased
         // read the right-hand side carries.
@@ -107,7 +109,7 @@ impl<'a> Emitter<'a> {
                         declarator(ty, &rhs, self.types),
                         self.empty_state(ty)
                     ));
-                    let rhs_target = ArrayTarget::object(&rhs);
+                    let rhs_target = ArrayTarget::object(CExpr::named(&rhs));
                     self.emit_array_assign_to(&rhs_target, ty, elements, fill, false);
                     let save = self.unique_local("__cl_save");
                     self.push(&format!(
@@ -131,7 +133,7 @@ impl<'a> Emitter<'a> {
                         "        memset(&({rhs}), 0, {});",
                         target.bytes
                     ));
-                    self.emit_planned_release(&save, save_recipe, ty);
+                    self.emit_planned_release(&CExpr::named(&save), save_recipe, ty);
                     self.push("    }");
                 } else {
                     // An owned array literal stored element by element first
@@ -158,7 +160,7 @@ impl<'a> Emitter<'a> {
                         declarator(ty, &rhs, self.types),
                         self.empty_state(ty)
                     ));
-                    let rhs_target = ArrayTarget::object(&rhs);
+                    let rhs_target = ArrayTarget::object(CExpr::named(&rhs));
                     self.emit_array_assign_to(&rhs_target, ty, elements, fill, false);
                     self.push(&format!(
                         "        memcpy({}, &({rhs}), {});",
@@ -187,11 +189,11 @@ impl<'a> Emitter<'a> {
                         declarator(ty, &temp, self.types),
                         self.empty_state(ty)
                     ));
-                    let call = self.call_closure_text(
+                    let call = self.call_closure(
                         self.call_form(value),
                         callable,
                         call_args,
-                        Some(&temp),
+                        Some(CExpr::named(&temp)),
                     );
                     self.push(&format!("        {call};"));
                     if self.planned_only(self.store_owned()) {
@@ -201,7 +203,7 @@ impl<'a> Emitter<'a> {
                         "        memcpy({}, &({temp}), {});",
                         target.address, target.bytes
                     ));
-                    self.emit_move_zero(&temp, ty);
+                    self.emit_move_zero(&CExpr::named(&temp), ty);
                     self.push("    }");
                     return;
                 }
@@ -218,12 +220,12 @@ impl<'a> Emitter<'a> {
                 self.empty_state(ty)
             ));
             let call =
-                self.call_text(self.call_form(value),
+                self.call(self.call_form(value),
                     callee,
                     &self.value_call_type_args(value, type_args),
                     args,
                     receiver.as_deref(),
-                    Some(&temp),
+                    Some(CExpr::named(&temp)),
                 );
             self.push(&format!("        {call};"));
             if self.planned_only(self.store_owned()) {
@@ -233,16 +235,16 @@ impl<'a> Emitter<'a> {
                 "        memcpy({}, &({temp}), {});",
                 target.address, target.bytes
             ));
-            self.emit_move_zero(&temp, ty);
+            self.emit_move_zero(&CExpr::named(&temp), ty);
             self.push("    }");
             return;
         }
-        let value_c = self.value_text(value);
-        if value_c == target.text {
+        let value_c = self.value(value);
+        if same_c(&value_c, &target.text) {
             return;
         }
         if !self.planned_only(self.store_owned()) {
-            let value_c = self.store_text(value, ty);
+            let value_c = self.store_value(value, ty);
             let source = self.array_source_address(value, &value_c);
             self.push(&format!(
                 "    memcpy({}, {source}, {});",
@@ -254,7 +256,7 @@ impl<'a> Emitter<'a> {
             // The value does not read the target, so the old value is released
             // before the value is evaluated.
             self.emit_planned_release(&target.text, array_recipe, ty);
-            let value_c = self.store_text(value, ty);
+            let value_c = self.store_value(value, ty);
             let source = self.array_source_address(value, &value_c);
             self.push(&format!(
                 "    memcpy({}, {source}, {});",
@@ -281,7 +283,7 @@ impl<'a> Emitter<'a> {
         // copied; that place's adjusted address is the one the caller passed.
         // A source with no place address is compared through the stable
         // temporary the store materialized.
-        let value_c = self.store_text(value, ty);
+        let value_c = self.store_value(value, ty);
         let source = self.array_source_address(value, &value_c);
         let alias_source = self
             .array_alias_address(value)
@@ -313,7 +315,7 @@ impl<'a> Emitter<'a> {
         if raw_source {
             self.emit_arm_source_moves(value, ty);
         }
-        self.emit_planned_release(&save, save_recipe, ty);
+        self.emit_planned_release(&CExpr::named(&save), save_recipe, ty);
         self.push("        }");
         self.push("    }");
     }
@@ -337,7 +339,7 @@ impl<'a> Emitter<'a> {
         save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         if !self.planned_only(self.store_owned()) {
-            let condition_c = self.value_text(condition);
+            let condition_c = self.value(condition);
             self.push(&format!("    if ({condition_c}) {{"));
             self.emit_fixed_array_assign_arm(
                 target,
@@ -383,8 +385,8 @@ impl<'a> Emitter<'a> {
             .then(|| TakeCapture {
                 flag: self.unique_local("__cl_take_alias"),
                 address: target.address.clone(),
-                save_base: format!("&({save})"),
-                save_bytes: format!("sizeof({save})"),
+                save_base: address_of(CExpr::named(&save)),
+                save_bytes: CExpr::size_of(CExpr::named(&save)),
                 offset: self.unique_local("__cl_take_off"),
                 length: self.unique_local("__cl_take_len"),
             });
@@ -400,7 +402,7 @@ impl<'a> Emitter<'a> {
             live_captures.push(capture);
         }
         let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         if has_capture {
             // Settle the take range before either arm runs, exactly as the
             // scalar conditional store does: the condition runs once into a
@@ -425,7 +427,7 @@ impl<'a> Emitter<'a> {
             target,
             ty,
             then_value,
-            Some(&save),
+            Some(&CExpr::named(&save)),
             literal_self_read,
         );
         self.push("        } else {");
@@ -433,7 +435,7 @@ impl<'a> Emitter<'a> {
             target,
             ty,
             else_value,
-            Some(&save),
+            Some(&CExpr::named(&save)),
             literal_self_read,
         );
         self.push("        }");
@@ -449,7 +451,7 @@ impl<'a> Emitter<'a> {
             self.push("        }");
         }
         self.take_capture = saved_capture;
-        self.emit_planned_release(&save, save_recipe, ty);
+        self.emit_planned_release(&CExpr::named(&save), save_recipe, ty);
         self.push("    }");
     }
 
@@ -482,9 +484,9 @@ impl<'a> Emitter<'a> {
                 declarator(ty, &dest, self.types),
                 self.empty_state(ty)
             ));
-            target = Some(ArrayTarget::object(&dest));
+            target = Some(ArrayTarget::object(CExpr::named(&dest)));
         }
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         self.emit_fixed_array_discard_arm(ty, then_value, target.as_ref());
         self.push("    } else {");
@@ -523,7 +525,7 @@ impl<'a> Emitter<'a> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value_text(condition);
+            let condition_c = self.value(condition);
             self.push(&format!("        if ({condition_c}) {{"));
             self.emit_fixed_array_discard_arm(ty, then_value, target);
             self.push("        } else {");
@@ -563,7 +565,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_place_use_marker_at(&mut self, value: &Value, indent: &str) {
         match &value.kind {
             ValueKind::Place(place) => {
-                let text = self.value_text(value);
+                let text = self.value(value);
                 let array_param = matches!(
                     &place.base,
                     PlaceBase::Param(name) if !self.pointer_params.contains(name)

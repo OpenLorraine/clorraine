@@ -4,11 +4,13 @@
 # files, which the test names. The list only grows.
 calls.rs
 checks.rs
+drop.rs
 expr.rs
 expr/calls.rs
 expr/constants.rs
 expr/operators.rs
 expr/resolve.rs
+function/array_target.rs
 function/views.rs
 helpers.rs
 names.rs

@@ -7,7 +7,7 @@
 use clc_front::backend::ast::{BinaryOp, ScalarType};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::ctree::expr::{BinaryToken, CExpr};
+use super::ctree::expr::{BinaryToken, CExpr, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName};
 use super::ctree::ty::CType;
 use super::types::scalar_c_type;
@@ -95,6 +95,16 @@ pub(super) fn binary_token(op: BinaryOp) -> BinaryToken {
         BinaryOp::Div => BinaryToken::Divide,
         BinaryOp::Rem => BinaryToken::Remainder,
     }
+}
+
+/// The address of an object: `&(object)`.
+pub(super) fn address_of(object: CExpr) -> CExpr {
+    CExpr::prefix(PrefixToken::AddressOf, CExpr::group(object))
+}
+
+/// The object a pointer names: `*(pointer)`.
+pub(super) fn pointee(pointer: CExpr) -> CExpr {
+    CExpr::prefix(PrefixToken::Dereference, CExpr::group(pointer))
 }
 
 /// A pointer value as the mutable byte pointer `u8 *` its destination holds.

@@ -5,7 +5,6 @@ use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::ctree::expr::{CExpr, ListForm, PrefixToken};
 use super::super::ctree::ident::{CIdent, CTypeName};
-use super::super::ctree::print;
 use super::super::ctree::ty::CType;
 use super::super::names::called_hook;
 use super::super::render::{builtin_cast, runtime_call};
@@ -14,34 +13,6 @@ use super::super::Emitter;
 use super::captured;
 
 impl<'a> Emitter<'a> {
-    /// The text of [`Self::call`], for a part of the emitter that builds no
-    /// nodes.
-    pub(in crate::codegen) fn call_text(
-        &self,
-        form: Option<&CallForm>,
-        callee: &str,
-        type_args: &[Ty],
-        args: &[Value],
-        receiver: Option<&Value>,
-        destination: Option<&str>,
-    ) -> String {
-        let destination = destination.map(|text| CExpr::verbatim(text.to_owned()));
-        print::expr(&self.call(form, callee, type_args, args, receiver, destination), self.body_owner())
-    }
-
-    /// The text of [`Self::call_closure`], for a part of the emitter that builds
-    /// no nodes.
-    pub(in crate::codegen) fn call_closure_text(
-        &self,
-        form: Option<&CallForm>,
-        callable: &Value,
-        args: &[Value],
-        destination: Option<&str>,
-    ) -> String {
-        let destination = destination.map(|text| CExpr::verbatim(text.to_owned()));
-        print::expr(&self.call_closure(form, callable, args, destination), self.body_owner())
-    }
-
     /// A call to a user function, an FFI function, or a helper, in its planned
     /// invocation form when known.
     ///
@@ -52,7 +23,7 @@ impl<'a> Emitter<'a> {
     ///
     /// C cannot return an array by value, so a function that returns a fixed
     /// array takes the caller's `destination` as one extra trailing argument.
-    pub(super) fn call(
+    pub(in crate::codegen) fn call(
         &self,
         form: Option<&CallForm>,
         callee: &str,
@@ -281,7 +252,7 @@ impl<'a> Emitter<'a> {
     /// destination as one extra trailing argument, after the environment and
     /// the lambda's own arguments, exactly like a named call's hidden
     /// out-parameter.
-    pub(super) fn call_closure(
+    pub(in crate::codegen) fn call_closure(
         &self,
         form: Option<&CallForm>,
         callable: &Value,

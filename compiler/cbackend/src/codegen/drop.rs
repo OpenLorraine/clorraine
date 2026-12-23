@@ -16,7 +16,12 @@
 use clc_front::backend::ir::{Deleter, HelperFamily, Place, RecipeId, RecipeKind, RecipeView};
 use clc_front::backend::types::{type_key, Ty, TyKind};
 
-use super::ctree::ident::CIdent;
+use super::ctree::expr::{BinaryToken, CExpr};
+use super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::ctree::stmt::CStmt;
+use super::ctree::ty::{CDeclarator, CType};
+use super::render::{address_of, runtime_call};
+use super::types::value_type;
 use super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -27,27 +32,27 @@ impl<'a> Emitter<'a> {
     /// twice does not release its value twice. That invariant matters most for
     /// a local in a loop body, whose per-iteration cleanup runs on each pass.
     pub(super) fn emit_place_release(&mut self, place: &Place, recipe: RecipeId) {
-        let c_name = self.place_text(place);
+        let target = self.place(place);
         let ty = self.resolved_place_ty(place);
-        self.emit_typed_release(&c_name, recipe, &ty);
+        self.emit_typed_release(&target, recipe, &ty);
     }
 
-    /// Emits the release `recipe` of `c_name`, which holds a value of `ty`:
+    /// Emits the release `recipe` of `target`, which holds a value of `ty`:
     /// the outermost release of a value, whose recipe a planned operation or
     /// record names.
-    pub(super) fn emit_typed_release(&mut self, c_name: &str, recipe: RecipeId, ty: &Ty) {
-        debug_assert!(self.releases_type(recipe, ty), "the release of {c_name} names the recipe of its value's type");
-        self.emit_release(c_name, recipe);
+    pub(super) fn emit_typed_release(&mut self, target: &CExpr, recipe: RecipeId, ty: &Ty) {
+        debug_assert!(self.releases_type(recipe, ty), "the release of {target} names the recipe of its value's type");
+        self.emit_release(target, recipe);
     }
 
-    /// Emits the release of `c_name` with the recipe a planned operation of
+    /// Emits the release of `target` with the recipe a planned operation of
     /// the store or statement being written names. The stores the shared
     /// store core writes for a module initializer have no operations of their
     /// own; there the release takes a recipe the initializer's plan records
     /// for the value being stored.
-    pub(super) fn emit_planned_release(&mut self, c_name: &str, recipe: Option<RecipeId>, ty: &Ty) {
+    pub(super) fn emit_planned_release(&mut self, target: &CExpr, recipe: Option<RecipeId>, ty: &Ty) {
         match recipe {
-            Some(recipe) => self.emit_typed_release(c_name, recipe, ty),
+            Some(recipe) => self.emit_typed_release(target, recipe, ty),
             None => {
                 debug_assert!(self.body_plan.is_none(), "a release in a body names its planned recipe");
             }
@@ -128,48 +133,46 @@ impl<'a> Emitter<'a> {
         self.action.expect("a release spells a planned recipe").recipe(id)
     }
 
-    /// Emits the release `id` of `c_name`.
-    pub(super) fn emit_release(&mut self, c_name: &str, id: RecipeId) {
+    /// Emits the release `id` of `target`.
+    pub(super) fn emit_release(&mut self, target: &CExpr, id: RecipeId) {
         let recipe = self.recipe(id);
-        if let Some(call) = helper_call(c_name, recipe) {
-            self.push(&format!("    {call};"));
+        if let Some(call) = helper_call(target, recipe) {
+            self.statement(CStmt::expression(4, call));
             return;
         }
         match recipe.kind() {
             RecipeKind::Handle { deleter } => {
                 let deleter = self.deleter_symbol(deleter);
-                let null = self.null_literal();
-                self.push(&format!("    if ({c_name}) {{ {deleter}({c_name}); }}"));
-                self.push(&format!("    {c_name} = {null};"));
+                self.emit_released_and_emptied(target, deleter);
             }
             // A box releases its pointee recursively through the generated
             // helper, then frees the block and empties the place.
-            RecipeKind::Box { .. } => {
-                let helper = box_helper(recipe);
-                let null = self.null_literal();
-                self.push(&format!("    if ({c_name}) {{ {helper}({c_name}); }}"));
-                self.push(&format!("    {c_name} = {null};"));
-            }
-            RecipeKind::FixedArray { extents, element, .. } => self.emit_fixed_array_release(c_name, *element, extents),
+            RecipeKind::Box { .. } => self.emit_released_and_emptied(target, box_helper(recipe)),
+            RecipeKind::FixedArray { extents, element, .. } => self.emit_fixed_array_release(target, *element, extents),
             RecipeKind::Growable { element: Some(element), buffer, .. } => {
-                self.emit_growable_array_release(c_name, *element, *buffer);
+                self.emit_growable_array_release(target, *element, *buffer);
             }
             // A growable array whose elements need no release frees its
             // buffer field like any owned field.
             RecipeKind::Growable { element: None, buffer, .. } => {
-                let base = suffix_base(c_name);
-                self.emit_release(&format!("{base}.{}", super::member_c_name("data")), *buffer);
+                self.emit_release(&select(target, "data"), *buffer);
             }
-            RecipeKind::Struct { fields, .. } => self.emit_struct_fields_release(c_name, fields),
+            RecipeKind::Struct { fields, .. } => self.emit_struct_fields_release(target, fields),
         }
+    }
+
+    /// Emits `if (target) { release(target); }` and empties the target.
+    fn emit_released_and_emptied(&mut self, target: &CExpr, release: CIdent) {
+        let call = CExpr::call(CExpr::name(release), vec![target.clone()]);
+        self.statement(CStmt::inline_branch(4, target.clone(), vec![CStmt::expression(0, call)]));
+        self.assign(4, target.clone(), self.null_constant());
     }
 
     /// Emits the release of each owned field a struct recipe lists, in
     /// declaration order.
-    fn emit_struct_fields_release(&mut self, c_name: &str, fields: &[(String, RecipeId)]) {
+    fn emit_struct_fields_release(&mut self, target: &CExpr, fields: &[(String, RecipeId)]) {
         for (field, recipe) in fields {
-            let base = suffix_base(c_name);
-            self.emit_release(&format!("{base}.{}", super::member_c_name(field)), *recipe);
+            self.emit_release(&select(target, field), *recipe);
         }
     }
 
@@ -178,13 +181,12 @@ impl<'a> Emitter<'a> {
     /// The C declaration keeps every extent (`ClString grid[2][2]`), so each
     /// level indexes one dimension; a flattened index would name a row, not an
     /// element. The element is released at the deepest level.
-    fn emit_fixed_array_release(&mut self, c_name: &str, element: RecipeId, extents: &[usize]) {
+    fn emit_fixed_array_release(&mut self, target: &CExpr, element: RecipeId, extents: &[usize]) {
         match extents.split_first() {
-            None => self.emit_release(c_name, element),
+            None => self.emit_release(target, element),
             Some((head, tail)) => {
                 for index in 0..*head {
-                    let base = suffix_base(c_name);
-                    self.emit_fixed_array_release(&format!("{base}[{index}]"), element, tail);
+                    self.emit_fixed_array_release(&element_of(target, index), element, tail);
                 }
             }
         }
@@ -197,23 +199,27 @@ impl<'a> Emitter<'a> {
     /// released array a no-op, so a second release never reads a freed
     /// buffer. The loop locals are unique, so a user local of the same name is
     /// not shadowed.
-    fn emit_growable_array_release(&mut self, c_name: &str, element: RecipeId, buffer: RecipeId) {
-        let data = format!("{c_name}.data");
-        let element_c = super::types::c_type(self.recipe(element).ty(), self.types);
-        let elems = self.unique_local("__cl_elems");
+    fn emit_growable_array_release(&mut self, target: &CExpr, element: RecipeId, buffer: RecipeId) {
+        let field = |name| CExpr::member(target.clone(), CIdent::runtime(name));
+        let elements_ty = CType::attached_pointer(value_type(self.recipe(element).ty(), self.types));
+        let elements = self.unique_local("__cl_elems");
         let index = self.unique_local("__cl_i");
-        self.push(&format!("    if ({data}) {{"));
-        self.push(&format!(
-            "        {element_c} *{elems} = ({element_c} *)cl_buffer_ptr({data});"
-        ));
-        self.push(&format!("        usize {index} = 0;"));
-        self.push(&format!("        while ({index} < {c_name}.count) {{"));
-        self.emit_release(&format!("{elems}[{index}]"), element);
-        self.push(&format!("            {index} = {index} + 1;"));
-        self.push("        }");
-        self.emit_release(&data, buffer);
-        self.push(&format!("        {c_name}.count = 0;"));
-        self.push("    }");
+        let body = self.nested(|emitter| {
+            let first = CExpr::cast(elements_ty.clone(), runtime_call("cl_buffer_ptr", vec![field("data")]));
+            emitter.statement(CStmt::declaration(8, CDeclarator::named(elements_ty, elements.clone()), Some(first)));
+            let usize_ty = CType::name(CTypeName::builtin("usize"));
+            emitter.statement(CStmt::declaration(8, CDeclarator::named(usize_ty, index.clone()), Some(CExpr::integer(0))));
+            let each = emitter.nested(|emitter| {
+                emitter.emit_release(&CExpr::index(CExpr::named(&elements), CExpr::named(&index)), element);
+                let next = CExpr::binary(BinaryToken::Add, CExpr::named(&index), CExpr::integer(1));
+                emitter.assign(12, CExpr::named(&index), next);
+            });
+            let more = CExpr::binary(BinaryToken::Less, CExpr::named(&index), field("count"));
+            emitter.statement(CStmt::while_loop(8, more, each));
+            emitter.emit_release(&field("data"), buffer);
+            emitter.assign(8, field("count"), CExpr::integer(0));
+        });
+        self.statement(CStmt::branch(4, field("data"), body, None));
     }
 
     /// The struct and fixed-array types the plan releases through a helper,
@@ -240,10 +246,10 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes the body of a struct helper: its owned fields, released inline
-    /// from the struct at `c_name`.
-    pub(super) fn emit_struct_helper_body(&mut self, c_name: &str, recipe: RecipeId) {
+    /// from `target`.
+    pub(super) fn emit_struct_helper_body(&mut self, target: &CExpr, recipe: RecipeId) {
         if let RecipeKind::Struct { fields, .. } = self.recipe(recipe).kind() {
-            self.emit_struct_fields_release(c_name, fields);
+            self.emit_struct_fields_release(target, fields);
         }
     }
 
@@ -268,7 +274,17 @@ impl<'a> Emitter<'a> {
     }
 }
 
-/// The call that releases the value at `c_name` through its recipe's helper,
+/// The field `name` of `target`.
+pub(super) fn select(target: &CExpr, name: &str) -> CExpr {
+    CExpr::member(target.clone().suffixable(), CIdent::member(name))
+}
+
+/// The element `index` of the array `target`.
+pub(super) fn element_of(target: &CExpr, index: usize) -> CExpr {
+    CExpr::index(target.clone().suffixable(), CExpr::integer(index as i128))
+}
+
+/// The call that releases the value in `target` through its recipe's helper,
 /// when the plan gives it one.
 ///
 /// A struct helper takes the struct's address. An array helper takes the
@@ -276,52 +292,20 @@ impl<'a> Emitter<'a> {
 /// whether it is an array object or an array parameter the C declaration has
 /// already turned into a pointer. Every helper returns 0, so the call is also
 /// a complete operand of a comma expression.
-pub(super) fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String> {
+pub(super) fn helper_call(target: &CExpr, recipe: RecipeView<'_>) -> Option<CExpr> {
     let helper = recipe.helper()?;
-    Some(match helper.family() {
-        HelperFamily::Array => format!("cl_drop_arr__{}({c_name})", helper.key()),
-        HelperFamily::Struct => format!("cl_drop__{}(&({c_name}))", helper.key()),
-    })
+    let (symbol, argument) = match helper.family() {
+        HelperFamily::Array => (Helper::DropArray(helper.key()), target.clone()),
+        HelperFamily::Struct => (Helper::DropStruct(helper.key()), address_of(target.clone())),
+    };
+    Some(CExpr::call(CExpr::name(CIdent::helper(symbol)), vec![argument]))
 }
 
 /// The box helper that releases a box recipe's pointee.
-pub(super) fn box_helper(recipe: RecipeView<'_>) -> String {
-    match &recipe.ty().kind {
-        TyKind::Box(inner) => format!("cl_box_drop__{}", type_key(inner)),
-        _ => format!("cl_box_drop__{}", type_key(recipe.ty())),
-    }
-}
-
-/// The base a field or element suffix appends to.
-///
-/// A suffix binds tighter than a unary operator, so a base that is not a
-/// primary or postfix expression — the dereferenced element-store target
-/// `*(&(out[i]))` — must be parenthesized before `.field` or `[index]` is
-/// appended; the target otherwise parses as `*((&(out[i])).a)`, which the
-/// strict C build rejects. Identifier, member, index, and already
-/// parenthesized bases keep their existing spelling, so every other emitted
-/// release stays byte-identical.
-pub(super) fn suffix_base(c_name: &str) -> String {
-    if c_name.starts_with('*') || c_name.starts_with('&') {
-        format!("({c_name})")
-    } else {
-        c_name.to_owned()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::suffix_base;
-
-    #[test]
-    fn suffix_bases_are_grouped_only_when_they_are_not_primary() {
-        // A dereferenced store target needs grouping before a suffix append.
-        assert_eq!(suffix_base("*(&(out[i]))"), "(*(&(out[i])))");
-        assert_eq!(suffix_base("&(p.a)"), "(&(p.a))");
-        // Identifier, member, index, and parenthesized bases are unchanged.
-        assert_eq!(suffix_base("s"), "s");
-        assert_eq!(suffix_base("p.a"), "p.a");
-        assert_eq!(suffix_base("rows[0]"), "rows[0]");
-        assert_eq!(suffix_base("(*__cl_tmp0)"), "(*__cl_tmp0)");
-    }
+pub(super) fn box_helper(recipe: RecipeView<'_>) -> CIdent {
+    let key = match &recipe.ty().kind {
+        TyKind::Box(inner) => type_key(inner),
+        _ => type_key(recipe.ty()),
+    };
+    CIdent::helper(Helper::BoxDrop(&key))
 }

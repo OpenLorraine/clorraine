@@ -135,7 +135,7 @@ impl<'a> Emitter<'a> {
     /// The condition was settled by the front end; any check statements live
     /// in the loop body's test position, so the header prints one pure test.
     fn emit_while_header(&mut self, condition: &Value) {
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         self.push(&format!("    while ({condition_c}) {{"));
     }
 
@@ -370,7 +370,7 @@ impl<'a> Emitter<'a> {
         on_false: BlockId,
     ) {
         self.emit_statement_line(span);
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         self.pending_labels
             .insert((on_true, self.label_namespace(on_true)));
         self.pending_labels
@@ -396,7 +396,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_statement_line(span);
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         let mut inner = stop.clone();
         inner.insert(join);
@@ -458,7 +458,7 @@ impl<'a> Emitter<'a> {
                         self.emit_flow(function, header, &cond_stop, inner);
                     }
                     let _ = self.emit_block_body(function, branch, false, ctx);
-                    let condition_c = self.value_text(condition);
+                    let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));
                     self.emit_flow(function, body, &body_stop, inner);
                     self.push("    }");
@@ -501,7 +501,7 @@ impl<'a> Emitter<'a> {
                     if head_statements || multi_block {
                         let _ = self.emit_block_body(function, branch, false, ctx);
                     }
-                    let condition_c = self.value_text(condition);
+                    let condition_c = self.value(condition);
                     self.push(&format!("                if (!({condition_c})) break;"));
                     self.push("            }");
                     self.push(&format!("            {first} = 1;"));
@@ -511,7 +511,7 @@ impl<'a> Emitter<'a> {
                 } else {
                     self.push("    do {");
                     self.emit_flow(function, body, &inner_stop, inner);
-                    let condition_c = self.value_text(condition);
+                    let condition_c = self.value(condition);
                     self.push(&format!("    }} while ({condition_c});"));
                 }
             }
@@ -538,10 +538,10 @@ impl<'a> Emitter<'a> {
                     if head_statements || multi_block {
                         let _ = self.emit_block_body(function, branch, false, ctx);
                     }
-                    let condition_c = self.value_text(condition);
+                    let condition_c = self.value(condition);
                     self.push(&format!("    if (!({condition_c})) break;"));
                 } else {
-                    let condition_c = self.value_text(condition);
+                    let condition_c = self.value(condition);
                     self.push(&format!("    for (; {condition_c}; {step_c}) {{"));
                 }
                 self.emit_flow(function, body, &body_stop, inner);
@@ -564,7 +564,7 @@ impl<'a> Emitter<'a> {
                 // read-once, write-once form inside the header.
                 Statement::Assign { target, value } => match self.integer_update(value) {
                     Some(update) => Some(bridge_text(&self.update_fill_expression(target, &update))),
-                    None => Some(format!("{} = {}", self.place_text(target), self.value_text(value))),
+                    None => Some(format!("{} = {}", self.place(target), self.value(value))),
                 },
                 _ => None,
             })
@@ -584,7 +584,7 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_statement_line(span);
-        let value_c = self.value_text(value);
+        let value_c = self.value(value);
         self.push(&format!("    switch ({value_c})"));
         self.push("    {");
         let mut clauses: Vec<(Option<&Value>, BlockId)> =
@@ -601,7 +601,7 @@ impl<'a> Emitter<'a> {
         let last = clauses.len().saturating_sub(1);
         for (index, (label, block)) in clauses.into_iter().enumerate() {
             match label {
-                Some(label) => self.push(&format!("    case {}: {{", self.value_text(label))),
+                Some(label) => self.push(&format!("    case {}: {{", self.value(label))),
                 None => self.push("    default: {"),
             }
             // The arm's own chain ends at any other arm or the join. A jump to

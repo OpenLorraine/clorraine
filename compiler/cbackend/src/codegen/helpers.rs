@@ -11,7 +11,7 @@ use super::Emitter;
 use super::ctree::expr::{CExpr, ListForm};
 use super::ctree::ident::CIdent;
 use super::ctree::print;
-use super::ctree::stmt::{Line, LineNode};
+use super::ctree::stmt::{CStmt, Line, LineNode};
 use super::ctree::ty::CDeclarator;
 use super::names::substitute_in;
 use super::types::{function_type, parameter_type, type_key, EmptyState};
@@ -23,6 +23,23 @@ impl<'a> Emitter<'a> {
     /// Writes one line of C.
     pub(crate) fn push(&mut self, line: &str) {
         self.sink.text_line(line);
+    }
+
+    /// Adds a statement to the open body.
+    pub(super) fn statement(&mut self, node: CStmt) {
+        self.sink.statement(node);
+    }
+
+    /// Adds `target = value;` at `indent` columns.
+    pub(super) fn assign(&mut self, indent: usize, target: CExpr, value: CExpr) {
+        self.statement(CStmt::expression(indent, CExpr::assign(target, value)));
+    }
+
+    /// The statements `write` adds, as a body of their own.
+    pub(super) fn nested(&mut self, write: impl FnOnce(&mut Self)) -> Vec<CStmt> {
+        self.sink.open_list();
+        write(self);
+        self.sink.close_list()
     }
 
     /// Applies the active generic substitution to a type and marks closure

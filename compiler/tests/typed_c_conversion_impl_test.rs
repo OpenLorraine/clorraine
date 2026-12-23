@@ -23,11 +23,6 @@ const TREE: &str = "ctree";
 /// The functions of converted files that print a node for a file that is not
 /// converted yet. The list only shrinks.
 const TEXT_ENTRIES: &[(&str, &str)] = &[
-    ("expr.rs", "value_text"),
-    ("expr.rs", "place_text"),
-    ("expr/calls.rs", "call_text"),
-    ("expr/calls.rs", "call_closure_text"),
-    ("expr/operators.rs", "null_text"),
     ("function/views.rs", "store_text"),
     ("helpers.rs", "null_literal"),
     ("helpers.rs", "empty_state"),
@@ -44,8 +39,9 @@ fn defined_function(line: &str) -> Option<&str> {
 }
 
 /// The bridges on the wrong side of the conversion: a node printed back to
-/// text in a converted file outside `entries`, and finished text wrapped into
-/// a node in a file that is not converted. `files` are paths relative to
+/// text in a converted file outside `entries`, a line of text a converted file
+/// writes, and finished text wrapped into a node in a file that is not
+/// converted. `files` are paths relative to
 /// [`EMITTER`] with their texts; whole-line comments do not count.
 fn misplaced_bridges(files: &[(String, String)], converted: &BTreeSet<String>, entries: &[(&str, &str)]) -> Vec<String> {
     let mut found = Vec::new();
@@ -55,6 +51,9 @@ fn misplaced_bridges(files: &[(String, String)], converted: &BTreeSet<String>, e
             function = defined_function(line).unwrap_or(function);
             if converted.contains(path) && line.contains("print::") && !line.starts_with("use ") && !entries.contains(&(path, function)) {
                 found.push(format!("{path}:{}: print in {function}", index + 1));
+            }
+            if converted.contains(path) && line.contains("self.push(") {
+                found.push(format!("{path}:{}: a line of text in {function}", index + 1));
             }
             for word in line.split(|ch: char| !ch.is_alphanumeric() && ch != '_') {
                 let wrong = match converted.contains(path) {
@@ -116,7 +115,7 @@ fn should_name_a_bridge_on_the_wrong_side() {
             "expr.rs",
             "use super::ctree::print;\nlet text = bridge_text(&node);\nlet node = CExpr::verbatim(text);\n\
              pub(super) fn value_text(&self) -> String {\n    print::expr(&self.value())\n}\n\
-             pub(in crate::codegen) fn value(&self) -> CExpr {\n    let text = print::expr(&node);\n}\n",
+             pub(in crate::codegen) fn value(&self) -> CExpr {\n    let text = print::expr(&node);\n    self.push(&text);\n}\n",
         ),
         file("control.rs", "// CStmt::Verbatim in a comment\nlet text = bridge_text(&node);\nlet node = CStmt::verbatim(text);\n"),
         file("ctree/expr.rs", "Verbatim(String)\nfn bridge_text() {}\n"),
@@ -124,6 +123,6 @@ fn should_name_a_bridge_on_the_wrong_side() {
     let converted = BTreeSet::from(["expr.rs".to_owned()]);
     assert_eq!(
         misplaced_bridges(&files, &converted, &[("expr.rs", "value_text")]),
-        ["expr.rs:2: bridge_text", "expr.rs:8: print in value", "control.rs:3: verbatim"]
+        ["expr.rs:2: bridge_text", "expr.rs:8: print in value", "expr.rs:9: a line of text in value", "control.rs:3: verbatim"]
     );
 }

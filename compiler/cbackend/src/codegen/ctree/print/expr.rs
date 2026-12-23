@@ -119,7 +119,6 @@ impl Printer {
                 self.expr(list);
             }
             ExprKind::List(form, elements) => self.list(*form, elements),
-            ExprKind::Verbatim(text) => self.out.push_str(text),
         }
     }
 

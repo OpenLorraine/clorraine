@@ -8,10 +8,10 @@ use clc_front::backend::ast::Mode;
 use clc_front::backend::ir::{ParameterForm, Value, ValueKind};
 use clc_front::backend::types::{contains_param, Ty, TyKind};
 
-use super::ctree::expr::{CExpr, PrefixToken};
+use super::ctree::expr::CExpr;
 use super::ctree::ident::CTypeName;
 use super::ctree::ty::CType;
-use super::render::{builtin_cast, byte_pointer, char_pointer, view_pointer, widen_text_view};
+use super::render::{address_of, builtin_cast, byte_pointer, char_pointer, view_pointer, widen_text_view};
 use super::types::{is_struct_view, type_key, value_type};
 use super::Emitter;
 
@@ -298,9 +298,4 @@ impl Emitter<'_> {
         }
         self.value(arg)
     }
-}
-
-/// The address of an object: `&(object)`.
-fn address_of(object: CExpr) -> CExpr {
-    CExpr::prefix(PrefixToken::AddressOf, CExpr::group(object))
 }

@@ -285,3 +285,14 @@ fn should_compare_text_and_objects_as_documented() {
     assert!(!same_object(&a(), &b()));
     assert!(!names_object(&a(), &b()));
 }
+
+#[test]
+fn should_group_only_a_prefixed_base_of_a_selection() {
+    let name = || CExpr::name(CIdent::runtime("p"));
+    let selected = |base: CExpr| text(&CExpr::member(base.suffixable(), CIdent::member("x")));
+    assert_eq!(selected(CExpr::prefix(PrefixToken::Dereference, name())), "(*p).x");
+    assert_eq!(selected(CExpr::prefix(PrefixToken::AddressOf, CExpr::group(name()))), "(&(p)).x");
+    assert_eq!(selected(name()), "p.x");
+    assert_eq!(selected(CExpr::index(name(), CExpr::integer(0))), "p[0].x");
+    assert_eq!(selected(CExpr::group(CExpr::prefix(PrefixToken::Dereference, name()))), "(*p).x");
+}

@@ -10,7 +10,8 @@
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::Ty;
 
-use super::function::{target_object_text, ArrayTarget};
+use super::ctree::expr::{same_c, same_object, CExpr};
+use super::function::ArrayTarget;
 use super::types::declarator;
 use super::Emitter;
 
@@ -27,7 +28,7 @@ impl Emitter<'_> {
         target: &ArrayTarget,
         ty: &Ty,
         arm: &Value,
-        save: Option<&str>,
+        save: Option<&CExpr>,
         literal_self_read: bool,
     ) {
         let outer = self.store_ops.take();
@@ -41,7 +42,7 @@ impl Emitter<'_> {
         target: &ArrayTarget,
         ty: &Ty,
         arm: &Value,
-        save: Option<&str>,
+        save: Option<&CExpr>,
         literal_self_read: bool,
     ) {
         if let ValueKind::Conditional {
@@ -50,7 +51,7 @@ impl Emitter<'_> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value_text(condition);
+            let condition_c = self.value(condition);
             self.push(&format!("                if ({condition_c}) {{"));
             self.emit_fixed_array_assign_arm(
                 target,
@@ -70,7 +71,8 @@ impl Emitter<'_> {
             self.push("                }");
             return;
         }
-        if self.value_text(arm) == target.text {
+        let arm_c = self.value(arm);
+        if same_c(&arm_c, &target.text) {
             // The arm names the destination. Without a save the destination
             // already holds its own value; with one, the old value is restored
             // and the save emptied so the later release is a no-op.
@@ -87,8 +89,7 @@ impl Emitter<'_> {
         // self-copy even when it spells the object through a different
         // address form (`*(&(a[i]))` against `a[i]`). The arm's checks still
         // run, the saved value is restored, and no aliasing copy is emitted.
-        let arm_text = self.value_text(arm);
-        if target_object_text(&target.text) == target_object_text(&arm_text) {
+        if same_object(&target.text, &arm_c) {
             if let Some(save) = save {
                 self.push(&format!(
                     "                memcpy({}, &({save}), {});",
@@ -104,7 +105,6 @@ impl Emitter<'_> {
         if save.is_some() && self.move_has_storage_root(arm) {
             // The arm may name the destination through another index spelling,
             // so the branch compares the storage addresses before copying.
-            let arm_c = self.value_text(arm);
             let arm_address = self.array_source_address(arm, &arm_c);
             self.push(&format!(
                 // The arm may be an adjusted array parameter (a pointer) and
@@ -145,7 +145,7 @@ impl Emitter<'_> {
                         declarator(ty, &rhs, self.types),
                         self.empty_state(ty)
                     ));
-                    let rhs_target = ArrayTarget::object(&rhs);
+                    let rhs_target = ArrayTarget::object(CExpr::named(&rhs));
                     self.emit_array_assign_to(&rhs_target, ty, elements, fill, false);
                     self.refresh_array_save(arm, target, save);
                     self.push(&format!(
@@ -172,12 +172,12 @@ impl Emitter<'_> {
                     declarator(ty, &temp, self.types),
                     self.empty_state(ty)
                 ));
-                let call = self.call_text(self.call_form(arm),
+                let call = self.call(self.call_form(arm),
                     callee,
                     &self.value_call_type_args(arm, type_args),
                     args,
                     receiver.as_deref(),
-                    Some(&temp),
+                    Some(CExpr::named(&temp)),
                 );
                 self.push(&format!("                {call};"));
                 self.refresh_array_save(arm, target, save);
@@ -185,7 +185,7 @@ impl Emitter<'_> {
                     "                memcpy({}, &({temp}), {});",
                     target.address, target.bytes
                 ));
-                self.emit_move_zero(&temp, ty);
+                self.emit_move_zero(&CExpr::named(&temp), ty);
             }
             ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
                 if let Some((callable, call_args)) = args.split_first() {
@@ -195,11 +195,11 @@ impl Emitter<'_> {
                         declarator(ty, &temp, self.types),
                         self.empty_state(ty)
                     ));
-                    let call = self.call_closure_text(
+                    let call = self.call_closure(
                         self.call_form(arm),
                         callable,
                         call_args,
-                        Some(&temp),
+                        Some(CExpr::named(&temp)),
                     );
                     self.push(&format!("                {call};"));
                     self.refresh_array_save(arm, target, save);
@@ -207,12 +207,12 @@ impl Emitter<'_> {
                         "                memcpy({}, &({temp}), {});",
                         target.address, target.bytes
                     ));
-                    self.emit_move_zero(&temp, ty);
+                    self.emit_move_zero(&CExpr::named(&temp), ty);
                 }
             }
             _ => {
                 self.refresh_array_save(arm, target, save);
-                let arm_c = self.store_text(arm, ty);
+                let arm_c = self.store_value(arm, ty);
                 let source = self.array_source_address(arm, &arm_c);
                 self.push(&format!(
                     "                memcpy({}, {source}, {});",
@@ -232,7 +232,7 @@ impl Emitter<'_> {
     /// keep the same handles. The rendered arm is emptied after the copy, and
     /// a place arm empties through its own storage so the spelled slot is the
     /// one that is cleared.
-    fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &str) {
+    fn emit_fixed_array_arm_source_move(&mut self, arm: &Value, arm_c: &CExpr) {
         let source_ty = self.substitute(&arm.ty);
         let planned = self.arm_plan(arm).map(|plan| super::plan::clears(&plan.operations));
         if !self.planned_only(planned) {

@@ -6,6 +6,8 @@ use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::render::element_type;
+use super::super::ctree::expr::{same_c, BinaryToken, CExpr};
+use super::super::render::address_of;
 use super::super::types::declarator;
 use super::super::Emitter;
 use super::{FILL_COMPACT_THRESHOLD, FILL_LOOP_THRESHOLD};
@@ -22,7 +24,7 @@ impl<'a> Emitter<'a> {
         fill: &Option<Box<ir::Value>>,
     ) {
         let compact = self.fill_target_compactable(target);
-        let target_c = self.place_text(target);
+        let target_c = self.place(target);
         let target = self.array_target(target, &target_c);
         self.emit_array_assign_to(&target, ty, elements, fill, compact);
     }
@@ -35,7 +37,7 @@ impl<'a> Emitter<'a> {
     /// scalar or struct leaf; struct padding after an assignment is
     /// unspecified, as it is for any C assignment. Only arrays recurse; a
     /// struct is one assignable value.
-    pub(in crate::codegen) fn emit_volatile_array_copy(&mut self, target: &ArrayTarget, ty: &Ty, source: &str) {
+    pub(in crate::codegen) fn emit_volatile_array_copy(&mut self, target: &ArrayTarget, ty: &Ty, source: &CExpr) {
         let TyKind::Array { element, extents } = &ty.kind else {
             return;
         };
@@ -52,7 +54,7 @@ impl<'a> Emitter<'a> {
         let inner = Ty::array((**element).clone(), extents[1..].to_vec());
         for index in 0..extent {
             let sub = target.element(index);
-            self.emit_volatile_array_copy(&sub, &inner, &format!("{source}[{index}]"));
+            self.emit_volatile_array_copy(&sub, &inner, &CExpr::index(source.clone(), CExpr::integer(index as i128)));
         }
     }
 
@@ -68,8 +70,8 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_prefix_row_assign_to(&mut self, target: &ArrayTarget, ty: &Ty, value: &Value) {
         if target.is_volatile && !self.planned_only(self.store_owned()) {
             if self.move_is_stable_storage(value) {
-                let value_c = self.store_text(value, ty);
-                if value_c == target.text {
+                let value_c = self.store_value(value, ty);
+                if same_c(&value_c, &target.text) {
                     return;
                 }
                 self.emit_volatile_array_copy(target, ty, &value_c);
@@ -81,9 +83,9 @@ impl<'a> Emitter<'a> {
                 declarator(ty, &row, self.types),
                 self.empty_state(ty)
             ));
-            let row_target = ArrayTarget::object(&row);
+            let row_target = ArrayTarget::object(CExpr::named(&row));
             self.emit_fixed_array_assign_to(&row_target, ty, value, false, false);
-            self.emit_volatile_array_copy(target, ty, &row);
+            self.emit_volatile_array_copy(target, ty, &CExpr::named(&row));
             return;
         }
         self.emit_fixed_array_assign_to(target, ty, value, false, false);
@@ -343,7 +345,7 @@ impl<'a> Emitter<'a> {
             // The module-initializer walk already emitted this operand's
             // planned checks where it evaluated the operand; the store core
             // must not emit the same division or bounds check a second time.
-            let lowered = self.store_text(value, element);
+            let lowered = self.store_value(value, element);
             self.push(&format!("    {} = {lowered};", sub.text));
             if element_owned {
                 self.emit_arm_source_moves(value, element);
@@ -402,7 +404,7 @@ impl<'a> Emitter<'a> {
                 declarator(element_ty, &row, self.types),
                 self.empty_state(element_ty)
             ));
-            let row_target = ArrayTarget::object(&row);
+            let row_target = ArrayTarget::object(CExpr::named(&row));
             match &fill.kind {
                 ValueKind::ArrayLit { elements, fill } => {
                     self.emit_array_assign_to(&row_target, element_ty, elements, fill, compact);
@@ -420,7 +422,7 @@ impl<'a> Emitter<'a> {
             for index in prefix..extent {
                 let sub = target.element(index);
                 if target.is_volatile {
-                    self.emit_volatile_array_copy(&sub, element_ty, &row);
+                    self.emit_volatile_array_copy(&sub, element_ty, &CExpr::named(&row));
                 } else {
                     self.push(&format!(
                         "    memcpy({}, &({row}), {});",
@@ -451,7 +453,7 @@ impl<'a> Emitter<'a> {
                     self.empty_state(element)
                 ));
                 self.emit_struct_conditional_assign(
-                    &local,
+                    &CExpr::named(&local),
                     element,
                     condition,
                     then_value,
@@ -479,7 +481,7 @@ impl<'a> Emitter<'a> {
                     declarator(element, &local, self.types),
                     self.empty_state(element)
                 ));
-                self.emit_struct_literal_fields(&local, element, fields);
+                self.emit_struct_literal_fields(&CExpr::named(&local), element, fields);
                 // A fill that covers no slot still evaluates once; the marker
                 // keeps the filled local read under the strict C build.
                 if prefix >= extent {
@@ -495,7 +497,7 @@ impl<'a> Emitter<'a> {
         // direct per-element spelling and the existing emission pins. Its
         // planned checks already ran once before the store.
         if super::super::program::init_operand_is_pure(fill) {
-            let lowered = self.store_text(fill, element);
+            let lowered = self.store_value(fill, element);
             let constant = super::super::expr::constant_fill_integer(fill);
             if compact && self.should_compact_fill(element, extent.saturating_sub(prefix), constant) {
                 self.emit_compact_scalar_fill(target, element, &lowered, prefix, extent, constant);
@@ -517,14 +519,14 @@ impl<'a> Emitter<'a> {
             declarator(element, &local, self.types),
             self.empty_state(element)
         ));
-        let lowered = self.store_text(fill, element);
+        let lowered = self.store_value(fill, element);
         self.push(&format!("    {local} = {lowered};"));
         if prefix >= extent {
             self.push(&format!("    if (sizeof({local})) {{ }}"));
         } else if compact
             && self.should_compact_fill(element, extent.saturating_sub(prefix), None)
         {
-            self.emit_compact_scalar_fill(target, element, &local, prefix, extent, None);
+            self.emit_compact_scalar_fill(target, element, &CExpr::named(&local), prefix, extent, None);
         } else {
             for index in prefix..extent {
                 self.push(&format!("    {}[{index}] = {local};", target.text));
@@ -542,7 +544,7 @@ impl<'a> Emitter<'a> {
         &mut self,
         target: &ArrayTarget,
         element: &Ty,
-        value: &str,
+        value: &CExpr,
         prefix: usize,
         extent: usize,
         constant: Option<i128>,
@@ -573,7 +575,7 @@ impl<'a> Emitter<'a> {
 
     /// Zeroes a moved-out source: the null literal for a handle, `cl_zero`
     /// otherwise.
-    pub(in crate::codegen) fn emit_move_zero(&mut self, source: &str, ty: &Ty) {
+    pub(in crate::codegen) fn emit_move_zero(&mut self, source: &CExpr, ty: &Ty) {
         match &ty.kind {
             TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString => {
                 let null = self.null_literal();
@@ -602,20 +604,19 @@ impl<'a> Emitter<'a> {
     /// `sizeof(name)`. A fixed-array parameter is C-adjusted, so its name
     /// already is the array's address and the byte count comes from the
     /// element type instead.
-    pub(in crate::codegen) fn array_target(&self, place: &Place, c_name: &str) -> ArrayTarget {
+    pub(in crate::codegen) fn array_target(&self, place: &Place, c_name: &CExpr) -> ArrayTarget {
         let is_volatile = self.fill_target_volatile(place);
         if self.is_array_param_place(place) {
             let ty = self.substitute(&place.ty);
+            let bytes = self.array_param_bytes(c_name, &ty);
             return ArrayTarget {
-                text: c_name.to_owned(),
-                address: c_name.to_owned(),
-                bytes: self.array_param_bytes(c_name, &ty),
                 is_volatile,
+                ..ArrayTarget::parameter(c_name.clone(), bytes)
             };
         }
         ArrayTarget {
             is_volatile,
-            ..ArrayTarget::object(c_name)
+            ..ArrayTarget::object(c_name.clone())
         }
     }
 
@@ -623,13 +624,13 @@ impl<'a> Emitter<'a> {
     ///
     /// A place that roots at an adjusted array parameter already names the
     /// array's address; every other source needs the address-of operator.
-    pub(in crate::codegen) fn array_source_address(&self, value: &Value, c_name: &str) -> String {
+    pub(in crate::codegen) fn array_source_address(&self, value: &Value, c_name: &CExpr) -> CExpr {
         if let ValueKind::Place(place) = &value.kind {
             if self.is_array_param_place(place) {
-                return c_name.to_owned();
+                return c_name.clone();
             }
         }
-        format!("&({c_name})")
+        address_of(c_name.clone())
     }
 
     /// The original adjusted address of a fixed-array store source.
@@ -637,9 +638,9 @@ impl<'a> Emitter<'a> {
     /// A transfer materialization wraps the place it copied into a temporary;
     /// the place's address is the caller's array, while the temporary is a
     /// different object. A source with no place root has no original address.
-    pub(in crate::codegen) fn array_alias_address(&self, value: &Value) -> Option<String> {
+    pub(in crate::codegen) fn array_alias_address(&self, value: &Value) -> Option<CExpr> {
         match &value.kind {
-            ValueKind::Place(_) => Some(self.array_source_address(value, &self.value_text(value))),
+            ValueKind::Place(_) => Some(self.array_source_address(value, &self.value(value))),
             _ => None,
         }
     }
@@ -649,12 +650,13 @@ impl<'a> Emitter<'a> {
     /// `name[0]` has every extent but the first, so `sizeof(name[0])` times the
     /// first extent is the whole array's size without a `sizeof` on the
     /// adjusted pointer itself.
-    pub(in crate::codegen) fn array_param_bytes(&self, c_name: &str, ty: &Ty) -> String {
+    pub(in crate::codegen) fn array_param_bytes(&self, c_name: &CExpr, ty: &Ty) -> CExpr {
+        let row = CExpr::size_of(CExpr::index(c_name.clone(), CExpr::integer(0)));
         let TyKind::Array { extents, .. } = &ty.kind else {
-            return format!("sizeof({c_name}[0])");
+            return row;
         };
         let first = extents.first().and_then(|extent| *extent).unwrap_or(1);
-        format!("(sizeof({c_name}[0]) * {first})")
+        CExpr::group(CExpr::binary(BinaryToken::Multiply, row, CExpr::integer(first as i128)))
     }
 
     /// Zeroes a moved-out place, walking a parameter's elements when the place
@@ -663,7 +665,7 @@ impl<'a> Emitter<'a> {
     /// A parameter name cannot be passed to `cl_zero`: the macro would take
     /// `sizeof` of the adjusted pointer. The element walk zeroes each deepest
     /// element instead, which empties every handle the move transferred.
-    pub(in crate::codegen) fn emit_move_zero_place(&mut self, place: &Place, source: &str, ty: &Ty) {
+    pub(in crate::codegen) fn emit_move_zero_place(&mut self, place: &Place, source: &CExpr, ty: &Ty) {
         if self.is_array_param_place(place) {
             let TyKind::Array { element, extents } = &ty.kind else {
                 return;
@@ -676,13 +678,13 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emits one `cl_zero` per deepest element of a fixed array.
-    pub(in crate::codegen) fn emit_array_param_zero(&mut self, c_name: &str, element: &Ty, extents: &[usize]) {
+    pub(in crate::codegen) fn emit_array_param_zero(&mut self, c_name: &CExpr, element: &Ty, extents: &[usize]) {
         match extents.split_first() {
             None => self.push(&format!("    cl_zero(&{c_name});")),
             Some((head, tail)) => {
                 for index in 0..*head {
                     self.emit_array_param_zero(
-                        &format!("{c_name}[{index}]"),
+                        &CExpr::index(c_name.clone(), CExpr::integer(index as i128)),
                         element,
                         tail,
                     );

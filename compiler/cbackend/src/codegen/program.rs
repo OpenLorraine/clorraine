@@ -13,9 +13,8 @@ use clc_front::backend::ir::{
 };
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::types::{
-    c_type, declarator, type_key,
-};
+use super::types::{c_type, declarator, type_key, value_type};
+use super::ctree::expr::{CExpr, PrefixToken};
 use super::ctree::ident::{CIdent, Helper};
 use super::Emitter;
 use struct_units::decayed_array_parameter;
@@ -78,7 +77,6 @@ impl<'a> Emitter<'a> {
         }
         self.push("");
         for (key, (element, element_recipe)) in &elements {
-            let pointer = c_type(&Ty::raw(element.clone()), self.types);
             let element_c = declarator(element, "", self.types).trim().to_owned();
             self.push(&format!("static inline void *{}(void)", CIdent::helper(Helper::BoxAlloc(key))));
             self.push("{");
@@ -87,9 +85,9 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box)"));
             self.push("{");
             self.push("    if (!__cl_box) { return; }");
-            let place = format!("(*({pointer})__cl_box)");
+            let boxed = CExpr::cast(value_type(&Ty::raw(element.clone()), self.types), CExpr::name(CIdent::runtime("__cl_box")));
             if let Some(recipe) = element_recipe {
-                self.emit_release(&place, *recipe);
+                self.emit_release_body(&CExpr::group(CExpr::prefix(PrefixToken::Dereference, boxed)), *recipe);
             }
             self.push("    cl_box_free(__cl_box);");
             self.push("}");
@@ -100,7 +98,9 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline int cl_drop__{key}({} *__cl_p)", c_type(ty, self.types)));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
-            self.emit_struct_helper_body("(*__cl_p)", *recipe);
+            self.sink.open_list();
+            self.emit_struct_helper_body(&CExpr::group(CExpr::prefix(PrefixToken::Dereference, CExpr::name(CIdent::runtime("__cl_p")))), *recipe);
+            self.print_body();
             self.used_names = outer;
             self.push("    return 0;");
             self.push("}");
@@ -120,8 +120,8 @@ impl<'a> Emitter<'a> {
                 self.push(&format!("{indent}usize {index} = 0;"));
                 self.push(&format!("{indent}while ({index} < {extent}) {{"));
             }
-            let place: String = std::iter::once("__cl_p".to_owned()).chain(indices.iter().map(|index| format!("[{index}]"))).collect();
-            self.emit_release(&place, element);
+            let place = indices.iter().fold(CExpr::name(CIdent::runtime("__cl_p")), |row, index| CExpr::index(row, CExpr::named(index)));
+            self.emit_release_body(&place, element);
             for (level, index) in indices.iter().enumerate().rev() {
                 let indent = "    ".repeat(level + 1);
                 self.push(&format!("{indent}    {index} = {index} + 1;"));
@@ -132,6 +132,13 @@ impl<'a> Emitter<'a> {
             self.push("}");
             self.push("");
         }
+    }
+
+    /// Writes the release `recipe` of `target` as a part of a helper's body.
+    fn emit_release_body(&mut self, target: &CExpr, recipe: RecipeId) {
+        self.sink.open_list();
+        self.emit_release(target, recipe);
+        self.print_body();
     }
 
     /// Every helper symbol this program's unit will define, computed before

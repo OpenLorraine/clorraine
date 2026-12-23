@@ -6,7 +6,6 @@ use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
 use super::super::ctree::expr::{BinaryToken, CExpr, PostfixToken, PrefixToken};
 use super::super::ctree::ident::CIdent;
-use super::super::ctree::print;
 use super::super::render::{binary_token, builtin_cast, byte_pointer, unsigned_type, view_pointer, widen_text_view};
 use super::super::types::{is_struct_view, scalar_of, value_type, zero_view_helper};
 use super::super::Emitter;
@@ -174,12 +173,6 @@ impl<'a> Emitter<'a> {
         } else {
             self.null_constant()
         }
-    }
-
-    /// The text of [`Self::null_value`], for a part of the emitter that builds
-    /// no nodes.
-    pub(in crate::codegen) fn null_text(&self, ty: &Ty) -> String {
-        print::expr(&self.null_value(ty), self.body_owner())
     }
 
     /// One conditional arm, giving a null arm the result's empty value.

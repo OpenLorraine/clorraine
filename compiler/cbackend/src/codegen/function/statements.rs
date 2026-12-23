@@ -6,10 +6,10 @@ use clc_front::backend::ir::{self, Operation, Target, Statement, Value, ValueKin
 use clc_front::backend::types::TyKind;
 
 use super::super::ctree::stmt::CStmt;
+use super::super::ctree::expr::{same_object, CExpr};
 use super::super::types::declarator;
 use super::super::Emitter;
-use super::{ArrayTarget};
-use super::queries::target_object_text;
+use super::ArrayTarget;
 impl<'a> Emitter<'a> {
     // -- statements -----------------------------------------------------------
 
@@ -47,7 +47,7 @@ impl<'a> Emitter<'a> {
                 let ty = self.substitute(&target.ty);
                 if let ValueKind::StructLit { name, fields } = &value.kind {
                     if self.struct_literal_needs_stores(name, fields) {
-                        let target_c = self.place_text(target);
+                        let target_c = self.place(target);
                         self.push(&format!("    cl_zero(&{target_c});"));
                         self.emit_struct_literal_fields(&target_c, &ty, fields);
                         return;
@@ -56,13 +56,13 @@ impl<'a> Emitter<'a> {
                 // An adopted copy may carry an index, slice, division, or
                 // float-cast check; its planned checks already ran before the
                 // store.
-                let target_c = self.place_text(target);
-                let value_c = self.value_text(value);
+                let target_c = self.place(target);
+                let value_c = self.value(value);
                 // A fixed-array instance has no C assignment form, so the
                 // adopted bytes are copied; the previous contents are still
                 // never released.
                 if ty.is_fixed_array() {
-                    let array = ArrayTarget::object(&target_c);
+                    let array = ArrayTarget::object(target_c.clone());
                     // A selection between arrays is not an lvalue; it already
                     // decays to the chosen array's first element.
                     let source = if matches!(value.kind, ValueKind::Conditional { .. }) {
@@ -123,7 +123,7 @@ impl<'a> Emitter<'a> {
                                 volatile,
                                 &local_taken,
                             ) {
-                                let target_c = self.place_text(target);
+                                let target_c = self.place(target);
                                 let array_target = self.array_target(target, &target_c);
                                 self.push(&format!(
                                     "    memcpy({}, {name}, {});",
@@ -137,7 +137,7 @@ impl<'a> Emitter<'a> {
                         // has run; the shared fixed-array core saves them.
                         let reads_target = self.move_reads_target(value);
                         if reads_target {
-                            let target_c = self.place_text(target);
+                            let target_c = self.place(target);
                             let array_target = self.array_target(target, &target_c);
                             let literal_self_read = self.move_self_reads_target(value);
                             self.emit_fixed_array_assign_to(
@@ -200,17 +200,17 @@ impl<'a> Emitter<'a> {
                     && clc_front::backend::types::is_view_like(&resolved_target)
                     && !resolved_target.is_fixed_array()
                 {
-                    let target_c = self.place_text(target);
+                    let target_c = self.place(target);
                     let source_value = Value::new(
                         self.resolved_place_ty(source),
                         ValueKind::Place(source.clone()),
                     );
-                    let lowered = self.store_text(&source_value, &resolved_target);
+                    let lowered = self.store_value(&source_value, &resolved_target);
                     self.push(&format!("    {target_c} = {lowered};"));
                     return;
                 }
-                let target_c = self.place_text(target);
-                let source_c = self.place_text(source);
+                let target_c = self.place(target);
+                let source_c = self.place(source);
                 // The plan answers a move of an owned value into the very
                 // place that holds it with no work: the value is already
                 // where it belongs, so nothing is written.
@@ -235,7 +235,7 @@ impl<'a> Emitter<'a> {
                 // its plain assignment stays. A runtime element source compares
                 // the addresses; the constant spelling is identical text.
                 if owned
-                    && target_object_text(&target_c) == target_object_text(&source_c)
+                    && same_object(&target_c, &source_c)
                 {
                     return;
                 }
@@ -256,7 +256,7 @@ impl<'a> Emitter<'a> {
                 // empties exactly as the top-level spelling does.
                 let ty = self.resolved_place_ty(place);
                 if self.planned_only(self.statement_plan().map(super::super::plan::clears)) {
-                    let source = self.place_text(place);
+                    let source = self.place(place);
                     self.emit_move_zero_place(place, &source, &ty);
                 }
             }
@@ -312,9 +312,9 @@ impl<'a> Emitter<'a> {
                             declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
-                        self.emit_struct_literal_fields(&dest, &ty, fields);
+                        self.emit_struct_literal_fields(&CExpr::named(&dest), &ty, fields);
                         if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_typed_release(&dest, recipe, &ty);
+                            self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
                         }
                         self.push("    }");
                         return;
@@ -349,15 +349,15 @@ impl<'a> Emitter<'a> {
                                     declarator(&ty, &dest, self.types),
                                     self.empty_state(&ty)
                                 ));
-                                let call = self.call_closure_text(
+                                let call = self.call_closure(
                                     self.call_form(value),
                                     callable,
                                     call_args,
-                                    Some(&dest),
+                                    Some(CExpr::named(&dest)),
                                 );
                                 self.push(&format!("        {call};"));
                                 if let Some(recipe) = self.discard_release_recipe() {
-                                    self.emit_typed_release(&dest, recipe, &ty);
+                                    self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
                                 }
                                 self.push("    }");
                                 return;
@@ -371,17 +371,17 @@ impl<'a> Emitter<'a> {
                             declarator(&ty, &dest, self.types),
                             self.empty_state(&ty)
                         ));
-                        let call = self.call_text(self.call_form(value),
+                        let call = self.call(self.call_form(value),
                             callee,
                             &self.value_call_type_args(value, type_args),
                             args,
                             receiver.as_deref(),
-                            Some(&dest),
+                            Some(CExpr::named(&dest)),
                         );
                         self.push(&format!("        {call};"));
                         self.push(&format!("        (void)({dest});"));
                         if let Some(recipe) = self.discard_release_recipe() {
-                            self.emit_typed_release(&dest, recipe, &ty);
+                            self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
                         }
                         self.push("    }");
                         return;
@@ -430,20 +430,20 @@ impl<'a> Emitter<'a> {
                                 self.empty_state(&ty)
                             ));
                             self.emit_struct_conditional_assign(
-                                &dest,
+                                &CExpr::named(&dest),
                                 &ty,
                                 condition,
                                 then_value,
                                 else_value,
                             );
                             if let Some(recipe) = self.discard_release_recipe() {
-                                self.emit_typed_release(&dest, recipe, &ty);
+                                self.emit_typed_release(&CExpr::named(&dest), recipe, &ty);
                             } else {
                                 self.push(&format!("        (void)({dest});"));
                             }
                             self.push("    }");
                         } else {
-                            let condition_c = self.value_text(condition);
+                            let condition_c = self.value(condition);
                             self.push(&format!("    if ({condition_c}) {{"));
                             self.emit_place_use_marker(then_value);
                             self.push("    } else {");
@@ -464,7 +464,7 @@ impl<'a> Emitter<'a> {
                     self.emit_place_use_marker_at(value, "    ");
                     return;
                 }
-                let value_c = self.value_text(value);
+                let value_c = self.value(value);
                 self.push(&format!("    (void)({value_c});"));
             }
             Statement::ReleaseTemp(release) => {

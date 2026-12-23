@@ -10,6 +10,9 @@ use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 use clc_front::backend::{Lowered, Reports};
 
+use super::ctree::expr::CExpr;
+use super::ctree::ident::CIdent;
+use super::ctree::print;
 use super::Emitter;
 
 /// The C type of `ty`.
@@ -41,7 +44,8 @@ pub fn drop_expr_texts(
     recipes: &[Option<RecipeId>],
 ) -> Vec<Option<String>> {
     let emitter = planned(program, plan, profile, reports);
-    recipes.iter().map(|recipe| emitter.release_expr_text(place, (*recipe)?)).collect()
+    let target = CExpr::name(CIdent::generated(place, |_| false));
+    recipes.iter().map(|recipe| emitter.release_expr(&target, (*recipe)?).map(|release| print::expr(&release, place))).collect()
 }
 
 /// The keys of the struct and fixed-array release helpers `plan` names.
@@ -69,7 +73,7 @@ fn planned<'a>(program: Lowered<'a>, plan: PlanView<'a>, profile: Profile, repor
 }
 
 impl Emitter<'_> {
-    /// Renders the null-safe release `id` of a C lvalue as an expression.
+    /// The null-safe release `id` of `target` as an expression.
     ///
     /// A release that must embed inside an expression — a conditional arm
     /// evaluated on its selected path — cannot be a statement. A handle
@@ -77,77 +81,52 @@ impl Emitter<'_> {
     /// element releases with commas; a struct joins its owned fields. Returns
     /// `None` when the recipe has no expression form (a growable array's
     /// element loop), so the caller leaves the value as it is.
-    fn release_expr_text(&self, c_name: &str, id: RecipeId) -> Option<String> {
+    fn release_expr(&self, target: &CExpr, id: RecipeId) -> Option<CExpr> {
         let recipe = self.recipe(id);
         if !recipe.expression() {
             return None;
         }
-        if let Some(call) = super::drop::helper_call(c_name, recipe) {
+        if let Some(call) = super::drop::helper_call(target, recipe) {
             return Some(call);
         }
         match recipe.kind() {
-            RecipeKind::Handle { deleter } => {
-                let deleter = self.deleter_symbol(deleter);
-                let null = self.null_literal();
-                Some(format!(
-                    "({c_name} ? ({deleter}({c_name}), {c_name} = {null}) : 0)"
-                ))
-            }
-            RecipeKind::Box { .. } => {
-                let helper = super::drop::box_helper(recipe);
-                let null = self.null_literal();
-                Some(format!(
-                    "({c_name} ? ({helper}({c_name}), {c_name} = {null}) : 0)"
-                ))
-            }
-            RecipeKind::FixedArray { extents, element, .. } => {
-                self.fixed_array_release_expr(c_name, *element, extents)
-            }
+            RecipeKind::Handle { deleter } => Some(self.released_and_emptied(target, self.deleter_symbol(deleter), None)),
+            RecipeKind::Box { .. } => Some(self.released_and_emptied(target, super::drop::box_helper(recipe), None)),
+            RecipeKind::FixedArray { extents, element, .. } => self.fixed_array_release_expr(target, *element, extents),
             RecipeKind::Growable { element: Some(_), .. } => None,
             RecipeKind::Growable { element: None, buffer, .. } => {
                 let RecipeKind::Handle { deleter } = self.recipe(*buffer).kind() else {
                     return None;
                 };
-                let data = format!("{c_name}.data");
-                let deleter = self.deleter_symbol(deleter);
-                let null = self.null_literal();
-                Some(format!(
-                    "({data} ? ({deleter}({data}), {data} = {null}, {c_name}.count = 0) : 0)"
-                ))
+                let field = |name| CExpr::member(target.clone(), CIdent::runtime(name));
+                let emptied = CExpr::assign(field("count"), CExpr::integer(0));
+                Some(self.released_and_emptied(&field("data"), self.deleter_symbol(deleter), Some(emptied)))
             }
             RecipeKind::Struct { fields, .. } => {
-                let mut parts = Vec::new();
-                for (field, recipe) in fields {
-                    let base = super::drop::suffix_base(c_name);
-                    parts.push(self.release_expr_text(
-                        &format!("{base}.{}", super::member_c_name(field)),
-                        *recipe,
-                    )?);
-                }
-                if parts.is_empty() {
-                    Some("0".to_owned())
-                } else {
-                    Some(parts.join(", "))
-                }
+                let parts: Option<Vec<CExpr>> =
+                    fields.iter().map(|(field, recipe)| self.release_expr(&super::drop::select(target, field), *recipe)).collect();
+                Some(parts?.into_iter().reduce(CExpr::comma).unwrap_or_else(|| CExpr::integer(0)))
             }
         }
     }
 
-    /// Renders the element releases of a fixed array as one comma expression.
-    fn fixed_array_release_expr(&self, c_name: &str, element: RecipeId, extents: &[usize]) -> Option<String> {
+    /// `(target ? (release(target), target = null, then) : 0)`.
+    fn released_and_emptied(&self, target: &CExpr, release: CIdent, then: Option<CExpr>) -> CExpr {
+        let call = CExpr::call(CExpr::name(release), vec![target.clone()]);
+        let emptied = CExpr::comma(call, CExpr::assign(target.clone(), self.null_constant()));
+        let work = then.into_iter().fold(emptied, CExpr::comma);
+        CExpr::group(CExpr::conditional(target.clone(), CExpr::group(work), CExpr::integer(0)))
+    }
+
+    /// The element releases of a fixed array as one comma expression.
+    fn fixed_array_release_expr(&self, target: &CExpr, element: RecipeId, extents: &[usize]) -> Option<CExpr> {
         match extents.split_first() {
-            None => self.release_expr_text(c_name, element),
+            None => self.release_expr(target, element),
             Some((head, tail)) => {
-                let mut parts = Vec::new();
-                for index in 0..*head {
-                    let base = super::drop::suffix_base(c_name);
-                    parts.push(self.fixed_array_release_expr(
-                        &format!("{base}[{index}]"),
-                        element,
-                        tail,
-                    )?);
-                }
-                Some(parts.join(", "))
+                let parts: Option<Vec<CExpr>> = (0..*head)
+                    .map(|index| self.fixed_array_release_expr(&super::drop::element_of(target, index), element, tail))
+                    .collect();
+                parts?.into_iter().reduce(CExpr::comma)
             }
         }
     }

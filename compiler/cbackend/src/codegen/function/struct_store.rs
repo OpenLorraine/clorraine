@@ -4,6 +4,8 @@
 use clc_front::backend::ir::{Operation, Place, Target, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
+use super::super::ctree::expr::CExpr;
+use super::super::ctree::ident::CIdent;
 use super::super::types::{declarator, is_struct_view};
 use super::super::Emitter;
 use super::{ArrayTarget};
@@ -69,13 +71,13 @@ impl<'a> Emitter<'a> {
     /// a plain struct assignment, which C allows for a type with no ownership.
     pub(in crate::codegen) fn emit_struct_conditional_assign(
         &mut self,
-        target_c: &str,
+        target_c: &CExpr,
         ty: &Ty,
         condition: &Value,
         then_value: &Value,
         else_value: &Value,
     ) {
-        let condition_c = self.value_text(condition);
+        let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         // Each arm's work is recorded under its arm, at the conditional's own
         // operand site.
@@ -90,12 +92,12 @@ impl<'a> Emitter<'a> {
     /// A struct literal that needs stores is built in a fresh local first, so
     /// a field that reads the target still sees the old value. Every other arm
     /// is a plain struct assignment.
-    pub(in crate::codegen) fn emit_struct_value_store_arm(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
+    pub(in crate::codegen) fn emit_struct_value_store_arm(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
         self.emit_struct_value_store_arm_inner(target_c, ty, arm);
     }
 
     /// One arm behind [`Self::emit_struct_value_store_arm`].
-    fn emit_struct_value_store_arm_inner(&mut self, target_c: &str, ty: &Ty, arm: &Value) {
+    fn emit_struct_value_store_arm_inner(&mut self, target_c: &CExpr, ty: &Ty, arm: &Value) {
         // A nested conditional selects its own arm; emit the same branch and
         // per-arm store recursively, so a call-filled fixed-array field keeps
         // its hidden destination on the evaluated path.
@@ -117,13 +119,13 @@ impl<'a> Emitter<'a> {
                     declarator(ty, &local, self.types),
                     self.empty_state(ty)
                 ));
-                self.emit_struct_literal_fields(&local, ty, fields);
+                self.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
                 self.push(&format!("            {target_c} = {local};"));
                 self.push("        }");
                 return;
             }
         }
-        let arm_c = self.store_text(arm, ty);
+        let arm_c = self.store_value(arm, ty);
         self.push(&format!("        {target_c} = {arm_c};"));
     }
 
@@ -279,7 +281,7 @@ impl<'a> Emitter<'a> {
         ty: &Ty,
         fields: &[(String, Value)],
     ) {
-        let target_c = self.place_text(target);
+        let target_c = self.place(target);
         // A field that reads the target, or (for an owning type) one that may
         // reach the old value through what it reads, is built before the old
         // value is released, as a whole-value store is: the plan stages the
@@ -304,7 +306,7 @@ impl<'a> Emitter<'a> {
             declarator(ty, &local, self.types),
             self.empty_state(ty)
         ));
-        self.emit_struct_literal_fields(&local, ty, fields);
+        self.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
         self.emit_planned_place_release(target);
         self.push(&format!("        {target_c} = {local};"));
         self.push("    }");
@@ -319,7 +321,7 @@ impl<'a> Emitter<'a> {
     /// branches through [`Self::emit_planned_conditional_assign`] so the chosen
     /// arm moves into the field; every other field is stored as a plain
     /// assignment, and a moved source is emptied.
-    pub(in crate::codegen) fn emit_struct_literal_fields(&mut self, target_c: &str, ty: &Ty, fields: &[(String, Value)]) {
+    pub(in crate::codegen) fn emit_struct_literal_fields(&mut self, target_c: &CExpr, ty: &Ty, fields: &[(String, Value)]) {
         let outer = self.store_ops.take();
         self.emit_struct_literal_fields_at(target_c, ty, fields);
         self.store_ops = outer;
@@ -328,16 +330,16 @@ impl<'a> Emitter<'a> {
     /// The field stores of [`Self::emit_struct_literal_fields`].
     pub(in crate::codegen) fn emit_struct_literal_fields_at(
         &mut self,
-        target_c: &str,
+        target_c: &CExpr,
         ty: &Ty,
         fields: &[(String, Value)],
     ) {
         for (name, field) in fields {
             let field_ty = self.substitute(&field.ty);
-            let field_c = format!("{target_c}.{}", super::super::member_c_name(name));
+            let field_c = CExpr::member(target_c.clone(), CIdent::member(name));
             let part = self.part_plan(field);
             if field_ty.is_fixed_array() {
-                let field_target = ArrayTarget::object(&field_c);
+                let field_target = ArrayTarget::object(field_c.clone());
                 let outer = std::mem::replace(&mut self.store_ops, part);
                 self.emit_fixed_array_assign_to(&field_target, &field_ty, field, false, false);
                 self.store_ops = outer;
@@ -393,7 +395,7 @@ impl<'a> Emitter<'a> {
             // view field is stored by its declared type.
             let declared = self.field_type(ty, name);
             let stored_ty = if is_struct_view(&declared) { &declared } else { &field_ty };
-            let lowered = self.store_text(field, stored_ty);
+            let lowered = self.store_value(field, stored_ty);
             self.push(&format!("    {field_c} = {lowered};"));
             if owned {
                 self.emit_arm_source_moves(field, &field_ty);
