@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 10:59
-> **Progress**: 47/99 tasks (47%)
+> **Last Updated**: 2026-12-23 11:00
+> **Progress**: 48/99 tasks (48%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -234,7 +234,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07 · AR-26
 **Objective**: Checkpoint
 
-- [ ] 4.3.1 Test each type and declarator route of `types.rs` from its `Ty`, and each form of the sink — `compiler/tests/typed_c_emission_impl_test.rs`
+- [x] 4.3.1 Test each type and declarator route of `types.rs` from its `Ty`, and each form of the sink — `compiler/tests/typed_c_emission_impl_test.rs` ✅ (completed: 2026-12-23 11:00)
 - [ ] 4.3.2 Measure compiler time and memory; run the phase gate and review; judge `expr.rs` again — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)

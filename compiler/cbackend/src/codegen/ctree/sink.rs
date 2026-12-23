@@ -183,6 +183,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "a C statement outside a function body")]
+    fn should_take_a_statement_only_inside_a_body() {
+        Sink::default().statement(CStmt::break_loop(4));
+    }
+
+    #[test]
     #[should_panic(expected = "a C statement list is still open")]
     fn should_not_finish_inside_a_body() {
         let mut sink = Sink::default();

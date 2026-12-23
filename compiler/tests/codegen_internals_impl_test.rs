@@ -8,13 +8,13 @@
 use std::collections::HashMap;
 
 use clc::analysis::{analyze, Mode, SourceFile};
-use clc::ast::ScalarType;
+use clc::ast::{self, ScalarType};
 use clc::backend::{Lowered, Reports};
 use clc::ir::actions::ActionPlan;
 use clc::codegen::test_support;
 use clc::diag::Diagnostics;
 use clc::profile::Profile;
-use clc::types::{Ty, TyKind};
+use clc::types::{ClosureTy, FuncParam, FuncTy, Ty, TyKind};
 
 /// Runs `check` over one planned program on the compiler thread.
 fn with_program<R: Send + 'static>(
@@ -171,4 +171,128 @@ fn slice_keys_share_the_row_element() {
     assert_eq!(type_key(&nested), "slice_arr3_i32");
     assert_eq!(test_support::c_type(&flat), "ClSlice_arr3_i32");
     assert_eq!(test_support::c_type(&nested), "ClSlice_arr3_i32");
+}
+
+/// A type of `kind` that is never null.
+fn plain(kind: TyKind) -> Ty {
+    Ty { kind, nullable: false }
+}
+
+/// A function type with by-value parameters.
+fn function(params: Vec<Ty>, returns: Ty) -> Ty {
+    let params = params.into_iter().map(|ty| FuncParam { ty, mode: ast::Mode::None }).collect();
+    Ty::func(FuncTy { params, returns: Box::new(returns) })
+}
+
+/// The type of the lambda at site 3, specialized for `instance`.
+fn closure(instance: Option<&str>) -> Ty {
+    plain(TyKind::Closure(ClosureTy {
+        id: 3,
+        params: Vec::new(),
+        returns: Box::new(Ty::void()),
+        instance: instance.map(str::to_owned),
+    }))
+}
+
+/// Three `i32` in a row.
+fn row() -> Ty {
+    Ty::array(Ty::i32_ty(), vec![Some(3)])
+}
+
+#[test]
+fn should_spell_every_type_as_a_value_a_parameter_and_a_declaration() {
+    // Each row: the type, the C type of a value, the unnamed declarator, and
+    // the declaration of `x`. A star that belongs to the declared object
+    // touches its name; a star that belongs to a fixed type name does not.
+    let cases: Vec<(Ty, &str, &str, &str)> = vec![
+        (Ty::void(), "void", "void", "void x"),
+        (plain(TyKind::Str), "ClStr", "ClStr", "ClStr x"),
+        (plain(TyKind::StaticStr), "ClStr", "ClStr", "ClStr x"),
+        (plain(TyKind::CString), "char *", "char *", "char *x"),
+        // Pointers, to one object, to a row and to a function.
+        (Ty::raw(Ty::i32_ty()), "i32 *", "i32 *", "i32 *x"),
+        (Ty::raw(Ty::raw(Ty::i32_ty())), "i32 * *", "i32 * *", "i32 * *x"),
+        (Ty::raw(row()), "i32 (*)[3]", "i32 (*)[3]", "i32 (*x)[3]"),
+        (Ty::raw(Ty::raw(row())), "i32 (**)[3]", "i32 (**)[3]", "i32 (**x)[3]"),
+        (Ty::raw(function(vec![], Ty::void())), "void (**)(void)", "void (**)(void)", "void (**x)(void)"),
+        (Ty::boxed(Ty::i32_ty()), "void *", "void *", "void * x"),
+        // Handles: a runtime type, two contract types, and an opaque one.
+        (Ty::handle("String"), "ClString", "ClString", "ClString x"),
+        (Ty::handle("File"), "BPTR", "BPTR", "BPTR x"),
+        (Ty::handle("Library"), "struct Library *", "struct Library *", "struct Library * x"),
+        (Ty::handle("Window"), "ClWindow", "ClWindow", "ClWindow x"),
+        // Named types.
+        (Ty::enum_("Color"), "ClColor", "ClColor", "ClColor x"),
+        (Ty::struct_("Point"), "ClPoint", "ClPoint", "ClPoint x"),
+        (Ty::struct_with("Pair", vec![Ty::i32_ty()]), "ClPair__i32", "ClPair__i32", "ClPair__i32 x"),
+        (plain(TyKind::Param("T".to_owned())), "Clp1_T", "Clp1_T", "Clp1_T x"),
+        // A fixed array stands for its element where C takes no array.
+        (row(), "i32", "i32 [3]", "i32 x[3]"),
+        (Ty::array(Ty::i32_ty(), vec![Some(2), Some(3)]), "i32", "i32 [2][3]", "i32 x[2][3]"),
+        (Ty::array(Ty::raw(row()), vec![Some(2)]), "i32 (*)[3]", "i32 (*[2])[3]", "i32 (*x[2])[3]"),
+        (Ty::array(Ty::i32_ty(), vec![None]), "ClSlice_i32", "ClSlice_i32", "ClSlice_i32 x"),
+        (Ty::array(row(), vec![None]), "ClSlice_arr3_i32", "ClSlice_arr3_i32", "ClSlice_arr3_i32 x"),
+        // Functions: no parameter, a pointer and a row parameter, a function
+        // result, and a fixed-array result, which the caller provides.
+        (function(vec![], Ty::void()), "void (*)(void)", "void (*)(void)", "void (*x)(void)"),
+        (
+            function(vec![Ty::raw(Ty::i32_ty()), row()], Ty::boolean()),
+            "bool (*)(i32 *, i32 [3])",
+            "bool (*)(i32 *, i32 [3])",
+            "bool (*x)(i32 *, i32 [3])",
+        ),
+        (
+            function(vec![Ty::i32_ty()], function(vec![], Ty::void())),
+            "void (*(*)(i32))(void)",
+            "void (*(*)(i32))(void)",
+            "void (*(*x)(i32))(void)",
+        ),
+        (
+            function(vec![Ty::i32_ty()], row()),
+            "void (*)(i32, i32 __cl_ret[3])",
+            "void (*)(i32, i32 __cl_ret[3])",
+            "void (*x)(i32, i32 __cl_ret[3])",
+        ),
+        (closure(None), "ClClosure_3", "ClClosure_3", "ClClosure_3 x"),
+        (closure(Some("i32")), "ClClosure_3__i32", "ClClosure_3__i32", "ClClosure_3__i32 x"),
+        // The null literal's own type, and a type no stage resolved.
+        (Ty { kind: TyKind::Unknown, nullable: true }, "void *", "void *", "void * x"),
+        (Ty::unknown(), "i32", "i32", "i32 x"),
+    ];
+    for (ty, value, unnamed, named) in &cases {
+        let spelled = [test_support::c_type(ty), test_support::declarator(ty, ""), test_support::declarator(ty, "x")];
+        assert_eq!(spelled, [*value, *unnamed, *named], "{ty:?}");
+    }
+}
+
+#[test]
+fn should_spell_every_scalar_by_its_typedef() {
+    let scalars = [
+        (ScalarType::I8, "i8"),
+        (ScalarType::I16, "i16"),
+        (ScalarType::I32, "i32"),
+        (ScalarType::U8, "u8"),
+        (ScalarType::U16, "u16"),
+        (ScalarType::U32, "u32"),
+        (ScalarType::Usize, "usize"),
+        (ScalarType::Isize, "isize"),
+        (ScalarType::Bool, "bool"),
+        (ScalarType::F32, "float"),
+        (ScalarType::F64, "double"),
+    ];
+    for (scalar, name) in scalars {
+        assert_eq!(test_support::c_type(&Ty::scalar(scalar)), name);
+        assert_eq!(test_support::declarator(&Ty::array(Ty::scalar(scalar), vec![Some(4)]), "x"), format!("{name} x[4]"));
+    }
+}
+
+#[test]
+fn should_pass_a_nullable_owner_a_function_type_lends_by_address() {
+    let handle = Ty { nullable: true, ..Ty::handle("String") };
+    let lent = |mode| {
+        let params = vec![FuncParam { ty: handle.clone(), mode }];
+        test_support::c_type(&Ty::func(FuncTy { params, returns: Box::new(Ty::void()) }))
+    };
+    assert_eq!(lent(ast::Mode::Borrow), "void (*)(ClString *)");
+    assert_eq!(lent(ast::Mode::None), "void (*)(ClString)");
 }
