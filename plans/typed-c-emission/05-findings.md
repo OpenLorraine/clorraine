@@ -42,7 +42,7 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-406 | 4.0 | MINOR | known limitations, `case` labels | fixed |
 | RV-421 | 4.0 | CRITICAL | own/lower, a returned view behind two calls reads freed memory (regression of #359) | fixed |
 | RV-422 | 4.0 | MAJOR | own/generics.rs, #360 in an initializer | fixed |
-| RV-423 | 4.0 | MAJOR | init_graph.rs, a module named inside a lambda | deferred: #367, needs a ruling |
+| RV-423 | 4.0 | MAJOR | init_graph.rs, a module named inside a lambda | fixed after the owner's ruling (AR-51) |
 | RV-424 | 4.0 | MAJOR | own/lower/owners.rs, escapes through an alias or a full name | fixed |
 | RV-441 | 4.0 (re-review) | MAJOR | own/lower/pins.rs, a view pinned before a later call | fixed |
 | RV-442 | 4.0 (re-review) | MAJOR | five more shapes of an escaping view, older | struct results fixed; the rest in #370 |

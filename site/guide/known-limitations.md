@@ -292,9 +292,8 @@ Examples include:
   (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
   array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
-- A module that an initializer names only inside a lambda is not initialized
-  first, so the lambda can read zeros or call a null pointer; import the
-  function (issue #367).
+- A lambda called in a module-level initializer reads a later binding of its
+  own module as zero; declare that binding first (issue #377).
 - A view of a temporary is accepted and reads freed memory when it leaves
   through an expression lambda, a conditional that a local keeps, an element of
   a returned array, a call through a function value, or a second local in a

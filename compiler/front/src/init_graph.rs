@@ -16,7 +16,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, QualifiedName, TemplatePiece, Type, TypeKind};
+use crate::ast::{
+    Block, ConstStmt, ElseBranch, Expr, ExprKind, ForInit, IfStmt, IntrinsicArg, Item, LambdaBody, LetStmt, QualifiedName, Stmt, SwitchLabel, TemplatePiece, Type, TypeKind,
+};
 use crate::load::{DeclKind, Loaded, Module};
 use crate::span::Span;
 
@@ -256,6 +258,9 @@ struct Collector<'a> {
     reads: Vec<GlobalKey>,
     /// The other modules the expression names.
     modules: BTreeSet<String>,
+    /// The names the open scopes of a lambda declare, the innermost last;
+    /// empty outside a lambda.
+    scopes: Vec<BTreeSet<String>>,
 }
 
 impl<'a> Collector<'a> {
@@ -266,6 +271,115 @@ impl<'a> Collector<'a> {
             module,
             reads: Vec::new(),
             modules: BTreeSet::new(),
+            scopes: Vec::new(),
+        }
+    }
+
+    /// Records the read of a binding, and its module.
+    ///
+    /// A read inside a lambda names its module only. The lambda may run after
+    /// every binding of its own module is set, as a function that calls itself
+    /// through its binding does, so it orders nothing within the module.
+    fn note_read(&mut self, global: GlobalRef) {
+        self.note_module(&global.module);
+        if self.scopes.is_empty() {
+            self.reads.push((global.module, global.name));
+        }
+    }
+
+    /// True when a scope of the walked lambda declares `name`.
+    fn is_local(&self, name: &str) -> bool {
+        self.scopes.iter().any(|scope| scope.contains(name))
+    }
+
+    /// Declares a local in the innermost scope of the walked lambda.
+    fn declare(&mut self, name: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_owned());
+        }
+    }
+
+    /// Walks `inside` in a scope of its own.
+    fn scoped(&mut self, inside: impl FnOnce(&mut Self)) {
+        self.scopes.push(BTreeSet::new());
+        inside(self);
+        self.scopes.pop();
+    }
+
+    /// Walks a block in a scope of its own.
+    fn walk_block(&mut self, block: &Block) {
+        self.scoped(|walk| block.statements.iter().for_each(|statement| walk.walk_statement(statement)));
+    }
+
+    /// Walks a `let`, whose name is in scope only after its value.
+    fn walk_let(&mut self, decl: &LetStmt) {
+        decl.ty.iter().for_each(|ty| self.walk_type(ty));
+        decl.value.iter().for_each(|value| self.walk(value));
+        self.declare(&decl.name);
+    }
+
+    /// Walks a `const`, whose name is in scope only after its value.
+    fn walk_const(&mut self, decl: &ConstStmt) {
+        decl.ty.iter().for_each(|ty| self.walk_type(ty));
+        self.walk(&decl.value);
+        self.declare(&decl.name);
+    }
+
+    /// Walks an `if` with its `else` branches.
+    fn walk_if(&mut self, decl: &IfStmt) {
+        self.walk(&decl.condition);
+        self.walk_block(&decl.then_block);
+        match &decl.else_branch {
+            Some(ElseBranch::If(nested)) => self.walk_if(nested),
+            Some(ElseBranch::Block(block)) => self.walk_block(block),
+            None => {}
+        }
+    }
+
+    /// Walks one statement of a lambda's block body.
+    fn walk_statement(&mut self, statement: &Stmt) {
+        match statement {
+            Stmt::Let(decl) => self.walk_let(decl),
+            Stmt::Const(decl) => self.walk_const(decl),
+            Stmt::Expr(expr) => self.walk(expr),
+            Stmt::If(decl) => self.walk_if(decl),
+            Stmt::While(decl) => {
+                self.walk(&decl.condition);
+                self.walk_block(&decl.body);
+            }
+            Stmt::DoWhile(decl) => {
+                self.walk_block(&decl.body);
+                self.walk(&decl.condition);
+            }
+            Stmt::ForC(decl) => self.scoped(|walk| {
+                match &decl.init {
+                    Some(ForInit::Let(binding)) => walk.walk_let(binding),
+                    Some(ForInit::Const(binding)) => walk.walk_const(binding),
+                    Some(ForInit::Expr(expressions)) => expressions.iter().for_each(|expr| walk.walk(expr)),
+                    None => {}
+                }
+                decl.condition.iter().chain(&decl.step).for_each(|expr| walk.walk(expr));
+                walk.walk_block(&decl.body);
+            }),
+            Stmt::ForIn(decl) => {
+                self.walk(&decl.iterable);
+                self.scoped(|walk| {
+                    walk.declare(&decl.name);
+                    walk.walk_block(&decl.body);
+                });
+            }
+            Stmt::Return { value, .. } => value.iter().for_each(|value| self.walk(value)),
+            Stmt::Switch(decl) => {
+                self.walk(&decl.scrutinee);
+                for clause in &decl.clauses {
+                    if let SwitchLabel::Case(label) = &clause.label {
+                        self.walk(label);
+                    }
+                    self.scoped(|walk| clause.statements.iter().for_each(|statement| walk.walk_statement(statement)));
+                }
+            }
+            Stmt::Defer(block) | Stmt::Unsafe(block) | Stmt::Block(block) => self.walk_block(block),
+            Stmt::Break(_) | Stmt::Continue(_) => {}
         }
     }
 
@@ -279,14 +393,31 @@ impl<'a> Collector<'a> {
     /// Walks one expression and its subexpressions.
     fn walk(&mut self, expr: &Expr) {
         match &expr.kind {
+            ExprKind::Name(name) if self.is_local(name) => {}
             ExprKind::Name(name) => {
                 if let Some(global) = resolve_name_global(self.loaded, self.module, name) {
-                    self.reads.push((global.module, global.name));
+                    self.note_read(global);
                 } else if let Some(binding) = self.module.import(name) {
                     self.note_module(&binding.module);
                 }
             }
-            ExprKind::Qualified(name) => self.walk_qualified(name),
+            ExprKind::Qualified(name) => {
+                if !name.segments.first().is_some_and(|head| self.is_local(head)) {
+                    self.walk_qualified(name);
+                }
+            }
+            // The body of a lambda is written in the initializer expression,
+            // which can call it, so the modules it names count.
+            ExprKind::Lambda { params, body, .. } => self.scoped(|walk| {
+                for param in params {
+                    walk.walk_type(&param.ty);
+                    walk.declare(&param.name);
+                }
+                match body {
+                    LambdaBody::Expr(value) => walk.walk(value),
+                    LambdaBody::Block(block) => walk.walk_block(block),
+                }
+            }),
             ExprKind::Call { callee, type_args, args } => {
                 self.walk(callee);
                 for ty in type_args {
@@ -404,8 +535,7 @@ impl<'a> Collector<'a> {
             }
             return;
         };
-        self.reads.push((global.module.clone(), global.name.clone()));
-        self.note_module(&global.module);
+        self.note_read(global);
     }
 }
 
@@ -497,6 +627,33 @@ mod tests {
         assert_eq!(named("a"), ["test.Beta"]);
         assert_eq!(named("b"), ["test.Gamma"]);
         assert_eq!(module_order(&loaded), ["test.Delta", "test.Beta", "test.Gamma", "test.Alpha"]);
+    }
+
+    #[test]
+    fn a_lambda_names_the_modules_of_its_body_and_reads_nothing_of_its_own() {
+        let loaded = load(&[
+            "module app;\nlet own: i32 = 1;\n\
+             let short: func(i32): i32 = (n: i32) => n == 0 ? own : short(n - 1);\n",
+        ]);
+        let app = loaded.module("app").expect("module exists");
+        assert!(global_reads(&loaded, app, let_init(app, "short")).is_empty(), "no order within the module");
+        let resolved = load(&[
+            "module app;\nlet long: i32 = ((b: b.T) => { let c: i32 = c.f(1); { let e = c; } e.f(c); return b.x + f.f(1); })(b.T { x: 1 });\n",
+            "module b;\nexport struct T { x: i32; }\n",
+            "module c;\nexport func f(n: i32): i32 { return n; }\n",
+            "module e;\nexport func f(n: i32): i32 { return n; }\n",
+            "module f;\nexport func f(n: i32): i32 { return n; }\n",
+        ]);
+        let app = resolved.module("app").expect("module exists");
+        let named: Vec<String> = named_modules(&resolved, app, let_init(app, "long")).into_iter().collect();
+        assert_eq!(named, ["b", "c", "e", "f"], "a local hides a module only in its scope");
+        let hidden = load(&[
+            "module app;\nstruct V { f: i32; }\nlet x: i32 = ((c: V) => { let e = c; return c.f + e.f; })(V { f: 1 });\n",
+            "module c;\nexport let f: i32 = 1;\n",
+            "module e;\nexport let f: i32 = 1;\n",
+        ]);
+        let app = hidden.module("app").expect("module exists");
+        assert!(named_modules(&hidden, app, let_init(app, "x")).is_empty(), "parameters and locals are no modules");
     }
 
     #[test]

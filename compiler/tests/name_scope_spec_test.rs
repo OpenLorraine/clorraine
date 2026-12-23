@@ -265,3 +265,20 @@ fn should_accept_two_modules_that_measure_types_of_each_other() {
         12,
     );
 }
+
+/// A lambda is written in the initializer expression, so a module only its
+/// body names is initialized first, whether the lambda is called at once or
+/// by a later initializer. A binding may still call itself.
+#[test]
+fn should_initialize_a_module_that_only_a_lambda_of_an_initializer_names() {
+    let zz = "module zz;\nlet k: i32 = one() + 3;\nlet p: func(i32): i32 = twice;\nfunc one(): i32 { return 1; }\n\
+              func twice(n: i32): i32 { return n * 2; }\nexport func f(n: i32): i32 { return n + k; }\nexport func call(n: i32): i32 { return p(n); }\n";
+    for (app, expected) in [
+        ("let x: i32 = ((n: i32) => zz.f(n))(1);\nfunc main(): i32 { return x; }\n", 5),
+        ("let x: i32 = (() => { let n: i32 = 3; if (n > 2) { return zz.call(n); } return 0; })();\nfunc main(): i32 { return x; }\n", 6),
+        ("let g: func(i32): i32 = (n: i32) => zz.f(n);\nlet x: i32 = g(2);\nfunc main(): i32 { return x; }\n", 6),
+        ("let f: func(i32): i32 = (n: i32) => n == 0 ? zz.f(3) : f(n - 1);\nfunc main(): i32 { return f(3); }\n", 7),
+    ] {
+        exits(&[("main.clo", &format!("module app;\n{app}")), ("zz.clo", zz)], expected);
+    }
+}
