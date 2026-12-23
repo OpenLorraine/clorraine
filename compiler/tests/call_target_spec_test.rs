@@ -59,6 +59,22 @@ fn exits(program: &str, expected: i32) {
     }
 }
 
+/// Checks that the compiler rejects `program` with `code` and writes no C.
+fn rejects(program: &str, code: &str) {
+    let scratch = ScratchDir::new();
+    let dir = scratch.0.as_path();
+    std::fs::write(dir.join("main.clo"), program).expect("write the program");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .current_dir(dir)
+        .args(["--profile", "host", "-o", "out.c", "main.clo"])
+        .output()
+        .expect("run clc");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{program}\n{stderr}");
+    assert!(stderr.contains(&format!("error {code}:")), "{program}\n{stderr}");
+    assert!(!dir.join("out.c").exists(), "no C is written");
+}
+
 /// A `String` passed on to a callable-bound parameter converts to the `str`
 /// the bound declares, for a capturing closure as for a plain function.
 #[test]
@@ -126,5 +142,58 @@ func main(): i32 {
 }
 "#,
         4,
+    );
+}
+
+/// A view a call hands back reads the value it was made from. When that value
+/// is a temporary of the statement, the view cannot leave the function,
+/// however many calls it passed through and however they are written.
+#[test]
+fn should_reject_a_returned_view_of_a_temporary_behind_several_calls() {
+    let prelude = "module m;\nimport { String, stringOf } from std.text;\n\
+                   func own(n: i32): String { return stringOf(\"abcd\"); }\nfunc view(s: String): str { return s; }\n\
+                   func same(s: str): str { return s; }\nfunc main(): i32 { return 0; }\n";
+    for body in [
+        "return own(1).view().same();",
+        "return same(view(own(1)));",
+        "return own(1).view().same().same();",
+        "if (len(p) > 0) { return own(1).view().same(); } return p;",
+        "for (let i: i32 = 0; i < 2; i++) { return own(i).view().same(); } return p;",
+        "let on: bool = len(p) > 0; return same(on ? view(own(1)) : p);",
+    ] {
+        rejects(&format!("{prelude}func f(p: str): str {{ {body} }}\n"), "E10030");
+    }
+    // A view of the parameter may pass through the same calls.
+    exits(
+        "module m;\nimport { String, stringOf } from std.text;\nfunc view(s: String): str { return s; }\n\
+         func same(s: str): str { return s; }\nfunc f(s: String): str { return s.view().same().same(); }\n\
+         func main(): i32 { let s: String = stringOf(\"abc\"); let v: str = f(s); return i32(len(v)); }\n",
+        3,
+    );
+}
+
+/// The escape of a view is judged by the called declaration, also when an
+/// import gives it another name.
+#[test]
+fn should_reject_a_returned_view_of_a_temporary_through_an_alias() {
+    for (import, call) in [("get", "get"), ("get as pick", "pick")] {
+        rejects(
+            &format!(
+                "module m;\nimport {{ Array, arrayNew, {import} }} from std.mem;\nfunc rows(): Array<i32> {{ return arrayNew<i32>(); }}\n\
+                 func f(borrow p: Array<i32>): i32[] {{ return {call}(borrow rows(), 0); }}\nfunc main(): i32 {{ return 0; }}\n"
+            ),
+            "E10030",
+        );
+    }
+}
+
+/// A module-level initializer instantiates an aliased generic function like a
+/// body does.
+#[test]
+fn should_instantiate_an_aliased_library_function_in_an_initializer() {
+    exits(
+        "module m;\nimport { arrayNew as fresh } from std.mem;\nlet none: usize = len(fresh<i32>());\n\
+         let bytes: usize = len(fresh<u8>()) + 3;\nfunc main(): i32 { return i32(none + bytes); }\n",
+        3,
     );
 }

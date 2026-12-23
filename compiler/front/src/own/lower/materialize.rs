@@ -143,7 +143,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call {
                 callee, type_args, ..
             } => {
-                let Some(Callee::User(decl)) = self.program.callee(callee) else {
+                let Some(Callee::User(decl)) = self.resolved_callee(callee) else {
                     return ty;
                 };
                 if type_args.is_empty() || decl.type_params.len() != type_args.len() {

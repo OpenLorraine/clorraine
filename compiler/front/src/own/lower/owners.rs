@@ -143,6 +143,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         owners
     }
 
+    /// Remembers which adopted backings the value stored in `temp` reads.
+    ///
+    /// A later read names the temporary only, so without the record a view
+    /// that leaves the statement or the function through it would no longer
+    /// be judged against the owners it reads.
+    pub(super) fn note_carried_owners(&mut self, temp: ir::TempId, value: &Value, ty: &Ty) {
+        let carried = self.carried_view_owners(value, is_view_like(ty));
+        if !carried.is_empty() {
+            self.temp_carried_owners.entry(temp).or_default().extend(carried);
+        }
+    }
+
     /// Collects one value's carried view backings into `owners`.
     pub(super) fn collect_carried_view_owners(
         &self,
@@ -422,7 +434,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.lookup(callee).is_some() {
             return None;
         }
-        match self.program.callee(callee) {
+        match self.resolved_callee(callee) {
             Some(Callee::User(decl)) => {
                 let type_params: Vec<String> = decl
                     .type_params

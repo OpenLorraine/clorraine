@@ -31,6 +31,16 @@ use crate::types::{
 
 use super::program::{Callee, ProgramInfo};
 
+/// The module a walked call stands in, and the bindings its dot receivers can
+/// start at.
+struct CallScope<'a> {
+    /// The module whose imports the call's name is read with.
+    module: &'a crate::load::Module,
+    /// The module-level bindings by the name they have here; empty for a
+    /// function body, whose own scopes this walk does not carry.
+    bindings: BTreeMap<String, Ty>,
+}
+
 /// Collects the instantiation set and copy obligations of the program.
 ///
 /// A written type-argument list keys the instance directly; a call that
@@ -47,14 +57,14 @@ pub fn collect(
     // scopes — its locals and parameters — which this walk does not carry. The
     // body's per-instance IR walk keys those shapes, so the empty map here
     // keeps this walk from mistaking a shadowed name for a module binding.
-    let body_scope = BTreeMap::new();
     for module in loaded.modules.values() {
+        let body_scope = CallScope { module, bindings: BTreeMap::new() };
         // A module initializer's receiver heads resolve like reads in the
         // module scope: the module's own bindings keep their declared names,
         // and an import binding resolves to the target module's binding under
         // its local name (an alias included) unless the module binds that name
         // itself.
-        let visible = visible_bindings(program, module);
+        let visible = CallScope { module, bindings: visible_bindings(program, module) };
         for item in &module.items {
             match item {
                 Item::Func(decl) => walk_block(&decl.body, &body_scope, program, sema, &mut mono),
@@ -312,7 +322,7 @@ fn instance_keyable(ty: &Ty) -> bool {
 /// Walks a block looking for generic call sites.
 fn walk_block(
     block: &Block,
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &mut Monomorphization,
@@ -325,7 +335,7 @@ fn walk_block(
 /// Walks one statement.
 fn walk_stmt(
     stmt: &Stmt,
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &mut Monomorphization,
@@ -399,7 +409,7 @@ fn walk_stmt(
 /// Walks an `if`, including any chained `else if`.
 fn walk_if(
     decl: &crate::ast::IfStmt,
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &mut Monomorphization,
@@ -416,7 +426,7 @@ fn walk_if(
 /// Walks an expression, recording any generic instantiation it names.
 fn walk_expr(
     expr: &Expr,
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &mut Monomorphization,
@@ -493,7 +503,7 @@ fn walk_expr(
             // locals shadow the enclosing names, so the module-scope map does
             // not apply inside it, in either body form. Its lifted form is
             // keyed by the IR walk.
-            let body_scope = BTreeMap::new();
+            let body_scope = CallScope { module: visible.module, bindings: BTreeMap::new() };
             match body {
                 crate::ast::LambdaBody::Expr(inner) => {
                     walk_expr(inner, &body_scope, program, sema, mono)
@@ -570,12 +580,12 @@ fn record_call(
     callee: &Expr,
     type_args: &[Type],
     args: &[Arg],
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     program: &ProgramInfo,
     sema: &SemaOutput,
     mono: &mut Monomorphization,
 ) {
-    let Some(name) = callee_call_name(callee, program) else {
+    let Some(name) = callee_call_name(callee, visible.module, program) else {
         return;
     };
     let Some(decl) = program.user_function(&name) else {
@@ -692,7 +702,7 @@ enum DotReceiver {
 /// The receiver type a dot callee contributes to its call's argument list.
 fn dot_receiver(
     callee: &Expr,
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     sema: &SemaOutput,
 ) -> DotReceiver {
     let (receiver, member) = match &callee.kind {
@@ -715,7 +725,7 @@ fn dot_receiver(
             // parameters are scopes this walk does not walk. A head the map
             // does not carry — a local, a parameter, or a module path — stays
             // underived; the body's per-instance IR walk keys such a shape.
-            let Some(mut ty) = visible.get(head).cloned() else {
+            let Some(mut ty) = visible.bindings.get(head).cloned() else {
                 return DotReceiver::Unknown;
             };
             for segment in &rest[..rest.len() - 1] {
@@ -747,7 +757,7 @@ fn infer_call_type_args(
     decl: &crate::ast::FuncDecl,
     callee: &Expr,
     args: &[Arg],
-    visible: &BTreeMap<String, Ty>,
+    visible: &CallScope<'_>,
     sema: &SemaOutput,
 ) -> Option<Vec<Ty>> {
     let declared: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
@@ -1564,16 +1574,23 @@ fn walk_value(
 ///
 /// A qualified path that reaches a user function names that declaration, so
 /// the collectors resolve the same callee the checker and the emitter do.
-/// Every other callee keeps the simple name the existing inference uses: a
-/// member call's function, a local func value, or a shadowing name.
-fn callee_call_name(callee: &Expr, program: &ProgramInfo) -> Option<String> {
+/// An import alias names its declaration in the same full form. Every other
+/// callee keeps the simple name the existing inference uses: a member call's
+/// function, a local func value, or a shadowing name.
+fn callee_call_name(callee: &Expr, module: &crate::load::Module, program: &ProgramInfo) -> Option<String> {
     if let ExprKind::Qualified(name) = &callee.kind {
         let full = name.segments.join(".");
         if program.user_function(&full).is_some() {
             return Some(full);
         }
     }
-    callee_simple_name(callee)
+    let name = callee_simple_name(callee)?;
+    let aliased = module
+        .import(&name)
+        .filter(|binding| !binding.poisoned && binding.original != name && module.decl(&name).is_none())
+        .map(|binding| format!("{}.{}", binding.module, binding.original))
+        .filter(|full| program.user_function(full).is_some());
+    Some(aliased.unwrap_or(name))
 }
 
 /// The simple name a callee expression carries.

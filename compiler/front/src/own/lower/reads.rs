@@ -383,11 +383,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// where the lowered expression is evaluated. When the temporary's type
     /// owns storage it joins the statement's pending release list.
     pub(in crate::own) fn materialize_value_type(&mut self, value: Value, ty: Ty) -> Value {
-        let carried = self.carried_view_owners(&value, false);
         let temp = self.new_temp(ty.clone());
-        if !carried.is_empty() {
-            self.temp_carried_owners.insert(temp, carried);
-        }
+        self.note_carried_owners(temp, &value, &ty);
         self.mark_destination_temp(temp);
         self.register_pending_release(temp, &ty);
         let place = Place {

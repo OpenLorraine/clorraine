@@ -956,6 +956,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(in crate::own) fn materialize_check_result(&mut self, value: Value) -> Value {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
+        self.note_carried_owners(temp, &value, &ty);
         self.mark_destination_temp(temp);
         self.register_pending_release(temp, &ty);
         let place = Place {
@@ -1025,11 +1026,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.switch_to(then_block);
         let then_value = self.settle_deferred_value(then_value);
         let then_value = self.settle_branch_result(then_value);
+        self.note_carried_owners(result_id, &then_value, &ty);
         self.emit_assigned_into_target(&result_place, then_value);
         self.terminate(Terminator::Goto(join));
         self.switch_to(else_block);
         let else_value = self.settle_deferred_value(else_value);
         let else_value = self.settle_branch_result(else_value);
+        self.note_carried_owners(result_id, &else_value, &ty);
         self.emit_assigned_into_target(&result_place, else_value);
         self.terminate(Terminator::Goto(join));
         self.switch_to(join);
