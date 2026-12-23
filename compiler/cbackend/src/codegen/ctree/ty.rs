@@ -101,6 +101,22 @@ impl CType {
         }
     }
 
+    /// The same type, where the star of a pointer touches what follows it.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let ty = CType::pointer(CType::name(CTypeName::builtin("u8"))).attached();
+    /// let declared = CDeclarator::named(CType::attached_pointer(ty), CIdent::runtime("x"));
+    /// assert_eq!(print::declarator(&declared, "f"), "u8 **x");
+    /// ```
+    pub fn attached(self) -> Self {
+        match *self.kind {
+            TypeKind::Pointer { target, .. } => CType::attached_pointer(target),
+            kind => CType { kind: Box::new(kind) },
+        }
+    }
+
     /// A fixed array of `element` with `extents` outermost first.
     ///
     /// `extents` is written to the right of the name, or after the base with
@@ -250,7 +266,7 @@ impl CDeclarator {
     }
 
     /// The declared name, when the declarator has one; for the printer.
-    pub(in crate::codegen) fn name(&self) -> Option<&CIdent> {
+    pub(super) fn name(&self) -> Option<&CIdent> {
         self.name.as_ref()
     }
 }
@@ -463,6 +479,15 @@ mod tests {
             assert_eq!(named_x(ty), expected);
         }
         assert_eq!(unnamed(CType::function(i32_ty(), Vec::new())), "i32 (void)");
+    }
+
+    #[test]
+    fn should_let_the_star_of_a_pointer_touch_the_star_outside_it() {
+        let named = |ty: CType| print::declarator(&CDeclarator::named(ty, CIdent::runtime("x")), OWNER);
+        let library = || CType::pointer(CType::name(CTypeName::builtin("struct Library")));
+        assert_eq!(named(CType::attached_pointer(library())), "struct Library * *x");
+        assert_eq!(named(CType::attached_pointer(library().attached())), "struct Library **x");
+        assert_eq!(named(i32_ty().attached()), "i32 x");
     }
 
     #[test]

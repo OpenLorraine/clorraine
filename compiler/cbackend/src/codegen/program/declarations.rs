@@ -3,15 +3,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use clc_front::backend::ir::{self, BodyPlan, CaptureKind};
-use clc_front::backend::types::{substitute_instance, Ty, TyKind};
+use clc_front::backend::types::{substitute_instance, type_component, Ty};
 
-use super::super::types::{
-    c_type, declarator, declared_type, environment_parameter, function_type, scalar_of, type_key,
-};
-use super::super::ctree::ident::{CIdent, CTypeName};
-use super::super::ctree::item::{CItem, Storage};
+use super::super::ctree::expr::{CExpr, PrefixToken};
+use super::super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::super::ctree::item::{CItem, CMember, Storage};
 use super::super::ctree::print;
+use super::super::ctree::stmt::CStmt;
 use super::super::ctree::ty::{CDeclarator, CType};
+use super::super::render::runtime_call;
+use super::super::types::{declared_type, environment_parameter, function_type, scalar_of, struct_name, value_type};
 use super::super::Emitter;
 
 use super::struct_units::{StructUnit, collect_value_deps, order_struct_units};
@@ -49,21 +50,20 @@ impl<'a> Emitter<'a> {
                 .map(|(subst, _)| subst.clone())
                 .unwrap_or_default();
             let key = instance.as_ref().map(|(_, key)| key.as_str());
-            let env_name = CIdent::environment(site, key);
+            let environment = CIdent::environment(site, key);
             let closure_name = CTypeName::closure(site, key);
-            let closure_name = closure_name.as_str();
-            self.push(&format!("struct {env_name} {{"));
-            for capture in &info.captures {
-                let field = &capture.name;
-                let captured = super::super::substitute_in(&capture.ty, &subst);
-                let ty = match capture.mode {
-                    CaptureKind::Copy => captured,
-                    CaptureKind::ReadOnlyBorrow | CaptureKind::WriteBorrow => Ty::raw(captured),
-                };
-                let member = super::super::member_c_name(field);
-                self.push(&format!("    {};", declarator(&ty, &member, self.types)));
-            }
-            self.push("};");
+            let captures = info
+                .captures
+                .iter()
+                .map(|capture| {
+                    let captured = super::super::substitute_in(&capture.ty, &subst);
+                    let ty = match capture.mode {
+                        CaptureKind::Copy => captured,
+                        CaptureKind::ReadOnlyBorrow | CaptureKind::WriteBorrow => Ty::raw(captured),
+                    };
+                    CMember::new(CDeclarator::named(declared_type(&ty, self.types), CIdent::member(&capture.name)), false)
+                })
+                .collect();
             // The field's declarator shares the lifted function's signature
             // builder, so the environment prefix, a by-value fixed-array
             // return's hidden destination, and a nested func-typed return all
@@ -75,15 +75,16 @@ impl<'a> Emitter<'a> {
             let params = std::iter::once(environment_parameter(site, key)).chain(params).collect();
             let returns = super::super::substitute_in(&info.returns, &subst);
             let pointer = CType::attached_pointer(function_type(&returns, params, self.types));
-            let field = print::declarator(&CDeclarator::named(pointer, CIdent::member("fn")), closure_name);
-            self.push(&format!("typedef struct {closure_name} {{"));
-            self.push(&format!("    {field};"));
-            self.push(&format!("    struct {env_name} *env;"));
-            self.push(&format!("}} {closure_name};"));
-            self.push("");
+            let function = CMember::new(CDeclarator::named(pointer, CIdent::runtime("fn")), false);
+            let pointer = CType::attached_pointer(CType::name(CTypeName::tagged(&environment)));
+            let captured = CMember::new(CDeclarator::named(pointer, CIdent::runtime("env")), false);
+            self.items([
+                CItem::structure(environment, captures),
+                CItem::typedef_structure(CIdent::type_tag(&closure_name), vec![function, captured]),
+                CItem::blank(),
+            ]);
         }
     }
-
 
     /// Writes an opaque typedef for each user handle with no contract type.
     pub(in crate::codegen) fn emit_handle_typedefs(&mut self) {
@@ -97,9 +98,11 @@ impl<'a> Emitter<'a> {
             return;
         }
         for name in names {
-            self.push(&format!("typedef void *Cl{};", clc_front::backend::types::type_component(name)));
+            let handle = CTypeName::nominal(&type_component(name));
+            let pointer = CType::attached_pointer(CType::name(CTypeName::builtin("void")));
+            self.item(&CItem::typedef(CDeclarator::named(pointer, CIdent::type_tag(&handle))));
         }
-        self.push("");
+        self.item(&CItem::blank());
     }
 
     /// Writes the enum typedefs.
@@ -121,18 +124,12 @@ impl<'a> Emitter<'a> {
     /// whose definition follows, and the slice typedefs can name struct
     /// elements whose definitions follow.
     pub(in crate::codegen) fn emit_struct_forward_typedefs(&mut self) {
-        let lines: Vec<String> = self
-            .struct_units()
-            .iter()
-            .map(|unit| format!("typedef struct {s} {s};", s = unit.symbol))
-            .collect();
-        if lines.is_empty() {
-            return;
+        let forward: Vec<CItem> =
+            self.struct_units().iter().map(|unit| CItem::forward_typedef(CIdent::type_tag(&unit.name))).collect();
+        if !forward.is_empty() {
+            self.items(forward);
+            self.item(&CItem::blank());
         }
-        for line in &lines {
-            self.push(line);
-        }
-        self.push("");
     }
 
     /// Writes one definition per emitted struct, dependencies first.
@@ -140,37 +137,17 @@ impl<'a> Emitter<'a> {
     /// A definition is ordered after every struct it embeds by value, and
     /// after the enum typedefs and slice typedefs it names.
     pub(in crate::codegen) fn emit_struct_definitions(&mut self) {
-        let mut lines: Vec<String> = Vec::new();
-        for unit in self.struct_units() {
-            lines.push(format!("struct {} {{", unit.symbol));
-            for (name, ty, volatile) in &unit.fields {
-                let qualifier = if *volatile { "volatile " } else { "" };
-                let member = super::super::member_c_name(name);
-                lines.push(format!("    {qualifier}{};", declarator(ty, &member, self.types)));
-            }
-            lines.push("};".to_owned());
-            // The empty value of a struct is a zeroed temporary returned
-            // through a helper, exactly like the view helpers: the
-            // C99-subset contract forbids the compound literal an empty
-            // return would otherwise spell. The temporary is cleared with
-            // the shim's `cl_zero` (a `memset`) rather than a `{0}`
-            // initializer, which the C compiler would expand through every
-            // nested member: on a deep chain of structs that expansion makes
-            // the build time grow with the cube of the depth.
-            lines.push(format!(
-                "static inline {} cl_zero_{}(void)",
-                unit.symbol, unit.symbol
-            ));
-            lines.push("{".to_owned());
-            lines.push(format!("    {} value;", unit.symbol));
-            lines.push("    cl_zero(&value);".to_owned());
-            lines.push("    return value;".to_owned());
-            lines.push("}".to_owned());
-            lines.push(String::new());
-        }
-        for line in &lines {
-            self.push(line);
-        }
+        let definitions: Vec<CItem> = self
+            .struct_units()
+            .iter()
+            .flat_map(|unit| {
+                let members = unit.fields.iter().map(|(name, ty, volatile)| {
+                    CMember::new(CDeclarator::named(declared_type(ty, self.types), CIdent::member(name)), *volatile)
+                });
+                [CItem::structure(CIdent::type_tag(&unit.name), members.collect()), zero_struct(&unit.name), CItem::blank()]
+            })
+            .collect();
+        self.items(definitions);
     }
 
     /// One [`StructUnit`] per emitted struct definition, in an order where a
@@ -206,22 +183,15 @@ impl<'a> Emitter<'a> {
     /// generic instance with its parameters substituted.
     pub(super) fn struct_unit(&self, decl: &ir::StructDecl, args: &[Ty]) -> StructUnit {
         let mut fields = Vec::with_capacity(decl.fields.len());
-        let symbol = if decl.type_params.is_empty() {
-            format!("Cl{}", clc_front::backend::types::type_component(&decl.name))
-        } else {
-            format!(
-                "Cl{}",
-                type_key(&Ty::struct_with(decl.name.clone(), args.to_vec()))
-            )
-        };
-        let mut deps: Vec<String> = Vec::new();
+        let name = struct_name(&Ty::struct_with(decl.name.clone(), args.to_vec()));
+        let mut deps = Vec::new();
         for field in &decl.fields {
             let ty = substitute_instance(&field.ty, &decl.type_params, args);
-            collect_value_deps(&ty, &mut deps, self.types);
+            collect_value_deps(&ty, &mut deps);
             fields.push((field.name.clone(), ty, field.volatile));
         }
         StructUnit {
-            symbol,
+            name,
             fields,
             deps,
         }
@@ -232,12 +202,9 @@ impl<'a> Emitter<'a> {
     /// No member is written as a macro: each use is emitted as its folded
     /// value.
     pub(in crate::codegen) fn emit_enum(&mut self, decl: &ir::EnumDecl) {
-        self.push(&format!(
-            "typedef {} Cl{};",
-            c_type(&decl.typedef_backing, self.types),
-            clc_front::backend::types::type_component(&decl.name)
-        ));
-        self.push("");
+        let name = CIdent::type_tag(&CTypeName::nominal(&type_component(&decl.name)));
+        let backing = value_type(&decl.typedef_backing, self.types);
+        self.items([CItem::typedef(CDeclarator::named(backing, name)), CItem::blank()]);
     }
 
     /// Writes a prototype for every emitted function and `ffi` declaration.
@@ -266,88 +233,53 @@ impl<'a> Emitter<'a> {
             let signature = self.lifted_signature(emission.body, emission.site, emission.capturing, &symbol);
             prototypes.push((Storage::Static, signature));
         }
-        let mut lines: Vec<String> = Vec::new();
         // A synchronous hook's trampoline and wrapper are used from the body
         // that writes the call, so both need a prototype before the bodies.
         let mut hook_trampolines = BTreeSet::new();
         for wrapper in self.hooks() {
             for callback in &wrapper.callbacks {
                 if hook_trampolines.insert(callback.hook_id) {
-                    lines.push(format!(
-                        "static {};",
-                        self.hook_trampoline_signature(callback)
-                    ));
+                    prototypes.push((Storage::Static, self.hook_trampoline_signature(callback)));
                 }
             }
         }
         for wrapper in self.hooks() {
-            let signature = self.ffi_function_declarator(
-                &wrapper.returns,
-                self.hook_wrapper_params(wrapper),
-                &CIdent::hook_wrapper(wrapper.id),
-            );
-            lines.push(format!("static {signature};"));
+            prototypes.push((Storage::Static, self.hook_wrapper_signature(wrapper)));
         }
         for decl in &self.declarations.ffi {
-            lines.push(format!("{};", self.ffi_signature(decl)));
+            let signature = CDeclarator::named(self.ffi_function_type(decl), CIdent::ffi(&decl.id.name));
+            prototypes.push((Storage::External, signature));
         }
-        if prototypes.is_empty() && lines.is_empty() {
+        if prototypes.is_empty() {
             return;
         }
         for (storage, signature) in prototypes {
             self.item(&CItem::prototype(storage, signature));
         }
-        for line in lines {
-            self.push(&line);
-        }
-        self.push("");
+        self.item(&CItem::blank());
     }
 
-    /// Builds the C prototype of one `ffi` declaration.
+    /// The C function type of one `ffi` declaration.
     ///
     /// An `ffi` signature lowers through the ABI mapping, so a parameter mode
     /// never shapes it: the declared type alone fixes the C type. The
     /// parameters are unnamed because the prototype only declares the ABI.
-    pub(in crate::codegen) fn ffi_signature(&self, decl: &ir::FfiDecl) -> String {
-        let ret_c = self.ffi_c_type(&decl.returns);
-        let mut params: Vec<String> = decl.params.iter().map(|param| self.ffi_c_type(&param.ty)).collect();
-        if params.is_empty() {
-            params.push("void".to_owned());
-        }
-        format!("{ret_c} {}({})", decl.id.name, params.join(", "))
+    pub(in crate::codegen) fn ffi_function_type(&self, decl: &ir::FfiDecl) -> CType {
+        let params = decl.params.iter().map(|param| CDeclarator::unnamed(self.ffi_ctype(&param.ty))).collect();
+        CType::function(self.ffi_ctype(&decl.returns), params)
     }
 
-    /// The C ABI type of an `ffi` type, resolving an enum's backing scalar.
-    ///
-    /// A function-pointer type recurses so a nested enum or function pointer
-    /// keeps the same spelling the trampoline and wrapper use.
+    /// The text of [`Self::ffi_ctype`]: the key of the committed table of
+    /// GCC's built-in functions.
     pub(in crate::codegen) fn ffi_c_type(&self, ty: &Ty) -> String {
-        if let TyKind::Func(signature) = &self.substitute(ty).kind {
-            return self.ffi_function_pointer_type(signature);
-        }
         print::ty(&self.ffi_ctype(ty), "an ffi type")
     }
 
-    /// The node of [`Self::ffi_c_type`].
+    /// The C ABI type of an `ffi` type, resolving an enum's backing scalar.
     pub(in crate::codegen) fn ffi_ctype(&self, ty: &Ty) -> CType {
         crate::abi::ffi_ctype(&self.substitute(ty), &|name| {
             self.declarations.enums.get(name).and_then(|decl| decl.abi_backing.as_ref()).and_then(scalar_of)
         })
-    }
-
-    /// The unnamed C function-pointer type of an `ffi` callback signature.
-    pub(super) fn ffi_function_pointer_type(&self, signature: &clc_front::backend::types::FuncTy) -> String {
-        let returns = self.ffi_c_type(&signature.returns);
-        let params: Vec<String> = signature
-            .params
-            .iter()
-            .map(|param| self.ffi_c_type(&param.ty))
-            .collect();
-        if params.is_empty() {
-            format!("{returns} (*)(void)")
-        } else {
-            format!("{returns} (*)({})", params.join(", "))
-        }
     }
 
     /// Writes the module-level variables with empty-state initializers.
@@ -359,16 +291,31 @@ impl<'a> Emitter<'a> {
             return;
         }
         for (id, global) in &self.declarations.globals {
-            let symbol = self.global_symbol(id);
-            let empty = self.empty_state(&global.ty);
-            let qualifier = if global.volatile { "volatile " } else { "" };
-            self.push(&format!(
-                "static {qualifier}{} = {};",
-                declarator(&global.ty, &symbol, self.types),
-                empty
-            ));
+            let variable = CDeclarator::named(declared_type(&global.ty, self.types), self.global_symbol(id));
+            let empty = self.empty_value(&global.ty);
+            self.item(&CItem::global(Storage::Static, variable, global.volatile, Some(empty)));
         }
-        self.push("");
+        self.item(&CItem::blank());
     }
+}
 
+/// The helper that returns the empty value of a struct.
+///
+/// The empty value is a zeroed temporary returned through a helper, exactly
+/// like the view helpers: the C99-subset contract forbids the compound literal
+/// an empty return would otherwise spell. The temporary is cleared with the
+/// shim's `cl_zero` (a `memset`) rather than a `{0}` initializer, which the C
+/// compiler would expand through every nested member: on a deep chain of
+/// structs that expansion makes the build time grow with the cube of the depth.
+fn zero_struct(name: &CTypeName) -> CItem {
+    let helper = CIdent::helper(Helper::ZeroStruct(name.as_str()));
+    let signature = CDeclarator::named(CType::function(CType::name(name.clone()), Vec::new()), helper);
+    let value = || CExpr::name(CIdent::runtime("value"));
+    let address = CExpr::prefix(PrefixToken::AddressOf, value());
+    let body = vec![
+        CStmt::declaration(4, CDeclarator::named(CType::name(name.clone()), CIdent::runtime("value")), None),
+        CStmt::expression(4, runtime_call("cl_zero", vec![address])),
+        CStmt::ret(4, Some(value())),
+    ];
+    CItem::function(Storage::StaticInline, signature, body)
 }

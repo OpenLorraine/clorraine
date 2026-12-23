@@ -40,7 +40,7 @@ impl Sink {
     /// of the unit.
     pub(in crate::codegen) fn line(&mut self, node: LineNode) {
         if self.lists.is_empty() {
-            self.item(&CItem::line(node), "the unit");
+            self.item(&CItem::line(node));
         } else {
             self.statement(CStmt::line(node));
         }
@@ -57,9 +57,10 @@ impl Sink {
         }
     }
 
-    /// Prints a file-scope item; `owner` names it in the printer's errors.
-    pub(in crate::codegen) fn item(&mut self, node: &CItem, owner: &str) {
+    /// Prints a file-scope item.
+    pub(in crate::codegen) fn item(&mut self, node: &CItem) {
         if !self.discarding {
+            let owner = node.name().map_or("the unit", |name| name.as_str());
             print::append_item(&mut self.out, node, owner);
         }
     }
@@ -162,7 +163,7 @@ mod tests {
         sink.discard(true);
         assert!(sink.is_discarding());
         sink.text_line("line");
-        sink.item(&CItem::blank(), "f");
+        sink.item(&CItem::blank());
         sink.open_list();
         sink.line(at(1));
         sink.text_line("statement;");
@@ -176,7 +177,7 @@ mod tests {
     fn should_end_an_open_line_once() {
         let mut sink = Sink::default();
         sink.end_line();
-        sink.item(&CItem::runtime("text"), "the runtime");
+        sink.item(&CItem::runtime("text"));
         sink.end_line();
         sink.end_line();
         assert_eq!(sink.finish(), "text\n");

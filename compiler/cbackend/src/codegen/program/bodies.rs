@@ -10,7 +10,9 @@ use clc_front::backend::types::{Ty, TyKind};
 use super::super::types::{
     c_type,
 };
-use super::super::ctree::ident::{CIdent, Helper};
+use super::super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::super::ctree::print;
+use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -122,19 +124,28 @@ impl<'a> Emitter<'a> {
     /// ABI-compatible; on m68k `LONG` and `i32` are distinct C spellings of
     /// the same width, and only the ABI spelling converts to the hook's
     /// function-pointer type without a warning.
-    pub(super) fn hook_trampoline_signature(&self, callback: &CallbackPlan) -> String {
+    pub(super) fn hook_trampoline_signature(&self, callback: &CallbackPlan) -> CDeclarator {
         let closure = &callback.closure;
-        let params: Vec<String> = closure
-            .params
-            .iter()
-            .enumerate()
-            .map(|(index, ty)| self.ffi_c_declarator(ty, &format!("a{index}")))
-            .collect();
-        self.ffi_function_declarator(
-            &closure.returns,
-            params,
-            &self.hook_trampoline_symbol(callback),
-        )
+        let params = self.numbered_parameters("a", closure.params.iter());
+        let ty = CType::function(self.named_ffi_type(&closure.returns), params);
+        CDeclarator::named(ty, self.hook_trampoline_symbol(callback))
+    }
+
+    /// Parameters of `ffi` types, named by `prefix` and their positions.
+    fn numbered_parameters<'t>(&self, prefix: &'static str, types: impl Iterator<Item = &'t Ty>) -> Vec<CDeclarator> {
+        types.enumerate().map(|(index, ty)| CDeclarator::named(self.named_ffi_type(ty), CIdent::numbered(prefix, index))).collect()
+    }
+
+    /// The C ABI type of an `ffi` type, where the parameters of a function
+    /// pointer have names.
+    fn named_ffi_type(&self, ty: &Ty) -> CType {
+        match &self.substitute(ty).kind {
+            TyKind::Func(signature) => {
+                let params = self.numbered_parameters("a", signature.params.iter().map(|param| &param.ty));
+                CType::pointer(CType::function(self.named_ffi_type(&signature.returns), params))
+            }
+            _ => self.ffi_ctype(ty),
+        }
     }
 
     /// Writes the trampoline that finds its environment and calls the lambda.
@@ -143,7 +154,7 @@ impl<'a> Emitter<'a> {
         let environment = CIdent::environment(callback.hook_id, None);
         let lambda = CIdent::lambda(callback.hook_id, None);
         self.emit_lambda_line_directive(callback.closure.id);
-        self.push(&format!("static {signature}"));
+        self.push(&format!("static {}", print::declarator(&signature, "a hook")));
         self.push("{");
         self.push(&format!(
             "    struct {environment} *__env = (struct {environment} *)cl_hook_env_find({});",
@@ -199,38 +210,33 @@ impl<'a> Emitter<'a> {
         self.push("");
     }
 
-    /// The parameter declarations of a hook wrapper.
+    /// The signature of a hook wrapper.
     ///
     /// The original `ffi` parameters keep their ABI spelling, so the wrapper
     /// forwards exactly what the C prototype expects. Each callback adds one
     /// pointer to its generated environment struct.
-    pub(super) fn hook_wrapper_params(&self, wrapper: &HookPlan) -> Vec<String> {
-        let mut params: Vec<String> = wrapper
-            .params
-            .iter()
-            .enumerate()
-            .map(|(index, ty)| self.ffi_c_declarator(ty, &format!("p{index}")))
-            .collect();
+    pub(super) fn hook_wrapper_signature(&self, wrapper: &HookPlan) -> CDeclarator {
+        let mut params = self.numbered_parameters("p", wrapper.params.iter());
         for (index, callback) in wrapper.callbacks.iter().enumerate() {
-            let environment = CIdent::environment(callback.hook_id, None);
-            params.push(format!("struct {environment} *env{index}"));
+            let environment = CTypeName::tagged(&CIdent::environment(callback.hook_id, None));
+            params.push(CDeclarator::named(CType::attached_pointer(CType::name(environment)), CIdent::numbered("env", index)));
         }
-        params
+        let ty = CType::function(self.named_ffi_type(&wrapper.returns), params);
+        CDeclarator::named(ty, CIdent::hook_wrapper(wrapper.id))
     }
 
     /// Writes one wrapper that installs the callback environments and forwards.
     pub(super) fn emit_hook_wrapper(&mut self, wrapper: &HookPlan) {
-        let signature =
-            self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &CIdent::hook_wrapper(wrapper.id));
+        let signature = self.hook_wrapper_signature(wrapper);
         if let Some(callback) = wrapper.callbacks.first() {
             self.emit_lambda_line_directive(callback.closure.id);
         }
-        self.push(&format!("static {signature}"));
+        self.push(&format!("static {}", print::declarator(&signature, "a hook")));
         self.push("{");
         if !wrapper.returns.is_void() {
             self.push(&format!(
                 "    {};",
-                self.ffi_c_declarator(&wrapper.returns, "__cl_hook_result")
+                print::declarator(&CDeclarator::named(self.named_ffi_type(&wrapper.returns), CIdent::runtime("__cl_hook_result")), "a hook")
             ));
         }
         for (index, callback) in wrapper.callbacks.iter().enumerate() {
@@ -257,48 +263,6 @@ impl<'a> Emitter<'a> {
         }
         self.push("}");
         self.push("");
-    }
-
-    /// The declaration of a name with an `ffi` ABI return type.
-    ///
-    /// A function-pointer return nests inside the declarator, exactly as the
-    /// language declarator does, so an accepted callback or wrapper signature
-    /// cannot produce `ret (*)(args) name(...)`.
-    pub(super) fn ffi_function_declarator(&self, returns: &Ty, params: Vec<String>, name: &str) -> String {
-        let params = if params.is_empty() {
-            vec!["void".to_owned()]
-        } else {
-            params
-        };
-        if let TyKind::Func(signature) = &self.substitute(returns).kind {
-            let pointer = format!("(*{name}({}))", params.join(", "));
-            let nested: Vec<String> = signature
-                .params
-                .iter()
-                .enumerate()
-                .map(|(index, param)| self.ffi_c_declarator(&param.ty, &format!("a{index}")))
-                .collect();
-            return self.ffi_function_declarator(&signature.returns, nested, &pointer);
-        }
-        format!("{} {name}({})", self.ffi_c_type(returns), params.join(", "))
-    }
-
-    /// The declaration of a name with an `ffi` ABI type.
-    pub(super) fn ffi_c_declarator(&self, ty: &Ty, name: &str) -> String {
-        if let TyKind::Func(signature) = &self.substitute(ty).kind {
-            let nested: Vec<String> = signature
-                .params
-                .iter()
-                .enumerate()
-                .map(|(index, param)| self.ffi_c_declarator(&param.ty, &format!("a{index}")))
-                .collect();
-            return self.ffi_function_declarator(
-                &signature.returns,
-                nested,
-                &format!("(*{name})"),
-            );
-        }
-        format!("{} {name}", self.ffi_c_type(ty))
     }
 
     /// Writes the `int main(void)` stub that runs inits then the user `main`.

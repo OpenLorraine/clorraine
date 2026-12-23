@@ -105,6 +105,18 @@ impl CIdent {
         CIdent(format!("__cl_tmp{index}"))
     }
 
+    /// A parameter or local the emitter numbers by its position, such as the
+    /// parameters `p0`, `p1` of a hook wrapper.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// assert_eq!(CIdent::numbered("p", 1).as_str(), "p1");
+    /// ```
+    pub fn numbered(prefix: &'static str, index: usize) -> Self {
+        CIdent(format!("{prefix}{index}"))
+    }
+
     /// The constant table with the given number: `__cl_ctmpl_<number>`.
     ///
     /// # Example
@@ -543,6 +555,7 @@ mod tests {
         assert_eq!(CIdent::cleanup_label(0).as_str(), "__cl_c0");
         assert_eq!(CIdent::cleanup_label(27).as_str(), "__cl_c27");
         assert_eq!(CIdent::constant_table(12).as_str(), "__cl_ctmpl_12");
+        assert_eq!(CIdent::numbered("env", 0).as_str(), "env0");
         assert_eq!(CIdent::block_label(3, None).as_str(), "__cl_b3");
         assert_eq!(CIdent::block_label(3, Some(1)).as_str(), "__cl_b3__1");
     }

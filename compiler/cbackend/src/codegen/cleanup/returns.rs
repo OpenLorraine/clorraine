@@ -454,7 +454,7 @@ impl<'a> Emitter<'a> {
         let ret = &self.return_ty;
         let helper = match &ret.kind {
             TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString | TyKind::Func(_) => return self.null_constant(),
-            TyKind::Struct(..) => Some(zero_struct_helper(ret, self.types)),
+            TyKind::Struct(..) => Some(zero_struct_helper(ret)),
             _ => zero_view_helper(ret),
         };
         match helper {

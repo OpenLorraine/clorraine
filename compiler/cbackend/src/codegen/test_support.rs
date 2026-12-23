@@ -61,7 +61,7 @@ pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Rep
     let emitter = Emitter::new(program, &[], &[], None, &NO_FORMS, profile, reports);
     super::program::struct_units::order_struct_units(emitter.unordered_struct_units())
         .into_iter()
-        .map(|unit| (unit.symbol, unit.deps))
+        .map(|unit| (unit.name.as_str().to_owned(), unit.deps.iter().map(|dep| dep.as_str().to_owned()).collect()))
         .collect()
 }
 

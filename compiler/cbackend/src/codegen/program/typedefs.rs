@@ -1,15 +1,16 @@
-//! Top-level collisions, typedefs, slice typedefs and slice type collection.
+//! Top-level collisions, slice typedefs and slice type collection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use clc_front::backend::ir::{self, Statement, Terminator, Value, ValueKind};
-use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 
-use super::super::types::{
-    collect_slice_types, declarator, innermost_is_struct, type_key,
-};
+use super::super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::super::ctree::item::CItem;
+use super::super::ctree::ty::CDeclarator;
+use super::super::types::{collect_slice_types, declared_type, innermost_is_struct, type_key};
 use super::super::Emitter;
+use super::prelude::{view_typedef, zero_view};
 
 impl<'a> Emitter<'a> {
     /// Reports a same-named generic function declared in more than one module.
@@ -51,88 +52,6 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Writes the comment header. No timestamp or host path appears.
-    pub(in crate::codegen) fn emit_header(&mut self) {
-        self.push("/* clorraine generated C - do not edit */");
-        self.push("");
-    }
-
-    /// Writes the fixed-width typedefs and the built-in view structs.
-    ///
-    /// The Clorraine fixed-width scalars are always declared because no target
-    /// header provides them. The AmigaOS ABI typedefs (`BPTR`, `LONG`, and the
-    /// rest) are declared for the host and freestanding profiles: the
-    /// hosted-amiga shim includes `exec/types.h`, which already declares them,
-    /// and re-declaring a typedef with a different underlying type is an error
-    /// under `-std=c99`. The freestanding shim includes no header, so the
-    /// emitted prototypes need these typedefs.
-    pub(in crate::codegen) fn emit_typedefs(&mut self) {
-        self.push("typedef signed char i8;");
-        self.push("typedef short i16;");
-        self.push("typedef int i32;");
-        self.push("typedef unsigned char u8;");
-        self.push("typedef unsigned short u16;");
-        self.push("typedef unsigned int u32;");
-        self.push("typedef unsigned int usize;");
-        self.push("typedef int isize;");
-        self.push("");
-        if matches!(self.profile, Profile::Freestanding) {
-            // The no-libc stance includes no header, so the boolean type the
-            // emitted signatures spell is defined here: one byte, matching
-            // the compiler's `bool`.
-            self.push("typedef unsigned char bool;");
-            self.push("");
-        }
-        if matches!(self.profile, Profile::Host | Profile::Freestanding) {
-            self.push("typedef void *BPTR;");
-            self.push("typedef void *APTR;");
-            self.push("typedef char *STRPTR;");
-            self.push("typedef signed char BYTE;");
-            self.push("typedef short WORD;");
-            self.push("typedef int LONG;");
-            self.push("typedef unsigned char UBYTE;");
-            self.push("typedef unsigned short UWORD;");
-            self.push("typedef unsigned int ULONG;");
-            self.push("typedef int BOOL;");
-            self.push("");
-        }
-        self.push("typedef void *ClString;");
-        self.push("");
-        self.push("typedef struct { const u8 *ptr; usize len; } ClStr;");
-        self.push("static inline ClStr cl_str(const char *text)");
-        self.push("{");
-        self.push("    ClStr value;");
-        self.push("    value.ptr = (const u8 *)text;");
-        self.push("    value.len = (usize)strlen(text);");
-        self.push("    return value;");
-        self.push("}");
-        self.push("");
-        // The implicit `String`-to-`str` widening views an owned string's
-        // bytes through the shim accessors. The emitter declares both here so
-        // the helper is self-contained: a program can format a `String` with
-        // the compiler-known `text` without importing the text module, and a
-        // duplicate compatible prototype is legal C when it does import it.
-        self.push("APTR cl_string_ptr(ClString);");
-        self.push("ULONG cl_string_len(ClString);");
-        self.push("static inline ClStr cl_string_view(ClString string)");
-        self.push("{");
-        self.push("    ClStr view;");
-        self.push("    view.ptr = (const u8 *)cl_string_ptr(string);");
-        self.push("    view.len = (usize)cl_string_len(string);");
-        self.push("    return view;");
-        self.push("}");
-        self.push("");
-        // A view's empty state is returned by a helper rather than a compound
-        // literal, which the C99-subset contract forbids.
-        self.push("static inline ClStr cl_zero_ClStr(void)");
-        self.push("{");
-        self.push("    ClStr value = {0};");
-        self.push("    return value;");
-        self.push("}");
-        self.push("");
-        self.emit_handle_typedefs();
-    }
-
     /// Writes one `ClSlice_<key>` typedef per slice element type used.
     ///
     /// The element pointer is mutable so a store through a writable view
@@ -170,21 +89,13 @@ impl<'a> Emitter<'a> {
             return;
         }
         for (key, element) in keys {
-            let pointer = declarator(&Ty::raw(element.clone()), "ptr", self.types);
-            self.push(&format!(
-                "typedef struct {{ {pointer}; usize len; }} ClSlice_{key};"
-            ));
+            let pointer = CDeclarator::named(declared_type(&Ty::raw(element.clone()), self.types), CIdent::runtime("ptr"));
+            self.item(&view_typedef(CIdent::type_tag(&CTypeName::slice(key)), pointer));
         }
         for (key, _) in keys {
-            self.push(&format!(
-                "static inline ClSlice_{key} cl_zero_ClSlice_{key}(void)"
-            ));
-            self.push("{");
-            self.push(&format!("    ClSlice_{key} value = {{0}};"));
-            self.push("    return value;");
-            self.push("}");
+            self.item(&zero_view(CIdent::helper(Helper::ZeroSlice(key)), CTypeName::slice(key)));
         }
-        self.push("");
+        self.item(&CItem::blank());
     }
 
     /// True when a slice's row-element pointer needs the struct definition.

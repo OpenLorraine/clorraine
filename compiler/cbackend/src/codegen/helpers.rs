@@ -11,7 +11,6 @@ use super::Emitter;
 use super::ctree::expr::{CExpr, ListForm};
 use super::ctree::ident::CIdent;
 use super::ctree::item::{CItem, Storage};
-use super::ctree::print;
 use super::ctree::stmt::{CStmt, Line, LineNode};
 use super::ctree::ty::CDeclarator;
 use super::names::substitute_in;
@@ -27,18 +26,22 @@ impl<'a> Emitter<'a> {
         self.sink.text_line(line);
     }
 
-    /// Writes a file-scope item that is no function.
+    /// Writes a file-scope item.
     pub(super) fn item(&mut self, node: &CItem) {
-        self.sink.item(node, "the unit");
+        self.sink.item(node);
+    }
+
+    /// Writes file-scope items in order.
+    pub(super) fn items(&mut self, nodes: impl IntoIterator<Item = CItem>) {
+        for node in nodes {
+            self.item(&node);
+        }
     }
 
     /// Writes a function whose statements `write` adds, and an empty line.
     pub(super) fn define(&mut self, storage: Storage, signature: CDeclarator, write: impl FnOnce(&mut Self)) {
         let body = self.nested(write);
-        let name = signature.name().cloned();
-        let owner = name.as_ref().map_or("a function", CIdent::as_str);
-        self.sink.item(&CItem::function(storage, signature, body), owner);
-        self.item(&CItem::blank());
+        self.items([CItem::function(storage, signature, body), CItem::blank()]);
     }
 
     /// Adds a statement to the open body.
@@ -179,12 +182,6 @@ impl<'a> Emitter<'a> {
             EmptyState::Zeroed => CExpr::list(ListForm::Tight, vec![CExpr::integer(0)]),
             EmptyState::Zero => CExpr::integer(0),
         }
-    }
-
-    /// The text of [`Self::empty_value`], for a part of the emitter that builds
-    /// no nodes.
-    pub(crate) fn empty_state(&self, ty: &Ty) -> String {
-        print::expr(&self.empty_value(ty), self.body_owner())
     }
 
     /// The source line of the byte at `offset` in `file`, for a `#line`

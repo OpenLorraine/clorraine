@@ -33,8 +33,13 @@ helpers.rs
 names.rs
 plan.rs
 program/constant_arrays.rs
+program/declarations.rs
 program/init_functions.rs
 program/init_helpers.rs
+program/prelude.rs
+program/struct_units.rs
+program/typedefs.rs
 render.rs
+setup.rs
 types.rs
 updates.rs

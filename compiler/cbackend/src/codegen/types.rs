@@ -129,8 +129,17 @@ pub(super) fn zero_view_helper(ty: &Ty) -> Option<CIdent> {
 }
 
 /// The helper that returns the zero value of the struct type `ty`.
-pub(super) fn zero_struct_helper(ty: &Ty, table: Spelling<'_>) -> CIdent {
-    CIdent::helper(Helper::ZeroStruct(&c_type(ty, table)))
+pub(super) fn zero_struct_helper(ty: &Ty) -> CIdent {
+    CIdent::helper(Helper::ZeroStruct(struct_name(ty).as_str()))
+}
+
+/// The C type name of a struct: its bare name, or the key of a generic
+/// instance.
+pub(super) fn struct_name(ty: &Ty) -> CTypeName {
+    match &ty.kind {
+        TyKind::Struct(name, args) if args.is_empty() => CTypeName::nominal(&type_component(name)),
+        _ => CTypeName::nominal(&type_key(ty)),
+    }
 }
 
 /// True when a type's innermost array element is a struct.
@@ -163,8 +172,7 @@ pub(super) fn value_type(ty: &Ty, table: Spelling<'_>) -> CType {
         TyKind::Box(_) => CType::pointer(builtin("void")),
         TyKind::Handle(name) => handle_type(name),
         TyKind::Enum(name) => named(CTypeName::nominal(&type_component(name))),
-        TyKind::Struct(name, args) if args.is_empty() => named(CTypeName::nominal(&type_component(name))),
-        TyKind::Struct(..) | TyKind::Param(_) => named(CTypeName::nominal(&type_key(ty))),
+        TyKind::Struct(..) | TyKind::Param(_) => named(struct_name(ty)),
         TyKind::Array { element, extents } => {
             if extents.iter().all(Option::is_some) {
                 value_type(element, table)

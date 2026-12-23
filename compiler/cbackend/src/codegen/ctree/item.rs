@@ -316,6 +316,17 @@ impl CItem {
         &self.kind
     }
 
+    /// The name of the function or variable the item declares, for the
+    /// printer's errors; the other items hold nothing that nests.
+    pub(super) fn name(&self) -> Option<&CIdent> {
+        match self.kind.as_ref() {
+            ItemKind::Function { declarator, .. } | ItemKind::Prototype { declarator, .. } | ItemKind::Global { declarator, .. } => {
+                declarator.name()
+            }
+            _ => None,
+        }
+    }
+
     /// The largest root depth inside the item, or 0 when it holds none.
     ///
     /// An item adds no level: a function item holds its body statements'
@@ -487,6 +498,16 @@ mod tests {
         );
         assert_eq!(text(&CItem::runtime("runtime")), "runtime");
         assert_eq!(text(&CItem::runtime("with newline\n")), "with newline\n");
+    }
+
+    #[test]
+    fn should_name_the_function_or_variable_an_item_declares() {
+        let declared = || CDeclarator::named(builtin("i32"), CIdent::source_local("g", |_| false));
+        let name = |item: CItem| item.name().map(|name| name.as_str().to_owned());
+        assert_eq!(name(CItem::global(Storage::Static, declared(), false, None)).as_deref(), Some("g"));
+        assert_eq!(name(CItem::function(Storage::Static, declared(), Vec::new())).as_deref(), Some("g"));
+        assert_eq!(name(CItem::prototype(Storage::Static, declared())).as_deref(), Some("g"));
+        assert_eq!(name(CItem::blank()), None);
     }
 
     #[test]

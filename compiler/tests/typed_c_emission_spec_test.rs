@@ -1260,3 +1260,24 @@ fn should_stop_at_the_nesting_bound_and_write_no_c() {
     assert!(!case.scratch.path().join("bound.c").exists(), "a C file was written");
     case.emit("host", "bound.c");
 }
+
+/// A C library whose function returns a pointer to one of its functions.
+const PICKED_FUNCTION_C: &str = "\
+static int twice(int value) { return 2 * value; }
+int (*pick(int which))(int);
+int (*pick(int which))(int) { return which == 1 ? twice : 0; }
+";
+
+/// An `ffi` function that returns a function pointer has a prototype C can
+/// read, and the pointer it returns can be called.
+#[test]
+fn should_declare_an_ffi_function_that_returns_a_function_pointer() {
+    let case = Case::new(
+        "returned-function-pointer",
+        "module m;\nffi c { func pick(which: i32): func(i32): i32; }\n\
+         func main(): i32 {\n    let chosen: func(i32): i32 = unsafe pick(1);\n    return chosen(21) - 42;\n}\n",
+    )
+    .linking("picked.c", PICKED_FUNCTION_C);
+    assert!(case.emit("host", "picked-unit.c").contains("LONG (*pick(LONG))(LONG);\n"), "the prototype");
+    case.runs_on_the_host("");
+}

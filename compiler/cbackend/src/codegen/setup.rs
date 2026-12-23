@@ -11,6 +11,7 @@ use clc_front::backend::types::Ty;
 
 use super::ctree::ident::{CIdent, Helper};
 use super::ctree::item::CItem;
+use super::ctree::ty::CType;
 use super::ctree::sink::Sink;
 use super::ctree::stmt::LineNode;
 use super::Emitter;
@@ -22,9 +23,6 @@ use super::names::{
 };
 use super::types::Spelling;
 use super::types;
-
-/// What the runtime's text is called in the printer's errors.
-const RUNTIME: &str = "the runtime";
 
 impl<'a> Emitter<'a> {
     /// Collects the program facts the emitter reads repeatedly; the
@@ -166,10 +164,10 @@ impl<'a> Emitter<'a> {
     /// too: the keyword cannot name a function, and the macro would expand
     /// the emitted prototype. Report it at the declaration instead.
     pub(super) fn check_ffi_collisions(&mut self) {
-        let mut embedded: BTreeMap<&str, String> = BTreeMap::new();
+        let mut embedded: BTreeMap<&str, CType> = BTreeMap::new();
         for (decl, library) in self.ffi_functions() {
             if library {
-                embedded.insert(&decl.id.name, self.ffi_signature(decl));
+                embedded.insert(&decl.id.name, self.ffi_function_type(decl));
             }
         }
         let mut conflicts = Vec::new();
@@ -185,7 +183,7 @@ impl<'a> Emitter<'a> {
             // headers define, breaks the emitted prototype, so each is a
             // clash of its own.
             let cause = if let Some(expected) = embedded.get(name) {
-                (*expected != self.ffi_signature(decl)).then_some(RUNTIME_CLASH_HELP)
+                (!expected.same_c(&self.ffi_function_type(decl))).then_some(RUNTIME_CLASH_HELP)
             } else if self.is_module_initializer(name) {
                 Some(GENERATED_CLASH_HELP)
             } else if self.reserved_symbols.contains(name) {
@@ -378,7 +376,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn run(mut self) -> String {
         self.report_generic_collisions();
         self.emit_header();
-        self.sink.item(&CItem::runtime(crate::shim::shim(self.profile)), RUNTIME);
+        self.item(&CItem::runtime(crate::shim::shim(self.profile)));
         self.emit_typedefs();
         self.emit_enum_typedefs();
         self.emit_struct_forward_typedefs();
@@ -412,7 +410,7 @@ impl<'a> Emitter<'a> {
                 self.sink.end_line();
                 self.sink.line(LineNode::Runtime(file));
             }
-            self.sink.item(&CItem::runtime(piece.text), RUNTIME);
+            self.item(&CItem::runtime(piece.text));
         }
     }
 

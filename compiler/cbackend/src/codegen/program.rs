@@ -16,6 +16,7 @@ use clc_front::backend::types::{Ty, TyKind};
 use super::types::{c_type, declarator, type_key, value_type};
 use super::ctree::expr::{CExpr, PrefixToken};
 use super::ctree::ident::{CIdent, Helper};
+use super::ctree::print;
 use super::Emitter;
 use struct_units::decayed_array_parameter;
 
@@ -26,6 +27,7 @@ mod constant_arrays;
 mod declarations;
 mod init_functions;
 mod init_helpers;
+mod prelude;
 pub(in crate::codegen) mod struct_units;
 mod typedefs;
 
@@ -72,7 +74,8 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline int cl_drop__{key}({} *__cl_p);", c_type(ty, self.types)));
         }
         for (key, recipe) in &array_helpers {
-            let parameter = decayed_array_parameter(self.recipe_type(*recipe), "__cl_p", self.types);
+            let parameter = decayed_array_parameter(self.recipe_type(*recipe), CIdent::runtime("__cl_p"), self.types);
+            let parameter = print::declarator(&parameter, "a release helper");
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter});"));
         }
         self.push("");
@@ -110,7 +113,8 @@ impl<'a> Emitter<'a> {
             let Some((element, extents)) = self.array_helper_parts(*recipe) else {
                 continue;
             };
-            let parameter = decayed_array_parameter(self.recipe_type(*recipe), "__cl_p", self.types);
+            let parameter = decayed_array_parameter(self.recipe_type(*recipe), CIdent::runtime("__cl_p"), self.types);
+            let parameter = print::declarator(&parameter, "a release helper");
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter})"));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
@@ -155,7 +159,7 @@ impl<'a> Emitter<'a> {
             symbols.insert(format!("cl_box_drop__{key}"));
         }
         for unit in self.struct_units() {
-            symbols.insert(format!("cl_zero_{}", unit.symbol));
+            symbols.insert(CIdent::helper(Helper::ZeroStruct(unit.name.as_str())).as_str().to_owned());
         }
         let (struct_helpers, array_helpers) = self.planned_drop_helpers();
         for (key, _) in struct_helpers {

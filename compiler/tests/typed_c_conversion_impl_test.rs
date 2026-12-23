@@ -23,7 +23,7 @@ const TREE: &str = "ctree";
 /// The functions of converted files that print a node for a file that is not
 /// converted yet. The list only shrinks.
 const TEXT_ENTRIES: &[(&str, &str)] = &[
-    ("helpers.rs", "empty_state"),
+    ("program/declarations.rs", "ffi_c_type"),
     ("types.rs", "c_type"),
     ("types.rs", "declarator"),
 ];

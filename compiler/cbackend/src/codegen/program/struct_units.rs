@@ -4,49 +4,44 @@ use std::collections::HashMap;
 
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::super::types::{
-    c_type, declarator, Spelling,
-};
+use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::ty::{CDeclarator, CType};
+use super::super::types::{declared_type, struct_name, value_type, Spelling};
 
 /// The parameter of an array drop helper: a pointer to the array's first
 /// element (`E *name`), or to its first row (`E (*name)[M]...`) for an array
 /// of more than one extent, the type an array argument converts to.
-pub(super) fn decayed_array_parameter(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
-    let TyKind::Array { element, extents } = &ty.kind else {
-        return String::new();
+pub(super) fn decayed_array_parameter(ty: &Ty, name: CIdent, table: Spelling<'_>) -> CDeclarator {
+    let ctype = match &ty.kind {
+        TyKind::Array { element, extents } if extents.len() > 1 => {
+            declared_type(&Ty::raw(Ty::array((**element).clone(), extents[1..].to_vec())), table)
+        }
+        TyKind::Array { element, .. } => CType::attached_pointer(value_type(element, table).attached()),
+        _ => declared_type(ty, table),
     };
-    if extents.len() > 1 {
-        let row = Ty::array((**element).clone(), extents[1..].to_vec());
-        return declarator(&Ty::raw(row), name, table);
-    }
-    let base = c_type(element, table);
-    if base.ends_with('*') {
-        format!("{base}*{name}")
-    } else {
-        format!("{base} *{name}")
-    }
+    CDeclarator::named(ctype, name)
 }
 
 /// One struct definition to emit: a non-generic struct or a generic instance.
 pub(in crate::codegen) struct StructUnit {
-    /// The C symbol of the struct.
-    pub(in crate::codegen) symbol: String,
+    /// The C type name of the struct, which is also its tag.
+    pub(in crate::codegen) name: CTypeName,
     /// The fields in declaration order, with any instance substitution applied.
     pub(super) fields: Vec<(String, Ty, bool)>,
-    /// Symbols of the structs this definition embeds by value, which must be
-    /// defined first.
-    pub(in crate::codegen) deps: Vec<String>,
+    /// The structs this definition embeds by value, which must be defined
+    /// first.
+    pub(in crate::codegen) deps: Vec<CTypeName>,
 }
 
-/// Adds the symbol of every aggregate type `ty` embeds by value.
+/// Adds the name of every aggregate type `ty` embeds by value.
 ///
 /// A pointer, handle, function pointer, or slice does not embed its referent,
 /// so only a struct and a fixed array contribute.
-pub(super) fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: Spelling<'_>) {
+pub(super) fn collect_value_deps(ty: &Ty, deps: &mut Vec<CTypeName>) {
     match &ty.kind {
-        TyKind::Struct(..) => deps.push(c_type(ty, table)),
+        TyKind::Struct(..) => deps.push(struct_name(ty)),
         TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-            collect_value_deps(element, deps, table);
+            collect_value_deps(element, deps);
         }
         _ => {}
     }
@@ -67,7 +62,7 @@ pub(super) fn collect_value_deps(ty: &Ty, deps: &mut Vec<String>, table: Spellin
 /// such a unit, never becomes ready; those keep their input order at the
 /// end, as the repeated scan left them.
 pub(in crate::codegen) fn order_struct_units(units: Vec<StructUnit>) -> Vec<StructUnit> {
-    let index: HashMap<&str, usize> = units.iter().enumerate().map(|(at, unit)| (unit.symbol.as_str(), at)).collect();
+    let index: HashMap<&str, usize> = units.iter().enumerate().map(|(at, unit)| (unit.name.as_str(), at)).collect();
     let mut graph = clc_front::backend::types::Graph::new(units.len());
     for (at, unit) in units.iter().enumerate() {
         for dep in &unit.deps {
@@ -109,7 +104,6 @@ pub(in crate::codegen) fn order_struct_units(units: Vec<StructUnit>) -> Vec<Stru
     order.into_iter().filter_map(|at| slots[at].take()).collect()
 }
 
-
 #[cfg(test)]
 mod struct_order_tests {
     use super::*;
@@ -117,21 +111,26 @@ mod struct_order_tests {
     /// A unit with no fields and the given dependencies.
     fn unit(symbol: &str, deps: &[&str]) -> StructUnit {
         StructUnit {
-            symbol: symbol.to_owned(),
+            name: CTypeName::nominal(symbol),
             fields: Vec::new(),
-            deps: deps.iter().map(|dep| (*dep).to_owned()).collect(),
+            deps: deps.iter().map(|dep| CTypeName::nominal(dep)).collect(),
         }
     }
 
-    /// The symbols of `units` in the order the pass gives.
+    /// The name a unit was made with.
+    fn source_name(name: &CTypeName) -> String {
+        name.as_str().trim_start_matches("Cl").to_owned()
+    }
+
+    /// The names of `units` in the order the pass gives.
     fn ordered(units: Vec<StructUnit>) -> Vec<String> {
-        order_struct_units(units).into_iter().map(|unit| unit.symbol).collect()
+        order_struct_units(units).iter().map(|unit| source_name(&unit.name)).collect()
     }
 
     /// Asserts that, in the order the pass gives an acyclic set of units,
     /// every unit comes after each other unit it depends on.
     fn assert_dependencies_first(label: &str, units: Vec<StructUnit>) {
-        let deps: HashMap<String, Vec<String>> = units.iter().map(|unit| (unit.symbol.clone(), unit.deps.clone())).collect();
+        let deps: HashMap<String, Vec<String>> = units.iter().map(|unit| (source_name(&unit.name), unit.deps.iter().map(source_name).collect())).collect();
         let order = ordered(units);
         let position: HashMap<&str, usize> = order.iter().enumerate().map(|(at, symbol)| (symbol.as_str(), at)).collect();
         for symbol in &order {
