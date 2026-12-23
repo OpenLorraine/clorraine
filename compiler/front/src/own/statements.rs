@@ -2742,7 +2742,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // binding. The source expression still names the alias, whose
                 // loans resolve through the container; consult it for a
                 // carrier return exactly as a view return does.
-                if !is_view_like(&returns) && self.may_carry_view(&returns) {
+                if !is_view_like(&returns) && self.may_carry_view(&returns) && self.sema.table.can_hold_ending_view(&returns) {
                     owners.extend(
                         self.view_frame_loan_owners(value)
                             .into_iter()

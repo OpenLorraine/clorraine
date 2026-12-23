@@ -461,6 +461,13 @@ impl TypeTable {
         self.holds(FactId::CanHoldView, ty)
     }
 
+    /// True when storage of type `ty` can hold a view that reads freed storage
+    /// once its owner is released: every view of [`TypeTable::can_hold_view`]
+    /// but a `static str`, whose text lives as long as the program.
+    pub fn can_hold_ending_view(&self, ty: &Ty) -> bool {
+        self.holds(FactId::CanHoldEndingView, ty)
+    }
+
     /// True when storage of type `ty` can hold a `raw` pointer, directly or in
     /// a field, element, boxed value, or type argument. Such a pointer can
     /// point into a view's bytes. A type parameter or an unknown type may.

@@ -43,6 +43,9 @@ pub(crate) enum FactId {
     /// element, boxed value, or type argument that can. A type parameter or
     /// an unknown type may.
     CanHoldView,
+    /// As [`FactId::CanHoldView`], for a view that can outlive its storage: the
+    /// text of a `static str` lives as long as the program.
+    CanHoldEndingView,
     /// Storage of the type can hold a `raw` pointer, directly or in a field,
     /// element, boxed value, or type argument. A type parameter or an
     /// unknown type may.
@@ -92,13 +95,14 @@ pub(crate) type IsOverlay<'a> = &'a dyn Fn(&str) -> bool;
 
 impl FactId {
     /// Every fact, in the order their summaries are laid out.
-    pub(crate) const ALL: [FactId; 17] = [
+    pub(crate) const ALL: [FactId; 18] = [
         FactId::OwnsMoveOnly,
         FactId::ReachesOverlay,
         FactId::NonStaticView,
         FactId::ContainsClosure,
         FactId::BoxRule,
         FactId::CanHoldView,
+        FactId::CanHoldEndingView,
         FactId::CanHoldPointer,
         FactId::LendCapable,
         FactId::MayCarryView,
@@ -130,6 +134,7 @@ impl FactId {
         matches!(
             self,
             FactId::CanHoldView
+                | FactId::CanHoldEndingView
                 | FactId::CanHoldPointer
                 | FactId::LendCapable
                 | FactId::HoldsHandle
@@ -252,8 +257,12 @@ pub(crate) fn step<'t>(fact: FactId, ty: &'t Ty, is_overlay: IsOverlay<'_>) -> S
             TyKind::Param(name) => Step::Param(name),
             _ => Step::Stop,
         },
-        FactId::CanHoldView => {
-            if is_view_like(ty) {
+        FactId::CanHoldView | FactId::CanHoldEndingView => {
+            // A fixed array of views is judged by its element; a slice of
+            // `static str` points into an array that can end.
+            let by_part = fact == FactId::CanHoldEndingView
+                && (matches!(ty.kind, TyKind::StaticStr) || ty.is_fixed_array());
+            if is_view_like(ty) && !by_part {
                 return Step::Holds;
             }
             match &ty.kind {

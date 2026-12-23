@@ -59,6 +59,10 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-455 | 4 (phase 4 review) | MINOR | the converted-file test does not see `print::` in a converted file | fixed: the text entry points are listed by name |
 | RV-456 | 4 (phase 4 review) | MINOR | comments that name a renderer | fixed |
 | RV-457 | 4.0 (phase 4 review) | MAJOR | load/mod.rs, the first fix of GT-401 let a private function hide an enum member; never committed | fixed |
+| RV-458 | 4.0 (phase 4 review) | MINOR | own/lower/owners.rs, a `static str` read from a struct that holds a view is rejected (regression of RV-442) | fixed |
+| RV-459 | 4.0 (phase 4 review) | MINOR | own/lower/owners.rs, a `raw` result made from a view of a temporary is accepted again | as in v1.5.0; documented |
+| RV-460 | older | MAJOR | nine more shapes of a view that outlives its temporary | #370, for the batch (AR-52); the documentation named four of them as rejected, corrected |
+| RV-461 | older | MINOR | a module reached only through a value's type | added to #379 |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -222,3 +226,4 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Emission audit at `9fa36557`:** 1,938 generated programs, 5,730 comparisons, no difference from the conversion; 6,328 programs of the test suites, 279 programs of several modules and 70 random module graphs differ only where a front-end fix changed the answer. Its major finding is RV-451.
 - **Older defects found by it:** #380 (a silent wrong value in release builds: a null `static str?` field in a struct literal), #381 (a panic), #382, #383; #362 and #374 extended. #380 is fixed (AR-53): the expression form of a literal wrote a field as a bare value, and the field-by-field form typed the store by the value and did not build; both now store a view field by its declared type.
 - **All suites at the first fix** (`cargo test --workspace --no-fail-fast`, 6,493 tests): red were the six cases of RV-451 and `should_accept_a_thousand_term_plus_chain`, which reached its 10 s limit under a load of 16 on 4 cores. That program takes the same CPU time on the baseline (3.08 s in a debug build, 0.35 s in a release build).
+- **Memory audit at `9fa36557` and of the fixed rules:** no regression of memory safety. 1,936 programs that let views escape, 93 of module initializers and 856 ownership shapes under AddressSanitizer; 10,854 programs compared with the phase base, 6,798 accepted by both, none with different C. Of 4,751 programs the reviewed compiler rejects, the fixed one accepts 60, all clean. A `static str` now counts as a view that cannot end (`FactId::CanHoldEndingView`), apart from the facts the borrow rules read.

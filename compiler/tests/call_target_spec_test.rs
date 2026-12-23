@@ -201,6 +201,32 @@ fn should_accept_a_number_read_from_a_struct_made_with_a_temporary() {
     }
 }
 
+/// The text of a `static str` lives as long as the program, so it leaves a
+/// function in every form although the struct it was read from also holds a
+/// view of a temporary. The other view of that struct does not.
+#[test]
+fn should_accept_a_static_text_read_from_a_struct_made_with_a_temporary() {
+    let prelude = "module m;\nimport { String, stringOf, toCString } from std.text;\nstruct Held { text: cstring; tag: static str; }\n\
+                   struct Tag { tag: static str; n: i32; }\nfunc own(n: i32): String { return stringOf(\"abcd\"); }\n\
+                   func mk(s: str, n: i32): Held { return Held { text: toCString(s), tag: \"tag\" }; }\n\
+                   func mkTag(s: str, n: i32): Tag { return Tag { tag: \"tag\", n: n }; }\n";
+    for (returns, body, read) in [
+        ("static str", "return mk(own(1), 1).tag;", "r"),
+        ("static str", "let h: Held = mk(own(1), 1); return h.tag;", "r"),
+        ("static str", "return ((n: i32) => { let h: Held = mk(own(n), 1); return h.tag; })(1);", "r"),
+        ("static str[2]", "let h: Held = mk(own(1), 1); return [\"x\", h.tag];", "r[1]"),
+        ("Tag", "return mkTag(own(1), 1);", "r.tag"),
+        ("Tag", "let t: Tag = mkTag(own(1), 1); return t;", "r.tag"),
+        ("Tag", "let h: Held = mk(own(1), 1); return Tag { tag: h.tag, n: 2 };", "r.tag"),
+    ] {
+        exits(
+            &format!("{prelude}func f(): {returns} {{ {body} }}\nfunc main(): i32 {{ let r: {returns} = f(); return i32(len({read})); }}\n"),
+            3,
+        );
+    }
+    rejects(&format!("{prelude}func f(): Held {{ return mk(own(1), 1); }}\nfunc main(): i32 {{ return 0; }}\n"), "E10030");
+}
+
 /// The escape of a view is judged by the called declaration, also when an
 /// import gives it another name.
 #[test]

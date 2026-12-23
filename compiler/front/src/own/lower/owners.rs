@@ -132,9 +132,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// owning position's projection of the same owner does not. An aggregate
     /// gates each of its positions by the declared field or element type, and
     /// a place contributes its generated-owner identity together with the
-    /// backings its binding carries. A value that can hold neither a view nor a
-    /// pointer, such as a number read from a struct that also holds a view,
-    /// reads no backing.
+    /// backings its binding carries. A value that can hold neither a view that ends
+    /// nor a pointer, such as a number or a `static str` read from a struct that
+    /// also holds another view, reads no backing.
     pub(in crate::own) fn carried_view_owners(
         &self,
         value: &Value,
@@ -142,7 +142,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ) -> BTreeSet<LoanOwner> {
         let mut owners = BTreeSet::new();
         let table = &self.sema.table;
-        if view_position || table.can_hold_view(&value.ty) || table.can_hold_pointer(&value.ty) {
+        if view_position || table.can_hold_ending_view(&value.ty) || table.can_hold_pointer(&value.ty) {
             self.collect_carried_view_owners(value, view_position, &mut owners);
         }
         owners
@@ -150,10 +150,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// The owners whose storage a returned value may still read.
     ///
-    /// Only a result that can hold a view hands one to the caller: a number or
-    /// an owned value computed from a struct that carries a view does not.
+    /// Only a result that can hold a view that ends hands one to the caller: a
+    /// number, a `static str` or an owned value computed from a struct that
+    /// carries a view does not.
     pub(in crate::own) fn returned_view_owners(&self, value: &Value, returns: &Ty) -> BTreeSet<LoanOwner> {
-        if !self.sema.table.can_hold_view(returns) {
+        if !self.sema.table.can_hold_ending_view(returns) {
             return BTreeSet::new();
         }
         let mut owners = self.carried_view_owners(value, is_view_like(returns));
