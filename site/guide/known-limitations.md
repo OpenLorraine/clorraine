@@ -314,10 +314,8 @@ Examples include:
 - A store to a field of a slice element whose index has a side effect
   (`ds[next()].n = 4;`) stops the compiler; put the index in a local first
   (issue #381).
-- A function without `export` is reached from another module by its full path
-  when a type of the using module has the path's first name (issue #378).
-- A module that an initializer names only inside `sizeof` or `offsetof` is not
-  initialized first (issue #379).
+- A module that an initializer reaches only through the type of a value, without
+  writing one of its names, is not initialized first (issue #379).
 - A returned struct that can hold a view, from a call that gets a temporary for
   a view parameter, is rejected with `E10030` even when the called function does
   not keep the view.

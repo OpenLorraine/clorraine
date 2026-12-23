@@ -60,6 +60,20 @@ fn exits(modules: &[(&str, &str)], expected: i32) {
     assert_eq!(ran.status.code(), Some(expected), "stderr: {}", String::from_utf8_lossy(&ran.stderr));
 }
 
+/// Checks that a program of several modules is rejected with `code`.
+fn rejects(modules: &[(&str, &str)], code: &str) {
+    let scratch = ScratchDir::new();
+    for (file, text) in modules {
+        std::fs::write(scratch.0.join(file), text).expect("write a module");
+    }
+    let mut clc = Command::new(env!("CARGO_BIN_EXE_clc"));
+    clc.current_dir(&scratch.0).args(["--profile", "host", "-o", "out.c"]).args(modules.iter().map(|(file, _)| file));
+    let compiled = clc.output().expect("run clc");
+    let stderr = String::from_utf8_lossy(&compiled.stderr);
+    assert_eq!(compiled.status.code(), Some(1), "{modules:?} must be rejected: {stderr}");
+    assert!(stderr.contains(&format!("error {code}: ")), "{modules:?}: {code} expected: {stderr}");
+}
+
 /// `a.g` returns its argument; every local that could stand for it adds 100.
 const MODULE_A: (&str, &str) = ("a.clo", "module a;\nexport func g(n: i32): i32 { return n; }\n");
 
@@ -252,6 +266,34 @@ fn should_read_an_enum_member_beside_a_private_function_of_a_module_of_the_enum_
     exits(&[("main.clo", &local), private], 2);
     let imported = format!("module app;\nimport {{ Mode }} from lib;\n{body}");
     exits(&[("main.clo", &imported), private, ("lib.clo", "module lib;\nexport enum Mode: i32 { low = 1, high }\n")], 2);
+}
+
+/// A function without `export` is private to its module (chapter 10, MOD-4).
+/// Its full path does not reach it from another module, also where the path
+/// starts with the name of a type or a function there; a call reaches it with
+/// `export`.
+#[test]
+fn should_not_reach_a_private_function_by_a_path_that_starts_with_a_declared_name() {
+    let main = "func main(): i32 { return Mode.low.high(); }\n";
+    let value = "func main(): i32 { let f: func(): i32 = Mode.low.high; return f(); }\n";
+    let initializer = "let x: i32 = Mode.low.high();\nfunc main(): i32 { return x; }\n";
+    for (head, body, code) in [
+        ("enum Mode: u8 { low = 1 }", main, "E10212"),
+        ("enum Mode: u8 { low = 1 }", value, "E10212"),
+        ("enum Mode: u8 { low = 1 }", initializer, "E10212"),
+        ("import { Mode } from lib;", main, "E10212"),
+        ("func Mode(): i32 { return 1; }", main, "E10212"),
+        ("struct Mode { low: i32; }", main, "E10219"),
+    ] {
+        let app = format!("module app;\n{head}\n{body}");
+        let library = if head.starts_with("import") { "export enum Mode: u8 { low = 1 }\n" } else { "" };
+        let library = format!("module lib;\n{library}");
+        let modules = |high| [("main.clo", app.as_str()), ("lib.clo", library.as_str()), ("low.clo", high)];
+        rejects(&modules("module Mode.low;\nfunc high(): i32 { return 5; }\n"), code);
+        if body != value {
+            exits(&modules("module Mode.low;\nexport func high(): i32 { return 5; }\n"), 5);
+        }
+    }
 }
 
 /// A private function or constant of a module is not what a binding's field of

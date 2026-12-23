@@ -128,34 +128,13 @@ impl Loaded {
     /// A module reaches its own declarations by their full names. In another
     /// module the exported ones count, and an `ffi` function or a compiler
     /// intrinsic too: neither carries `export`, and qualified access reaches
-    /// both. A private function is reached only where a module path of several
-    /// names starts with the name of a type or function of `from`: it never
-    /// hides a field of a binding or a member of an enum, and a path that starts
-    /// with an undeclared name stays private.
+    /// both. Every other declaration without `export` is private to its module.
     pub fn path_reaches(&self, from: &str, module: &str, name: &str) -> bool {
         let declared = self.modules.get(module).and_then(|module| module.decl(name));
         if module == from {
             return declared.is_some();
         }
-        self.module_exports(module, name)
-            || declared.is_some_and(|decl| match decl.kind {
-                DeclKind::Ffi | DeclKind::Intrinsic => true,
-                DeclKind::Func => module.split_once('.').is_some_and(|(head, _)| self.names_no_binding(from, head)),
-                _ => false,
-            })
-    }
-
-    /// True when `name` stands for a declaration in the module `from` that is
-    /// not a `let` or `const` binding: its own, or one it imports.
-    fn names_no_binding(&self, from: &str, name: &str) -> bool {
-        let Some(module) = self.modules.get(from) else {
-            return false;
-        };
-        let declared = module.decl(name).or_else(|| {
-            let import = module.import(name).filter(|import| !import.poisoned)?;
-            self.modules.get(&import.module)?.decl(&import.original)
-        });
-        declared.is_some_and(|decl| !matches!(decl.kind, DeclKind::Global | DeclKind::Const))
+        self.module_exports(module, name) || declared.is_some_and(|decl| matches!(decl.kind, DeclKind::Ffi | DeclKind::Intrinsic))
     }
 
     /// True when the module exports the name.

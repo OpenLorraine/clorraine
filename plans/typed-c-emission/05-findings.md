@@ -263,3 +263,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Program level (6.2.1 to 6.2.5):** every declaration, helper and function is an item. The compiler named each bridge as unused after 6.2.3, so 6.2.4 and 6.2.5 only delete. ST-05b, ST-31 and ST-35 pass when run with `--ignored`; their holds go with 6.3.2. The one listed difference (AR-44): `LONG (*pick(LONG))(LONG);` where the baseline wrote `LONG (*)(LONG) pick(LONG);`, which GCC rejects; no compared job holds such a declaration.
 - **A slip the comparison caught (6.2.2):** the release helper of an array of library handles was first written `struct Library * *__cl_p`; the stars touch in the baseline (`CType::attached`).
 - **Deep programs (6.3.1):** ST-07 stands in the specification suite and the fixture set. Three deferred blocks that return under 250 `if`s each nest 750 levels, build under `-Werror` and run. Six blocks, the size the plan names, do not finish on the baseline either: each block doubles the C (#386).
+
+## Owner rulings of 2026-12-23
+
+- **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.
+- **#379 (AR-56):** one sentence in chapter 10; `should_accept_two_modules_that_measure_types_of_each_other` pins it. A module reached only through the type of a value stays a documented limitation: the initializer writes none of its names.

@@ -1522,8 +1522,8 @@ fn should_not_let_a_private_constant_hide_a_continued_enum_path() {
 #[test]
 fn should_keep_ordinary_qualified_function_resolution_inside_fold_only_arrays() {
     let modules = [
-        ("handle.clo", "module Mode.low;\nfunc high(): i32 { return 5; }\n"),
-        ("number.clo", "module Mode.low.high;\nfunc number(): i32 { return 6; }\n"),
+        ("handle.clo", "module Mode.low;\nexport func high(): i32 { return 5; }\n"),
+        ("number.clo", "module Mode.low.high;\nexport func number(): i32 { return 6; }\n"),
     ];
     let source = program(
         &format!(
