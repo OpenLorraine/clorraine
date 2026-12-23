@@ -1,15 +1,16 @@
 //! Fixed-array stores, conditional stores and place use markers.
 
-
 use clc_front::backend::ir::{Operation, Place, PlaceBase, Value, ValueKind};
 use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::Ty;
 
-use super::super::ctree::expr::{same_c, CExpr};
-use super::super::render::address_of;
-use super::super::types::declarator;
+use super::super::ctree::expr::{same_c, CExpr, PrefixToken};
+use super::super::ctree::ident::CIdent;
+use super::super::ctree::stmt::CStmt;
+use super::super::render::{address_of, same_address};
 use super::super::{Emitter, TakeCapture};
 use super::ArrayTarget;
+
 impl<'a> Emitter<'a> {
     /// Emits a whole-array copy for a fixed-array assignment.
     ///
@@ -94,230 +95,142 @@ impl<'a> Emitter<'a> {
         if let ValueKind::ArrayLit { elements, fill } = &value.kind {
             // An array literal has one initializer per element, so it is
             // stored element by element; a `memcpy` cannot name its braces.
-            if self.planned_only(self.store_owned()) {
-                if reads_target {
-                    // The literal may read the destination, so its elements are
-                    // evaluated into a zeroed temporary first: the reads see
-                    // the old value in the frozen left-to-right order. The old
-                    // bytes are then saved, the destination is cleared, the
-                    // filled bytes are copied in, and the temporary is zeroed
-                    // (its elements moved out) before the saved owners release.
-                    let rhs = self.unique_local("__cl_rhs");
-                    self.push("    {");
-                    self.push(&format!(
-                        "        {} = {};",
-                        declarator(ty, &rhs, self.types),
-                        self.empty_state(ty)
-                    ));
-                    let rhs_target = ArrayTarget::object(CExpr::named(&rhs));
-                    self.emit_array_assign_to(&rhs_target, ty, elements, fill, false);
-                    let save = self.unique_local("__cl_save");
-                    self.push(&format!(
-                        "        {} = {};",
-                        declarator(ty, &save, self.types),
-                        self.empty_state(ty)
-                    ));
-                    self.push(&format!(
-                        "        memcpy(&({save}), {}, {});",
-                        target.address, target.bytes
-                    ));
-                    self.push(&format!(
-                        "        memset({}, 0, {});",
-                        target.address, target.bytes
-                    ));
-                    self.push(&format!(
-                        "        memcpy({}, &({rhs}), {});",
-                        target.address, target.bytes
-                    ));
-                    self.push(&format!(
-                        "        memset(&({rhs}), 0, {});",
-                        target.bytes
-                    ));
-                    self.emit_planned_release(&CExpr::named(&save), save_recipe, ty);
-                    self.push("    }");
-                } else {
-                    // An owned array literal stored element by element first
-                    // releases the destination's old elements, as its plan
-                    // says; a field of a literal staged before the store
-                    // releases the staging slot's field, which is still
-                    // empty.
-                    let recipe = array_recipe;
-                    self.emit_planned_release(&target.text, recipe, ty);
-                    self.emit_array_assign_to(target, ty, elements, fill, false);
-                }
+            let owned = self.planned_only(self.store_owned());
+            if owned && reads_target {
+                // The literal may read the destination, so its elements are
+                // evaluated into a zeroed temporary first: the reads see
+                // the old value in the frozen left-to-right order. The old
+                // bytes are then saved, the destination is cleared, the
+                // filled bytes are copied in, and the temporary is zeroed
+                // (its elements moved out) before the saved owners release.
+                let rhs = self.unique_local("__cl_rhs");
+                self.block(4, |emitter| {
+                    let filled = emitter.filled_temporary(&rhs, ty, elements, fill);
+                    let save = emitter.saved_array(target, ty);
+                    let clear = |address: &CExpr| vec![address.clone(), CExpr::integer(0), target.bytes.clone()];
+                    emitter.call_runtime(8, "memset", clear(&target.address));
+                    emitter.copy_array(8, target, filled.address.clone());
+                    emitter.call_runtime(8, "memset", clear(&filled.address));
+                    emitter.emit_planned_release(&save, save_recipe, ty);
+                });
+            } else if owned {
+                // An owned array literal stored element by element first
+                // releases the destination's old elements, as its plan
+                // says; a field of a literal staged before the store
+                // releases the staging slot's field, which is still
+                // empty.
+                self.emit_planned_release(&target.text, array_recipe, ty);
+                self.emit_array_assign_to(target, ty, elements, fill, false);
+            } else if literal_self_read {
+                // A duplicable literal may still read the destination it
+                // overwrites: the first element store would change the
+                // value the next element reads, and a fill expression
+                // would be re-evaluated against the partly stored array.
+                // Evaluate the literal into a temporary first, then copy
+                // it over the destination in one step.
+                let rhs = self.unique_local("__cl_rhs");
+                self.block(4, |emitter| {
+                    let filled = emitter.filled_temporary(&rhs, ty, elements, fill);
+                    emitter.copy_array(8, target, filled.address);
+                });
             } else {
-                if literal_self_read {
-                    // A duplicable literal may still read the destination it
-                    // overwrites: the first element store would change the
-                    // value the next element reads, and a fill expression
-                    // would be re-evaluated against the partly stored array.
-                    // Evaluate the literal into a temporary first, then copy
-                    // it over the destination in one step.
-                    let rhs = self.unique_local("__cl_rhs");
-                    self.push("    {");
-                    self.push(&format!(
-                        "        {} = {};",
-                        declarator(ty, &rhs, self.types),
-                        self.empty_state(ty)
-                    ));
-                    let rhs_target = ArrayTarget::object(CExpr::named(&rhs));
-                    self.emit_array_assign_to(&rhs_target, ty, elements, fill, false);
-                    self.push(&format!(
-                        "        memcpy({}, &({rhs}), {});",
-                        target.address, target.bytes
-                    ));
-                    self.push("    }");
-                } else {
-                    self.emit_array_assign_to(target, ty, elements, fill, false);
-                }
+                self.emit_array_assign_to(target, ty, elements, fill, false);
             }
             return;
         }
-        if let ValueKind::Call {
-            callee,
-            type_args,
-            args,
-            receiver,
-        } = &value.kind
-        {
-            if callee == "$cl_closure_call__" {
-                if let Some((callable, call_args)) = args.split_first() {
-                    let temp = self.unique_local("__cl_call");
-                    self.push("    {");
-                    self.push(&format!(
-                        "        {} = {};",
-                        declarator(ty, &temp, self.types),
-                        self.empty_state(ty)
-                    ));
-                    let call = self.call_closure(
-                        self.call_form(value),
-                        callable,
-                        call_args,
-                        Some(CExpr::named(&temp)),
-                    );
-                    self.push(&format!("        {call};"));
-                    if self.planned_only(self.store_owned()) {
-                        self.emit_planned_release(&target.text, array_recipe, ty);
-                    }
-                    self.push(&format!(
-                        "        memcpy({}, &({temp}), {});",
-                        target.address, target.bytes
-                    ));
-                    self.emit_move_zero(&CExpr::named(&temp), ty);
-                    self.push("    }");
-                    return;
-                }
-            }
+        if let ValueKind::Call { .. } = &value.kind {
             // A by-value fixed-array call writes through a hidden out-parameter,
             // so it needs storage before the target is released. The call runs
             // into a fresh temporary first, because the callee may read the
             // target.
             let temp = self.unique_local("__cl_call");
-            self.push("    {");
-            self.push(&format!(
-                "        {} = {};",
-                declarator(ty, &temp, self.types),
-                self.empty_state(ty)
-            ));
-            let call =
-                self.call(self.call_form(value),
-                    callee,
-                    &self.value_call_type_args(value, type_args),
-                    args,
-                    receiver.as_deref(),
-                    Some(CExpr::named(&temp)),
-                );
-            self.push(&format!("        {call};"));
-            if self.planned_only(self.store_owned()) {
-                self.emit_planned_release(&target.text, array_recipe, ty);
-            }
-            self.push(&format!(
-                "        memcpy({}, &({temp}), {});",
-                target.address, target.bytes
-            ));
-            self.emit_move_zero(&CExpr::named(&temp), ty);
-            self.push("    }");
+            let result = CExpr::named(&temp);
+            self.block(4, |emitter| {
+                emitter.declare(8, ty, &temp, emitter.empty_value(ty));
+                if let Some(call) = emitter.call_into(value, &result) {
+                    emitter.statement(CStmt::expression(8, call));
+                }
+                if emitter.planned_only(emitter.store_owned()) {
+                    emitter.emit_planned_release(&target.text, array_recipe, ty);
+                }
+                emitter.copy_array(8, target, address_of(result.clone()));
+                emitter.emit_move_zero(&result, ty);
+            });
             return;
         }
-        let value_c = self.value(value);
-        if same_c(&value_c, &target.text) {
+        if same_c(&self.value(value), &target.text) {
             return;
         }
-        if !self.planned_only(self.store_owned()) {
-            let value_c = self.store_value(value, ty);
-            let source = self.array_source_address(value, &value_c);
-            self.push(&format!(
-                "    memcpy({}, {source}, {});",
-                target.address, target.bytes
-            ));
-            return;
-        }
-        if !reads_target {
+        let owned = self.planned_only(self.store_owned());
+        if !owned || !reads_target {
             // The value does not read the target, so the old value is released
             // before the value is evaluated.
-            self.emit_planned_release(&target.text, array_recipe, ty);
-            let value_c = self.store_value(value, ty);
-            let source = self.array_source_address(value, &value_c);
-            self.push(&format!(
-                "    memcpy({}, {source}, {});",
-                target.address, target.bytes
-            ));
-            self.emit_arm_source_moves(value, ty);
+            if owned {
+                self.emit_planned_release(&target.text, array_recipe, ty);
+            }
+            let stored = self.store_value(value, ty);
+            let source = self.array_source_address(value, &stored);
+            self.copy_array(4, target, source);
+            if owned {
+                self.emit_arm_source_moves(value, ty);
+            }
             return;
         }
         // The value reads the target, so the old value must survive until the
         // bytes have been copied. Save it by byte copy, copy the new value in,
         // then release the saved old value.
-        let save = self.unique_local("__cl_save");
-        self.push("    {");
-        self.push(&format!(
-            "        {} = {};",
-            declarator(ty, &save, self.types),
-            self.empty_state(ty)
-        ));
-        self.push(&format!(
-            "        memcpy(&({save}), {}, {});",
-            target.address, target.bytes
-        ));
-        // The original source of a transfer materialization is the place it
-        // copied; that place's adjusted address is the one the caller passed.
-        // A source with no place address is compared through the stable
-        // temporary the store materialized.
-        let value_c = self.store_value(value, ty);
-        let source = self.array_source_address(value, &value_c);
-        let alias_source = self
-            .array_alias_address(value)
-            .unwrap_or_else(|| source.clone());
-        self.push(&format!(
-            "        memcpy({}, {source}, {});",
-            target.address, target.bytes
-        ));
-        // A source read through a raw pointer may be the target itself: it is
-        // compared before it is emptied, so a self-move keeps its value and
-        // empties only the duplicate save.
-        let raw_source = raw_alias;
-        if !raw_source {
-            self.emit_arm_source_moves(value, ty);
-        }
-        // The source may be the target's own storage. The saved bytes then
-        // repeat the value the target still owns, so releasing the save would
-        // free the same elements a second time. Compare the original source
-        // address with the target address and clear the duplicate save on the
-        // self-alias path. The address is taken from the source before the
-        // stable copy, because an adjusted array parameter already names the
-        // array's address.
-        self.push(&format!(
-            "        if (((void *)({alias_source})) == ((void *)({}))) {{",
-            target.address
-        ));
-        self.push(&format!("            cl_zero(&({save}));"));
-        self.push("        } else {");
-        if raw_source {
-            self.emit_arm_source_moves(value, ty);
-        }
-        self.emit_planned_release(&CExpr::named(&save), save_recipe, ty);
-        self.push("        }");
-        self.push("    }");
+        self.block(4, |emitter| {
+            let save = emitter.saved_array(target, ty);
+            // The original source of a transfer materialization is the place it
+            // copied; that place's adjusted address is the one the caller passed.
+            // A source with no place address is compared through the stable
+            // temporary the store materialized.
+            let stored = emitter.store_value(value, ty);
+            let source = emitter.array_source_address(value, &stored);
+            let alias_source = emitter.array_alias_address(value).unwrap_or_else(|| source.clone());
+            emitter.copy_array(8, target, source);
+            // A source read through a raw pointer may be the target itself: it is
+            // compared before it is emptied, so a self-move keeps its value and
+            // empties only the duplicate save.
+            if !raw_alias {
+                emitter.emit_arm_source_moves(value, ty);
+            }
+            // The source may be the target's own storage. The saved bytes then
+            // repeat the value the target still owns, so releasing the save would
+            // free the same elements a second time. Compare the original source
+            // address with the target address and clear the duplicate save on the
+            // self-alias path. The address is taken from the source before the
+            // stable copy, because an adjusted array parameter already names the
+            // array's address.
+            emitter.branch(
+                8,
+                same_address(alias_source, target.address.clone()),
+                |emitter| emitter.call_runtime(12, "cl_zero", vec![address_of(save.clone())]),
+                |emitter| {
+                    if raw_alias {
+                        emitter.emit_arm_source_moves(value, ty);
+                    }
+                    emitter.emit_planned_release(&save, save_recipe, ty);
+                },
+            );
+        });
+    }
+
+    /// Declares the temporary `rhs` and fills it with an array literal.
+    fn filled_temporary(&mut self, rhs: &CIdent, ty: &Ty, elements: &[Value], fill: &Option<Box<Value>>) -> ArrayTarget {
+        self.declare(8, ty, rhs, self.empty_value(ty));
+        let filled = ArrayTarget::object(CExpr::named(rhs));
+        self.emit_array_assign_to(&filled, ty, elements, fill, false);
+        filled
+    }
+
+    /// Declares a save and copies the old bytes of `target` into it.
+    fn saved_array(&mut self, target: &ArrayTarget, ty: &Ty) -> CExpr {
+        let local = self.unique_local("__cl_save");
+        self.declare(8, ty, &local, self.empty_value(ty));
+        let save = CExpr::name(local);
+        self.call_runtime(8, "memcpy", vec![address_of(save.clone()), target.address.clone(), target.bytes.clone()]);
+        save
     }
 
     /// Emits a fixed-array conditional into a rendered target.
@@ -339,24 +252,13 @@ impl<'a> Emitter<'a> {
         save_recipe: Option<clc_front::backend::ir::RecipeId>,
     ) {
         if !self.planned_only(self.store_owned()) {
-            let condition_c = self.value(condition);
-            self.push(&format!("    if ({condition_c}) {{"));
-            self.emit_fixed_array_assign_arm(
-                target,
-                ty,
-                then_value,
-                None,
-                literal_self_read,
+            let condition = self.value(condition);
+            self.branch(
+                4,
+                condition,
+                |emitter| emitter.emit_fixed_array_assign_arm(target, ty, then_value, None, literal_self_read),
+                |emitter| emitter.emit_fixed_array_assign_arm(target, ty, else_value, None, literal_self_read),
             );
-            self.push("    } else {");
-            self.emit_fixed_array_assign_arm(
-                target,
-                ty,
-                else_value,
-                None,
-                literal_self_read,
-            );
-            self.push("    }");
             return;
         }
         // The old target must survive until the chosen arm has been stored,
@@ -364,95 +266,41 @@ impl<'a> Emitter<'a> {
         // first and released after the branch; an arm that names the target
         // copies the saved value back, which empties the save so its release
         // is a no-op.
-        let save = self.unique_local("__cl_save");
-        self.push("    {");
-        self.push(&format!(
-            "        {} = {};",
-            declarator(ty, &save, self.types),
-            self.empty_state(ty)
-        ));
-        self.push(&format!(
-            "        memcpy(&({save}), {}, {});",
-            target.address, target.bytes
-        ));
-        // A take of the destination inside the condition may transfer the
-        // saved array to a callee before the arm stores the replacement. The
-        // same runtime alias capture the scalar conditional store uses records
-        // whether that take ran and named this array, so the saved bytes are
-        // zeroed before the release instead of being freed again.
-        let planned_capture = self.conditional_of_arm(then_value).map(|plan| plan.consumed_range);
-        let capture = self.planned_only(planned_capture)
-            .then(|| TakeCapture {
-                flag: self.unique_local("__cl_take_alias"),
+        self.block(4, |emitter| {
+            let save = emitter.saved_array(target, ty);
+            // A take of the destination inside the condition may transfer the
+            // saved array to a callee before the arm stores the replacement. The
+            // same runtime alias capture the scalar conditional store uses records
+            // whether that take ran and named this array, so the saved bytes are
+            // zeroed before the release instead of being freed again.
+            let planned_capture = emitter.conditional_of_arm(then_value).map(|plan| plan.consumed_range);
+            let capture = emitter.planned_only(planned_capture).then(|| TakeCapture {
+                flag: emitter.unique_local("__cl_take_alias"),
                 address: target.address.clone(),
-                save_base: address_of(CExpr::named(&save)),
-                save_bytes: CExpr::size_of(CExpr::named(&save)),
-                offset: self.unique_local("__cl_take_off"),
-                length: self.unique_local("__cl_take_len"),
+                save_base: address_of(save.clone()),
+                save_bytes: CExpr::size_of(save.clone()),
+                offset: emitter.unique_local("__cl_take_off"),
+                length: emitter.unique_local("__cl_take_len"),
             });
-        let has_capture = capture.is_some();
-        if let Some(capture) = &capture {
-            self.push(&format!("        bool {} = 0;", capture.flag));
-            self.push(&format!("        unsigned long {} = 0;", capture.offset));
-            self.push(&format!("        unsigned long {} = 0;", capture.length));
-        }
-        let alias_capture = capture.clone();
-        let mut live_captures = self.take_capture.clone();
-        if let Some(capture) = capture {
-            live_captures.push(capture);
-        }
-        let saved_capture = std::mem::replace(&mut self.take_capture, live_captures);
-        let condition_c = self.value(condition);
-        if has_capture {
-            // Settle the take range before either arm runs, exactly as the
-            // scalar conditional store does: the condition runs once into a
-            // local, the range is read, and the branch uses the local.
-            let cond_local = self.unique_local("__cl_cond");
-            self.push(&format!("        bool {cond_local} = {condition_c};"));
-            if let Some(capture) = &alias_capture {
-                self.push(&format!("        if ({}) {{", capture.flag));
-                self.push(&format!(
-                    "            memset((char *)({}) + ({}), 0, ({}));",
-                    capture.save_base, capture.offset, capture.length
-                ));
-                self.push("        }");
-            }
-            self.push(&format!("        if ({cond_local}) {{"));
-        } else {
-            self.push(&format!("        if ({condition_c}) {{"));
-        }
-        // Each arm's work is recorded under its arm, at the conditional's own
-        // operand site.
-        self.emit_fixed_array_assign_arm(
-            target,
-            ty,
-            then_value,
-            Some(&CExpr::named(&save)),
-            literal_self_read,
-        );
-        self.push("        } else {");
-        self.emit_fixed_array_assign_arm(
-            target,
-            ty,
-            else_value,
-            Some(&CExpr::named(&save)),
-            literal_self_read,
-        );
-        self.push("        }");
-        // An arm-time take records the flag only while the chosen arm runs;
-        // clear the consumed save subrange after the branch as the scalar
-        // conditional store does.
-        if let Some(capture) = &alias_capture {
-            self.push(&format!("        if ({}) {{", capture.flag));
-            self.push(&format!(
-                "            memset((char *)({}) + ({}), 0, ({}));",
-                capture.save_base, capture.offset, capture.length
-            ));
-            self.push("        }");
-        }
-        self.take_capture = saved_capture;
-        self.emit_planned_release(&CExpr::named(&save), save_recipe, ty);
-        self.push("    }");
+            let outer = emitter.open_capture(8, capture.as_ref());
+            // The take range is settled before either arm runs, exactly as the
+            // scalar conditional store does it.
+            let condition = emitter.settled_condition(8, condition, capture.as_ref());
+            // Each arm's work is recorded under its arm, at the conditional's own
+            // operand site.
+            emitter.branch(
+                8,
+                condition,
+                |emitter| emitter.emit_fixed_array_assign_arm(target, ty, then_value, Some(&save), literal_self_read),
+                |emitter| emitter.emit_fixed_array_assign_arm(target, ty, else_value, Some(&save), literal_self_read),
+            );
+            // An arm-time take records the flag only while the chosen arm runs;
+            // clear the consumed save subrange after the branch as the scalar
+            // conditional store does.
+            emitter.clear_consumed(8, capture.as_ref());
+            emitter.take_capture = outer;
+            emitter.emit_planned_release(&save, save_recipe, ty);
+        });
     }
 
     /// Emits a discarded fixed-array conditional.
@@ -474,63 +322,50 @@ impl<'a> Emitter<'a> {
         let stored = self.conditional_of_arm(then_value).map(|plan| {
             plan.arms.iter().any(|arm| arm.operations.iter().any(|op| matches!(op, Operation::Store { .. })))
         });
-        let needs_dest = self.planned_only(stored);
-        let mut target = None;
-        if needs_dest {
-            let dest = self.unique_local("__cl_discard");
-            self.push("    {");
-            self.push(&format!(
-                "        {} = {};",
-                declarator(ty, &dest, self.types),
-                self.empty_state(ty)
-            ));
-            target = Some(ArrayTarget::object(CExpr::named(&dest)));
+        let condition = self.value(condition);
+        if !self.planned_only(stored) {
+            self.emit_fixed_array_discard_branch(4, ty, condition, then_value, else_value, None);
+            return;
         }
-        let condition_c = self.value(condition);
-        self.push(&format!("    if ({condition_c}) {{"));
-        self.emit_fixed_array_discard_arm(ty, then_value, target.as_ref());
-        self.push("    } else {");
-        self.emit_fixed_array_discard_arm(ty, else_value, target.as_ref());
-        self.push("    }");
-        if let Some(target) = &target {
-            if let Some(recipe) = self.discard_release_recipe() {
-                self.emit_typed_release(&target.text, recipe, ty);
+        let dest = self.unique_local("__cl_discard");
+        self.block(4, |emitter| {
+            emitter.declare(8, ty, &dest, emitter.empty_value(ty));
+            let target = ArrayTarget::object(CExpr::named(&dest));
+            emitter.emit_fixed_array_discard_branch(4, ty, condition, then_value, else_value, Some(&target));
+            if let Some(recipe) = emitter.discard_release_recipe() {
+                emitter.emit_typed_release(&target.text, recipe, ty);
             }
-        }
-        if needs_dest {
-            self.push("    }");
-        }
+        });
+    }
+
+    /// Emits the branch of a discarded fixed-array conditional.
+    fn emit_fixed_array_discard_branch(
+        &mut self,
+        indent: usize,
+        ty: &Ty,
+        condition: CExpr,
+        then_value: &Value,
+        else_value: &Value,
+        target: Option<&ArrayTarget>,
+    ) {
+        self.branch(
+            indent,
+            condition,
+            |emitter| emitter.emit_fixed_array_discard_arm(ty, then_value, target),
+            |emitter| emitter.emit_fixed_array_discard_arm(ty, else_value, target),
+        );
     }
 
     /// Emits one arm of a discarded fixed-array conditional.
-    pub(in crate::codegen) fn emit_fixed_array_discard_arm(
-        &mut self,
-        ty: &Ty,
-        arm: &Value,
-        target: Option<&ArrayTarget>,
-    ) {
-        self.emit_fixed_array_discard_arm_inner(ty, arm, target);
-    }
-
-    /// One arm behind [`Self::emit_fixed_array_discard_arm`].
-    fn emit_fixed_array_discard_arm_inner(
-        &mut self,
-        ty: &Ty,
-        arm: &Value,
-        target: Option<&ArrayTarget>,
-    ) {
+    fn emit_fixed_array_discard_arm(&mut self, ty: &Ty, arm: &Value, target: Option<&ArrayTarget>) {
         if let ValueKind::Conditional {
             condition,
             then_value,
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
-            self.push(&format!("        if ({condition_c}) {{"));
-            self.emit_fixed_array_discard_arm(ty, then_value, target);
-            self.push("        } else {");
-            self.emit_fixed_array_discard_arm(ty, else_value, target);
-            self.push("        }");
+            let condition = self.value(condition);
+            self.emit_fixed_array_discard_branch(8, ty, condition, then_value, else_value, target);
             return;
         }
         let read = self.arm_plan(arm).map(|plan| !plan.operations.iter().any(|op| matches!(op, Operation::Store { .. })));
@@ -547,6 +382,12 @@ impl<'a> Emitter<'a> {
         self.emit_fixed_array_assign_arm(target, ty, arm, None, false);
     }
 
+    /// Adds `if (sizeof(object)) { }`, which counts as a use of `object` and
+    /// reads nothing.
+    pub(in crate::codegen) fn mark_used(&mut self, indent: usize, object: CExpr) {
+        self.statement(CStmt::inline_branch(indent, CExpr::size_of(object), Vec::new()));
+    }
+
     /// Marks the caller storage a discarded place arm reads as used.
     ///
     /// The discard never evaluates the place, so without a marker the C
@@ -557,25 +398,22 @@ impl<'a> Emitter<'a> {
     /// `-Wsizeof-array-argument`, so it is marked through its address, as the
     /// parameter markers are.
     pub(in crate::codegen) fn emit_place_use_marker(&mut self, value: &Value) {
-        self.emit_place_use_marker_at(value, "        ");
+        self.emit_place_use_marker_at(value, 8);
     }
 
     /// Emits a use marker for every place leaf under `value` with the given
     /// indentation.
-    pub(in crate::codegen) fn emit_place_use_marker_at(&mut self, value: &Value, indent: &str) {
+    pub(in crate::codegen) fn emit_place_use_marker_at(&mut self, value: &Value, indent: usize) {
         match &value.kind {
             ValueKind::Place(place) => {
-                let text = self.value(value);
                 let array_param = matches!(
                     &place.base,
                     PlaceBase::Param(name) if !self.pointer_params.contains(name)
                 ) && place.projections.is_empty()
                     && self.substitute(&value.ty).is_fixed_array();
-                if array_param {
-                    self.push(&format!("{indent}if (sizeof(&{text})) {{ }}"));
-                } else {
-                    self.push(&format!("{indent}if (sizeof({text})) {{ }}"));
-                }
+                let object = self.value(value);
+                let read = if array_param { CExpr::prefix(PrefixToken::AddressOf, object) } else { object };
+                self.mark_used(indent, read);
             }
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.emit_place_use_marker_at(base, indent);

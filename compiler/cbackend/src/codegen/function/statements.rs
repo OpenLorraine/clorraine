@@ -461,7 +461,7 @@ impl<'a> Emitter<'a> {
                     value.kind,
                     ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. }
                 ) {
-                    self.emit_place_use_marker_at(value, "    ");
+                    self.emit_place_use_marker_at(value, 4);
                     return;
                 }
                 let value_c = self.value(value);

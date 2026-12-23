@@ -6,9 +6,11 @@ use clc_front::backend::ast::UnaryOp;
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::render::element_type;
-use super::super::ctree::expr::{same_c, BinaryToken, CExpr};
+use super::super::ctree::expr::{same_c, BinaryToken, CExpr, PostfixToken, PrefixToken};
+use super::super::ctree::ident::CTypeName;
+use super::super::ctree::stmt::CStmt;
+use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::render::address_of;
-use super::super::types::declarator;
 use super::super::Emitter;
 use super::{FILL_COMPACT_THRESHOLD, FILL_LOOP_THRESHOLD};
 use super::zero_fill::nested_zero_fill;
@@ -44,10 +46,8 @@ impl<'a> Emitter<'a> {
         let extent = extents.first().and_then(|size| *size).unwrap_or(0);
         if extents.len() <= 1 {
             for index in 0..extent {
-                self.push(&format!(
-                    "    {}[{index}] = {source}[{index}];",
-                    target.text
-                ));
+                let at = |array: &CExpr| CExpr::index(array.clone(), CExpr::integer(index as i128));
+                self.assign(4, at(&target.text), at(source));
             }
             return;
         }
@@ -78,11 +78,7 @@ impl<'a> Emitter<'a> {
                 return;
             }
             let row = self.unique_local("__cl_fillrow");
-            self.push(&format!(
-                "    {} = {};",
-                declarator(ty, &row, self.types),
-                self.empty_state(ty)
-            ));
+            self.declare(4, ty, &row, self.empty_value(ty));
             let row_target = ArrayTarget::object(CExpr::named(&row));
             self.emit_fixed_array_assign_to(&row_target, ty, value, false, false);
             self.emit_volatile_array_copy(target, ty, &CExpr::named(&row));
@@ -345,8 +341,8 @@ impl<'a> Emitter<'a> {
             // The module-initializer walk already emitted this operand's
             // planned checks where it evaluated the operand; the store core
             // must not emit the same division or bounds check a second time.
-            let lowered = self.store_value(value, element);
-            self.push(&format!("    {} = {lowered};", sub.text));
+            let stored = self.store_value(value, element);
+            self.assign(4, sub.text, stored);
             if element_owned {
                 self.emit_arm_source_moves(value, element);
             }
@@ -374,12 +370,8 @@ impl<'a> Emitter<'a> {
             }
             if compact && !target.is_volatile && nested_zero {
                 let first = target.element(prefix);
-                self.push(&format!(
-                    "    memset({}, 0, {} * {});",
-                    first.address,
-                    extent - prefix,
-                    first.bytes
-                ));
+                let bytes = CExpr::binary(BinaryToken::Multiply, CExpr::integer((extent - prefix) as i128), first.bytes);
+                self.call_runtime(4, "memset", vec![first.address, CExpr::integer(0), bytes]);
                 return;
             }
             // A module initializer keeps a constant-zero nested fill as direct
@@ -399,11 +391,7 @@ impl<'a> Emitter<'a> {
             // to every covered row. A row has no C assignment form, so it
             // fills a row temporary once and memcpy copies it.
             let row = self.unique_local("__cl_fillrow");
-            self.push(&format!(
-                "    {} = {};",
-                declarator(element_ty, &row, self.types),
-                self.empty_state(element_ty)
-            ));
+            self.declare(4, element_ty, &row, self.empty_value(element_ty));
             let row_target = ArrayTarget::object(CExpr::named(&row));
             match &fill.kind {
                 ValueKind::ArrayLit { elements, fill } => {
@@ -424,14 +412,11 @@ impl<'a> Emitter<'a> {
                 if target.is_volatile {
                     self.emit_volatile_array_copy(&sub, element_ty, &CExpr::named(&row));
                 } else {
-                    self.push(&format!(
-                        "    memcpy({}, &({row}), {});",
-                        sub.address, sub.bytes
-                    ));
+                    self.copy_array(4, &sub, row_target.address.clone());
                 }
             }
             if prefix >= extent {
-                self.push(&format!("    if (sizeof({row})) {{ }}"));
+                self.mark_used(4, CExpr::named(&row));
             }
             return;
         }
@@ -447,11 +432,7 @@ impl<'a> Emitter<'a> {
             if self.conditional_struct_needs_stores(element, then_value, else_value)
             {
                 let local = self.unique_local("__cl_fill");
-                self.push(&format!(
-                    "    {} = {};",
-                    declarator(element, &local, self.types),
-                    self.empty_state(element)
-                ));
+                self.declare(4, element, &local, self.empty_value(element));
                 self.emit_struct_conditional_assign(
                     &CExpr::named(&local),
                     element,
@@ -459,12 +440,7 @@ impl<'a> Emitter<'a> {
                     then_value,
                     else_value,
                 );
-                if prefix >= extent {
-                    self.push(&format!("    if (sizeof({local})) {{ }}"));
-                }
-                for index in prefix..extent {
-                    self.push(&format!("    {}[{index}] = {local};", target.text));
-                }
+                self.spread(target, &CExpr::named(&local), prefix, extent);
                 return;
             }
         }
@@ -476,20 +452,9 @@ impl<'a> Emitter<'a> {
             if self.struct_literal_needs_stores(name, fields)
             {
                 let local = self.unique_local("__cl_fill");
-                self.push(&format!(
-                    "    {} = {};",
-                    declarator(element, &local, self.types),
-                    self.empty_state(element)
-                ));
+                self.declare(4, element, &local, self.empty_value(element));
                 self.emit_struct_literal_fields(&CExpr::named(&local), element, fields);
-                // A fill that covers no slot still evaluates once; the marker
-                // keeps the filled local read under the strict C build.
-                if prefix >= extent {
-                    self.push(&format!("    if (sizeof({local})) {{ }}"));
-                }
-                for index in prefix..extent {
-                    self.push(&format!("    {}[{index}] = {local};", target.text));
-                }
+                self.spread(target, &CExpr::named(&local), prefix, extent);
                 return;
             }
         }
@@ -497,13 +462,13 @@ impl<'a> Emitter<'a> {
         // direct per-element spelling and the existing emission pins. Its
         // planned checks already ran once before the store.
         if super::super::program::init_operand_is_pure(fill) {
-            let lowered = self.store_value(fill, element);
+            let stored = self.store_value(fill, element);
             let constant = super::super::expr::constant_fill_integer(fill);
             if compact && self.should_compact_fill(element, extent.saturating_sub(prefix), constant) {
-                self.emit_compact_scalar_fill(target, element, &lowered, prefix, extent, constant);
+                self.emit_compact_scalar_fill(target, element, &stored, prefix, extent, constant);
             } else {
                 for index in prefix..extent {
-                    self.push(&format!("    {}[{index}] = {lowered};", target.text));
+                    self.assign(4, target.element(index).text, stored.clone());
                 }
             }
             return;
@@ -514,23 +479,27 @@ impl<'a> Emitter<'a> {
         // a non-duplicable fill value, so the copy is safe. The preparation
         // may have emitted this operand's checks already on the module path.
         let local = self.unique_local("__cl_fill");
-        self.push(&format!(
-            "    {} = {};",
-            declarator(element, &local, self.types),
-            self.empty_state(element)
-        ));
-        let lowered = self.store_value(fill, element);
-        self.push(&format!("    {local} = {lowered};"));
-        if prefix >= extent {
-            self.push(&format!("    if (sizeof({local})) {{ }}"));
-        } else if compact
-            && self.should_compact_fill(element, extent.saturating_sub(prefix), None)
-        {
-            self.emit_compact_scalar_fill(target, element, &CExpr::named(&local), prefix, extent, None);
+        self.declare(4, element, &local, self.empty_value(element));
+        let stored = self.store_value(fill, element);
+        let local = CExpr::name(local);
+        self.assign(4, local.clone(), stored);
+        if prefix < extent && compact && self.should_compact_fill(element, extent - prefix, None) {
+            self.emit_compact_scalar_fill(target, element, &local, prefix, extent, None);
         } else {
-            for index in prefix..extent {
-                self.push(&format!("    {}[{index}] = {local};", target.text));
-            }
+            self.spread(target, &local, prefix, extent);
+        }
+    }
+
+    /// Copies the filled local `value` to the elements from `prefix` on.
+    ///
+    /// A fill that covers no element was still evaluated once; the marker then
+    /// keeps the local used under the strict C build.
+    fn spread(&mut self, target: &ArrayTarget, value: &CExpr, prefix: usize, extent: usize) {
+        if prefix >= extent {
+            self.mark_used(4, value.clone());
+        }
+        for index in prefix..extent {
+            self.assign(4, target.element(index).text, value.clone());
         }
     }
 
@@ -555,22 +524,24 @@ impl<'a> Emitter<'a> {
                 element.kind,
                 TyKind::Scalar(clc_front::backend::ast::ScalarType::U8 | clc_front::backend::ast::ScalarType::I8)
             ) {
-                self.push(&format!(
-                    "    memset(&({}[{prefix}]), {constant}, {covered});",
-                    target.text
-                ));
+                let bytes = vec![target.element(prefix).address, CExpr::integer(constant), CExpr::integer(covered as i128)];
+                self.call_runtime(4, "memset", bytes);
                 return;
             }
         }
         let index = self.unique_local("__cl_fill");
-        self.push("    {");
-        self.push(&format!("        usize {index};"));
-        self.push(&format!(
-            "        for ({index} = {prefix}; {index} < {extent}; {index}++) {{"
-        ));
-        self.push(&format!("            {}[{index}] = {value};", target.text));
-        self.push("        }");
-        self.push("    }");
+        self.block(4, |emitter| {
+            let counter = CDeclarator::named(CType::name(CTypeName::builtin("usize")), index.clone());
+            emitter.statement(CStmt::declaration(8, counter, None));
+            let index = CExpr::name(index);
+            let body = emitter.nested(|emitter| {
+                emitter.assign(12, CExpr::index(target.text.clone(), index.clone()), value.clone());
+            });
+            let start = CExpr::assign(index.clone(), CExpr::integer(prefix as i128));
+            let more = CExpr::binary(BinaryToken::Less, index.clone(), CExpr::integer(extent as i128));
+            let step = CExpr::postfix(PostfixToken::Increment, index);
+            emitter.statement(CStmt::for_loop(8, Some(start), Some(more), Some(step), body));
+        });
     }
 
     /// Zeroes a moved-out source: the null literal for a handle, `cl_zero`
@@ -578,11 +549,15 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_move_zero(&mut self, source: &CExpr, ty: &Ty) {
         match &ty.kind {
             TyKind::Handle(_) | TyKind::Raw(_) | TyKind::CString => {
-                let null = self.null_literal();
-                self.push(&format!("    {source} = {null};"));
+                self.assign(4, source.clone(), self.null_constant());
             }
-            _ => self.push(&format!("    cl_zero(&{source});")),
+            _ => self.emit_zero(source),
         }
+    }
+
+    /// Adds `cl_zero(&object);`.
+    pub(in crate::codegen) fn emit_zero(&mut self, object: &CExpr) {
+        self.call_runtime(4, "cl_zero", vec![CExpr::prefix(PrefixToken::AddressOf, object.clone())]);
     }
 
     /// True when a place is the root of a fixed-array parameter.
@@ -680,7 +655,7 @@ impl<'a> Emitter<'a> {
     /// Emits one `cl_zero` per deepest element of a fixed array.
     pub(in crate::codegen) fn emit_array_param_zero(&mut self, c_name: &CExpr, element: &Ty, extents: &[usize]) {
         match extents.split_first() {
-            None => self.push(&format!("    cl_zero(&{c_name});")),
+            None => self.emit_zero(c_name),
             Some((head, tail)) => {
                 for index in 0..*head {
                     self.emit_array_param_zero(
