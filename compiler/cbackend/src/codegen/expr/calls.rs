@@ -105,8 +105,20 @@ impl<'a> Emitter<'a> {
         // the value's own signature, so a `borrow` parameter and a `str`
         // widening reach the argument renderer.
         let func_ty = self.callee_func_type(callee, receiver);
+        // A closure-typed parameter shadows a module function of the same
+        // written name, exactly as a local does. Inside a monomorphized
+        // generic body such a call goes through the two-word value, whose own
+        // parameter types convert the arguments; testing it before the
+        // named-function lookup keeps the callee and the result type
+        // consistent.
+        let closure_param = match form {
+            Some(CallForm::ClosureParam) | None if receiver.is_none() => self.closure_param_type(callee),
+            _ => None,
+        };
         let mut rendered: Vec<String> = Vec::new();
-        if !args.is_empty() {
+        if let Some(TyKind::Closure(closure)) = closure_param.as_ref().map(|ty| &ty.kind) {
+            rendered.extend(self.closure_arguments(args, Some(&closure.params)));
+        } else if !args.is_empty() {
             rendered.push(self.call_arguments(callee, type_args, args, func_ty.as_ref()));
         }
         if let Some(destination) = destination {
@@ -117,17 +129,7 @@ impl<'a> Emitter<'a> {
             let target = self.value(receiver);
             return format!("({target})({argument_list})");
         }
-        // A closure-typed parameter shadows a module function of the same
-        // written name, exactly as a local does. Inside a monomorphized
-        // generic body such a call goes through the two-word value; testing it
-        // before the named-function lookup keeps the callee and the result
-        // type consistent.
-        let closure_param = match form {
-            Some(CallForm::ClosureParam) => true,
-            Some(_) => false,
-            None => self.closure_param_type(callee).is_some(),
-        };
-        if closure_param {
+        if closure_param.is_some() {
             let callable = self.place(&Place::param(callee));
             return if argument_list.is_empty() {
                 format!("(({callable}).fn(({callable}).env))")

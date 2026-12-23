@@ -62,7 +62,6 @@ fn exits(program: &str, expected: i32) {
 /// A `String` passed on to a callable-bound parameter converts to the `str`
 /// the bound declares, for a capturing closure as for a plain function.
 #[test]
-#[ignore = "a closure parameter's signature does not reach its arguments (issue #357)"]
 fn should_convert_a_string_argument_of_a_closure_parameter() {
     exits(
         r#"module m;

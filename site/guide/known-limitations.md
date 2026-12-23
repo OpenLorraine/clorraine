@@ -298,9 +298,8 @@ Examples include:
   of a module or an import alias for a local.
 - A `defer` that reads a local is rejected when another local of the function
   has the same name (issue #366).
-- These are accepted but fail the C build: a `String` passed on to a
-  capturing closure that takes `str` (issue #357), and modules named `a.b` and
-  `a_b` in one program (issue #362).
+- Modules named `a.b` and `a_b` in one program are accepted but fail the C
+  build (issue #362).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.
