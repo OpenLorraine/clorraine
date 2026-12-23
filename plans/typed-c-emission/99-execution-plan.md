@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-22 21:47
-> **Progress**: 29/89 tasks (33%)
+> **Last Updated**: 2026-12-23 01:15
+> **Progress**: 30/98 tasks (31%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -30,7 +30,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 | 8 | The switch | 11 |
 | 9 | Acceptance and close-out | 5 |
 
-**Total: 89 tasks across 9 phases** · **Effort**: XL
+**Total: 99 tasks across 9 phases** · **Effort**: XL
 
 > **⚠️ EXECUTION RULE — APPLIES TO EVERY AGENT EXECUTING THIS PLAN:**
 >
@@ -145,7 +145,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Prove the copies
 
 - [x] 2.3.1 Test each record's order and resolver, each lookup order, a missing entry, the module the entry and slice lookups start from, and the kept import-alias literal (#352) — `compiler/tests/declaration_records_impl_test.rs`, `compiler/front/src/ir/resolutions.rs` ✅ (completed: 2026-12-22 21:47)
-- [ ] 2.3.2 Lift the hold, run the phase gate and review — `05-findings.md`
+- [x] 2.3.2 Lift the hold, run the phase gate and review — `05-findings.md` ✅ (completed: 2026-12-23 01:15)
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
 **Verify (gate)**: `make gate BASE=<phase 2 baseline>`
@@ -193,6 +193,21 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 > **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
 > **Reasoning**: xhigh — a recursive module group converted without a byte of difference
+
+### Step 4.0: Defects found by the phase 2 reviews
+
+**Reference**: AR-50
+**Objective**: Correct the text before the conversion copies it; one commit per task
+
+- [ ] 4.0.1 [spec-author] Write the specification tests and record them red — `compiler/tests/{call_target,name_scope}_spec_test.rs`, `05-findings.md`
+- [ ] 4.0.2 #360: record a generic call's instance under its declaration, also through an alias — `compiler/front/src/own/generics.rs`
+- [ ] 4.0.3 #361, #363: a module's binding and an import alias keep their meaning beside a local of that name — `compiler/front/src/own/{bindings,call,place}.rs`
+- [ ] 4.0.4 #364 and the enum half of #150: resolve a qualified or aliased enum member — `compiler/front/src/ir/{decls,declarations,resolutions}.rs`, `codegen/expr/operators.rs`
+- [ ] 4.0.5 #365: a qualified call names its module for the initialization order — `compiler/front/src/init_graph.rs`
+- [ ] 4.0.6 #357: a closure parameter's own signature converts its arguments — `codegen/expr/calls.rs`, `codegen/function/calls.rs`
+- [ ] 4.0.7 #359: sequence the receiver of a returned dot call — `compiler/front/src/own/`
+- [ ] 4.0.8 #366: a deferred block reads its own binding — `compiler/front/src/own/`
+- [ ] 4.0.9 Move the typing rules out of the type vocabulary — `compiler/front/src/types/{ty,rules}.rs`
 
 ### Step 4.1: Specification tests
 
@@ -369,6 +384,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [ ] 8.2.6 S6 callee order (ST-15) — `compiler/front/src/ir/{resolutions,concrete,modifies}.rs`, `compiler/front/src/ir/verify/changes.rs`
 - [ ] 8.2.7 S7 hook and box names and the entry record (ST-19, ST-43) — `compiler/front/src/own/call.rs`, `compiler/front/src/ir/{declarations,resolutions}.rs`, `codegen/{expr,function}.rs`, `codegen/expr/{calls,operators}.rs`, `codegen/program/bodies.rs`
 - [ ] 8.2.8 S8 a close line clears the line memory (ST-25, ST-40) — `codegen/ctree/print.rs`
+- [ ] 8.2.9 #362: modules `a.b` and `a_b` get distinct C names or a diagnostic (AR-50) — `codegen/types.rs`
 
 ### Step 8.3: Implementation tests and hardening
 

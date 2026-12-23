@@ -58,6 +58,7 @@
 | AR-47 | Stakeholder (runtime) | #356 is a silent wrong result found in a byte-identical phase (AR-29) | Fixed now as its own commit with a specification test; the emission baseline moves to that commit | Owner, 2026-12-22 | ✅ Resolved |
 | AR-48 | Process (runtime) | The phase 3 review has two major findings, so the executor trial did not pass by the rule in 99 §Dispatch | The lead does all remaining units | Owner, 2026-12-22 | ✅ Resolved |
 | AR-49 | Stakeholder (runtime) | #358 is a silent wrong result found by a phase 2 review (AR-29): a module function used as a value reads a local of that name that is not in scope | Fixed now as its own commit with a specification test. The comparison set emits the same C before and after, so the emission baseline stays `6722b8bf` | Owner, 2026-12-22 | ✅ Resolved |
+| AR-50 | Scope (runtime) | The phase 2 reviews found older defects next to the converted code. Some give silent wrong results (#361, #363, #364, #365), the others fail the C build or reject valid code (#357, #359, #360, #366). None was in the plan | They are fixed before the conversion, as Step 4.0, each with a specification test that fails first and its own commit; the phase 4 gate and reviews cover them. #362 changes C names and is task 8.2.9. A fix that changes the C of a comparison program lists the difference and moves the emission baseline to its commit | Owner, 2026-12-23: fix these issues before phase 4 | ✅ Resolved |
 
 ## Coverage Map
 

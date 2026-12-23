@@ -32,6 +32,8 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-201 | 2 | MAJOR | program/bodies.rs, entry stub calls an import aliased `main` | fixed |
 | RV-202 | 2 | MINOR | ir/resolutions.rs, hook callee records nobody reads | fixed |
 | RV-221 | 2 | MAJOR | same defect as RV-201 | fixed |
+| RV-225 | 2 (re-review) | MINOR | known-limitations #361 too narrow | fixed |
+| RV-226 | 2 (re-review) | MINOR | known-limitations #318, capture case | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -148,3 +150,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Why the comparison missed it:** no program of the set imported a function under the alias `main`.
 - **Baseline compiler:** `build/perf/g4/base-clc` predates the pointer fixes and serves as the performance baseline only. The emission baseline is the compiler built at `6722b8bf`.
 - **Older defects found by the reviews:** #357, #359, #360, #361 and #362 filed, #318 widened. #358, a silent wrong result, is fixed now on the owner's decision (AR-49) with `qualified_value_scope_spec_test.rs` (three cases red first, one control).
+- **Gate (2.3.2):** `make gate BASE=97b7d72b` at `4708ebbc` (`check`, `ubsan`, `asan`, `corpus-amiga`, `differential`): all selected legs passed, 84 min, no failed test. Emission diff: 2,322 identical, 0 differences. `make site-check` passed.
+- **Re-review at `4708ebbc`:** the emission-integrity auditor, no major finding, two documentation findings, fixed. 55 scope probes with known values, 300 random program pairs and the 600 name-collision programs: every difference from the baseline is the intended one of #358.
+- **Older defects found by the re-review:** #363, #364, #365 and #366 filed, #361 and #318 widened; Step 4.0 fixes them (AR-50).
+- **File size:** `types/ty.rs` (1,004 lines, new): split. The conversion, widening, null and conditional rules (`integer_scalar` to `int_fits`) are used by the checker and the ownership stage only, the rest also by the IR and the backend; task 4.0.9 moves the rules out before `ty.rs` goes to the IR crate. The other changed files over the signal have a recorded verdict or were not grown.
+- **Documents:** both known-limitations pages. AGENTS.md, README and the guides checked, unchanged.

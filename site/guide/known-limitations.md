@@ -292,11 +292,21 @@ Examples include:
   (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
   array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
+- A name can reach a local that is not in scope, one of a closed block or one
+  declared later, and the wrong code runs without a warning: a call through
+  an import alias (issue #363), a module-qualified or aliased enum member
+  (issue #364), and a callable field of a binding named like a module (issue
+  #361). Without such a local the last two fail the C build. Do not reuse the
+  name of a module or an import alias for a local.
+- A module that an initializer names only in a qualified call
+  (`let x: i32 = zz.f(1);`) is not initialized first; import the function
+  (issue #365).
+- A `defer` that reads a local is rejected when another local of the function
+  has the same name (issue #366).
 - These are accepted but fail the C build: a `String` passed on to a
   capturing closure that takes `str` (issue #357), a generic library function
-  called through an import alias (issue #360), a callable field of a binding
-  named like its own module (issue #361), and modules named `a.b` and `a_b`
-  in one program (issue #362).
+  called through an import alias (issue #360), and modules named `a.b` and
+  `a_b` in one program (issue #362).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.
