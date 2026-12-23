@@ -55,7 +55,7 @@ impl<'a> Emitter<'a> {
     fn emit_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
         match statement {
 Statement::StorePointer { pointer, value } => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 // The pointer expression carries the element's run-time index;
                 // its bounds check was emitted as a planned statement before
                 // this store and runs before the pointer is read.
@@ -251,7 +251,7 @@ Statement::StorePointer { pointer, value } => {
         receiver: Option<&ir::Value>,
         result: Option<&Place>,
     ) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         let call_form = self.statement_call_form();
         // A generic panic message keeps one operand until the concrete
         // instance chooses the text representation.

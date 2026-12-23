@@ -30,7 +30,7 @@ impl<'a> Emitter<'a> {
         deferred: &[usize],
         ctx: FlowContext,
     ) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         if let Some(value) = value {
             if self.return_ty.is_fixed_array() {
                 if let Some(result) = self.result_var.clone() {
@@ -163,7 +163,7 @@ impl<'a> Emitter<'a> {
         self.emit_temp_releases(releases);
         self.emit_deferred_return_cleanup(deferred, ctx);
         if let Some(label) = jump {
-            if !self.suppress_output {
+            if !self.sink.is_discarding() {
                 self.used_rung_labels.insert(label);
             }
             self.push(&format!("    goto __cl_c{label};"));
@@ -527,7 +527,7 @@ impl<'a> Emitter<'a> {
             }
             None
         };
-        let emitted: Vec<usize> = if self.suppress_output {
+        let emitted: Vec<usize> = if self.sink.is_discarding() {
             rungs.clone()
         } else {
             let mut live: BTreeSet<usize> = rungs

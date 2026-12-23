@@ -36,7 +36,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_other_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
         match statement {
             Statement::Adopt { target, value } => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 // A struct value whose fields need stores (a fixed-array field,
                 // an owned conditional, a deferred fill) fills the fresh
                 // temporary field by field. The temporary is zeroed first, so
@@ -82,7 +82,7 @@ impl<'a> Emitter<'a> {
                 // fresh temporary at its own position; the place is read and
                 // written once, through the unsigned form.
                 if let Some(update) = self.integer_update(value) {
-                    self.emit_line_directive(span);
+                    self.emit_statement_line(span);
                     let target_c = self.place(target);
                     for statement in self.update_fill_statements(&target_c, &update) {
                         self.push(&format!("    {statement}"));
@@ -93,7 +93,7 @@ impl<'a> Emitter<'a> {
                     let ty = self.substitute(&target.ty);
                     if matches!(&ty.kind, TyKind::Array { extents, .. } if extents.iter().all(Option::is_some))
                     {
-                        self.emit_line_directive(span);
+                        self.emit_statement_line(span);
                         // A complete constant list can copy from one read-only
                         // template instead of one store per element. This
                         // covers a function-local table as well as a global
@@ -185,7 +185,7 @@ impl<'a> Emitter<'a> {
                 self.emit_assign(span, target, value);
             }
             Statement::Move { target, source } => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 // A store into a member the declaration saw through a type
                 // parameter records the move shape because the declaration
                 // assumed an owned destination. When the instance makes the
@@ -248,7 +248,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             Statement::MoveOut { place } => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 // The callee took the value; only an owning argument place is
                 // emptied, because a duplicable instance leaves the caller its
                 // copy. The place type is the resolved one, so an argument
@@ -261,7 +261,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             Statement::MoveOutValue { value } => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 // A consumed value that names no place — a raw-deref take
                 // argument — is emptied through its own address, exactly as
                 // the raw store's value source is. A duplicable value copies
@@ -298,7 +298,7 @@ impl<'a> Emitter<'a> {
                 );
             }
             Statement::Discard { value } => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 // A discarded literal with a fixed-array field that only a
                 // store can fill has no C initializer form: the literal is
                 // built in a statement-local destination and released.
@@ -468,7 +468,7 @@ impl<'a> Emitter<'a> {
                 self.push(&format!("    (void)({value_c});"));
             }
             Statement::ReleaseTemp(release) => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 let place = release.place();
                 if let Some(recipe) = self.statement_plan().and_then(|ops| super::super::plan::released_recipe(ops, |target| super::super::plan::releases_place(target, &place))) {
                     self.emit_place_release(&place, recipe);
@@ -488,7 +488,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            Statement::Nop => self.emit_line_directive(span),
+            Statement::Nop => self.emit_statement_line(span),
         }
     }
 

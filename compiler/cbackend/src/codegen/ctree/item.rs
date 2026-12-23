@@ -485,7 +485,7 @@ mod tests {
             text(&CItem::line(LineNode::Runtime("shim_host.c"))),
             "#line 1 \"compiler/runtime/shim_host.c\"\n"
         );
-        assert_eq!(text(&CItem::runtime("verbatim")), "verbatim");
+        assert_eq!(text(&CItem::runtime("runtime")), "runtime");
         assert_eq!(text(&CItem::runtime("with newline\n")), "with newline\n");
     }
 

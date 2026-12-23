@@ -45,7 +45,7 @@ pub const MAX_NESTING: u32 = 65_536;
 /// assert_eq!(c_string_body("C:\\a\tb"), "C:\\\\a\\011b");
 /// assert_eq!(c_string_body("a??=b"), "a?\\?=b");
 /// ```
-pub(crate) fn c_string_body(text: &str) -> String {
+fn c_string_body(text: &str) -> String {
     let mut body = String::with_capacity(text.len());
     let mut after_question = false;
     for ch in text.chars() {
@@ -169,16 +169,23 @@ pub fn declarator(node: &CDeclarator, _owner: &str) -> String {
 /// assert_eq!(statements(&[statement], "f"), "    return 0;\n");
 /// ```
 pub fn statements(nodes: &[CStmt], owner: &str) -> String {
+    let mut out = String::new();
+    append_statements(&mut out, nodes, owner);
+    out
+}
+
+/// Prints `nodes` as [`statements`] does, at the end of `out`.
+pub(super) fn append_statements(out: &mut String, nodes: &[CStmt], owner: &str) {
     let mut depth = 0;
     for node in nodes {
         depth = depth.max(node.depth());
     }
     check_bound(depth, owner);
-    let mut printer = Printer::new();
+    let mut printer = Printer::at_the_end_of(out);
     for node in nodes {
         printer.stmt(node);
     }
-    printer.out
+    *out = printer.out;
 }
 
 /// Prints one file-scope item.
@@ -194,10 +201,17 @@ pub fn statements(nodes: &[CStmt], owner: &str) -> String {
 /// assert_eq!(item(&CItem::blank(), "unit"), "\n");
 /// ```
 pub fn item(node: &CItem, owner: &str) -> String {
+    let mut out = String::new();
+    append_item(&mut out, node, owner);
+    out
+}
+
+/// Prints `node` as [`item`] does, at the end of `out`.
+pub(super) fn append_item(out: &mut String, node: &CItem, owner: &str) {
     check_bound(node.root_depth(), owner);
-    let mut printer = Printer::new();
+    let mut printer = Printer::at_the_end_of(out);
     printer.item(node);
-    printer.out
+    *out = printer.out;
 }
 
 /// The output buffer and the per-body statement line memory.
@@ -212,6 +226,15 @@ impl Printer {
         Printer {
             out: String::new(),
             last_statement_line: None,
+        }
+    }
+
+    /// A printer that continues the text of `out`, which is empty until the
+    /// printer's buffer is put back.
+    fn at_the_end_of(out: &mut String) -> Self {
+        Printer {
+            out: std::mem::take(out),
+            ..Printer::new()
         }
     }
 

@@ -41,7 +41,6 @@ impl<'a> Emitter<'a> {
         self.label_copy = 0;
         self.copy_region = None;
         self.loop_entry.clear();
-        self.suppress_output = false;
 
         let function = &self.ownership.functions()[body.function()];
         self.seed_generated_names(function.temps.len());
@@ -141,7 +140,6 @@ impl<'a> Emitter<'a> {
         self.label_copy = 0;
         self.copy_region = None;
         self.loop_entry.clear();
-        self.suppress_output = false;
 
         self.function = Some(function);
         self.body = Some(body);

@@ -74,8 +74,7 @@ enum Jump {
 impl<'a> Emitter<'a> {
     /// Emits the function body and its cleanup ladder as structured C.
     ///
-    /// The first walk runs with output suppressed to record the surviving
-    /// `goto` labels; the second walk prints the body with those labels known.
+    /// The first walk keeps no output and records the surviving `goto` labels; the second walk prints the body with those labels known.
     pub(super) fn emit_structured_body(
         &mut self,
         function: &'a ir::Function,
@@ -83,8 +82,8 @@ impl<'a> Emitter<'a> {
     ) {
         self.prepare_regions(function);
         self.pending_labels.clear();
-        self.suppress_output = true;
-        self.reset_statement_lines();
+        self.sink.discard(true);
+        self.sink.open_list();
         self.emitted.clear();
         self.defer_copies.clear();
         self.active_defers.clear();
@@ -93,8 +92,8 @@ impl<'a> Emitter<'a> {
         self.used_rung_labels.clear();
         self.deferred_result_store = false;
         self.emit_regions(function, has_cleanup);
-        self.suppress_output = false;
-        self.end_statement_lines();
+        self.print_body();
+        self.sink.discard(false);
         self.emitted.clear();
         self.defer_copies.clear();
         self.active_defers.clear();
@@ -102,9 +101,9 @@ impl<'a> Emitter<'a> {
         self.copy_region = None;
         self.used_rung_labels.clear();
         self.deferred_result_store = false;
-        self.reset_statement_lines();
+        self.sink.open_list();
         self.emit_regions(function, has_cleanup);
-        self.end_statement_lines();
+        self.print_body();
     }
 
     /// Records the reachable blocks and the entry of every structured loop.
@@ -368,7 +367,7 @@ impl<'a> Emitter<'a> {
         on_true: BlockId,
         on_false: BlockId,
     ) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         let condition_c = self.value(condition);
         self.pending_labels
             .insert((on_true, self.label_namespace(on_true)));
@@ -394,7 +393,7 @@ impl<'a> Emitter<'a> {
         stop: &BTreeSet<BlockId>,
         ctx: FlowContext,
     ) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         let condition_c = self.value(condition);
         self.push(&format!("    if ({condition_c}) {{"));
         let mut inner = stop.clone();
@@ -440,7 +439,7 @@ impl<'a> Emitter<'a> {
         body_stop.insert(exit);
         match kind {
             LoopKind::While => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 let head_statements = !function.blocks[branch].statements.is_empty();
                 let multi_block = header != branch;
                 if head_statements || multi_block {
@@ -470,7 +469,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             LoopKind::DoWhile => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 let inner = ctx.in_loop(header, exit);
                 let mut inner_stop = body_stop.clone();
                 // A `do` body falls into its test at `header`; the continue
@@ -515,7 +514,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             LoopKind::For => {
-                self.emit_line_directive(span);
+                self.emit_statement_line(span);
                 let step_c = match step {
                     Some(step) => self.for_step_text(function, step),
                     None => String::new(),
@@ -582,7 +581,7 @@ impl<'a> Emitter<'a> {
         join: BlockId,
         ctx: FlowContext,
     ) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         let value_c = self.value(value);
         self.push(&format!("    switch ({value_c})"));
         self.push("    {");

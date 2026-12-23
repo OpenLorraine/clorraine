@@ -133,7 +133,7 @@ impl<'a> Emitter<'a> {
     }
 
     pub(super) fn emit_assign_with_recipe(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value, ty: Ty, save_recipe: Option<clc_front::backend::ir::RecipeId>) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         if ty.is_fixed_array() {
             self.emit_fixed_array_assign(target, &ty, value);
             return;

@@ -18,6 +18,8 @@ pub mod ident;
 pub mod item;
 /// The printer, its escapers, the `#line` memory and the nesting bound.
 pub mod print;
+/// The unit's text and the statement lists the emitter is filling.
+pub(in crate::codegen) mod sink;
 /// C statements with stored indentation and layout forms.
 pub mod stmt;
 /// C types and declarators with their spacing forms.

@@ -101,13 +101,12 @@ impl<'a> Emitter<'a> {
         self.label_copy = 0;
         self.copy_region = None;
         self.loop_entry.clear();
-        self.suppress_output = false;
         self.collect_cleanup(function);
         let has_cleanup = self.scope_actions.values().any(|actions| !actions.is_empty());
         if function.blocks.len() > 1 || has_cleanup {
             self.emit_structured_body(function, has_cleanup);
         } else {
-            self.reset_statement_lines();
+            self.sink.open_list();
             for instr in &function.blocks[function.entry].statements {
                 match &instr.statement {
                     clc_front::backend::ir::Statement::Nop
@@ -115,7 +114,7 @@ impl<'a> Emitter<'a> {
                     statement => self.emit_statement(instr.span, statement),
                 }
             }
-            self.end_statement_lines();
+            self.print_body();
         }
         self.function = None;
         self.module_initializer = false;

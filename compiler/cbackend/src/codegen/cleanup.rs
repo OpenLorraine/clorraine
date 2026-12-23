@@ -366,9 +366,8 @@ impl<'a> Emitter<'a> {
         if span.is_empty() && last == 0 {
             return;
         }
-        let line = self.sources.location(span.file, last as usize).line;
-        let path = super::c_string_body(self.path_of(span));
-        self.push(&format!("#line {line} \"{path}\""));
+        let line = self.source_line(span.file, last as usize);
+        self.sink.line(super::ctree::stmt::LineNode::Close(line));
     }
 
     /// Runs a scope's cleanup actions.

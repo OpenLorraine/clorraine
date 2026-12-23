@@ -96,7 +96,7 @@ impl<'a> super::Emitter<'a> {
 
     /// Emits one planned runtime check at its statement's source line.
     pub(in crate::codegen) fn emit_check(&mut self, span: Span, code: CheckCode, condition: &Value) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         let condition_c = self.condition_text(condition);
         self.push(&format!(
             "    if ({condition_c}) cl_trap(\"{}\", \"{}\");",

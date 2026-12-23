@@ -4,27 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use clc_front::backend::ir::{self, BodyPlan, ParameterForm};
 use clc_front::backend::profile::Profile;
-use clc_front::backend::span::Span;
+use clc_front::backend::span::{FileId, Span};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::Emitter;
-use super::names::{c_string_body, first_free_spelling, sanitize_identifier, source_c_name, substitute_in};
+use super::ctree::stmt::{Line, LineNode};
+use super::names::{first_free_spelling, sanitize_identifier, source_c_name, substitute_in};
 use super::types::{declarator, function_declarator, mangle_module, type_key};
 use super::types;
 
 impl<'a> Emitter<'a> {
     // -- shared helpers ------------------------------------------------------
 
-    /// Appends one line to the output.
-    ///
-    /// A planning pass suppresses output so the structured emitter can record
-    /// the label set without writing a first copy of the body.
+    /// Writes one line of C.
     pub(crate) fn push(&mut self, line: &str) {
-        if self.suppress_output {
-            return;
-        }
-        self.out.push_str(line);
-        self.out.push('\n');
+        self.sink.text_line(line);
     }
 
     /// Applies the active generic substitution to a type and marks closure
@@ -121,44 +115,33 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// The source line a span maps to.
-    pub(crate) fn line_of(&self, span: Span) -> u32 {
-        self.sources.location(span.file, span.start as usize).line
+    /// The source line of the byte at `offset` in `file`, for a `#line`
+    /// directive.
+    pub(super) fn source_line(&mut self, file: FileId, offset: usize) -> Line {
+        let sources = self.sources;
+        let path = self.line_paths.entry(file).or_insert_with(|| sources.path(file).into());
+        Line::new(std::rc::Rc::clone(path), sources.location(file, offset).line)
     }
 
-    /// The logical path a span belongs to.
-    pub(crate) fn path_of(&self, span: Span) -> &str {
-        self.sources.path(span.file)
-    }
-
-    /// Writes a `#line` directive for a construct whose source is known.
-    ///
-    /// Inside a function body, statements lowered from the same source line
-    /// share the directive already written for that line; top-level items and
-    /// new lines always emit their own directive.
+    /// Writes a `#line` directive for a file-scope construct.
     pub(crate) fn emit_line_directive(&mut self, span: Span) {
-        let line = self.line_of(span);
-        if self.statement_line_scope {
-            let key = (span.file, line);
-            if self.last_statement_line == Some(key) {
-                return;
-            }
-            self.last_statement_line = Some(key);
-        }
-        let path = c_string_body(self.path_of(span));
-        self.push(&format!("#line {line} \"{path}\""));
+        let line = self.source_line(span.file, span.start as usize);
+        self.sink.line(LineNode::Item(line));
     }
 
-    /// Resets the statement line memory at the start of a function body walk.
-    pub(crate) fn reset_statement_lines(&mut self) {
-        self.statement_line_scope = true;
-        self.last_statement_line = None;
+    /// Writes a `#line` directive for a statement of the open function body.
+    ///
+    /// Statements lowered from the same source line share the directive the
+    /// first one writes.
+    pub(crate) fn emit_statement_line(&mut self, span: Span) {
+        let line = self.source_line(span.file, span.start as usize);
+        self.sink.line(LineNode::Statement(line));
     }
 
-    /// Ends a function body walk's statement line scope.
-    pub(crate) fn end_statement_lines(&mut self) {
-        self.statement_line_scope = false;
-        self.last_statement_line = None;
+    /// Prints the open statement list as the body of the current function.
+    pub(crate) fn print_body(&mut self) {
+        let owner = self.function.map(|function| function.name.as_str()).unwrap_or("a function body");
+        self.sink.print_list(owner);
     }
 
     /// Writes the `#line` directive of the hook support a capturing hook

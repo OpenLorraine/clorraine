@@ -269,7 +269,7 @@ impl<'a> Emitter<'a> {
         args: &[ir::Value],
         receiver: Option<&ir::Value>,
     ) {
-        self.emit_line_directive(span);
+        self.emit_statement_line(span);
         let fresh_temp = matches!(target.base, ir::PlaceBase::Temp(_)) && target.projections.is_empty();
         if fresh_temp {
             self.emit_reassigned_target_drop(target);

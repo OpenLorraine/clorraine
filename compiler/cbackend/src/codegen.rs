@@ -19,6 +19,7 @@ use clc_front::backend::{Lowered, Ownership, Reports, Sources};
 use clc_front::backend::types::Ty;
 
 use cleanup::Action;
+use ctree::sink::Sink;
 use types::Spelling;
 
 mod arms;
@@ -46,7 +47,6 @@ mod updates;
 pub mod test_support;
 
 pub use names::escape_c_name;
-pub(crate) use names::c_string_body;
 pub(crate) use names::{member_c_name, member_path, sanitize_identifier};
 pub(in crate::codegen) use names::substitute_in;
 
@@ -75,8 +75,10 @@ pub(super) struct Emitter<'a> {
     sources: Sources<'a>,
     /// The selected profile.
     profile: Profile,
-    /// The output buffer.
-    out: String,
+    /// The C written so far.
+    sink: Sink,
+    /// The logical path of each source file a `#line` directive named.
+    line_paths: BTreeMap<clc_front::backend::span::FileId, std::rc::Rc<str>>,
     /// C identifiers the profile runtime and generated helpers already use.
     ///
     /// A user declaration normally emits `cl_<module>_<name>`. When that
@@ -261,14 +263,6 @@ pub(super) struct Emitter<'a> {
     /// it. The entry is the branch block for a `while`/`for` and the body block
     /// for a `do ... while`, whose test lives after the body.
     pub(super) loop_entry: BTreeMap<ir::BlockId, ir::BlockId>,
-    /// True while a planning pass runs; it suppresses output but records the
-    /// labels the real pass needs.
-    pub(super) suppress_output: bool,
-    /// True while emitting a function body's statements, where consecutive
-    /// statements from one source line share one `#line` directive.
-    pub(super) statement_line_scope: bool,
-    /// The last source file and line a body statement directive named.
-    pub(super) last_statement_line: Option<(clc_front::backend::span::FileId, u32)>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///

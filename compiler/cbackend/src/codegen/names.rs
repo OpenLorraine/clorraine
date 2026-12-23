@@ -6,8 +6,6 @@ use clc_front::backend::ir::HookPlan;
 use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 
-pub(crate) use crate::codegen::ctree::print::c_string_body;
-
 /// Applies a substitution to a type.
 pub(super) fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {
     clc_front::backend::types::substitute(ty, subst)

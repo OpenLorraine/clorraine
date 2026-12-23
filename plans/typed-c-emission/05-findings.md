@@ -188,5 +188,6 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 
 ## Phase 4: types and expressions converted
 
-- **Held (4.1.1):** ST-35 (`typed_c_source_spec_test.rs`). No bridge exists yet, so it would pass today; the first bridge of 4.2.1 turns it red, and its red run is recorded there.
+- **Held (4.1.1):** ST-35 (`typed_c_source_spec_test.rs`). No bridge exists yet, so it would pass today; the first bridge of 4.2.1 turns it red: with the sink it names `CStmt::verbatim` and its node, five uses, all in `ctree`.
 - **Converted-file rule (4.1.2):** `typed_c_conversion_impl_test.rs` with an empty list. Its second test gives the rule one misplaced bridge of each kind and one inside `ctree`, and it reports exactly the first two.
+- **Sink (4.2.1):** `ctree/sink.rs`. File-scope C is appended at once, a function body is collected and printed as one list, the planning walk keeps nothing. The printer's memory now decides every repeated `#line`. An unconverted `push` inside a body adds a `Verbatim` statement. The expression bridges come with the first converted file that needs one.

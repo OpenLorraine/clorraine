@@ -9,15 +9,21 @@ use clc_front::backend::span::Span;
 use clc_front::backend::{Lowered, Reports};
 use clc_front::backend::types::Ty;
 
+use super::ctree::item::CItem;
+use super::ctree::sink::Sink;
+use super::ctree::stmt::LineNode;
 use super::Emitter;
 use super::names::{
     BUILTIN_MISMATCH_HELP, FIXED_PRELUDE_HELPERS, GENERATED_CLASH_HELP, GENERATED_HELPER_FAMILIES,
     HEADER_DECLARATION_HELP, HEADER_MACRO_HELP, RESERVED_WORD_HELP, RUNTIME_CLASH_HELP,
-    c_string_body, is_header_declaration, is_header_macro, is_reserved_word,
+    is_header_declaration, is_header_macro, is_reserved_word,
     mismatches_builtin,
 };
 use super::types::{mangle_module, Spelling};
 use super::types;
+
+/// What the runtime's text is called in the printer's errors.
+const RUNTIME: &str = "the runtime";
 
 impl<'a> Emitter<'a> {
     /// Collects the program facts the emitter reads repeatedly; the
@@ -58,7 +64,8 @@ impl<'a> Emitter<'a> {
             ownership: program.ownership(),
             sources: program.sources(),
             profile,
-            out: String::new(),
+            sink: Sink::default(),
+            line_paths: BTreeMap::new(),
             reserved_symbols: BTreeSet::new(),
             user_symbols: BTreeSet::new(),
             generic_prefixes: BTreeSet::new(),
@@ -105,9 +112,6 @@ impl<'a> Emitter<'a> {
             label_copy: 0,
             copy_region: None,
             loop_entry: BTreeMap::new(),
-            suppress_output: false,
-            statement_line_scope: false,
-            last_statement_line: None,
             take_capture: Vec::new(),
             move_destination: None,
             reports,
@@ -377,7 +381,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn run(mut self) -> String {
         self.report_generic_collisions();
         self.emit_header();
-        self.out.push_str(crate::shim::shim(self.profile));
+        self.sink.item(&CItem::runtime(crate::shim::shim(self.profile)), RUNTIME);
         self.emit_typedefs();
         self.emit_enum_typedefs();
         self.emit_struct_forward_typedefs();
@@ -395,7 +399,7 @@ impl<'a> Emitter<'a> {
         // The 2.0+ Workbench/icon/expansion shim follows the user program so
         // its headers' macros cannot rewrite user identifiers.
         self.emit_shim_suffix();
-        self.out
+        self.sink.finish()
     }
 
     /// Appends the profile's runtime suffix, each runtime file starting with
@@ -408,13 +412,10 @@ impl<'a> Emitter<'a> {
     pub(super) fn emit_shim_suffix(&mut self) {
         for piece in crate::shim::shim_suffix_pieces(self.profile) {
             if let Some(file) = piece.file {
-                if !self.out.is_empty() && !self.out.ends_with('\n') {
-                    self.out.push('\n');
-                }
-                let path = c_string_body(&format!("compiler/runtime/{file}"));
-                self.out.push_str(&format!("#line 1 \"{path}\"\n"));
+                self.sink.end_line();
+                self.sink.line(LineNode::Runtime(file));
             }
-            self.out.push_str(piece.text);
+            self.sink.item(&CItem::runtime(piece.text), RUNTIME);
         }
     }
 
