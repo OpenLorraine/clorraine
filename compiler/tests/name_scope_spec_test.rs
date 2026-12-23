@@ -151,7 +151,6 @@ fn should_keep_the_values_of_two_enums_of_one_name_apart() {
 /// A module that an initializer names only in a qualified call or value is
 /// initialized first, and so are the modules its own initializers name.
 #[test]
-#[ignore = "a qualified call names no module for the initialization order (issue #365)"]
 fn should_initialize_a_module_that_an_initializer_names_in_a_qualified_call() {
     exits(
         &[

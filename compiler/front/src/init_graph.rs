@@ -141,6 +141,34 @@ pub fn module_dependencies(loaded: &Loaded) -> BTreeMap<String, BTreeSet<String>
     deps
 }
 
+/// The modules in the order the generated entry point initializes them.
+///
+/// A module follows every module it imports or names in a global initializer,
+/// transitively; independent modules follow their dotted names compared
+/// byte-wise, so the order is deterministic. A dependency cycle was rejected
+/// before; the walk stays total and appends the rest in name order.
+pub fn module_order(loaded: &Loaded) -> Vec<String> {
+    let dependencies = module_dependencies(loaded);
+    let names: Vec<&str> = loaded.modules.keys().map(String::as_str).collect();
+    let mut order: Vec<String> = Vec::new();
+    let mut done: BTreeSet<&str> = BTreeSet::new();
+    while order.len() < names.len() {
+        // The names are sorted, so the first ready one is the smallest.
+        let ready = names.iter().copied().find(|name| {
+            !done.contains(name) && dependencies.get(*name).is_none_or(|needs| needs.iter().all(|need| done.contains(need.as_str())))
+        });
+        let next: Vec<&str> = match ready {
+            Some(name) => vec![name],
+            None => names.iter().copied().filter(|name| !done.contains(name)).collect(),
+        };
+        for name in next {
+            done.insert(name);
+            order.push(name.to_owned());
+        }
+    }
+    order
+}
+
 /// True when a module has at least one runtime-initialized global (`let`).
 ///
 /// A module dependency cycle is only an error when it involves runtime work; a
@@ -330,9 +358,16 @@ impl<'a> Collector<'a> {
     /// depth — reaches the binding it declares, and otherwise the head is a
     /// same-module or imported binding. The read and its declaring module
     /// enter the dependency relation either way, so a deep reference orders
-    /// its initializer after the binding it reads.
+    /// its initializer after the binding it reads. A path to another
+    /// declaration reads no binding but still names its module: a function it
+    /// calls can read that module's bindings.
     fn walk_qualified(&mut self, name: &QualifiedName) {
         let Some(global) = resolve_segments(self.loaded, self.module, &name.segments) else {
+            if let Some(split) = module_path_len(self.loaded, self.module, &name.segments) {
+                self.note_module(&name.segments[..split].join("."));
+            } else if let Some(binding) = name.segments.first().and_then(|head| self.module.import(head)) {
+                self.note_module(&binding.module);
+            }
             return;
         };
         self.reads.push((global.module.clone(), global.name.clone()));
@@ -413,6 +448,43 @@ mod tests {
         assert!(alpha.contains("test.Beta"), "imports are dependencies");
         assert!(alpha.contains("test.Gamma"), "named modules are dependencies");
         assert!(deps.get("test.Beta").expect("module").is_empty());
+    }
+
+    #[test]
+    fn a_path_to_a_function_or_an_enum_names_its_module() {
+        let loaded = load(&[
+            "module test.Alpha;\nimport { Tint as T } from test.Gamma;\nlet a: i32 = test.Beta.start();\nlet b: i32 = i32(T.Low);\n",
+            "module test.Beta;\nlet k: i32 = i32(test.Delta.Kind.One);\nexport func start(): i32 { return k; }\n",
+            "module test.Delta;\nexport enum Kind: u8 { One = 1 }\n",
+            "module test.Gamma;\nexport enum Tint: u8 { Low = 1 }\n",
+        ]);
+        let alpha = loaded.module("test.Alpha").expect("module exists");
+        let named = |name| named_modules(&loaded, alpha, let_init(alpha, name)).into_iter().collect::<Vec<_>>();
+        assert_eq!(named("a"), ["test.Beta"]);
+        assert_eq!(named("b"), ["test.Gamma"]);
+        assert_eq!(module_order(&loaded), ["test.Delta", "test.Beta", "test.Gamma", "test.Alpha"]);
+    }
+
+    #[test]
+    fn a_module_name_hides_a_binding_only_for_what_the_module_declares() {
+        let loaded = load(&[
+            "module app;\nstruct V { g: i32; h: i32; }\nlet m: V = V { g: 1, h: 2 };\n",
+            "module m;\nexport func g(): i32 { return 1; }\nfunc h(): i32 { return 2; }\n",
+            "module n.m;\nexport func f(): i32 { return 1; }\n",
+            "module n;\nstruct V { g: i32; }\nexport let m: V = V { g: 1 };\n",
+        ]);
+        let app = loaded.module("app").expect("module exists");
+        let length = |path: &str| {
+            let segments: Vec<String> = path.split('.').map(str::to_owned).collect();
+            module_path_len(&loaded, app, &segments)
+        };
+        assert_eq!(length("m.g"), Some(1), "the module declares it");
+        assert_eq!(length("m.h"), None, "a private function is not reached, so the binding is read");
+        assert_eq!(length("n.m.f"), Some(2), "the longest module path that declares the name");
+        assert_eq!(length("n.m.g"), Some(1), "a field of the parent's binding");
+        assert_eq!(length("n.m.none"), Some(1));
+        assert_eq!(length("m.none"), None);
+        assert_eq!(length("x.y"), None);
     }
 
     #[test]

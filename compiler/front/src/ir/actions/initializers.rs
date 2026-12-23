@@ -430,7 +430,7 @@ pub(super) fn plan(
     let mut initializers = Vec::new();
     let mut modules = Vec::new();
     let ir_moves = initializer_ir_moves(ownership);
-    for module_name in module_order(loaded) {
+    for module_name in crate::init_graph::module_order(loaded) {
         let Some(module) = loaded.module(&module_name) else {
             continue;
         };
@@ -858,38 +858,6 @@ fn callee_modes(loaded: &Loaded, module: &Module, callee: &Expr) -> Option<Vec<M
     }
     let binding = module.import(name)?;
     declared(loaded.module(&binding.module)?, &binding.original)
-}
-
-/// The modules in initialization order: each after every module it imports
-/// or names in a global initializer, independent modules by name.
-fn module_order(loaded: &Loaded) -> Vec<String> {
-    let modules: Vec<String> = loaded.modules.keys().cloned().collect();
-    let prereqs = crate::init_graph::module_dependencies(loaded);
-    let mut order: Vec<String> = Vec::new();
-    let mut done: BTreeSet<String> = BTreeSet::new();
-    while order.len() < modules.len() {
-        let ready = modules
-            .iter()
-            .filter(|name| !done.contains(*name))
-            .filter(|name| prereqs.get(*name).is_none_or(|deps| deps.iter().all(|dep| done.contains(dep))))
-            .min()
-            .cloned();
-        match ready {
-            Some(name) => {
-                done.insert(name.clone());
-                order.push(name);
-            }
-            None => {
-                // A cycle is rejected before planning; stay total.
-                for name in &modules {
-                    if done.insert(name.clone()) {
-                        order.push(name.clone());
-                    }
-                }
-            }
-        }
-    }
-    order
 }
 
 /// One module's bindings in initialization order: each after the bindings

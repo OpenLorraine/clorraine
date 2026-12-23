@@ -296,9 +296,6 @@ Examples include:
   scope, one of a closed block or one declared later, without a warning
   (issue #364). Without such a local the C build fails. Do not reuse the name
   of a module or an import alias for a local.
-- A module that an initializer names only in a qualified call
-  (`let x: i32 = zz.f(1);`) is not initialized first; import the function
-  (issue #365).
 - A `defer` that reads a local is rejected when another local of the function
   has the same name (issue #366).
 - These are accepted but fail the C build: a `String` passed on to a

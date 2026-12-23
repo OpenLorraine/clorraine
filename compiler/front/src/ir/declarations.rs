@@ -122,7 +122,7 @@ pub fn collect(
         }
     }
     declarations.handles = handles.into_iter().collect();
-    declarations.init_order = init_order(loaded);
+    declarations.init_order = crate::init_graph::module_order(loaded);
     resolutions::collect(&mut declarations, loaded, ownership, concrete, plan);
     declarations.entry = entry(&declarations, loaded, ownership, concrete);
     declarations
@@ -169,34 +169,6 @@ fn enum_member_values(loaded: &Loaded, sema: &SemaOutput, module: &Module, decl:
             (member.name.clone(), value)
         })
         .collect()
-}
-
-/// The modules in the order the generated entry point initializes them.
-///
-/// A module follows every module it imports or names in a global initializer,
-/// transitively; independent modules follow their dotted names compared
-/// byte-wise, so the order is deterministic. A dependency cycle was rejected
-/// before; the walk stays total and appends the rest in name order.
-fn init_order(loaded: &Loaded) -> Vec<String> {
-    let dependencies = crate::init_graph::module_dependencies(loaded);
-    let mut order: Vec<String> = Vec::new();
-    let mut done: BTreeSet<&str> = BTreeSet::new();
-    let names: Vec<&str> = loaded.modules.keys().map(String::as_str).collect();
-    while order.len() < names.len() {
-        // The names are sorted, so the first ready one is the smallest.
-        let ready = names.iter().copied().find(|name| {
-            !done.contains(name) && dependencies.get(*name).is_none_or(|needs| needs.iter().all(|need| done.contains(need.as_str())))
-        });
-        let next: Vec<&str> = match ready {
-            Some(name) => vec![name],
-            None => names.iter().copied().filter(|name| !done.contains(name)).collect(),
-        };
-        for name in next {
-            done.insert(name);
-            order.push(name.to_owned());
-        }
-    }
-    order
 }
 
 /// The function the C entry point calls: the one the name `main` stands for in

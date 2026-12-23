@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 01:36
-> **Progress**: 33/99 tasks (33%)
+> **Last Updated**: 2026-12-23 01:38
+> **Progress**: 34/99 tasks (34%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -203,7 +203,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 4.0.2 #360, #363: a call through an import alias carries its declaration's full name — `compiler/front/src/own/call.rs` ✅ (completed: 2026-12-23 01:36)
 - [x] 4.0.3 #361: a binding keeps its meaning beside a module and a local of its name — `compiler/front/src/init_graph.rs`, `compiler/front/src/own/{call,call_check,program}.rs`, `compiler/front/src/ir/actions/{initializers,initializers/type_args}.rs` ✅ (completed: 2026-12-23 01:20)
 - [ ] 4.0.4 #364 and the enum half of #150: resolve a qualified or aliased enum member — `compiler/front/src/ir/{decls,declarations,resolutions}.rs`, `codegen/expr/operators.rs`
-- [ ] 4.0.5 #365: a qualified call names its module for the initialization order — `compiler/front/src/init_graph.rs`
+- [x] 4.0.5 #365: a qualified call names its module for the initialization order — `compiler/front/src/init_graph.rs` ✅ (completed: 2026-12-23 01:38)
 - [ ] 4.0.6 #357: a closure parameter's own signature converts its arguments — `codegen/expr/calls.rs`, `codegen/function/calls.rs`
 - [ ] 4.0.7 #359: sequence the receiver of a returned dot call — `compiler/front/src/own/`
 - [ ] 4.0.8 #366: a deferred block reads its own binding — `compiler/front/src/own/`
