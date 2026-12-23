@@ -519,8 +519,10 @@ impl<'a> ConstFolder<'a> {
             if let Some((last, head)) = name.segments.split_last() {
                 if !head.is_empty() {
                     let module = head.join(".");
-                    if let Some(value) = self.fold_module_const(&module, last) {
-                        return Ok(value);
+                    if self.loaded.path_reaches(&self.module.name, &module, last) {
+                        if let Some(value) = self.fold_module_const(&module, last) {
+                            return Ok(value);
+                        }
                     }
                 }
             }

@@ -44,6 +44,13 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-422 | 4.0 | MAJOR | own/generics.rs, #360 in an initializer | fixed |
 | RV-423 | 4.0 | MAJOR | init_graph.rs, a module named inside a lambda | deferred: #367, needs a ruling |
 | RV-424 | 4.0 | MAJOR | own/lower/owners.rs, escapes through an alias or a full name | fixed |
+| RV-441 | 4.0 (re-review) | MAJOR | own/lower/pins.rs, a view pinned before a later call | fixed |
+| RV-442 | 4.0 (re-review) | MAJOR | five more shapes of an escaping view, older | struct results fixed; the rest in #370 |
+| RV-443 | 4.0 (re-review) | MINOR | a struct result is judged as holding the view | documented |
+| RV-444 | 4.0 (re-review) | MINOR | consts/mod.rs, a private constant folds | fixed |
+| RV-445 | 4.0 (re-review) | MINOR | ir/verify/init_exprs.rs, a private function's mode | fixed |
+| RV-446 | 4.0 (re-review) | MINOR | init_graph.rs, a measured type orders modules | fixed |
+| RV-447 | 4.0 (re-review) | MINOR | own/call.rs, the mode of an unrelated function | #376 |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -177,6 +184,7 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Older defects found by it:** #367 (needs a ruling: does a lambda in an initializer name a module?), #368, #369.
 - **Memory audit at `dd91bad7`:** 2,475 probes; 1 critical, 3 major. Fixed at `3b7bae13`. The lead ran the auditor's 2,473 programs on the fixed compiler: none that ran before is rejected, 6 give the new initialization order, 50 that used freed memory on both compilers are now rejected with `E10030`, 89 that stopped the debug compiler now run.
 - **Older defects found by it:** #370 to #373 (memory and ownership), #374, #375; #307 and #367 extended.
+- **Re-review at `17099453`:** no regression of memory safety; 2 major and 5 minor findings. The lead's fixes ran on 2,008 programs of the auditor: 251 more programs that read freed memory are rejected, 2 valid ones are (RV-443), and none changes its result. 120 programs still read freed memory; all are the shapes of #370 or older entries, and the compiler before this step accepts them too.
 
 ## Phase 4: types and expressions converted
 

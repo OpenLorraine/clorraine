@@ -153,6 +153,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             value
         };
         self.record_view_backing_aliases(&target, &value);
+        self.note_carried_owners(temp, &value, &ty);
         if lent_read {
             self.mark_lent_snapshot_temp(temp);
             self.emit(Statement::Adopt { target, value });

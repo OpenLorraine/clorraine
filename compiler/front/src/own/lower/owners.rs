@@ -276,10 +276,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // An aggregate call result may copy any argument's view-like
                 // positions into its result — a pass-through or borrowing
                 // callee hands back views of its arguments' storage — so every
-                // argument that can carry a view contributes its backings.
+                // argument that can carry a view contributes its backings. An
+                // owner passed for a view parameter crosses as a view of it.
                 if !is_view_like(&value.ty) && self.may_carry_view(&value.ty) {
-                    for arg in args {
-                        if self.may_carry_view(&arg.ty) {
+                    let declared = match self.resolved_callee(callee) {
+                        Some(Callee::User(decl)) => decl.params.as_slice(),
+                        _ => &[],
+                    };
+                    for (index, arg) in args.iter().enumerate() {
+                        let as_view = declared.get(index).is_some_and(|param| is_view_like(&self.resolve_with(&param.ty, &[])));
+                        if as_view || self.may_carry_view(&arg.ty) {
                             self.collect_carried_view_owners(arg, true, owners);
                         }
                     }

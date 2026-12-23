@@ -295,9 +295,10 @@ Examples include:
 - A module that an initializer names only inside a lambda is not initialized
   first, so the lambda can read zeros or call a null pointer; import the
   function (issue #367).
-- A view of a temporary that an expression lambda returns, or that a second
-  local keeps across a loop iteration, is accepted and reads freed memory; use
-  an owned `String` (issue #370). An owned temporary behind `&&` in a loop
+- A view of a temporary is accepted and reads freed memory when it leaves
+  through an expression lambda, a conditional that a local keeps, an element of
+  a returned array, a call through a function value, or a second local in a
+  loop; use an owned `String` (issue #370). An owned temporary behind `&&` in a loop
   condition (issue #371), and an array of owned values lent straight from one
   call to the next (issue #372), leak.
 - A `[borrow s]` capture of a moved local is accepted and reads an empty value

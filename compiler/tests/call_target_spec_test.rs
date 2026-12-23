@@ -152,7 +152,8 @@ func main(): i32 {
 fn should_reject_a_returned_view_of_a_temporary_behind_several_calls() {
     let prelude = "module m;\nimport { String, stringOf } from std.text;\n\
                    func own(n: i32): String { return stringOf(\"abcd\"); }\nfunc view(s: String): str { return s; }\n\
-                   func same(s: str): str { return s; }\nfunc main(): i32 { return 0; }\n";
+                   func same(s: str): str { return s; }\nfunc one(): i32 { return 1; }\nfunc first(s: str, n: i32): str { return s; }\n\
+                   func main(): i32 { return 0; }\n";
     for body in [
         "return own(1).view().same();",
         "return same(view(own(1)));",
@@ -160,9 +161,18 @@ fn should_reject_a_returned_view_of_a_temporary_behind_several_calls() {
         "if (len(p) > 0) { return own(1).view().same(); } return p;",
         "for (let i: i32 = 0; i < 2; i++) { return own(i).view().same(); } return p;",
         "let on: bool = len(p) > 0; return same(on ? view(own(1)) : p);",
+        "return first(view(own(1)), one());",
+        "let i: i32 = 0; return own(1).view().first(i++);",
     ] {
         rejects(&format!("{prelude}func f(p: str): str {{ {body} }}\n"), "E10030");
     }
+    // A struct can carry the view out as well.
+    rejects(
+        "module m;\nimport { String, stringOf, toCString } from std.text;\nstruct Held { text: cstring; n: i32; }\n\
+         func own(n: i32): String { return stringOf(\"abcd\"); }\nfunc hold(s: str, n: i32): Held { return Held { text: toCString(s), n: n }; }\n\
+         func f(): Held { return hold(own(1), 1); }\nfunc main(): i32 { return 0; }\n",
+        "E10030",
+    );
     // A view of the parameter may pass through the same calls.
     exits(
         "module m;\nimport { String, stringOf } from std.text;\nfunc view(s: String): str { return s; }\n\

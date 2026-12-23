@@ -233,3 +233,35 @@ fn should_initialize_a_module_that_an_initializer_names_beside_a_binding_or_by_a
     let literal = "module app;\nlet x: i32 = zz.V { n: 3 }.size();\nfunc main(): i32 { return x; }\n";
     exits(&[("main.clo", literal), ("zz.clo", zz)], 12);
 }
+
+/// A private function or constant of a module is not what a binding's field of
+/// the same dotted name means, in an initializer that hands over a value too.
+#[test]
+fn should_ignore_private_declarations_of_a_module_of_the_binding_name_in_initializers() {
+    exits(
+        &[
+            (
+                "main.clo",
+                "module app;\nimport { String, stringOf } from std.text;\nstruct V { g: func(take String): i32; k: i32; }\n\
+                 func eat(take s: String): i32 { return i32(len(s)); }\nlet b: V = V { g: eat, k: 30 };\n\
+                 let n: i32 = b.g(stringOf(\"abcd\"));\nlet k: i32 = b.k;\nfunc main(): i32 { return n + k; }\n",
+            ),
+            ("b.clo", "module b;\nconst k: i32 = 5;\nfunc g(s: str): i32 { return k; }\nexport func z(): i32 { return g(\"z\"); }\n"),
+        ],
+        34,
+    );
+}
+
+/// Measuring a type runs no code of its module, so two modules may measure
+/// each other's types in their initializers.
+#[test]
+fn should_accept_two_modules_that_measure_types_of_each_other() {
+    exits(
+        &[
+            ("main.clo", "module app;\nfunc main(): i32 { return a.q + c.q; }\n"),
+            ("a.clo", "module a;\nexport struct S { x: i32; }\nexport let q: i32 = i32(sizeof(c.T));\n"),
+            ("c.clo", "module c;\nexport struct T { x: i32; y: i32; }\nexport let q: i32 = i32(sizeof(a.S));\n"),
+        ],
+        12,
+    );
+}

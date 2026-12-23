@@ -114,6 +114,7 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, plan: &ActionPlan) -> Re
             let keeps_all = declared.is_some_and(|ty| !ty.is_unknown() && sema.table.stores_view_storage(ty));
             Binding {
                 sema,
+                loaded,
                 types: &sema.table,
                 module,
                 numbers: preorder(value),
@@ -155,6 +156,7 @@ enum Allow {
 /// One binding's walk.
 struct Binding<'s> {
     sema: &'s SemaOutput,
+    loaded: &'s Loaded,
     types: &'s TypeTable,
     module: &'s Module,
     /// The source pre-order number of every node of the expression.
@@ -541,7 +543,8 @@ impl Binding<'_> {
             }
             ExprKind::Qualified(qualified) => {
                 let (last, path) = qualified.segments.split_last()?;
-                return self.types.function(&path.join("."), last);
+                let path = path.join(".");
+                return self.types.function(&path, last).filter(|_| self.loaded.path_reaches(&self.module.name, &path, last));
             }
             _ => return None,
         };
