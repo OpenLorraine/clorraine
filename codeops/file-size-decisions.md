@@ -23,6 +23,7 @@
 | compiler/front/src/own/lower/sequence.rs | keep-whole | one source-order settlement dispatch shares FunctionChecker state and recursive helpers; splitting would export private fields and cross-file flows | 2412 | 2026-12-21 |
 | compiler/front/src/own/lower/value.rs | keep-whole | one expression-lowering dispatch method plus its cast, box allocation and global const fold helpers; splitting it would extract match arms from a single function body | 1701 | 2026-12-21 |
 | compiler/front/src/types/mod.rs | keep-whole | one checked-type vocabulary and its pure queries; the crate split moves the vocabulary and leaves only the type-table helpers | 1193 | 2026-12-22 |
+| compiler/front/src/types/ty.rs | keep-whole | the type universe with its constructors, substitution and shape questions; one vocabulary every stage reads; the typing rules are in types/rules.rs | 721 | 2026-12-23 |
 | compiler/runtime/shim_host.c | keep-whole | One host runtime unit embedded whole into emitted C; static inline helpers the emitter includes as a single file | 740 | 2026-12-11 |
 | compiler/tests/anf_lowering_impl_test.rs | keep-whole | one plan implementation pin suite sharing its compile/emit/assert harness; splitting would duplicate private harness state | 6327 | 2026-12-21 |
 | compiler/tests/anf_lowering_spec_test.rs | keep-whole | one complementary host behavior-oracle suite sharing its own compile/run helper; splitting would export private harness state | 356 | 2026-12-17 |

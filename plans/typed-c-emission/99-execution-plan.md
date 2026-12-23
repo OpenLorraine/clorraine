@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 02:06
-> **Progress**: 38/99 tasks (38%)
+> **Last Updated**: 2026-12-23 02:18
+> **Progress**: 39/99 tasks (39%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -207,7 +207,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 4.0.6 #357: a closure parameter's own signature converts its arguments — `codegen/expr/calls.rs`, `codegen/function/calls.rs` ✅ (completed: 2026-12-23 01:42)
 - [x] 4.0.7 #359: sequence the receiver of a returned dot call — `compiler/front/src/own/` ✅ (completed: 2026-12-23 02:00)
 - [x] 4.0.8 #366: a deferred block reads its own binding — `compiler/front/src/own/` ✅ (completed: 2026-12-23 02:06)
-- [ ] 4.0.9 Move the typing rules out of the type vocabulary — `compiler/front/src/types/{ty,rules}.rs`
+- [x] 4.0.9 Move the typing rules out of the type vocabulary — `compiler/front/src/types/{ty,rules}.rs` ✅ (completed: 2026-12-23 02:18)
 
 ### Step 4.1: Specification tests
 

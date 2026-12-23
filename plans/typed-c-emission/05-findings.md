@@ -155,3 +155,11 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Older defects found by the re-review:** #363, #364, #365 and #366 filed, #361 and #318 widened; Step 4.0 fixes them (AR-50).
 - **File size:** `types/ty.rs` (1,004 lines, new): split. The conversion, widening, null and conditional rules (`integer_scalar` to `int_fits`) are used by the checker and the ownership stage only, the rest also by the IR and the backend; task 4.0.9 moves the rules out before `ty.rs` goes to the IR crate. The other changed files over the signal have a recorded verdict or were not grown.
 - **Documents:** both known-limitations pages. AGENTS.md, README and the guides checked, unchanged.
+
+## Phase 4, step 4.0: defects found by the phase 2 reviews
+
+- **Red (4.0.1):** nine specification cases in `call_target_spec_test.rs` and `name_scope_spec_test.rs`, each red at `1679da77` for its issue's reason: C build errors (#357, #360, #361), a debug internal error (#359), wrong results (#363, #365), a false rejection (#366), an undeclared name (#364).
+- **Fixes:** #361 `ca539866`, #360 and #363 `a6e09c32`, #365 `9a041215`, #357 `b16ca461`, #364 and the enum members of #150 `14535a6e`, #359 `eed86888`, #366 `2ea24b38`.
+- **Kept out:** a qualified member of an enum name that two modules declare stays unresolved and fails the C build, because half a fix of #148 would let one module disagree with itself (AR-40).
+- **Listed difference:** only `14535a6e` changes the C of the comparison set: 18 of 2,322 jobs, in the fixtures `ffi_aliased_enum` (`Tint.green` becomes `(2)`) and `import_aliases` (`State.on` becomes `(1)`). Neither built before. **The emission baseline is `14535a6e` from here on** (AR-50).
+- **Shared rules:** five copies of the module-path rule and two of the module order are one function each in `init_graph.rs`; the typing rules left the type vocabulary (`types/rules.rs`), a pure move.
