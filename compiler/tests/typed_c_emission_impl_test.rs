@@ -456,3 +456,55 @@ fn should_lay_out_labels_ladders_and_deferred_copies() {
         }
     }
 }
+
+/// How many nested `if`s stand around the `return` of each deferred block.
+const DEFER_LEVELS: usize = 250;
+
+/// How many deferred blocks can return. Each one doubles the C of the older
+/// ones, because a block that can return is left in two ways.
+const RETURNING_DEFERS: usize = 3;
+
+/// A function whose deferred blocks each return under [`DEFER_LEVELS`] nested
+/// `if`s; the block that is written first runs last, and its value counts.
+fn deep_returning_defers() -> String {
+    let block = |value: usize| {
+        format!("    defer {{ {}return {value};{} }}\n", "if (n > 0) { ".repeat(DEFER_LEVELS), " }".repeat(DEFER_LEVELS))
+    };
+    let blocks: String = (1..=RETURNING_DEFERS).map(block).collect();
+    format!("module m;\nfunc f(n: i32): i32 {{\n{blocks}    return 0;\n}}\nfunc main(): i32 {{ return f(1) - 1; }}\n")
+}
+
+/// The deepest nesting of braces in `text`.
+fn brace_depth(text: &str) -> usize {
+    let mut depth = 0usize;
+    let mut deepest = 0;
+    for ch in text.chars() {
+        match ch {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        deepest = deepest.max(depth);
+    }
+    deepest
+}
+
+/// Deferred blocks that return put the older blocks inside the branch of the
+/// `return`, so their nesting adds up. The emitter walks and prints such a
+/// body without running out of stack, and the C builds and runs.
+#[test]
+fn should_build_deferred_returns_whose_nesting_adds_up() {
+    let scratch = ScratchDir::new("defers");
+    let run = |tool: &str, args: &[&str]| {
+        let output = Command::new(tool).current_dir(scratch.path()).args(args).output();
+        let output = output.unwrap_or_else(|error| panic!("cannot run {tool}: {error}"));
+        assert_eq!(output.status.code(), Some(0), "{tool} {args:?}:\n{}", excerpt(&String::from_utf8_lossy(&output.stderr)));
+    };
+    std::fs::write(scratch.path().join("main.clo"), deep_returning_defers()).expect("write the program");
+    run(env!("CARGO_BIN_EXE_clc"), &["--profile", HOST_PROFILE, "-o", "main.c", "main.clo"]);
+    let emitted = std::fs::read_to_string(scratch.path().join("main.c")).expect("read the emitted C");
+    let expected = DEFER_LEVELS * RETURNING_DEFERS;
+    assert!(brace_depth(&emitted) > expected, "the C nests {} levels, not more than {expected}", brace_depth(&emitted));
+    run("cc", &["-std=c99", "-O0", "-Wall", "-Wextra", "-Werror", "-o", "program", "main.c"]);
+    run("./program", &[]);
+}

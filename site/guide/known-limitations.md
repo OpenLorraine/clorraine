@@ -127,7 +127,12 @@ Examples include:
 - Compile time doubles with each nested loop, so about 20 nested loops stall
   the compiler and the language server (issue #156). A long run of statements
   that each wrap the previous binding's inferred type grows compile time and
-  output size faster than the source (issue #159).
+  output size faster than the source (issue #159). Each `defer` block that
+  returns doubles the function's C and multiplies its compile time (issue #386);
+  keep one per scope.
+- The compiler stops with an internal error when one C function nests deeper
+  than 65,536 levels. No program within the parser's own limits is known to
+  reach it.
 - A local or zero literal of a chain of a few thousand nested structs is
   slow for GCC to build and fails the strict build (issue #355); the chain's
   definitions alone build in close to linear time.

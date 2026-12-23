@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 18:46
-> **Progress**: 67/99 tasks (68%)
+> **Last Updated**: 2026-12-23 18:59
+> **Progress**: 68/99 tasks (69%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -311,7 +311,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07 · AR-02, AR-26
 **Objective**: Checkpoint
 
-- [ ] 6.3.1 Add the deep programs to the tests (ST-07, 250-level returning defers) — `compiler/tests/typed_c_emission_impl_test.rs`
+- [x] 6.3.1 Add the deep programs to the tests (ST-07, 250-level returning defers) — `compiler/tests/typed_c_emission_impl_test.rs` ✅ (completed: 2026-12-23 18:59)
 - [ ] 6.3.2 Lift the holds of ST-05b, ST-31 and ST-35; measure time and memory; add the bound to both known-limitations pages; run the phase gate and review — `05-findings.md`, `docs/`, `site/`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
