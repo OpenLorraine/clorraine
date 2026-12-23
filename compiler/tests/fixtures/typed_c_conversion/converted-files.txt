@@ -4,6 +4,8 @@
 checks.rs
 expr.rs
 expr/constants.rs
+expr/operators.rs
+function/views.rs
 helpers.rs
 names.rs
 render.rs

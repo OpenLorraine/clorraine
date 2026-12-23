@@ -84,16 +84,6 @@ pub(crate) fn member_c_name(name: &str) -> String {
     source_c_name(name)
 }
 
-/// A dotted member path (`a.b.c`) with every segment spelled by
-/// [`member_c_name`].
-pub(crate) fn member_path<'s>(segments: impl IntoIterator<Item = &'s str>) -> String {
-    segments
-        .into_iter()
-        .map(member_c_name)
-        .collect::<Vec<_>>()
-        .join(".")
-}
-
 /// The escaped spelling of a C identifier.
 ///
 /// A name is escaped when it, or the name left after removing one or more

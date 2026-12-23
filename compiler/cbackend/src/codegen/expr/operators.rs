@@ -4,10 +4,11 @@ use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
 use clc_front::backend::ir::{self, Value, ValueKind};
 use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
-use super::super::ctree::expr::CExpr;
-use super::super::ctree::print::bridge_text;
-use super::super::render::{binary_text, unsigned_c, unsigned_scalar};
-use super::super::types::{c_type, is_struct_view, scalar_of, zero_view_helper};
+use super::super::ctree::expr::{BinaryToken, CExpr, PostfixToken, PrefixToken};
+use super::super::ctree::ident::CIdent;
+use super::super::ctree::print;
+use super::super::render::{binary_token, builtin_cast, byte_pointer, unsigned_type, view_pointer, widen_text_view};
+use super::super::types::{is_struct_view, scalar_of, value_type, zero_view_helper};
 use super::super::Emitter;
 
 use super::constants::constant_zero_value;
@@ -32,10 +33,10 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Renders a dotted name: an enum member, a function value, or a field path.
-    pub(super) fn path(&self, segments: &[String]) -> String {
-        let Some(first) = segments.first() else {
-            return "0".to_owned();
+    /// A dotted name: an enum member, a function value, or a field path.
+    pub(super) fn path(&self, segments: &[String]) -> CExpr {
+        let Some((first, rest)) = segments.split_first() else {
+            return CExpr::integer(0);
         };
         // A local in scope never gets here as a dotted name: the lowering has
         // turned it into a place. A local of that name elsewhere in the
@@ -45,94 +46,79 @@ impl<'a> Emitter<'a> {
             // value stays one operand. The literal has the same C type and
             // stays an integer constant expression, so it serves a case label,
             // an array extent, and a static initializer alike.
-            ir::ValueName::Enum { value: Some(value), .. } => return format!("({value})"),
+            ir::ValueName::Enum { value: Some(value), .. } => CExpr::group(CExpr::integer(*value)),
             // A member the emitted enum does not hold (two modules declaring
             // enums of one name, which the program's types do not tell apart)
             // is written as a reserved name that nothing in the unit declares,
             // so the C build always fails instead of reading a plausible wrong
             // value, a same-named local, or a header macro.
-            ir::ValueName::Enum { name, value: None } => {
-                return format!("__cl_undeclared_{name}_{}", segments[1..].join("."));
-            }
+            ir::ValueName::Enum { name, value: None } => CExpr::name(CIdent::undeclared_member(name, rest)),
             // There is no `&`, so a function's name is its value: the emitted
             // symbol decays to the C function pointer the declared `func(...)`
             // signature expects.
-            ir::ValueName::Function(id) => return self.function_symbol(id).as_str().to_owned(),
+            ir::ValueName::Function(id) => CExpr::name(self.function_symbol(id)),
             // Either the first segment is the binding, or the leading ones are
-            // its module; the read renders the one mangled symbol.
-            ir::ValueName::Global { id, fields } => {
-                let symbol = self.global_symbol(id);
-                return if fields.is_empty() {
-                    symbol.as_str().to_owned()
-                } else {
-                    format!("{symbol}.{}", super::super::member_path(fields.iter().map(String::as_str)))
-                };
-            }
-            ir::ValueName::Unresolved => {}
-        }
-        // Nothing declares the name, so it is written as it stands: a hook's
-        // generated trampoline, or a spelling the C build then rejects.
-        let base = super::super::sanitize_identifier(first);
-        if segments.len() == 1 {
-            base
-        } else {
-            format!("{base}.{}", super::super::member_path(segments[1..].iter().map(String::as_str)))
+            // its module; the read names the one mangled symbol.
+            ir::ValueName::Global { id, fields } => members(CExpr::name(self.global_symbol(id)), fields),
+            // Nothing declares the name, so it is written as it stands: a
+            // hook's generated trampoline, or a spelling the C build then
+            // rejects.
+            ir::ValueName::Unresolved => members(CExpr::name(CIdent::generated(first, |_| false)), rest),
         }
     }
 
-    /// Renders a unary operator, wrapping signed negation through unsigned.
-    pub(super) fn unary(&self, op: UnaryOp, operand: &Value, whole: &Value) -> String {
-        let operand_c = self.value_text(operand);
+    /// A unary operator, running signed negation through the unsigned type.
+    pub(super) fn unary(&self, op: UnaryOp, operand: &Value, whole: &Value) -> CExpr {
+        let operand_c = self.value(operand);
+        let prefix = |token, operand| CExpr::prefix(token, CExpr::group(operand));
         match op {
-            UnaryOp::Not => format!("!({operand_c})"),
+            UnaryOp::Not => prefix(PrefixToken::Not, operand_c),
             UnaryOp::BitNot => {
-                let ty = self.substitute(&whole.ty);
-                let ty = if scalar_of(&ty).is_none() {
-                    self.resolved_value_ty(operand)
-                } else {
-                    ty
-                };
+                let ty = self.unary_type(whole, operand);
                 match scalar_of(&ty) {
-                    Some(scalar)
-                        if !is_signed_scalar(scalar)
-                            && !matches!(scalar, ScalarType::Bool) =>
-                    {
-                        format!(
-                            "({})(~({})({operand_c}))",
-                            c_type(&ty, self.types),
-                            unsigned_c(scalar)
-                        )
+                    Some(scalar) if !is_signed_scalar(scalar) && !matches!(scalar, ScalarType::Bool) => {
+                        let bits = CExpr::cast(unsigned_type(scalar), CExpr::group(operand_c));
+                        self.cast_back(&ty, CExpr::prefix(PrefixToken::Complement, bits))
                     }
-                    _ => format!("~({operand_c})"),
+                    _ => prefix(PrefixToken::Complement, operand_c),
                 }
             }
             UnaryOp::Neg => {
-                let ty = self.substitute(&whole.ty);
-                let ty = if scalar_of(&ty).is_none() {
-                    self.resolved_value_ty(operand)
-                } else {
-                    ty
-                };
+                let ty = self.unary_type(whole, operand);
                 match scalar_of(&ty) {
-                    Some(scalar) if is_signed_scalar(scalar) => {
-                        let unsigned = unsigned_scalar(scalar);
-                        format!("({})(-({}){operand_c})", c_type(&ty, self.types), unsigned_c(unsigned))
+                    Some(scalar) => {
+                        let operand_c = if is_signed_scalar(scalar) { operand_c } else { CExpr::group(operand_c) };
+                        let bits = CExpr::cast(unsigned_type(scalar), operand_c);
+                        self.cast_back(&ty, CExpr::prefix(PrefixToken::Negate, bits))
                     }
-                    Some(scalar) => format!(
-                        "({})(-({})({operand_c}))",
-                        c_type(&ty, self.types),
-                        unsigned_c(scalar)
-                    ),
-                    _ => format!("-({operand_c})"),
+                    None => prefix(PrefixToken::Negate, operand_c),
                 }
             }
-            UnaryOp::AddressOf => format!("&({operand_c})"),
-            UnaryOp::Deref => format!("*({operand_c})"),
-            UnaryOp::PreIncrement => format!("++({operand_c})"),
-            UnaryOp::PreDecrement => format!("--({operand_c})"),
-            UnaryOp::PostIncrement => format!("({operand_c})++"),
-            UnaryOp::PostDecrement => format!("({operand_c})--"),
+            UnaryOp::AddressOf => prefix(PrefixToken::AddressOf, operand_c),
+            UnaryOp::Deref => prefix(PrefixToken::Dereference, operand_c),
+            UnaryOp::PreIncrement => prefix(PrefixToken::Increment, operand_c),
+            UnaryOp::PreDecrement => prefix(PrefixToken::Decrement, operand_c),
+            UnaryOp::PostIncrement => CExpr::postfix(PostfixToken::Increment, CExpr::group(operand_c)),
+            UnaryOp::PostDecrement => CExpr::postfix(PostfixToken::Decrement, CExpr::group(operand_c)),
         }
+    }
+
+    /// The scalar type a unary operator computes in.
+    ///
+    /// The result's own type decides when the instance makes it a scalar;
+    /// otherwise the operand's resolved type does.
+    fn unary_type(&self, whole: &Value, operand: &Value) -> Ty {
+        let ty = self.substitute(&whole.ty);
+        if scalar_of(&ty).is_none() {
+            self.resolved_value_ty(operand)
+        } else {
+            ty
+        }
+    }
+
+    /// A computation in another width, cast back to its declared type.
+    fn cast_back(&self, ty: &Ty, computed: CExpr) -> CExpr {
+        CExpr::cast(value_type(ty, self.types), CExpr::group(computed))
     }
 
     /// True when a value carries the null literal's shape in its own storage.
@@ -166,7 +152,7 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    /// Renders the null literal for a value of `ty`.
+    /// The null literal as a value of `ty`.
     ///
     /// A pointer-like type spells null as `NULL` (or the profile's zero), but a
     /// view is an emitted pointer-and-length struct, so its empty state is the
@@ -175,22 +161,28 @@ impl<'a> Emitter<'a> {
     /// its own pointer cast: a conditional whose arms are both the bare
     /// constant types as `int`, and the store to the pointer fails the
     /// compiler's `-Werror=int-conversion`.
-    pub(in crate::codegen) fn null_value(&self, ty: &Ty) -> String {
+    pub(in crate::codegen) fn null_value(&self, ty: &Ty) -> CExpr {
         let ty = self.substitute(ty);
         if let Some(helper) = zero_view_helper(&ty) {
             // A view's empty state is its zero value; the helper is emitted
             // with the view typedefs so no compound literal is needed.
-            format!("{helper}()")
+            CExpr::call(CExpr::name(helper), Vec::new())
         } else if self.null_literal() == "0"
             && matches!(ty.kind, TyKind::CString | TyKind::Raw(_))
         {
-            format!("({})0", c_type(&ty, self.types))
+            CExpr::cast(value_type(&ty, self.types), CExpr::integer(0))
         } else {
-            self.null_literal().to_owned()
+            self.null_constant()
         }
     }
 
-    /// Renders one conditional arm, giving a null arm the result's empty value.
+    /// The text of [`Self::null_value`], for a part of the emitter that builds
+    /// no nodes.
+    pub(in crate::codegen) fn null_text(&self, ty: &Ty) -> String {
+        print::expr(&self.null_value(ty), self.body_owner())
+    }
+
+    /// One conditional arm, giving a null arm the result's empty value.
     ///
     /// A null arm is typed by the conditional's result, so a struct-typed view
     /// result needs its zero view rather than the untyped null literal. A
@@ -201,7 +193,7 @@ impl<'a> Emitter<'a> {
     /// widens to the view result through the shim view, exactly as a store
     /// spells the widening, because one C `?:` must carry one type in both
     /// arms.
-    pub(in crate::codegen) fn conditional_arm(&self, value: &Value, result: &Ty) -> String {
+    pub(in crate::codegen) fn conditional_arm(&self, value: &Value, result: &Ty) -> CExpr {
         // A null-shaped arm carries no computed value: the arm takes the
         // result's own empty value exactly as the null literal does.
         if matches!(value.kind, ValueKind::Null) || self.carries_null_shape(value) {
@@ -222,12 +214,11 @@ impl<'a> Emitter<'a> {
             } else {
                 own
             };
-            return format!(
-                "({} ? {} : {})",
-                bridge_text(&self.conditional_value(condition)),
+            return CExpr::group(CExpr::conditional(
+                self.conditional_value(condition),
                 self.conditional_arm(then_value, &nested),
-                self.conditional_arm(else_value, &nested)
-            );
+                self.conditional_arm(else_value, &nested),
+            ));
         }
         // A nullable owned arm keeps its nullness through the widening: the
         // null test reads the arm's place twice and selects the result's empty
@@ -240,35 +231,30 @@ impl<'a> Emitter<'a> {
         if let Some(guarded) = self.guarded_view_widening(value, &value_ty, result) {
             return guarded;
         }
-        let text = bridge_text(&self.conditional_value(value));
-        let text = self.widen_text_view(text, &value_ty, result);
+        let arm = widen_text_view(self.conditional_value(value), &value_ty, result);
         // A text view's pointer member arm at a raw result spells the
         // sanctioned cast, exactly as a store does.
         if self.raw_text_view_pointer(value, result) {
-            return format!("(u8 *)({text})");
+            return byte_pointer(arm);
         }
-        text
+        arm
     }
 
-    /// Renders a null test on a struct-typed view, when the pair is one.
+    /// A null test on a struct-typed view, when the pair is one.
     ///
     /// A view is an emitted pointer-and-length struct, so C cannot compare it
     /// with a null pointer directly; the test reads its `ptr` member instead.
     /// Returns `None` when the comparison is not a view-to-null equality test.
-    pub(super) fn view_null_test(&self, op: BinaryOp, left: &Value, right: &Value) -> Option<String> {
+    pub(super) fn view_null_test(&self, op: BinaryOp, left: &Value, right: &Value) -> Option<CExpr> {
         if !matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
             return None;
         }
-        let token = if matches!(op, BinaryOp::Eq) { "==" } else { "!=" };
+        let test = |left, right| Some(CExpr::group(CExpr::binary(binary_token(op), left, right)));
         let view = match (&left.kind, &right.kind) {
             // Two null literals carry no view value whose member could be
             // read, so they keep the plain pointer comparison.
             (ValueKind::Null, ValueKind::Null) => {
-                return Some(format!(
-                    "({} {token} {})",
-                    self.null_literal(),
-                    self.null_literal()
-                ));
+                return test(self.null_constant(), self.null_constant());
             }
             (_, ValueKind::Null) => left,
             (ValueKind::Null, _) => right,
@@ -287,21 +273,18 @@ impl<'a> Emitter<'a> {
                 if !is_struct_view(&view_ty) {
                     return None;
                 }
-                let null_text = self.value_text(null_side);
-                let view_text = self.value_text(view);
-                return Some(format!("({null_text} {token} ({view_text}).ptr)"));
+                return test(self.value(null_side), view_pointer(self.value(view)));
             }
         };
         let ty = self.substitute(&view.ty);
         if !is_struct_view(&ty) {
             return None;
         }
-        let text = self.value_text(view);
-        Some(format!("(({text}).ptr {token} {})", self.null_literal()))
+        test(view_pointer(self.value(view)), self.null_constant())
     }
 
-    /// Renders a binary operator with the wrapping and masking strategy.
-    pub(super) fn binary(&self, op: BinaryOp, left: &Value, right: &Value, whole: &Value) -> String {
+    /// A binary operator with the wrapping and masking strategy.
+    pub(super) fn binary(&self, op: BinaryOp, left: &Value, right: &Value, whole: &Value) -> CExpr {
         // A literal zero divisor is a guaranteed runtime fault. Emitting the
         // division would fail the strict C build even though the trap runs
         // first, so the expression becomes the trap and a zero placeholder.
@@ -313,14 +296,15 @@ impl<'a> Emitter<'a> {
             // reached; the expression itself must not spell `/ 0`, so it is a
             // typed zero placeholder of the result type.
             let ty = self.substitute(&whole.ty);
-            let left_c = self.value_text(left);
-            return format!("((void)({left_c}), ({})0)", c_type(&ty, self.types));
+            let evaluated = builtin_cast("void", CExpr::group(self.value(left)));
+            let zero = CExpr::cast(value_type(&ty, self.types), CExpr::integer(0));
+            return CExpr::group(CExpr::comma(evaluated, zero));
         }
         if let Some(test) = self.view_null_test(op, left, right) {
             return test;
         }
-        let left_c = self.value_text(left);
-        let right_c = self.value_text(right);
+        let left_c = self.value(left);
+        let right_c = self.value(right);
         let ty = self.substitute(&whole.ty);
         // A compound store recorded in a generic body carries the opaque
         // destination type. The left operand names the destination place, whose
@@ -336,80 +320,55 @@ impl<'a> Emitter<'a> {
         } else {
             ty
         };
-        if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
-            if let Some(scalar) = scalar_of(&ty) {
-                let mask = scalar_bits(scalar).saturating_sub(1);
-                let count = format!("({right_c} & {mask})");
+        let token = binary_token(op);
+        let Some(scalar) = scalar_of(&ty) else {
+            return CExpr::group(CExpr::binary(token, left_c, right_c));
+        };
+        let narrow = scalar_bits(scalar) < 32 && !matches!(scalar, ScalarType::Bool);
+        match op {
+            BinaryOp::Shl | BinaryOp::Shr => {
+                let mask = CExpr::integer(i128::from(scalar_bits(scalar).saturating_sub(1)));
+                let count = CExpr::group(CExpr::binary(BinaryToken::BitAnd, right_c, mask));
                 // A signed left shift into the sign bit is undefined, so `<<`
                 // runs on an unsigned operand and is cast back. A signed `>>`
                 // stays signed: the specification defines it as arithmetic, and
                 // masking the count already keeps the shift well-defined.
                 if matches!(op, BinaryOp::Shl) && is_signed_scalar(scalar) {
-                    let unsigned = unsigned_c(unsigned_scalar(scalar));
-                    return format!("({})(({}){left_c} << {count})", c_type(&ty, self.types), unsigned);
+                    let bits = CExpr::cast(unsigned_type(scalar), left_c);
+                    return self.cast_back(&ty, CExpr::binary(token, bits, count));
                 }
-                let operator = if matches!(op, BinaryOp::Shl) { "<<" } else { ">>" };
+                let shifted = CExpr::binary(token, left_c, count);
                 // A narrow shift keeps the left operand's type, so the result
                 // wraps at that width. A C shift promotes a `u8`/`u16` left
                 // operand to `int`; the outer cast restores the declared width.
                 // A 32-bit shift already runs at its declared width.
-                if matches!(op, BinaryOp::Shl)
-                    && scalar_bits(scalar) < 32
-                    && !matches!(scalar, clc_front::backend::ast::ScalarType::Bool)
-                {
-                    return format!(
-                        "({})({left_c} {operator} {count})",
-                        c_type(&ty, self.types)
-                    );
-                }
-                return format!("({left_c} {operator} {count})");
-            }
-        }
-        if matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul) {
-            if let Some(scalar) = scalar_of(&ty) {
-                let operator = match op {
-                    BinaryOp::Add => "+",
-                    BinaryOp::Sub => "-",
-                    BinaryOp::Mul => "*",
-                    _ => unreachable!(),
-                };
-                if is_signed_scalar(scalar) {
-                    // A signed narrow result also runs through `unsigned int`.
-                    // The same-width `u8`/`u16` spelling would promote to
-                    // `int`, and `i16 * i16` can overflow that (for example
-                    // `(-24297) * (-13051)`). `unsigned int` is defined for
-                    // every 8/16-bit product; the outer signed cast restores
-                    // the declared type. A 32-bit result keeps its existing
-                    // `u32` spelling.
-                    if scalar_bits(scalar) < 32 {
-                        return format!(
-                            "({})((unsigned int){left_c} {operator} (unsigned int){right_c})",
-                            c_type(&ty, self.types)
-                        );
-                    }
-                    let unsigned = unsigned_c(unsigned_scalar(scalar));
-                    return format!(
-                        "({})(({}){left_c} {operator} ({}){right_c})",
-                        c_type(&ty, self.types),
-                        unsigned,
-                        unsigned
-                    );
-                }
-                // An unsigned narrow result also needs the declared-width
-                // wrap: `u8 + u8` promotes to `int`, and `u16 * u16` overflows
-                // `int`. Compute in `unsigned int` (defined for every 16-bit
-                // product) and cast back to the result type. A 32-bit result
-                // already runs in `unsigned int` and keeps its spelling.
-                if scalar_bits(scalar) < 32
-                    && !matches!(scalar, clc_front::backend::ast::ScalarType::Bool)
-                {
-                    return format!(
-                        "({})((unsigned int){left_c} {operator} (unsigned int){right_c})",
-                        c_type(&ty, self.types)
-                    );
+                if matches!(op, BinaryOp::Shl) && narrow {
+                    self.cast_back(&ty, shifted)
+                } else {
+                    CExpr::group(shifted)
                 }
             }
+            // A narrow result, signed or not, runs through `unsigned int`.
+            // The same-width `u8`/`u16` spelling would promote to `int`, and
+            // `i16 * i16` or `u16 * u16` can overflow that (for example
+            // `(-24297) * (-13051)`). `unsigned int` is defined for every
+            // 8/16-bit product; the outer cast restores the declared type.
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul if narrow => {
+                let wide = |operand| builtin_cast("unsigned int", operand);
+                self.cast_back(&ty, CExpr::binary(token, wide(left_c), wide(right_c)))
+            }
+            // A signed 32-bit result runs through `u32`, where it wraps. An
+            // unsigned one already does and keeps its spelling.
+            BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul if is_signed_scalar(scalar) => {
+                let bits = |operand| CExpr::cast(unsigned_type(scalar), operand);
+                self.cast_back(&ty, CExpr::binary(token, bits(left_c), bits(right_c)))
+            }
+            _ => CExpr::group(CExpr::binary(token, left_c, right_c)),
         }
-        binary_text(op, left_c, right_c)
     }
+}
+
+/// The members `path` selected one after another from `base`.
+fn members(base: CExpr, path: &[String]) -> CExpr {
+    path.iter().fold(base, |whole, member| CExpr::member(whole, CIdent::member(member)))
 }

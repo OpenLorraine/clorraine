@@ -9,7 +9,6 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::ctree::expr::{BinaryToken, CExpr};
 use super::ctree::ident::{CIdent, CTypeName};
-use super::ctree::print;
 use super::ctree::ty::CType;
 use super::types::scalar_c_type;
 
@@ -74,12 +73,6 @@ pub(super) fn unsigned_type(scalar: ScalarType) -> CType {
     CType::name(CTypeName::builtin(scalar_c_type(unsigned_scalar(scalar))))
 }
 
-/// The C typedef of an unsigned scalar, for a part of the emitter that builds
-/// no nodes.
-pub(super) fn unsigned_c(scalar: ScalarType) -> &'static str {
-    scalar_c_type(scalar)
-}
-
 /// The C token of a binary operator.
 pub(super) fn binary_token(op: BinaryOp) -> BinaryToken {
     match op {
@@ -104,11 +97,29 @@ pub(super) fn binary_token(op: BinaryOp) -> BinaryToken {
     }
 }
 
-/// The text of `(left op right)`, for a part of the emitter that builds no
-/// nodes.
-pub(super) fn binary_text(op: BinaryOp, left: String, right: String) -> String {
-    let whole = CExpr::binary(binary_token(op), CExpr::verbatim(left), CExpr::verbatim(right));
-    print::expr(&CExpr::group(whole), "an operator")
+/// A pointer value as the mutable byte pointer `u8 *` its destination holds.
+pub(super) fn byte_pointer(pointer: CExpr) -> CExpr {
+    CExpr::cast(CType::pointer(CType::name(CTypeName::builtin("u8"))), CExpr::group(pointer))
+}
+
+/// A pointer value as the `char *` a `cstring` destination holds.
+pub(super) fn char_pointer(pointer: CExpr) -> CExpr {
+    CExpr::cast(CType::pointer(CType::name(CTypeName::builtin("char"))), CExpr::group(pointer))
+}
+
+/// Widens an owned `String` of type `value_ty` to the text view `target` is.
+///
+/// An owned `String` widens implicitly to the `str` view in a value position,
+/// through the shim's view constructor. A store and a conditional arm both
+/// need it: one C `?:` must carry one type in both arms, so the owned arm takes
+/// the same shape the store takes. Every other pair keeps the value.
+pub(super) fn widen_text_view(value: CExpr, value_ty: &Ty, target: &Ty) -> CExpr {
+    if matches!(target.kind, TyKind::Str | TyKind::StaticStr)
+        && matches!(&value_ty.kind, TyKind::Handle(name) if name == "String")
+    {
+        return runtime_call("cl_string_view", vec![value]);
+    }
+    value
 }
 
 pub(super) use super::ctree::print::escape_c_string;

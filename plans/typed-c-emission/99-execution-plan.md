@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 10:19
-> **Progress**: 45/99 tasks (45%)
+> **Last Updated**: 2026-12-23 10:35
+> **Progress**: 46/99 tasks (46%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -226,7 +226,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 - [x] 4.2.2 Names, symbols and types — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs` ✅ (completed: 2026-12-23 09:57)
 - [x] 4.2.3 Literals, updates, checks, constants — `codegen/{render,updates,checks}.rs`, `codegen/expr/constants.rs` ✅ (completed: 2026-12-23 10:13)
 - [x] 4.2.4 Places and values — `codegen/expr.rs` ✅ (completed: 2026-12-23 10:19)
-- [ ] 4.2.5 Operators and store views — `codegen/expr/operators.rs`, `codegen/function/views.rs`
+- [x] 4.2.5 Operators and store views — `codegen/expr/operators.rs`, `codegen/function/views.rs` ✅ (completed: 2026-12-23 10:35)
 - [ ] 4.2.6 Calls, closures, templates, literals — `codegen/calls.rs`, `codegen/expr/calls.rs`
 
 ### Step 4.3: Implementation tests and hardening

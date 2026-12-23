@@ -61,8 +61,8 @@ impl<'a> Emitter<'a> {
                 let result = self.substitute(&value.ty);
                 CExpr::group(CExpr::conditional(
                     self.conditional_value(condition),
-                    CExpr::verbatim(self.conditional_arm(then_value, &result)),
-                    CExpr::verbatim(self.conditional_arm(else_value, &result)),
+                    self.conditional_arm(then_value, &result),
+                    self.conditional_arm(else_value, &result),
                 ))
             }
             _ => self.value(value),
@@ -95,9 +95,9 @@ impl<'a> Emitter<'a> {
             ValueKind::Float(number) => CExpr::float(*number),
             ValueKind::Char(byte) => CExpr::integer(i128::from(*byte)),
             ValueKind::Bool(flag) => CExpr::integer(i128::from(*flag)),
-            ValueKind::Null => CExpr::verbatim(self.null_value(&value.ty)),
+            ValueKind::Null => self.null_value(&value.ty),
             ValueKind::Str(text) => runtime_call("cl_str", vec![CExpr::string(text.as_bytes())]),
-            ValueKind::Path(segments) => CExpr::verbatim(self.path(segments)),
+            ValueKind::Path(segments) => self.path(segments),
             ValueKind::Member { base, name } => {
                 // A fixed array's `.len` is its structural extent, exactly as
                 // the `len` intrinsic folds it: there is no member to read and
@@ -114,7 +114,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Index { base, index } => {
                 indexed(&self.resolved_value_ty(base), self.selection_base(base), self.value(index))
             }
-            ValueKind::Unary { op, operand } => CExpr::verbatim(self.unary(*op, operand, value)),
+            ValueKind::Unary { op, operand } => self.unary(*op, operand, value),
             // A short-circuit operator evaluates its right operand only when
             // the left decides to, so the right operand uses the conditional
             // form.
@@ -123,7 +123,7 @@ impl<'a> Emitter<'a> {
                 left,
                 right,
             } => CExpr::group(CExpr::binary(binary_token(*op), self.value(left), self.conditional_value(right))),
-            ValueKind::Binary { op, left, right } => CExpr::verbatim(self.binary(*op, left, right, value)),
+            ValueKind::Binary { op, left, right } => self.binary(*op, left, right, value),
             ValueKind::Cast { value: inner, .. } => {
                 let target = self.substitute(&value.ty);
                 let operand = CExpr::group(self.value(inner));
@@ -149,8 +149,8 @@ impl<'a> Emitter<'a> {
                 let result = self.substitute(&value.ty);
                 CExpr::group(CExpr::conditional(
                     self.value(condition),
-                    CExpr::verbatim(self.conditional_arm(then_value, &result)),
-                    CExpr::verbatim(self.conditional_arm(else_value, &result)),
+                    self.conditional_arm(then_value, &result),
+                    self.conditional_arm(else_value, &result),
                 ))
             }
             ValueKind::StructLit { name, fields } => {

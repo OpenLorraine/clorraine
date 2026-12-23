@@ -378,7 +378,7 @@ impl<'a> Emitter<'a> {
             // A null-shaped source lowers to the target's own empty
             // value: a view target needs its zero view and a handle
             // target its null, not the shape's `void *`.
-            let empty = self.null_value(&self.resolved_place_ty(target));
+            let empty = self.null_text(&self.resolved_place_ty(target));
             self.push(&format!("    {target_c} = {empty};"));
         } else {
             self.push(&format!("    {target_c} = {source_c};"));

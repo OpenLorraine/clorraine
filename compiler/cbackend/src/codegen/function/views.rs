@@ -1,9 +1,11 @@
 //! View guards, widening and text stores.
 
-
 use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
+use super::super::ctree::expr::CExpr;
+use super::super::ctree::print;
+use super::super::render::{byte_pointer, char_pointer, runtime_call, widen_text_view};
 use super::super::types::is_struct_view;
 use super::super::Emitter;
 
@@ -49,7 +51,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Renders a nullable owned handle at a view destination under its guard.
+    /// A nullable owned handle at a view destination, under its null guard.
     ///
     /// The view constructor would dereference a null handle, so a source that
     /// can be null tests it first and selects the destination's empty view:
@@ -57,7 +59,6 @@ impl<'a> Emitter<'a> {
     /// the source twice, so only a stable source spells it; a source that
     /// reads a fresh value — a call, or a field of one — binds to a temporary
     /// before the store instead. Every other source keeps the plain widening.
-    /// Renders the null-safe view widening.
     ///
     /// `value_ty` is the source type after the active instance substitution:
     /// a generic body records the member read as opaque, so the caller
@@ -67,24 +68,28 @@ impl<'a> Emitter<'a> {
         value: &Value,
         value_ty: &Ty,
         target: &Ty,
-    ) -> Option<String> {
+    ) -> Option<CExpr> {
         if !self.reads_stable_storage(value) || !self.needs_view_guard(value_ty, target) {
             return None;
         }
-        let text = self.value_text(value);
-        Some(format!(
-            "({text} ? cl_string_view({text}) : {})",
-            self.null_value(target)
-        ))
+        let handle = self.value(value);
+        let view = runtime_call("cl_string_view", vec![handle.clone()]);
+        Some(CExpr::group(CExpr::conditional(handle, view, self.null_value(target))))
     }
 
-    /// Renders a value for a store into a target of type `ty`.
+    /// The text of [`Self::store_value`], for a part of the emitter that builds
+    /// no nodes.
+    pub(in crate::codegen) fn store_text(&self, value: &Value, ty: &Ty) -> String {
+        print::expr(&self.store_value(value, ty), self.body_owner())
+    }
+
+    /// A value for a store into a target of type `ty`.
     ///
     /// An owned `String` widens implicitly to the `str` view the target holds,
     /// through the same shim view the call-argument widening uses, and a
     /// view's pointer member converts to the `cstring` the target declares.
-    /// Every other store renders the value directly.
-    pub(in crate::codegen) fn store_text(&self, value: &Value, ty: &Ty) -> String {
+    /// Every other store takes the value directly.
+    pub(in crate::codegen) fn store_value(&self, value: &Value, ty: &Ty) -> CExpr {
         // A null literal is typed by its destination, and a struct-typed view
         // destination needs its zero struct rather than a null pointer.
         if matches!(value.kind, ValueKind::Null) {
@@ -121,7 +126,7 @@ impl<'a> Emitter<'a> {
             if self.carries_null_shape(value) {
                 return empty;
             }
-            return format!("({}, {empty})", self.value_text(value));
+            return CExpr::group(CExpr::comma(self.value(value), empty));
         }
         // The store's source type decides the view widening. A generic body
         // records an opaque member read, so the instance substitution resolves
@@ -137,8 +142,7 @@ impl<'a> Emitter<'a> {
         if let Some(guarded) = self.guarded_view_widening(value, &value_ty, ty) {
             return guarded;
         }
-        let text = self.value_text(value);
-        let text = self.widen_text_view(text, &value_ty, ty);
+        let stored = widen_text_view(self.value(value), &value_ty, ty);
         // A view's pointer member is a `const u8 *` in the C while a
         // `cstring` destination is a `char *`: the store spells the
         // conversion the declaration expects. The member's own checked type
@@ -147,31 +151,14 @@ impl<'a> Emitter<'a> {
         if matches!(ty.kind, TyKind::CString)
             && matches!(self.resolved_value_ty(value).kind, TyKind::Raw(_))
         {
-            return format!("(char *)({text})");
+            return char_pointer(stored);
         }
         // A text view's pointer member is a `const u8 *` in the C while a
         // raw destination is a mutable byte pointer: the store spells the
         // sanctioned cast exactly as the `cstring` conversion does.
         if self.raw_text_view_pointer(value, ty) {
-            return format!("(u8 *)({text})");
+            return byte_pointer(stored);
         }
-        text
+        stored
     }
-
-    /// Wraps a rendered owned `String` in the shim view constructor.
-    ///
-    /// An owned `String` widens implicitly to the `str` view in a value
-    /// position, and the C spells the widening through the shim view. A store
-    /// and a conditional arm both need the wrapper: one C `?:` must carry one
-    /// type in both arms, so the owned arm takes the same shape the store
-    /// spells.
-    pub(in crate::codegen) fn widen_text_view(&self, text: String, value_ty: &Ty, target: &Ty) -> String {
-        if matches!(target.kind, TyKind::Str | TyKind::StaticStr)
-            && matches!(&value_ty.kind, TyKind::Handle(name) if name == "String")
-        {
-            return format!("cl_string_view({text})");
-        }
-        text
-    }
-
 }

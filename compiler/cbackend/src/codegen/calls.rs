@@ -8,6 +8,7 @@ use clc_front::backend::ast::Mode;
 use clc_front::backend::ir::{ParameterForm, Value, ValueKind};
 use clc_front::backend::types::{contains_param, Ty, TyKind};
 
+use super::ctree::print::bridge_text;
 use super::render::escape_c_string;
 use super::types::{c_type, is_struct_view, type_key};
 use super::Emitter;
@@ -101,7 +102,7 @@ impl Emitter<'_> {
                 {
                     match expected {
                         Some(expected) => {
-                            let empty = self.null_value(expected);
+                            let empty = bridge_text(&self.null_value(expected));
                             // A computed value still runs before the
                             // parameter takes its own empty value; the null
                             // literal itself has nothing to run; and a
@@ -112,7 +113,7 @@ impl Emitter<'_> {
                             {
                                 empty
                             } else if matches!(arg.kind, ValueKind::Conditional { .. }) {
-                                self.conditional_arm(arg, expected)
+                                bridge_text(&self.conditional_arm(arg, expected))
                             } else {
                                 format!("({}, {empty})", self.value_text(arg))
                             }
@@ -330,7 +331,7 @@ impl Emitter<'_> {
                 // whichever arm ran, including the null one, which
                 // dereferences the null handle.
                 if matches!(arg.kind, ValueKind::Conditional { .. }) {
-                    return self.conditional_arm(arg, expected);
+                    return bridge_text(&self.conditional_arm(arg, expected));
                 }
                 // A possibly-null handle keeps its nullness through the
                 // widening: the view constructor would dereference it, so the
@@ -339,7 +340,7 @@ impl Emitter<'_> {
                 // here, so its nullness reaches the test.
                 if matches!(&arg_ty.kind, TyKind::Handle(name) if name == "String") {
                     if let Some(guarded) = self.guarded_view_widening(arg, &arg_ty, expected) {
-                        return guarded;
+                        return bridge_text(&guarded);
                     }
                     return format!("cl_string_view({text})");
                 }

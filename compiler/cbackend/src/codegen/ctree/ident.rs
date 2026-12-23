@@ -290,6 +290,22 @@ impl CIdent {
         CIdent(name.to_owned())
     }
 
+    /// A member the emitted enum `name` does not hold: a reserved name that no
+    /// unit declares, so the C build fails at it.
+    ///
+    /// `path` is what the program wrote after the first name, kept with its
+    /// dots.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let member = CIdent::undeclared_member("Color", &["Red".to_owned()]);
+    /// assert_eq!(member.as_str(), "__cl_undeclared_Color_Red");
+    /// ```
+    pub fn undeclared_member(name: &str, path: &[String]) -> Self {
+        CIdent(format!("__cl_undeclared_{name}_{}", path.join(".")))
+    }
+
     /// The struct tag that shares a spelling with a struct's type name.
     ///
     /// A struct's tag and the typedef that names it are separate nodes, but

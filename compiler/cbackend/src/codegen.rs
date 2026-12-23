@@ -48,7 +48,7 @@ mod updates;
 pub mod test_support;
 
 pub use names::escape_c_name;
-pub(crate) use names::{member_c_name, member_path, sanitize_identifier};
+pub(crate) use names::member_c_name;
 pub(in crate::codegen) use names::substitute_in;
 
 /// One cleanup activation that is currently emitting.

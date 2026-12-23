@@ -8,6 +8,7 @@ use clc_front::backend::span::{FileId, Span};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::Emitter;
+use super::ctree::expr::CExpr;
 use super::ctree::ident::CIdent;
 use super::ctree::print;
 use super::ctree::stmt::{Line, LineNode};
@@ -115,6 +116,15 @@ impl<'a> Emitter<'a> {
             "0"
         } else {
             "NULL"
+        }
+    }
+
+    /// The null value of a pointer or handle: the node of
+    /// [`Self::null_literal`].
+    pub(crate) fn null_constant(&self) -> CExpr {
+        match self.null_literal() {
+            "0" => CExpr::integer(0),
+            null => CExpr::name(CIdent::runtime(null)),
         }
     }
 
