@@ -8,7 +8,7 @@ use super::super::ctree::ident::{CIdent, CTypeName};
 use super::super::ctree::print;
 use super::super::ctree::ty::CType;
 use super::super::names::called_hook;
-use super::super::render::{builtin_cast, byte_pointer, runtime_call};
+use super::super::render::{builtin_cast, runtime_call};
 use super::super::types::{type_key, value_type};
 use super::super::Emitter;
 use super::captured;
@@ -431,10 +431,13 @@ impl<'a> Emitter<'a> {
     /// A struct literal with its fields in declaration order.
     ///
     /// The cast names the literal's concrete type so a generic instantiation
-    /// takes its instantiated C struct. A field the literal omits gets the
-    /// field type's empty state: the instance's type arguments are substituted
-    /// (so a nested generic field becomes a zero state, not a scalar `0`), and
-    /// the active generic context's substitution is applied on top.
+    /// takes its instantiated C struct. Each written field takes its store
+    /// form, as an assignment to the field does: a null view is a struct in C,
+    /// and a bare null would fill its first member only and shift the fields
+    /// after it. A field the literal omits gets the field type's empty state:
+    /// the instance's type arguments are substituted (so a nested generic field
+    /// becomes a zero state, not a scalar `0`), and the active generic context's
+    /// substitution is applied on top.
     pub(super) fn struct_literal(&self, ty: &Ty, name: &str, fields: &[(String, Value)]) -> CExpr {
         // A literal written through an import alias names a struct nothing
         // declares; its written fields are then the only ones known.
@@ -447,13 +450,7 @@ impl<'a> Emitter<'a> {
                 .map(|field| {
                     let field_ty = self.field_type(ty, &field.name);
                     match fields.iter().find(|(written, _)| *written == field.name) {
-                        // A text view's pointer member at a raw field
-                        // destination spells the sanctioned cast, exactly as a
-                        // store does.
-                        Some((_, value)) if self.raw_text_view_pointer(value, &field_ty) => {
-                            byte_pointer(self.value(value))
-                        }
-                        Some((_, value)) => self.value(value),
+                        Some((_, value)) => self.store_value(value, &field_ty),
                         None => self.empty_value(&field_ty),
                     }
                 })

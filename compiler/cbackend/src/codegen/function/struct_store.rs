@@ -4,7 +4,7 @@
 use clc_front::backend::ir::{Operation, Place, Target, Value, ValueKind};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::super::types::declarator;
+use super::super::types::{declarator, is_struct_view};
 use super::super::Emitter;
 use super::{ArrayTarget};
 impl<'a> Emitter<'a> {
@@ -329,7 +329,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_struct_literal_fields_at(
         &mut self,
         target_c: &str,
-        _ty: &Ty,
+        ty: &Ty,
         fields: &[(String, Value)],
     ) {
         for (name, field) in fields {
@@ -389,7 +389,11 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            let lowered = self.store_text(field, &field_ty);
+            // A null has no type of its own, and a view is a struct in C, so a
+            // view field is stored by its declared type.
+            let declared = self.field_type(ty, name);
+            let stored_ty = if is_struct_view(&declared) { &declared } else { &field_ty };
+            let lowered = self.store_text(field, stored_ty);
             self.push(&format!("    {field_c} = {lowered};"));
             if owned {
                 self.emit_arm_source_moves(field, &field_ty);

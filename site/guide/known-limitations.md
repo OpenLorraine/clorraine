@@ -306,9 +306,6 @@ Examples include:
   one program (issue #362), a callable field of a binding whose name a module
   shares when that module exports a value of the field's name (issue #368),
   and a function imported under the name of an `Array` method (issue #369).
-- `null` for a `static str?` field in a struct literal gives the fields after it
-  wrong values in a release build; give it `""` and assign `null` afterwards
-  (issue #380).
 - A store to a field of a slice element whose index has a side effect
   (`ds[next()].n = 4;`) stops the compiler; put the index in a local first
   (issue #381).

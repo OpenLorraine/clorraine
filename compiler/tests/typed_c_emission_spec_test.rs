@@ -737,6 +737,59 @@ func main(): i32 {
     .runs("a??=b\nx??/7\n");
 }
 
+/// A `static str?` field is a pointer and a length in C, so its null is a whole
+/// struct: in every place a literal can stand, the fields after a null text
+/// keep their values.
+#[test]
+fn should_keep_the_fields_after_a_null_text_field_of_a_struct_literal() {
+    Case::new(
+        "null-text-field",
+        r#"module m;
+import { println } from std.io;
+import { String, stringOf } from std.text;
+struct T { v: static str?; n: i32; }
+struct Two { a: T; b: T; k: i32; }
+struct Owner { v: static str?; s: String; n: i32; }
+struct Pair<A> { v: static str?; a: A; n: i32; }
+let early: T = T { v: null, n: 7 };
+func show(t: T): void { println($"{t.v == null} {t.n}"); }
+func make(n: i32): T { return T { v: null, n: n }; }
+func pick(c: bool): T { return T { v: c ? null : "ab", n: 5 }; }
+func pair<A>(a: A): Pair<A> { return Pair<A> { v: null, a: a, n: 6 }; }
+func main(): i32 {
+    let first: T = early;
+    show(first);
+    let t: T = T { v: null, n: 1 };
+    show(t);
+    t = T { v: "ab", n: 2 };
+    t = T { v: null, n: 3 };
+    show(t);
+    show(make(4));
+    show(pick(true));
+    show(pick(false));
+    let two: Two = Two { a: T { v: null, n: 8 }, b: T { v: "x", n: 9 }, k: 10 };
+    show(two.a);
+    println($"{two.b.v == null} {two.b.n} {two.k}");
+    let ts: T[2] = [T { v: null, n: 11 }, T { v: null, n: 12 }];
+    show(ts[0]);
+    show(ts[1]);
+    let o: Owner = Owner { v: null, s: stringOf("s"), n: 13 };
+    println($"{o.v == null} {o.s} {o.n}");
+    let p: Pair<i32> = pair<i32>(14);
+    println($"{p.v == null} {p.a} {p.n}");
+    let none = null;
+    show(T { v: none, n: 15 });
+    let made: T = ((n: i32) => T { v: null, n: n })(16);
+    show(made);
+    return 0;
+}
+"#,
+    )
+    .runs(
+        "true 7\ntrue 1\ntrue 3\ntrue 4\ntrue 5\nfalse 5\ntrue 8\nfalse 9 10\ntrue 11\ntrue 12\ntrue s 13\ntrue 14 6\ntrue 15\ntrue 16\n",
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Line directives
 // ---------------------------------------------------------------------------
