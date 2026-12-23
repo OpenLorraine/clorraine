@@ -293,7 +293,7 @@ impl<'a> Emitter<'a> {
                 target_c
             ));
             let lowered = self.store_value(value, &ty);
-            self.emit_saved_store(&target_c, &ty, &lowered, &CExpr::named(&save));
+            self.emit_saved_store(&target_c, &ty, lowered, &CExpr::named(&save));
             if moves_pointee {
                 // The raw source may name the destination's own storage. The
                 // source move then clears the saved duplicate instead of the

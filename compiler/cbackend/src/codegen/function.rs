@@ -38,7 +38,6 @@ mod assign;
 mod calls;
 mod conditional_move;
 mod entry;
-mod queries;
 mod statements;
 mod struct_store;
 mod take_moves;
@@ -47,7 +46,6 @@ mod views;
 mod zero_fill;
 
 pub(in crate::codegen) use array_target::ArrayTarget;
-pub(in crate::codegen) use queries::target_object_text;
 
 impl<'a> Emitter<'a> {
     /// Emits one IR statement whose site is already the current one.
@@ -210,7 +208,7 @@ Statement::StorePointer { pointer, value } => {
                             if !aliasable {
                             }
                             let lowered = self.store_value(value, &pointer_ty);
-                            self.emit_saved_store(&target_c, &pointer_ty, &lowered, &CExpr::named(&save));
+                            self.emit_saved_store(&target_c, &pointer_ty, lowered, &CExpr::named(&save));
                             self.emit_arm_source_moves(value, &pointer_ty);
                             self.emit_planned_release(&CExpr::named(&save), self.planned_save_recipe(&pointer_ty), &pointer_ty);
                             self.push("    }");

@@ -2,6 +2,8 @@
 # path per line. A listed file may wrap the text of a file that is not listed
 # yet. It prints a node back to text only in its text entry points for those
 # files, which the test names. The list only grows.
+arms.rs
+array_arms.rs
 calls.rs
 checks.rs
 drop.rs

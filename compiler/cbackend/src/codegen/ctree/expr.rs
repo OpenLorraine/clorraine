@@ -10,7 +10,6 @@
 //! and the spacing the emitter uses (`a + b`, `&e`, `e++`), and grouping comes
 //! only from [`CExpr::group`], never from a precedence guess.
 
-use super::super::function::target_object_text;
 use super::ident::CIdent;
 use super::print;
 use super::ty::CType;
@@ -543,6 +542,40 @@ impl std::fmt::Display for CExpr {
 /// ```
 pub fn same_c(left: &CExpr, right: &CExpr) -> bool {
     print::expr(left, "same_c") == print::expr(right, "same_c")
+}
+
+/// The object a rendered target addresses when the target spells its address.
+///
+/// An element target rendered from its address (`*(&(a[i]))`) names the same
+/// object as the bare lvalue (`a[i]`), so the branch compares against the
+/// object instead of emitting an address comparison the C compiler folds to a
+/// tautology.
+fn target_object_text(target_c: &str) -> &str {
+    let mut text = target_c;
+    loop {
+        if let Some(inner) = text
+            .strip_prefix("*(&(")
+            .and_then(|rest| rest.strip_suffix("))"))
+        {
+            text = inner;
+            continue;
+        }
+        if let Some(inner) = text
+            .strip_prefix("&(")
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            text = inner;
+            continue;
+        }
+        if let Some(inner) = text
+            .strip_prefix('(')
+            .and_then(|rest| rest.strip_suffix(')'))
+        {
+            text = inner;
+            continue;
+        }
+        return text;
+    }
 }
 
 /// True when both expressions print the same C text after peeling address and

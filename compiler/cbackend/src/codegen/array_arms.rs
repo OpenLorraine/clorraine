@@ -11,8 +11,9 @@ use clc_front::backend::ir::{Value, ValueKind};
 use clc_front::backend::types::Ty;
 
 use super::ctree::expr::{same_c, same_object, CExpr};
+use super::ctree::stmt::CStmt;
 use super::function::ArrayTarget;
-use super::types::declarator;
+use super::render::{address_of, same_address};
 use super::Emitter;
 
 impl Emitter<'_> {
@@ -51,52 +52,23 @@ impl Emitter<'_> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
-            self.push(&format!("                if ({condition_c}) {{"));
-            self.emit_fixed_array_assign_arm(
-                target,
-                ty,
-                then_value,
-                save,
-                literal_self_read,
+            let condition = self.value(condition);
+            self.branch(
+                16,
+                condition,
+                |emitter| emitter.emit_fixed_array_assign_arm(target, ty, then_value, save, literal_self_read),
+                |emitter| emitter.emit_fixed_array_assign_arm(target, ty, else_value, save, literal_self_read),
             );
-            self.push("                } else {");
-            self.emit_fixed_array_assign_arm(
-                target,
-                ty,
-                else_value,
-                save,
-                literal_self_read,
-            );
-            self.push("                }");
             return;
         }
+        // An arm that names the destination leaves it alone. Without a save
+        // the destination already holds its own value; with one, the old value
+        // is restored and the save emptied so the later release is a no-op. It
+        // can name the object through a different address form (`*(&(a[i]))`
+        // against `a[i]`); the arm's checks still ran.
         let arm_c = self.value(arm);
-        if same_c(&arm_c, &target.text) {
-            // The arm names the destination. Without a save the destination
-            // already holds its own value; with one, the old value is restored
-            // and the save emptied so the later release is a no-op.
-            if let Some(save) = save {
-                self.push(&format!(
-                    "                memcpy({}, &({save}), {});",
-                    target.address, target.bytes
-                ));
-                self.emit_move_zero(save, ty);
-            }
-            return;
-        }
-        // An arm whose rendered lvalue is the destination object itself is a
-        // self-copy even when it spells the object through a different
-        // address form (`*(&(a[i]))` against `a[i]`). The arm's checks still
-        // run, the saved value is restored, and no aliasing copy is emitted.
-        if same_object(&target.text, &arm_c) {
-            if let Some(save) = save {
-                self.push(&format!(
-                    "                memcpy({}, &({save}), {});",
-                    target.address, target.bytes
-                ));
-                self.emit_move_zero(save, ty);
-            }
+        if same_c(&arm_c, &target.text) || same_object(&target.text, &arm_c) {
+            self.restore_array_save(16, target, ty, save);
             return;
         }
         // Every storage arm gets the runtime self-alias guard: an arm that
@@ -106,29 +78,18 @@ impl Emitter<'_> {
             // The arm may name the destination through another index spelling,
             // so the branch compares the storage addresses before copying.
             let arm_address = self.array_source_address(arm, &arm_c);
-            self.push(&format!(
-                // The arm may be an adjusted array parameter (a pointer) and
-                // the target an array address; cast both to void for the
-                // comparison so the strict C build stays warning-free.
-                "                if (((void *)({arm_address})) == ((void *)({}))) {{",
-                target.address
-            ));
-            if let Some(save) = save {
-                self.push(&format!(
-                    "                    memcpy({}, &({save}), {});",
-                    target.address, target.bytes
-                ));
-                self.emit_move_zero(save, ty);
-            }
-            self.push("                } else {");
-            self.push(&format!(
-                "                    memcpy({}, {arm_address}, {});",
-                target.address, target.bytes
-            ));
-            // A distinct arm is a move: the bytes travel to the destination
-            // and the source is emptied, exactly as the general arm does.
-            self.emit_fixed_array_arm_source_move(arm, &arm_c);
-            self.push("                }");
+            self.branch(
+                16,
+                same_address(arm_address.clone(), target.address.clone()),
+                |emitter| emitter.restore_array_save(20, target, ty, save),
+                |emitter| {
+                    emitter.copy_array(20, target, arm_address);
+                    // A distinct arm is a move: the bytes travel to the
+                    // destination and the source is emptied, exactly as the
+                    // general arm does.
+                    emitter.emit_fixed_array_arm_source_move(arm, &arm_c);
+                },
+            );
             return;
         }
         match &arm.kind {
@@ -140,89 +101,51 @@ impl Emitter<'_> {
                     // literal is evaluated into a zeroed temporary before the
                     // bytes are copied in.
                     let rhs = self.unique_local("__cl_rhs");
-                    self.push(&format!(
-                        "                {} = {};",
-                        declarator(ty, &rhs, self.types),
-                        self.empty_state(ty)
-                    ));
-                    let rhs_target = ArrayTarget::object(CExpr::named(&rhs));
-                    self.emit_array_assign_to(&rhs_target, ty, elements, fill, false);
+                    self.declare(16, ty, &rhs, self.empty_value(ty));
+                    let rhs = ArrayTarget::object(CExpr::named(&rhs));
+                    self.emit_array_assign_to(&rhs, ty, elements, fill, false);
                     self.refresh_array_save(arm, target, save);
-                    self.push(&format!(
-                        "                memcpy({}, &({rhs}), {});",
-                        target.address, target.bytes
-                    ));
-                    self.push(&format!(
-                        "                memset(&({rhs}), 0, {});",
-                        target.bytes
-                    ));
+                    self.copy_array(16, target, rhs.address.clone());
+                    self.call_runtime(16, "memset", vec![rhs.address, CExpr::integer(0), target.bytes.clone()]);
                 } else {
                     self.emit_array_assign_to(target, ty, elements, fill, false);
                 }
             }
-            ValueKind::Call {
-                callee,
-                type_args,
-                args,
-                receiver,
-            } if callee != "$cl_closure_call__" => {
+            ValueKind::Call { .. } => {
                 let temp = self.unique_local("__cl_arm");
-                self.push(&format!(
-                    "                {} = {};",
-                    declarator(ty, &temp, self.types),
-                    self.empty_state(ty)
-                ));
-                let call = self.call(self.call_form(arm),
-                    callee,
-                    &self.value_call_type_args(arm, type_args),
-                    args,
-                    receiver.as_deref(),
-                    Some(CExpr::named(&temp)),
-                );
-                self.push(&format!("                {call};"));
-                self.refresh_array_save(arm, target, save);
-                self.push(&format!(
-                    "                memcpy({}, &({temp}), {});",
-                    target.address, target.bytes
-                ));
-                self.emit_move_zero(&CExpr::named(&temp), ty);
-            }
-            ValueKind::Call { callee, args, .. } if callee == "$cl_closure_call__" => {
-                if let Some((callable, call_args)) = args.split_first() {
-                    let temp = self.unique_local("__cl_arm");
-                    self.push(&format!(
-                        "                {} = {};",
-                        declarator(ty, &temp, self.types),
-                        self.empty_state(ty)
-                    ));
-                    let call = self.call_closure(
-                        self.call_form(arm),
-                        callable,
-                        call_args,
-                        Some(CExpr::named(&temp)),
-                    );
-                    self.push(&format!("                {call};"));
-                    self.refresh_array_save(arm, target, save);
-                    self.push(&format!(
-                        "                memcpy({}, &({temp}), {});",
-                        target.address, target.bytes
-                    ));
-                    self.emit_move_zero(&CExpr::named(&temp), ty);
+                let result = CExpr::named(&temp);
+                self.declare(16, ty, &temp, self.empty_value(ty));
+                if let Some(call) = self.call_into(arm, &result) {
+                    self.statement(CStmt::expression(16, call));
                 }
+                self.refresh_array_save(arm, target, save);
+                self.copy_array(16, target, address_of(result.clone()));
+                self.emit_move_zero(&result, ty);
             }
             _ => {
                 self.refresh_array_save(arm, target, save);
-                let arm_c = self.store_value(arm, ty);
-                let source = self.array_source_address(arm, &arm_c);
-                self.push(&format!(
-                    "                memcpy({}, {source}, {});",
-                    target.address, target.bytes
-                ));
+                let stored = self.store_value(arm, ty);
+                let source = self.array_source_address(arm, &stored);
+                self.copy_array(16, target, source);
                 // An owned arm is a move: the bytes travel to the destination
                 // and the source is emptied, so only the chosen arm is moved.
-                self.emit_fixed_array_arm_source_move(arm, &arm_c);
+                self.emit_fixed_array_arm_source_move(arm, &stored);
             }
         }
+    }
+
+    /// Copies the saved bytes back into the destination an arm names, and
+    /// empties the save so its release does nothing.
+    fn restore_array_save(&mut self, indent: usize, target: &ArrayTarget, ty: &Ty, save: Option<&CExpr>) {
+        if let Some(save) = save {
+            self.copy_array(indent, target, address_of(save.clone()));
+            self.emit_move_zero(save, ty);
+        }
+    }
+
+    /// Copies the bytes at `source` into the array `target`.
+    pub(super) fn copy_array(&mut self, indent: usize, target: &ArrayTarget, source: CExpr) {
+        self.call_runtime(indent, "memcpy", vec![target.address.clone(), source, target.bytes.clone()]);
     }
 
     /// Empties the source of a fixed-array conditional arm after its bytes

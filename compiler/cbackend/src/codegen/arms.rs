@@ -12,9 +12,9 @@
 use clc_front::backend::ir::{Operation, Value, ValueKind};
 use clc_front::backend::types::Ty;
 
-use super::ctree::expr::{names_object, same_c, CExpr};
+use super::ctree::expr::{names_object, same_c, BinaryToken, CExpr};
 use super::function::ArrayTarget;
-use super::types::declarator;
+use super::render::address_of;
 use super::Emitter;
 
 impl Emitter<'_> {
@@ -53,34 +53,32 @@ impl Emitter<'_> {
             else_value,
         } = &arm.kind
         {
-            let condition_c = self.value(condition);
-            self.push(&format!("            if ({condition_c}) {{"));
-            self.emit_conditional_move_arm(target_c, ty, then_value, save, element_target);
-            self.push("            } else {");
-            self.emit_conditional_move_arm(target_c, ty, else_value, save, element_target);
-            self.push("            }");
+            let condition = self.value(condition);
+            self.branch(
+                12,
+                condition,
+                |emitter| emitter.emit_conditional_move_arm(target_c, ty, then_value, save, element_target),
+                |emitter| emitter.emit_conditional_move_arm(target_c, ty, else_value, save, element_target),
+            );
             return;
         }
         let arm_c = self.value(arm);
         if same_c(&arm_c, target_c) || names_object(&arm_c, target_c) {
-            if let Some(save) = save {
-                self.push(&format!("            {target_c} = {save};"));
-                self.emit_move_zero(save, ty);
-            }
+            self.restore_save(12, target_c, ty, save);
             return;
         }
         if element_target && self.move_is_projected_place(arm) {
-            self.push(&format!(
-                "            if ((&({arm_c})) == (&({target_c}))) {{"
-            ));
-            if let Some(save) = save {
-                self.push(&format!("                {target_c} = {save};"));
-                self.emit_move_zero(save, ty);
-            }
-            self.push("            } else {");
-            self.push(&format!("                {target_c} = {arm_c};"));
-            self.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);
-            self.push("            }");
+            let addresses = [&arm_c, target_c].map(|side| CExpr::group(address_of(side.clone())));
+            let [arm_address, target_address] = addresses;
+            self.branch(
+                12,
+                CExpr::binary(BinaryToken::Equal, arm_address, target_address),
+                |emitter| emitter.restore_save(16, target_c, ty, save),
+                |emitter| {
+                    emitter.assign(16, target_c.clone(), arm_c);
+                    emitter.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);
+                },
+            );
             return;
         }
         // A struct-literal arm is built in a fresh local through per-field
@@ -90,48 +88,48 @@ impl Emitter<'_> {
         // conditional field, because a C aggregate initializer cannot name it.
         if let ValueKind::StructLit { fields, .. } = &arm.kind {
             let local = self.unique_local("__cl_arm");
-            self.push("            {");
-            self.push(&format!(
-                "                {} = {};",
-                declarator(ty, &local, self.types),
-                self.empty_state(ty)
-            ));
-            self.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
-            // An arm that moved part of the destination out, or lent it
-            // writably, leaves the save holding a value the destination no
-            // longer has: the save is taken again from the destination, so
-            // it releases only what the destination still held.
-            if let Some(save) = self.refreshed_save(arm, target_c, save) {
-                self.push(&format!("                {save} = {target_c};"));
-            }
-            self.push(&format!("                {target_c} = {local};"));
-            self.push("            }");
+            self.block(12, |emitter| {
+                emitter.declare(16, ty, &local, emitter.empty_value(ty));
+                emitter.emit_struct_literal_fields(&CExpr::named(&local), ty, fields);
+                // An arm that moved part of the destination out, or lent it
+                // writably, leaves the save holding a value the destination no
+                // longer has: the save is taken again from the destination, so
+                // it releases only what the destination still held.
+                if let Some(save) = emitter.refreshed_save(arm, target_c, save) {
+                    emitter.assign(16, save.clone(), target_c.clone());
+                }
+                emitter.assign(16, target_c.clone(), CExpr::named(&local));
+            });
             return;
         }
         match &arm.kind {
-            ValueKind::Call { .. } => {
-                let call = self.value(arm);
-                // A call that may change the destination runs before the
-                // save is taken anew, then its result is stored.
-                if let Some(save) = self.refreshed_save(arm, target_c, save) {
+            // A call that may change the destination runs before the save is
+            // taken anew, then its result is stored.
+            ValueKind::Call { .. } => match self.refreshed_save(arm, target_c, save) {
+                Some(save) => {
                     let local = self.unique_local("__cl_arm");
-                    self.push("            {");
-                    self.push(&format!(
-                        "                {} = {call};",
-                        declarator(ty, &local, self.types)
-                    ));
-                    self.push(&format!("                {save} = {target_c};"));
-                    self.push(&format!("                {target_c} = {local};"));
-                    self.push("            }");
-                } else {
-                    self.push(&format!("            {target_c} = {call};"));
+                    self.block(12, |emitter| {
+                        emitter.declare(16, ty, &local, arm_c);
+                        emitter.assign(16, save.clone(), target_c.clone());
+                        emitter.assign(16, target_c.clone(), CExpr::named(&local));
+                    });
                 }
-            }
+                None => self.assign(12, target_c.clone(), arm_c),
+            },
             _ => {
-                let arm_c = self.store_value(arm, ty);
-                self.push(&format!("            {target_c} = {arm_c};"));
+                let stored = self.store_value(arm, ty);
+                self.assign(12, target_c.clone(), stored);
                 self.emit_arm_source_moves_with_target(arm, ty, Some(target_c), save);
             }
+        }
+    }
+
+    /// Stores the saved value back into the destination an arm names, and
+    /// empties the save so its release does nothing.
+    fn restore_save(&mut self, indent: usize, target_c: &CExpr, ty: &Ty, save: Option<&CExpr>) {
+        if let Some(save) = save {
+            self.assign(indent, target_c.clone(), save.clone());
+            self.emit_move_zero(save, ty);
         }
     }
 
@@ -139,18 +137,15 @@ impl Emitter<'_> {
     /// whole call the plan saves around twice may change the destination (it
     /// lends it writably): it runs first and the save is taken anew, so the
     /// save releases only what the destination still holds (#325).
-    pub(super) fn emit_saved_store(&mut self, target_c: &CExpr, ty: &Ty, lowered: &CExpr, save: &CExpr) {
+    pub(super) fn emit_saved_store(&mut self, target_c: &CExpr, ty: &Ty, lowered: CExpr, save: &CExpr) {
         let saves = self.store_ops.map(|ops| ops.iter().filter(|op| matches!(op, Operation::SaveOld { .. })).count());
         if self.planned_only(saves.map(|saves| saves >= 2)) {
             let fresh = self.unique_local("__cl_new");
-            self.push(&format!(
-                "        {} = {lowered};",
-                declarator(ty, &fresh, self.types)
-            ));
-            self.push(&format!("        {save} = {target_c};"));
-            self.push(&format!("        {target_c} = {fresh};"));
+            self.declare(8, ty, &fresh, lowered);
+            self.assign(8, save.clone(), target_c.clone());
+            self.assign(8, target_c.clone(), CExpr::named(&fresh));
         } else {
-            self.push(&format!("        {target_c} = {lowered};"));
+            self.assign(8, target_c.clone(), lowered);
         }
     }
 
@@ -158,10 +153,8 @@ impl Emitter<'_> {
     /// arm that may have changed the destination is copied in.
     pub(super) fn refresh_array_save(&mut self, arm: &Value, target: &ArrayTarget, save: Option<&CExpr>) {
         if let Some(save) = self.refreshed_save(arm, &target.text, save) {
-            self.push(&format!(
-                "                memcpy(&({save}), {}, {});",
-                target.address, target.bytes
-            ));
+            let copy = vec![address_of(save.clone()), target.address.clone(), target.bytes.clone()];
+            self.call_runtime(16, "memcpy", copy);
         }
     }
 

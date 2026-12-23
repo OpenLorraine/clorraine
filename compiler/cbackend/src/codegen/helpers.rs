@@ -14,7 +14,8 @@ use super::ctree::print;
 use super::ctree::stmt::{CStmt, Line, LineNode};
 use super::ctree::ty::CDeclarator;
 use super::names::substitute_in;
-use super::types::{function_type, parameter_type, type_key, EmptyState};
+use super::render::runtime_call;
+use super::types::{declared_type, function_type, parameter_type, type_key, EmptyState};
 use super::types;
 
 impl<'a> Emitter<'a> {
@@ -33,6 +34,36 @@ impl<'a> Emitter<'a> {
     /// Adds `target = value;` at `indent` columns.
     pub(super) fn assign(&mut self, indent: usize, target: CExpr, value: CExpr) {
         self.statement(CStmt::expression(indent, CExpr::assign(target, value)));
+    }
+
+    /// Adds a declaration of `name` with type `ty` and a first value.
+    pub(super) fn declare(&mut self, indent: usize, ty: &Ty, name: &CIdent, value: CExpr) {
+        let declared = CDeclarator::named(declared_type(ty, self.types), name.clone());
+        self.statement(CStmt::declaration(indent, declared, Some(value)));
+    }
+
+    /// Adds a call of a function the runtime or C itself defines.
+    pub(super) fn call_runtime(&mut self, indent: usize, name: &'static str, arguments: Vec<CExpr>) {
+        self.statement(CStmt::expression(indent, runtime_call(name, arguments)));
+    }
+
+    /// Adds a block around the statements `write` adds.
+    pub(super) fn block(&mut self, indent: usize, write: impl FnOnce(&mut Self)) {
+        let body = self.nested(write);
+        self.statement(CStmt::block(indent, body));
+    }
+
+    /// Adds `if (condition) { … } else { … }`.
+    pub(super) fn branch(
+        &mut self,
+        indent: usize,
+        condition: CExpr,
+        then: impl FnOnce(&mut Self),
+        otherwise: impl FnOnce(&mut Self),
+    ) {
+        let then_body = self.nested(then);
+        let else_body = self.nested(otherwise);
+        self.statement(CStmt::branch(indent, condition, then_body, Some(else_body)));
     }
 
     /// The statements `write` adds, as a body of their own.

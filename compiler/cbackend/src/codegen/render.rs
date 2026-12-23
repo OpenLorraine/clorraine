@@ -102,6 +102,20 @@ pub(super) fn address_of(object: CExpr) -> CExpr {
     CExpr::prefix(PrefixToken::AddressOf, CExpr::group(object))
 }
 
+/// Whether two addresses are the same: `((void *)(a)) == ((void *)(b))`.
+///
+/// The two can have different pointer types, as an array's address and an array
+/// parameter do, which C compares only as `void *`.
+pub(super) fn same_address(left: CExpr, right: CExpr) -> CExpr {
+    let untyped = |address| CExpr::group(void_pointer(CExpr::group(address)));
+    CExpr::binary(BinaryToken::Equal, untyped(left), untyped(right))
+}
+
+/// A pointer value as a `void *`.
+pub(super) fn void_pointer(pointer: CExpr) -> CExpr {
+    CExpr::cast(CType::pointer(CType::name(CTypeName::builtin("void"))), pointer)
+}
+
 /// The object a pointer names: `*(pointer)`.
 pub(super) fn pointee(pointer: CExpr) -> CExpr {
     CExpr::prefix(PrefixToken::Dereference, CExpr::group(pointer))

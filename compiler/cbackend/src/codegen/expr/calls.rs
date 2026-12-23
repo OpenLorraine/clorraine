@@ -114,6 +114,23 @@ impl<'a> Emitter<'a> {
         CExpr::call(CExpr::name(name), arguments)
     }
 
+    /// The call `value`, whose fixed-array result goes to `destination`.
+    ///
+    /// `None` when `value` is no call.
+    pub(in crate::codegen) fn call_into(&self, value: &Value, destination: &CExpr) -> Option<CExpr> {
+        let ValueKind::Call { callee, type_args, args, receiver } = &value.kind else {
+            return None;
+        };
+        let form = self.call_form(value);
+        let destination = Some(destination.clone());
+        if callee == "$cl_closure_call__" {
+            let (callable, arguments) = args.split_first()?;
+            return Some(self.call_closure(form, callable, arguments, destination));
+        }
+        let type_args = self.value_call_type_args(value, type_args);
+        Some(self.call(form, callee, &type_args, args, receiver.as_deref(), destination))
+    }
+
     /// The concrete type arguments of the call `value` in the body being
     /// written, as the prepared body resolved them.
     ///
