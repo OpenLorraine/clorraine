@@ -16,6 +16,7 @@
 use clc_front::backend::ir::{Deleter, HelperFamily, Place, RecipeId, RecipeKind, RecipeView};
 use clc_front::backend::types::{type_key, Ty, TyKind};
 
+use super::ctree::ident::CIdent;
 use super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -259,9 +260,9 @@ impl<'a> Emitter<'a> {
     /// The identity was resolved once in the handle's declaring module, so an
     /// ordinary function mangles its own module and an `ffi` function keeps
     /// its C name. A dotted written name is never passed to either spelling.
-    pub(super) fn deleter_symbol(&self, deleter: &Deleter) -> String {
+    pub(super) fn deleter_symbol(&self, deleter: &Deleter) -> CIdent {
         match deleter {
-            Deleter::Builtin(name) | Deleter::Ffi { name } => name.clone(),
+            Deleter::Builtin(name) | Deleter::Ffi { name } => CIdent::ffi(name),
             Deleter::Native { module, name } => self.user_symbol(module, name),
         }
     }
@@ -281,11 +282,6 @@ pub(super) fn helper_call(c_name: &str, recipe: RecipeView<'_>) -> Option<String
         HelperFamily::Array => format!("cl_drop_arr__{}({c_name})", helper.key()),
         HelperFamily::Struct => format!("cl_drop__{}(&({c_name}))", helper.key()),
     })
-}
-
-/// The helper that allocates a box of the element type keyed `key`.
-pub(super) fn box_alloc_symbol(key: &str) -> String {
-    format!("cl_box_alloc__{key}")
 }
 
 /// The box helper that releases a box recipe's pointee.

@@ -55,13 +55,13 @@ impl<'a> Emitter<'a> {
             // There is no `&`, so a function's name is its value: the emitted
             // symbol decays to the C function pointer the declared `func(...)`
             // signature expects.
-            ir::ValueName::Function(id) => return self.function_symbol(id),
+            ir::ValueName::Function(id) => return self.function_symbol(id).as_str().to_owned(),
             // Either the first segment is the binding, or the leading ones are
             // its module; the read renders the one mangled symbol.
             ir::ValueName::Global { id, fields } => {
                 let symbol = self.global_symbol(id);
                 return if fields.is_empty() {
-                    symbol
+                    symbol.as_str().to_owned()
                 } else {
                     format!("{symbol}.{}", super::super::member_path(fields.iter().map(String::as_str)))
                 };

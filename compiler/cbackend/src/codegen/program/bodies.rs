@@ -8,9 +8,9 @@ use clc_front::backend::ir::{
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{
-    c_type, lambda_name, mangle_module, LambdaPart,
+    c_type,
 };
-use super::super::names::hook_wrapper_symbol;
+use super::super::ctree::ident::{CIdent, Helper};
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -110,8 +110,8 @@ impl<'a> Emitter<'a> {
     }
 
     /// The C symbol of one callback trampoline.
-    pub(super) fn hook_trampoline_symbol(&self, callback: &CallbackPlan) -> String {
-        format!("cl_hooktramp_{}", callback.hook_id)
+    pub(super) fn hook_trampoline_symbol(&self, callback: &CallbackPlan) -> CIdent {
+        CIdent::hook_trampoline(callback.hook_id)
     }
 
     /// The exact declared signature of one callback trampoline.
@@ -140,8 +140,8 @@ impl<'a> Emitter<'a> {
     /// Writes the trampoline that finds its environment and calls the lambda.
     pub(super) fn emit_hook_trampoline(&mut self, callback: &CallbackPlan) {
         let signature = self.hook_trampoline_signature(callback);
-        let environment = lambda_name(LambdaPart::Environment, callback.hook_id, None);
-        let lambda = lambda_name(LambdaPart::Function, callback.hook_id, None);
+        let environment = CIdent::environment(callback.hook_id, None);
+        let lambda = CIdent::lambda(callback.hook_id, None);
         self.emit_lambda_line_directive(callback.closure.id);
         self.push(&format!("static {signature}"));
         self.push("{");
@@ -212,7 +212,7 @@ impl<'a> Emitter<'a> {
             .map(|(index, ty)| self.ffi_c_declarator(ty, &format!("p{index}")))
             .collect();
         for (index, callback) in wrapper.callbacks.iter().enumerate() {
-            let environment = lambda_name(LambdaPart::Environment, callback.hook_id, None);
+            let environment = CIdent::environment(callback.hook_id, None);
             params.push(format!("struct {environment} *env{index}"));
         }
         params
@@ -221,7 +221,7 @@ impl<'a> Emitter<'a> {
     /// Writes one wrapper that installs the callback environments and forwards.
     pub(super) fn emit_hook_wrapper(&mut self, wrapper: &HookPlan) {
         let signature =
-            self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &hook_wrapper_symbol(wrapper));
+            self.ffi_function_declarator(&wrapper.returns, self.hook_wrapper_params(wrapper), &CIdent::hook_wrapper(wrapper.id));
         if let Some(callback) = wrapper.callbacks.first() {
             self.emit_lambda_line_directive(callback.closure.id);
         }
@@ -307,7 +307,7 @@ impl<'a> Emitter<'a> {
             .declarations
             .init_order
             .iter()
-            .map(|module| format!("    cl_init_{}();", mangle_module(module)))
+            .map(|module| format!("    {}();", CIdent::helper(Helper::ModuleInit(module))))
             .collect();
         let entry = self.declarations.entry.as_ref();
         // The call is always spelled `main`. A function that only an import
@@ -346,8 +346,8 @@ impl<'a> Emitter<'a> {
     /// A generic template is not defined on its own, so only its concrete
     /// instances are referenced. An exported function already has external
     /// linkage and never triggers the unused-function warning.
-    pub(super) fn private_function_references(&self) -> Vec<String> {
-        let mut symbols: Vec<String> = Vec::new();
+    pub(super) fn private_function_references(&self) -> Vec<CIdent> {
+        let mut symbols: Vec<CIdent> = Vec::new();
         for decl in self.declarations.functions.values() {
             if decl.exported || !decl.type_params.is_empty() {
                 continue;
@@ -412,7 +412,7 @@ pub(in crate::codegen) struct LiftedEmission<'a> {
 
 impl LiftedEmission<'_> {
     /// The C symbol of the lifted function.
-    pub(super) fn symbol(&self) -> String {
-        lambda_name(LambdaPart::Function, self.site, self.body.key())
+    pub(super) fn symbol(&self) -> CIdent {
+        CIdent::lambda(self.site, self.body.key())
     }
 }

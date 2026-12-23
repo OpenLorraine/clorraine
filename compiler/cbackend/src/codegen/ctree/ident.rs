@@ -38,6 +38,12 @@ impl CIdent {
         &self.0
     }
 
+    /// A spelling that is finished already, from a part of the emitter that
+    /// builds no nodes.
+    pub(in crate::codegen) fn verbatim(text: &str) -> Self {
+        CIdent(text.to_owned())
+    }
+
     /// A local or parameter the program wrote.
     ///
     /// The name is sanitized and escaped for C first, so a keyword or a name
@@ -298,6 +304,23 @@ impl CIdent {
     /// ```
     pub fn type_tag(name: &CTypeName) -> Self {
         CIdent(name.as_str().to_owned())
+    }
+}
+
+/// An identifier reads as its spelling in the parts of the emitter that build
+/// no nodes yet.
+impl std::fmt::Display for CIdent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// As [`std::fmt::Display`]: for the parts that still pass spellings on.
+impl std::ops::Deref for CIdent {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.0
     }
 }
 

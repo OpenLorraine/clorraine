@@ -1,18 +1,21 @@
-//! C type surface and symbol naming for the emitter.
+//! The C types of the program's types, and symbol naming for the emitter.
 //!
 //! The mapping is the codegen contract table: fixed-width typedefs, view
-//! structs, contract-table handle types, user aggregates, and the FFI ABI. The
-//! functions here are pure spellings: the program's planned parameter forms are
-//! passed in, so a function type spells each
-//! parameter the way the named-function ABI passes it, and no function
-//! touches the output buffer.
+//! structs, contract-table handle types, user aggregates, and the FFI ABI. A
+//! type is built as tree nodes; the program's planned parameter forms are
+//! passed in, so a function type passes each parameter the way the
+//! named-function ABI does, and no function touches the output.
 
 use std::collections::BTreeMap;
 
 use crate::abi;
 use clc_front::backend::ast::ScalarType;
 use clc_front::backend::ir::{ParameterForm, ParameterForms};
-use clc_front::backend::types::{contains_param, ClosureTy, Ty, TyKind};
+use clc_front::backend::types::{contains_param, type_component, FuncTy, Ty, TyKind};
+
+use super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::ctree::print;
+use super::ctree::ty::{CDeclarator, CType};
 
 pub(super) use clc_front::backend::types::{type_key, view_element};
 
@@ -115,11 +118,11 @@ pub(super) fn is_struct_view(ty: &Ty) -> bool {
 /// expression position obeys the C99-subset contract without a compound
 /// literal. `None` for every other type, which spells its empty state as a
 /// null pointer.
-pub(super) fn zero_view_helper(ty: &Ty) -> Option<String> {
+pub(super) fn zero_view_helper(ty: &Ty) -> Option<CIdent> {
     match &ty.kind {
-        TyKind::Str | TyKind::StaticStr => Some("cl_zero_ClStr".to_owned()),
+        TyKind::Str | TyKind::StaticStr => Some(CIdent::helper(Helper::ZeroText)),
         TyKind::Array { extents, .. } if extents.iter().any(Option::is_none) => {
-            Some(format!("cl_zero_ClSlice_{}", type_key(&view_element(ty))))
+            Some(CIdent::helper(Helper::ZeroSlice(&type_key(&view_element(ty)))))
         }
         _ => None,
     }
@@ -139,180 +142,127 @@ pub(super) fn innermost_is_struct(ty: &Ty) -> bool {
     }
 }
 
-/// The C spelling of a type in a value position.
-pub(super) fn c_type(ty: &Ty, table: Spelling<'_>) -> String {
+/// The C type of a value of type `ty`: of a cast, a `sizeof`, a return or an
+/// array element.
+///
+/// A fixed array stands for its element there, because C has no array values.
+pub(super) fn value_type(ty: &Ty, table: Spelling<'_>) -> CType {
+    let named = |name: CTypeName| CType::name(name);
+    let builtin = |name: &'static str| CType::name(CTypeName::builtin(name));
     match &ty.kind {
-        TyKind::Void => "void".to_owned(),
-        TyKind::Scalar(scalar) => scalar_c_type(*scalar).to_owned(),
-        TyKind::Str | TyKind::StaticStr => "ClStr".to_owned(),
-        TyKind::CString => "char *".to_owned(),
-        // A pointer to a row keeps the row's extents attached to the pointer:
-        // `T (*)[M]` points at a whole `T[M]`, while `T *` points at one `T`.
-        TyKind::Raw(inner) => raw_pointer_type(inner, table),
-        TyKind::Box(_) => "void *".to_owned(),
+        TyKind::Void => builtin("void"),
+        TyKind::Scalar(scalar) => builtin(scalar_c_type(*scalar)),
+        TyKind::Str | TyKind::StaticStr => builtin("ClStr"),
+        TyKind::CString => CType::pointer(builtin("char")),
+        TyKind::Raw(inner) => CType::pointer(pointee_type(inner, table)),
+        TyKind::Box(_) => CType::pointer(builtin("void")),
         TyKind::Handle(name) => handle_type(name),
-        TyKind::Enum(name) => format!("Cl{}", clc_front::backend::types::type_component(name)),
-        TyKind::Struct(name, args) => {
-            if args.is_empty() {
-                format!("Cl{}", clc_front::backend::types::type_component(name))
-            } else {
-                format!("Cl{}", type_key(ty))
-            }
-        }
+        TyKind::Enum(name) => named(CTypeName::nominal(&type_component(name))),
+        TyKind::Struct(name, args) if args.is_empty() => named(CTypeName::nominal(&type_component(name))),
+        TyKind::Struct(..) | TyKind::Param(_) => named(CTypeName::nominal(&type_key(ty))),
         TyKind::Array { element, extents } => {
             if extents.iter().all(Option::is_some) {
-                c_type(element, table)
+                value_type(element, table)
             } else {
-                format!("ClSlice_{}", type_key(&view_element(ty)))
+                named(CTypeName::slice(&type_key(&view_element(ty))))
             }
         }
-        TyKind::Func(signature) => func_pointer_type(signature, table),
-        TyKind::Closure(closure) => closure_type(closure),
-        TyKind::Param(_) => format!("Cl{}", type_key(ty)),
+        TyKind::Func(signature) => CType::pointer(signature_type(signature, table)),
+        TyKind::Closure(closure) => named(CTypeName::closure(closure.id, closure.instance.as_deref())),
         // The null literal's shape carries no C type of its own; it lowers to
         // the generic pointer its null value can inhabit. A non-nullable
         // unknown keeps the integer default.
-        TyKind::Unknown if ty.nullable => "void *".to_owned(),
-        TyKind::Unknown => "i32".to_owned(),
+        TyKind::Unknown if ty.nullable => CType::pointer(builtin("void")),
+        TyKind::Unknown => builtin("i32"),
     }
 }
 
-/// The C spelling of a function-pointer type in a value position.
+/// The type a pointer to `target` points at.
 ///
-/// A `func` value is a C function pointer, so it can be stored in a field and
-/// called through the field. An unnamed `ret (*)(params)` is a complete type
-/// usable in casts and `sizeof`.
-fn func_pointer_type(signature: &clc_front::backend::types::FuncTy, table: Spelling<'_>) -> String {
-    function_declarator(
-        &signature.returns,
-        func_pointer_params(signature, table),
-        "(*)",
-        None,
-        table,
-    )
+/// A pointer to a row keeps the row's extents: `T (*)[M]` points at a whole
+/// `T[M]`, while `T *` points at one `T`.
+fn pointee_type(target: &Ty, table: Spelling<'_>) -> CType {
+    if target.is_fixed_array() {
+        declared_type(target, table)
+    } else {
+        value_type(target, table)
+    }
 }
 
-/// The spelling of a function-pointer declarator that names the pointer.
-fn func_pointer_declarator(signature: &clc_front::backend::types::FuncTy, name: &str, table: Spelling<'_>) -> String {
-    function_declarator(
-        &signature.returns,
-        func_pointer_params(signature, table),
-        &format!("(*{name})"),
-        None,
-        table,
-    )
+/// The C type of a declared object of type `ty`: a local, a field, a parameter
+/// or a global. A fixed array keeps its extents, and the star of a pointer
+/// touches the name.
+pub(super) fn declared_type(ty: &Ty, table: Spelling<'_>) -> CType {
+    match &ty.kind {
+        TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
+            CType::array(value_type(element, table), extents.iter().map(|extent| extent.unwrap_or(0)).collect())
+        }
+        TyKind::Raw(inner) => CType::attached_pointer(pointee_type(inner, table)),
+        TyKind::CString => CType::attached_pointer(CType::name(CTypeName::builtin("char"))),
+        _ => value_type(ty, table),
+    }
 }
 
-/// The parameter declarations of a function pointer, without names.
+/// The function type behind a function-pointer type.
 ///
-/// A function-pointer type lists only each parameter's type, so the same
-/// spelling fits a field, a cast, or a nested return. A parameter the plan
-/// passes by address (a nullable out-slot, a struct lent in place) is the
-/// pointer to the value, exactly as the named-function ABI spells it, and
-/// every other parameter stays by value.
-fn func_pointer_params(signature: &clc_front::backend::types::FuncTy, table: Spelling<'_>) -> Vec<String> {
-    signature
+/// A parameter the plan passes by address (a nullable out-slot, a struct lent
+/// in place) is the pointer to the value, exactly as the named-function ABI
+/// passes it, and every other parameter stays by value.
+fn signature_type(signature: &FuncTy, table: Spelling<'_>) -> CType {
+    let params = signature
         .params
         .iter()
-        .map(|param| {
-            if table.forms.form(&param.ty, param.mode) == ParameterForm::ByPointer {
-                declarator(&Ty::raw(param.ty.clone()), "", table)
-                    .trim()
-                    .to_owned()
-            } else {
-                declarator(&param.ty, "", table).trim().to_owned()
-            }
-        })
-        .collect()
+        .map(|param| CDeclarator::unnamed(parameter_type(&param.ty, table.forms.form(&param.ty, param.mode), table)))
+        .collect();
+    function_type(&signature.returns, params, table)
 }
 
-/// Builds a full C function declarator with the shared ABI rules.
+/// The C type of a parameter of type `ty` passed in the planned `form`.
+pub(super) fn parameter_type(ty: &Ty, form: ParameterForm, table: Spelling<'_>) -> CType {
+    match form {
+        ParameterForm::ByPointer => CType::attached_pointer(pointee_type(ty, table)),
+        _ => declared_type(ty, table),
+    }
+}
+
+/// The type of a C function that returns `returns` by the shared ABI rules.
 ///
-/// `name` is the declared name in place, so a nested declarator can be built
-/// by passing an already-suffixed name: a function returning a function pointer
-/// passes the pointer's own `name(params)` text. `params` are the rendered
-/// parameter declarations and `env` is an optional leading environment
-/// parameter (a capturing lambda's struct pointer). A fixed-array return
-/// appends the hidden `__cl_ret` destination parameter and returns `void`,
-/// exactly as the named-function ABI spells it; a function-typed return nests
-/// the pointer declarator around the name.
-pub(super) fn function_declarator(
-    returns: &Ty,
-    params: Vec<String>,
-    name: &str,
-    env: Option<String>,
-    table: Spelling<'_>,
-) -> String {
-    let mut params = params;
-    if let Some(env) = env {
-        params.insert(0, env);
-    }
+/// C returns no array: a function with a fixed-array result is `void` and
+/// takes the caller's destination as a last parameter, `__cl_ret`.
+pub(super) fn function_type(returns: &Ty, mut params: Vec<CDeclarator>, table: Spelling<'_>) -> CType {
     if returns.is_fixed_array() {
-        params.push(declarator(returns, "__cl_ret", table));
-        return format!("void {name}({})", parameter_list(params));
+        params.push(CDeclarator::named(declared_type(returns, table), CIdent::runtime("__cl_ret")));
+        return CType::function(CType::name(CTypeName::builtin("void")), params);
     }
-    // A function returning a pointer to a row spells the row's extent on the
-    // pointer declarator: `T (*name(...))[M]`. A pointer to a function pointer
-    // needs one more star inside the declarator:
-    // `T (**name(...))(...)`.
-    if points_to_row_or_function(returns) {
-        return declarator(returns, &format!("{name}({})", parameter_list(params)), table);
-    }
-    if let TyKind::Func(signature) = &returns.kind {
-        let pointer = format!("(*{name}({}))", parameter_list(params));
-        return function_declarator(
-            &signature.returns,
-            func_pointer_params(signature, table),
-            &pointer,
-            None,
-            table,
-        );
-    }
-    format!("{} {name}({})", c_type(returns, table), parameter_list(params))
+    CType::function(value_type(returns, table), params)
 }
 
-/// Joins a rendered parameter list, spelling an empty list as `void`.
-fn parameter_list(params: Vec<String>) -> String {
-    if params.is_empty() {
-        "void".to_owned()
-    } else {
-        params.join(", ")
-    }
+/// The text of [`value_type`], for a part of the emitter that builds no nodes.
+pub(super) fn c_type(ty: &Ty, table: Spelling<'_>) -> String {
+    print::ty(&value_type(ty, table), OWNER)
 }
+
+/// The text of a declaration of `name` with type `ty`, for a part of the
+/// emitter that builds no nodes; an empty name gives the unnamed type.
+pub(super) fn declarator(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
+    let ctype = declared_type(ty, table);
+    let declared = if name.is_empty() {
+        CDeclarator::unnamed(ctype)
+    } else {
+        CDeclarator::named(ctype, CIdent::verbatim(name))
+    };
+    print::declarator(&declared, OWNER)
+}
+
+/// What a type is called in the printer's errors.
+const OWNER: &str = "a type";
 
 /// The C type of a handle: its contract ABI type, or an opaque `Cl<Name>`.
-pub(super) fn handle_type(name: &str) -> String {
+fn handle_type(name: &str) -> CType {
     if name == "String" {
-        return "ClString".to_owned();
+        return CType::name(CTypeName::builtin("ClString"));
     }
-    abi::contract_handle(name)
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("Cl{}", clc_front::backend::types::type_component(name)))
-}
-
-/// The C spelling of a pointer-to-array type: `T (*)[M]` for a fixed row.
-///
-/// A row address (`raw T[M]`) needs the extent suffix attached to the pointer,
-/// not to the element type; `T (*)[M]` is a pointer to a whole row, while
-/// `T *` is a pointer to one element. `None` for a non-array type or a slice,
-/// which keeps the ordinary pointer spelling.
-pub(super) fn pointer_to_array_type(row: &Ty, table: Spelling<'_>) -> Option<String> {
-    pointer_to_array_declarator(row, "", table)
-}
-
-/// The C spelling of a pointer-to-array declarator that names the pointer:
-/// `T (*name)[M]` for a fixed row. `None` when the inner type is not a fixed
-/// array.
-///
-/// The row's own declarator is written around the pointer, so a row of
-/// function pointers keeps both inside the element's parentheses:
-/// `ret (*(*name)[M])(params)`.
-pub(super) fn pointer_to_array_declarator(
-    row: &Ty,
-    name: &str,
-    table: Spelling<'_>,
-) -> Option<String> {
-    row.is_fixed_array().then(|| declarator(row, &format!("(*{name})"), table))
+    abi::contract_type(name).unwrap_or_else(|| CType::name(CTypeName::nominal(&type_component(name))))
 }
 
 /// True for a pointer whose targets end in a fixed array or a function.
@@ -325,31 +275,6 @@ pub(super) fn points_to_row_or_function(ty: &Ty) -> bool {
         return false;
     };
     target.is_fixed_array() || matches!(target.kind, TyKind::Func(_)) || points_to_row_or_function(target)
-}
-
-/// The C type of a raw pointer to `inner`.
-///
-/// A pointer to a row keeps the row extent (`T (*)[M]`). A pointer to a
-/// function pointer needs the two indirections inside the declarator
-/// (`T (**)(params)`), not an appended ` *`, which C rejects, and so does a
-/// pointer to either. Every other pointee appends the ordinary pointer star.
-fn raw_pointer_type(inner: &Ty, table: Spelling<'_>) -> String {
-    if points_to_row_or_function(inner) {
-        return declarator(inner, "*", table);
-    }
-    if let Some(array) = pointer_to_array_type(inner, table) {
-        return array;
-    }
-    if let TyKind::Func(signature) = &inner.kind {
-        return function_declarator(
-            &signature.returns,
-            func_pointer_params(signature, table),
-            "(**)",
-            None,
-            table,
-        );
-    }
-    format!("{} *", c_type(inner, table))
 }
 
 /// The C type of a scalar in generated code.
@@ -366,46 +291,6 @@ pub(super) fn scalar_c_type(scalar: ScalarType) -> &'static str {
         ScalarType::Bool => "bool",
         ScalarType::F32 => "float",
         ScalarType::F64 => "double",
-    }
-}
-
-/// A declaration of `name` with type `ty`, handling array suffixes.
-pub(super) fn declarator(ty: &Ty, name: &str, table: Spelling<'_>) -> String {
-    match &ty.kind {
-        TyKind::Array { element, extents } if extents.iter().all(Option::is_some) => {
-            let mut suffix = String::new();
-            for extent in extents {
-                suffix.push_str(&format!("[{}]", extent.unwrap_or(0)));
-            }
-            // A function-pointer element keeps the array inside its own
-            // declarator: the extents follow the name inside the pointer's
-            // parentheses (`ret (*name[N])(params)`), because the element's
-            // own text (`ret (*)(params)`) followed by an extent would declare
-            // a function returning an array. A pointer to a row or to a
-            // function pointer is written around its name the same way
-            // (`T (*name[N])[M]`).
-            if matches!(element.kind, TyKind::Func(_)) || points_to_row_or_function(element) {
-                return declarator(element, &format!("{name}{suffix}"), table);
-            }
-            format!("{} {name}{suffix}", c_type(element, table))
-        }
-        TyKind::Raw(inner) => {
-            // A pointer to a function pointer is a nested declarator: the
-            // element's own `ret (*)(params)` text followed by `*name` would
-            // declare a function returning a pointer, not a pointer to a
-            // function pointer.
-            if let TyKind::Func(signature) = &inner.kind {
-                return func_pointer_declarator(signature, &format!("*{name}"), table);
-            }
-            if points_to_row_or_function(inner) {
-                return declarator(inner, &format!("*{name}"), table);
-            }
-            pointer_to_array_declarator(inner, name, table)
-                .unwrap_or_else(|| format!("{} *{name}", c_type(inner, table)))
-        }
-        TyKind::CString => format!("char *{name}"),
-        TyKind::Func(signature) => func_pointer_declarator(signature, name, table),
-        _ => format!("{} {name}", c_type(ty, table)),
     }
 }
 
@@ -427,40 +312,11 @@ pub(super) fn empty_state(ty: &Ty) -> String {
     }
 }
 
-/// The C struct name of a closure's two-word value.
-///
-/// A closure specialized for an enclosing instance carries the instance key in
-/// its name, so two specializations of one site name different C structs.
-pub(super) fn closure_type(closure: &ClosureTy) -> String {
-    lambda_name(LambdaPart::Callable, closure.id, closure.instance.as_deref())
-}
-
-/// One of the C declarations a lambda site has.
-#[derive(Clone, Copy)]
-pub(super) enum LambdaPart {
-    /// The lifted function.
-    Function,
-    /// The two-word struct of a capturing lambda: function and environment.
-    Callable,
-    /// The struct that holds a capturing lambda's captures.
-    Environment,
-}
-
-/// The C name of one part of the lambda at `site`, emitted for the enclosing
-/// instance `key` or, without one, once for every use.
-///
-/// Every declaration, creation site and call spells its names here, so the
-/// environment a creation site builds is the one the lifted function takes.
-pub(super) fn lambda_name(part: LambdaPart, site: usize, key: Option<&str>) -> String {
-    let family = match part {
-        LambdaPart::Function => "cl_lambda",
-        LambdaPart::Callable => "ClClosure",
-        LambdaPart::Environment => "ClEnv",
-    };
-    match key {
-        Some(key) => format!("{family}_{site}__{key}"),
-        None => format!("{family}_{site}"),
-    }
+/// The first parameter of a capturing lambda's lifted function: a pointer to
+/// the environment that holds the captures.
+pub(super) fn environment_parameter(site: usize, key: Option<&str>) -> CDeclarator {
+    let environment = CType::name(CTypeName::tagged(&CIdent::environment(site, key)));
+    CDeclarator::named(CType::attached_pointer(environment), CIdent::runtime("__env"))
 }
 
 /// The scalar a type denotes, when it is a scalar.

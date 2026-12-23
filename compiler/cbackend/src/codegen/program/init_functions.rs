@@ -1,7 +1,8 @@
 //! Module initializer functions rendered from the front end's IR bodies.
 
-use super::super::types::{declarator, mangle_module};
-use super::super::{sanitize_identifier, Emitter};
+use super::super::ctree::ident::{CIdent, Helper};
+use super::super::types::declarator;
+use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
     /// Writes the `cl_init_<module>` functions in topological order from
@@ -25,8 +26,8 @@ impl<'a> Emitter<'a> {
             self.emit_line_directive(span);
         }
         self.push(&format!(
-            "static void cl_init_{}(void)",
-            mangle_module(module_name)
+            "static void {}(void)",
+            CIdent::helper(Helper::ModuleInit(module_name))
         ));
         self.push("{");
         self.push("}");
@@ -40,8 +41,8 @@ impl<'a> Emitter<'a> {
             self.emit_line_directive(span);
         }
         self.push(&format!(
-            "static void cl_init_{}(void)",
-            mangle_module(module_name)
+            "static void {}(void)",
+            CIdent::helper(Helper::ModuleInit(module_name))
         ));
         self.push("{");
         self.used_names.clear();
@@ -63,11 +64,7 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             let ty = self.substitute(&local.ty);
-            let c_name = self
-                .local_names
-                .get(&local.name)
-                .cloned()
-                .unwrap_or_else(|| sanitize_identifier(&local.name));
+            let c_name = self.local_ident(&local.name);
             let empty = self.empty_state(&ty);
             self.push(&format!("    {} = {};", declarator(&ty, &c_name, self.types), empty));
             self.push(&format!("    if (sizeof({c_name})) {{ }}"));

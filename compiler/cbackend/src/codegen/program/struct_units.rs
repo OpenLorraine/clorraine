@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::super::types::{
-    c_type, pointer_to_array_declarator, Spelling,
+    c_type, declarator, Spelling,
 };
 
 /// The parameter of an array drop helper: a pointer to the array's first
@@ -17,7 +17,7 @@ pub(super) fn decayed_array_parameter(ty: &Ty, name: &str, table: Spelling<'_>) 
     };
     if extents.len() > 1 {
         let row = Ty::array((**element).clone(), extents[1..].to_vec());
-        return pointer_to_array_declarator(&row, name, table).unwrap_or_default();
+        return declarator(&Ty::raw(row), name, table);
     }
     let base = c_type(element, table);
     if base.ends_with('*') {

@@ -140,7 +140,7 @@ impl<'a> Emitter<'a> {
                     || self
                         .local_names
                         .get(local)
-                        .is_some_and(|c_name| c_name == name)
+                        .is_some_and(|c_name| c_name.as_str() == name)
                 {
                     let ty = self.substitute(ty);
                     return matches!(ty.kind, TyKind::Func(_)).then_some(ty);

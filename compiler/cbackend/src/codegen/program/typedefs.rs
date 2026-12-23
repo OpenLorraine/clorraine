@@ -7,7 +7,7 @@ use clc_front::backend::profile::Profile;
 use clc_front::backend::types::Ty;
 
 use super::super::types::{
-    collect_slice_types, declarator, innermost_is_struct, pointer_to_array_declarator, type_key,
+    collect_slice_types, declarator, innermost_is_struct, type_key,
 };
 use super::super::Emitter;
 
@@ -193,8 +193,7 @@ impl<'a> Emitter<'a> {
     /// the element must be complete; a plain pointer element is fine with the
     /// forward declaration.
     pub(super) fn slice_row_needs_definition(&self, element: &Ty) -> bool {
-        pointer_to_array_declarator(element, "ptr", self.types).is_some()
-            && innermost_is_struct(element)
+        element.is_fixed_array() && innermost_is_struct(element)
     }
 
     /// The distinct slice element types the program uses, ordered by key.

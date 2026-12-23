@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 04:31
-> **Progress**: 42/99 tasks (42%)
+> **Last Updated**: 2026-12-23 09:57
+> **Progress**: 43/99 tasks (43%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -223,7 +223,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: One byte-identical step and commit per task; each adds the files it finishes to the converted list
 
 - [x] 4.2.1 The node sink (nested and discarding forms), line nodes for every `#line`, and the bridges — `codegen/{helpers,checks,cleanup,setup}.rs`, `codegen.rs`, `codegen/ctree/*` ✅ (completed: 2026-12-23 04:31)
-- [ ] 4.2.2 Names, symbols and types — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs`
+- [x] 4.2.2 Names, symbols and types — `codegen/{types,names,helpers}.rs`, `codegen.rs`, `compiler/cbackend/src/abi.rs` ✅ (completed: 2026-12-23 09:57)
 - [ ] 4.2.3 Literals, updates, checks, constants — `codegen/{render,updates,checks}.rs`, `codegen/expr/constants.rs`
 - [ ] 4.2.4 Places and values — `codegen/expr.rs`
 - [ ] 4.2.5 Operators and store views — `codegen/expr/operators.rs`, `codegen/function/views.rs`

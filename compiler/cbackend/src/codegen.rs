@@ -19,6 +19,7 @@ use clc_front::backend::{Lowered, Ownership, Reports, Sources};
 use clc_front::backend::types::Ty;
 
 use cleanup::Action;
+use ctree::ident::CIdent;
 use ctree::sink::Sink;
 use types::Spelling;
 
@@ -110,7 +111,7 @@ pub(super) struct Emitter<'a> {
     ///
     /// Assigned once before emission, in monomorphization order, so every
     /// prototype, definition, call, and reference spells an instance alike.
-    instance_symbols: BTreeMap<(String, String), String>,
+    instance_symbols: BTreeMap<(String, String), CIdent>,
     /// The values of [`Self::instance_symbols`], for the exact-set checks.
     instance_symbol_set: BTreeSet<String>,
     /// The module of the body currently being emitted, for call resolution.
@@ -165,7 +166,7 @@ pub(super) struct Emitter<'a> {
     /// True while emitting a front-end lowered module initializer function.
     pub(super) module_initializer: bool,
     /// C name assigned to each source local or parameter of the open function.
-    pub(super) local_names: BTreeMap<String, String>,
+    pub(super) local_names: BTreeMap<String, CIdent>,
     /// Constant-array data templates handed out so far.
     ///
     /// An eligible constant scalar array emits one block-scope
@@ -287,7 +288,7 @@ pub(super) struct Emitter<'a> {
 #[derive(Clone)]
 pub(super) struct TakeCapture {
     /// The boolean local that records whether an aliasing take ran.
-    pub(super) flag: String,
+    pub(super) flag: CIdent,
     /// The destination address the take may have consumed.
     ///
     /// The value is a C address expression, not an lvalue: a fixed-array
@@ -299,9 +300,9 @@ pub(super) struct TakeCapture {
     /// The saved copy's byte count, which is also the destination's extent.
     pub(super) save_bytes: String,
     /// The first byte of the save that the take consumed.
-    pub(super) offset: String,
+    pub(super) offset: CIdent,
     /// The number of bytes the take consumed.
-    pub(super) length: String,
+    pub(super) length: CIdent,
 }
 
 /// Emits the whole translation unit for a successful compilation.

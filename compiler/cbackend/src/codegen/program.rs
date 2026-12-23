@@ -16,8 +16,7 @@ use clc_front::backend::types::{Ty, TyKind};
 use super::types::{
     c_type, declarator, type_key,
 };
-use super::drop::box_alloc_symbol;
-use super::names::hook_wrapper_symbol;
+use super::ctree::ident::{CIdent, Helper};
 use super::Emitter;
 use struct_units::decayed_array_parameter;
 
@@ -66,7 +65,7 @@ impl<'a> Emitter<'a> {
         // box helper, the struct helper of its element, and the box helper
         // that struct holds) are valid in any order.
         for key in elements.keys() {
-            self.push(&format!("static inline void *{}(void);", box_alloc_symbol(key)));
+            self.push(&format!("static inline void *{}(void);", CIdent::helper(Helper::BoxAlloc(key))));
             self.push(&format!("static inline void cl_box_drop__{key}(void *__cl_box);"));
         }
         for (key, recipe) in &struct_helpers {
@@ -81,7 +80,7 @@ impl<'a> Emitter<'a> {
         for (key, (element, element_recipe)) in &elements {
             let pointer = c_type(&Ty::raw(element.clone()), self.types);
             let element_c = declarator(element, "", self.types).trim().to_owned();
-            self.push(&format!("static inline void *{}(void)", box_alloc_symbol(key)));
+            self.push(&format!("static inline void *{}(void)", CIdent::helper(Helper::BoxAlloc(key))));
             self.push("{");
             self.push(&format!("    return cl_box_alloc(sizeof({element_c}));"));
             self.push("}");
@@ -115,7 +114,7 @@ impl<'a> Emitter<'a> {
             self.push(&format!("static inline int cl_drop_arr__{key}({parameter})"));
             self.push("{");
             let outer = std::mem::replace(&mut self.used_names, BTreeSet::from(["__cl_p".to_owned()]));
-            let indices: Vec<String> = extents.iter().map(|_| self.unique_local("__cl_i")).collect();
+            let indices: Vec<CIdent> = extents.iter().map(|_| self.unique_local("__cl_i")).collect();
             for (level, (index, extent)) in indices.iter().zip(extents).enumerate() {
                 let indent = "    ".repeat(level + 1);
                 self.push(&format!("{indent}usize {index} = 0;"));
@@ -145,7 +144,7 @@ impl<'a> Emitter<'a> {
         let mut symbols: BTreeSet<String> = BTreeSet::new();
         for element in self.ownership.boxes() {
             let key = type_key(element);
-            symbols.insert(box_alloc_symbol(&key));
+            symbols.insert(CIdent::helper(Helper::BoxAlloc(&key)).as_str().to_owned());
             symbols.insert(format!("cl_box_drop__{key}"));
         }
         for unit in self.struct_units() {
@@ -162,7 +161,7 @@ impl<'a> Emitter<'a> {
             symbols.insert(format!("cl_zero_ClSlice_{key}"));
         }
         for emission in self.lifted_emissions() {
-            symbols.insert(emission.symbol());
+            symbols.insert(emission.symbol().as_str().to_owned());
         }
         let wrappers = self.hooks();
         if !wrappers.is_empty() {
@@ -170,9 +169,9 @@ impl<'a> Emitter<'a> {
                 symbols.insert(name.to_owned());
             }
             for wrapper in wrappers {
-                symbols.insert(hook_wrapper_symbol(wrapper));
+                symbols.insert(CIdent::hook_wrapper(wrapper.id).as_str().to_owned());
                 for callback in &wrapper.callbacks {
-                    symbols.insert(self.hook_trampoline_symbol(callback));
+                    symbols.insert(self.hook_trampoline_symbol(callback).as_str().to_owned());
                 }
             }
         }

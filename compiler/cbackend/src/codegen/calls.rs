@@ -157,7 +157,7 @@ impl Emitter<'_> {
                 // and the tables are unchanged.
                 let text = if ffi_abi || (func_ty.is_none() && !user_call) {
                     match expected {                        Some(expected)
-                            if crate::abi::ffi_type_with(expected, None) == "APTR"
+                            if crate::abi::ffi_type(expected) == "APTR"
                                 && self.argument_crosses_as_view(arg, expected) =>
                         {
                             format!("(APTR)({text}).ptr")

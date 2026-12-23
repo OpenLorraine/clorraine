@@ -9,6 +9,7 @@ use clc_front::backend::span::Span;
 use clc_front::backend::{Lowered, Reports};
 use clc_front::backend::types::Ty;
 
+use super::ctree::ident::{CIdent, Helper};
 use super::ctree::item::CItem;
 use super::ctree::sink::Sink;
 use super::ctree::stmt::LineNode;
@@ -19,7 +20,7 @@ use super::names::{
     is_header_declaration, is_header_macro, is_reserved_word,
     mismatches_builtin,
 };
-use super::types::{mangle_module, Spelling};
+use super::types::Spelling;
 use super::types;
 
 /// What the runtime's text is called in the printer's errors.
@@ -133,7 +134,7 @@ impl<'a> Emitter<'a> {
         let globals = self.declarations.globals.keys().map(|id| (&id.module, &id.name));
         self.user_symbols = functions
             .chain(globals)
-            .map(|(module, name)| format!("cl_{}_{name}", mangle_module(module)))
+            .map(|(module, name)| CIdent::user_symbol(module, name, |_| false, |_| false).as_str().to_owned())
             .collect();
         self.collect_reserved_symbols();
         self.collect_generated_symbols();
@@ -232,7 +233,7 @@ impl<'a> Emitter<'a> {
         self.declarations
             .modules
             .iter()
-            .any(|module| symbol == format!("cl_init_{}", mangle_module(&module.name)))
+            .any(|module| symbol == CIdent::helper(Helper::ModuleInit(&module.name)).as_str())
     }
 
     /// Records the C names the runtime and generated helpers define.
@@ -249,7 +250,7 @@ impl<'a> Emitter<'a> {
         ));
         for module in &self.declarations.modules {
             self.reserved_symbols
-                .insert(format!("cl_init_{}", mangle_module(&module.name)));
+                .insert(CIdent::helper(Helper::ModuleInit(&module.name)).as_str().to_owned());
         }
         for (decl, library) in self.ffi_functions() {
             if library {
@@ -269,24 +270,20 @@ impl<'a> Emitter<'a> {
     /// order is the ownership stage's discovery order, so the result is
     /// stable for a given program.
     pub(super) fn assign_instance_symbols(&mut self) {
-        let mut assigned: BTreeMap<(String, String), String> = BTreeMap::new();
+        let mut assigned: BTreeMap<(String, String), CIdent> = BTreeMap::new();
         let mut taken: BTreeSet<String> = BTreeSet::new();
         for (_, name, key) in self.instance_bodies() {
             let id = (name.to_owned(), key.to_owned());
             if assigned.contains_key(&id) {
                 continue;
             }
-            let base = format!("cl_{}__{}", id.0, id.1);
-            let symbol = if self.is_generated_spelling(&base) || taken.contains(&base) {
-                let mut candidate = format!("{base}__user");
-                while self.is_taken_symbol(&candidate) || taken.contains(&candidate) {
-                    candidate.push('_');
-                }
-                candidate
-            } else {
-                base
-            };
-            taken.insert(symbol.clone());
+            let symbol = CIdent::instance_symbol(
+                name,
+                key,
+                |base| self.is_generated_spelling(base) || taken.contains(base),
+                |candidate| self.is_taken_symbol(candidate) || taken.contains(candidate),
+            );
+            taken.insert(symbol.as_str().to_owned());
             assigned.insert(id, symbol);
         }
         self.instance_symbol_set = taken;
@@ -307,11 +304,11 @@ impl<'a> Emitter<'a> {
     /// Every prototype, definition, call, and reference reads the map built
     /// before emission, so they agree; an instance the map does not hold keeps
     /// the ordinary spelling.
-    pub(crate) fn instance_symbol(&self, function: &str, key: &str) -> String {
+    pub(crate) fn instance_symbol(&self, function: &str, key: &str) -> CIdent {
         self.instance_symbols
             .get(&(function.to_owned(), key.to_owned()))
             .cloned()
-            .unwrap_or_else(|| format!("cl_{function}__{key}"))
+            .unwrap_or_else(|| CIdent::instance_symbol(function, key, |_| false, |_| false))
     }
 
     /// True when a spelling belongs to the runtime, a fixed prelude helper, an

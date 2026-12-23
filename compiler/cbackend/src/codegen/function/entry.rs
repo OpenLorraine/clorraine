@@ -5,8 +5,11 @@ use std::collections::BTreeSet;
 use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm};
 use clc_front::backend::types::{Ty, TyKind};
 
-use super::super::types::{declarator, function_declarator, lambda_name, LambdaPart};
-use super::super::{sanitize_identifier, Emitter};
+use super::super::ctree::ident::CIdent;
+use super::super::ctree::print;
+use super::super::ctree::ty::CDeclarator;
+use super::super::types::{declarator, declared_type, environment_parameter, function_type};
+use super::super::Emitter;
 use super::super::plan::releases_place;
 use super::unread::unread_locals;
 impl<'a> Emitter<'a> {
@@ -62,7 +65,7 @@ impl<'a> Emitter<'a> {
             function.params.iter().map(|param| param.name.as_str()),
         );
         for ((param, form), c_name) in function.params.iter().zip(plan.parameter_forms()).zip(param_names) {
-            self.used_names.insert(c_name.clone());
+            self.used_names.insert(c_name.as_str().to_owned());
             self.local_names.insert(param.name.clone(), c_name);
             if *form == ParameterForm::ByPointer {
                 self.pointer_params.insert(param.name.clone());
@@ -159,7 +162,7 @@ impl<'a> Emitter<'a> {
             function.params.iter().map(|param| param.name.as_str()),
         );
         for (param, c_name) in function.params.iter().zip(param_names) {
-            self.used_names.insert(c_name.clone());
+            self.used_names.insert(c_name.as_str().to_owned());
             self.local_names.insert(param.name.clone(), c_name);
         }
         self.name_locals(function);
@@ -170,7 +173,7 @@ impl<'a> Emitter<'a> {
             self.result_var = Some("__cl_ret".to_owned());
         }
 
-        let symbol = lambda_name(LambdaPart::Function, site, body.key());
+        let symbol = CIdent::lambda(site, body.key());
         let signature = self.lifted_signature(body, site, capturing, &symbol);
         // The lifted function carries its lambda's span: the ownership stage
         // numbers a capture-less lambda's site on its own, so the site number
@@ -233,22 +236,21 @@ impl<'a> Emitter<'a> {
         body: &ConcreteBody,
         site: usize,
         capturing: bool,
-        symbol: &str,
+        symbol: &CIdent,
     ) -> String {
         let function = &self.ownership.functions()[body.function()];
         let param_names = self.unique_param_names(
             function.temps.len(),
             function.params.iter().map(|param| param.name.as_str()),
         );
-        let params: Vec<String> = body
+        let env = capturing.then(|| environment_parameter(site, body.key()));
+        let params = body
             .param_types()
             .iter()
             .zip(param_names)
-            .map(|(ty, c_name)| declarator(ty, &c_name, self.types))
-            .collect();
-        let env = capturing.then(|| format!("struct {} *__env", lambda_name(LambdaPart::Environment, site, body.key())));
-        let signature = function_declarator(body.return_type(), params, symbol, env, self.types);
-        format!("static {signature}")
+            .map(|(ty, c_name)| CDeclarator::named(declared_type(ty, self.types), c_name));
+        let signature = function_type(body.return_type(), env.into_iter().chain(params).collect(), self.types);
+        format!("static {}", print::declarator(&CDeclarator::named(signature, symbol.clone()), symbol))
     }
 
     /// The declared type of one compiler temporary.
@@ -284,11 +286,7 @@ impl<'a> Emitter<'a> {
             if !written.insert(local.name.clone()) {
                 continue;
             }
-            let c_name = self
-                .local_names
-                .get(&local.name)
-                .cloned()
-                .unwrap_or_else(|| sanitize_identifier(&local.name));
+            let c_name = self.local_ident(&local.name);
             let empty = self.empty_state(ty);
             self.push(&format!("    {} = {};", declarator(ty, &c_name, self.types), empty));
             // A local the emitted code never reads would otherwise fail
@@ -351,11 +349,7 @@ impl<'a> Emitter<'a> {
         // avoids `-Wsizeof-array-argument` for an array parameter. A used
         // parameter is unaffected by the extra statement.
         for param in &function.params {
-            let c_name = self
-                .local_names
-                .get(&param.name)
-                .cloned()
-                .unwrap_or_else(|| sanitize_identifier(&param.name));
+            let c_name = self.local_ident(&param.name);
             self.push(&format!("    if (sizeof(&{c_name})) {{ }}"));
         }
     }

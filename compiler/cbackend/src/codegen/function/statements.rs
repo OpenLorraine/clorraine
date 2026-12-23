@@ -115,7 +115,7 @@ impl<'a> Emitter<'a> {
                             )
                         });
                         let local_taken: BTreeSet<String> =
-                            self.local_names.values().cloned().collect();
+                            self.local_names.values().map(|name| name.as_str().to_owned()).collect();
                         if !runtime_indexed {
                             if let Some(name) = self.emit_constant_array_template_data(
                                 &ty,

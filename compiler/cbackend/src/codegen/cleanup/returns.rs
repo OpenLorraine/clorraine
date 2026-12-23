@@ -608,11 +608,11 @@ impl<'a> Emitter<'a> {
             // view typedefs; the C99-subset contract forbids a compound literal.
             TyKind::Str | TyKind::StaticStr => format!(
                 "{}()",
-                super::super::types::zero_view_helper(&ret).unwrap_or_else(|| "0".to_owned())
+                super::super::types::zero_view_helper(&ret).as_deref().unwrap_or("0")
             ),
             TyKind::Array { extents, .. } if extents.iter().any(Option::is_none) => format!(
                 "{}()",
-                super::super::types::zero_view_helper(&ret).unwrap_or_else(|| "0".to_owned())
+                super::super::types::zero_view_helper(&ret).as_deref().unwrap_or("0")
             ),
             // An owned struct returns its zero value through the helper
             // emitted with its definition; the C99-subset contract forbids a

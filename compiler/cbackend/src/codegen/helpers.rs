@@ -8,9 +8,12 @@ use clc_front::backend::span::{FileId, Span};
 use clc_front::backend::types::{Ty, TyKind};
 
 use super::Emitter;
+use super::ctree::ident::CIdent;
+use super::ctree::print;
 use super::ctree::stmt::{Line, LineNode};
-use super::names::{first_free_spelling, sanitize_identifier, source_c_name, substitute_in};
-use super::types::{declarator, function_declarator, mangle_module, type_key};
+use super::ctree::ty::CDeclarator;
+use super::names::substitute_in;
+use super::types::{function_type, parameter_type, type_key};
 use super::types;
 
 impl<'a> Emitter<'a> {
@@ -156,12 +159,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// The mangled symbol of a module-level binding.
-    pub(crate) fn global_symbol(&self, id: &ir::GlobalId) -> String {
+    pub(crate) fn global_symbol(&self, id: &ir::GlobalId) -> CIdent {
         self.user_symbol(&id.module, &id.name)
     }
 
     /// The mangled symbol of a user function.
-    pub(crate) fn function_symbol(&self, id: &ir::FunctionId) -> String {
+    pub(crate) fn function_symbol(&self, id: &ir::FunctionId) -> CIdent {
         self.user_symbol(&id.module, &id.name)
     }
 
@@ -172,16 +175,13 @@ impl<'a> Emitter<'a> {
     /// `__user` suffix; the suffix grows until it also misses every other user
     /// declaration, so two renamed symbols cannot meet. The result is stable
     /// for a given program and does not change any non-colliding spelling.
-    pub(super) fn user_symbol(&self, module: &str, name: &str) -> String {
-        let base = format!("cl_{}_{}", mangle_module(module), name);
-        if !self.is_reserved_symbol(&base) {
-            return base;
-        }
-        let mut candidate = format!("{base}__user");
-        while self.is_taken_symbol(&candidate) {
-            candidate.push('_');
-        }
-        candidate
+    pub(super) fn user_symbol(&self, module: &str, name: &str) -> CIdent {
+        CIdent::user_symbol(module, name, |base| self.is_reserved_symbol(base), |candidate| self.is_taken_symbol(candidate))
+    }
+
+    /// The C name of a local or parameter of the open function.
+    pub(crate) fn local_ident(&self, name: &str) -> CIdent {
+        self.local_names.get(name).cloned().unwrap_or_else(|| CIdent::generated(name, |_| false))
     }
 
     /// Picks a unique C name for a local the compiler generates.
@@ -189,11 +189,10 @@ impl<'a> Emitter<'a> {
     /// A generated spelling (`__cl_save`, a generated owner `__cl_owned0`) is
     /// fixed by the emitter and never escaped; it only takes a `_<n>` suffix
     /// when the function already uses it.
-    pub(crate) fn unique_local(&mut self, name: &str) -> String {
-        let base = sanitize_identifier(name);
-        let candidate = first_free_spelling(base, |candidate| self.used_names.contains(candidate), false);
-        self.used_names.insert(candidate.clone());
-        candidate
+    pub(crate) fn unique_local(&mut self, name: &str) -> CIdent {
+        let local = CIdent::generated(name, |candidate| self.used_names.contains(candidate));
+        self.used_names.insert(local.as_str().to_owned());
+        local
     }
 
     /// Picks a unique C name for a local the program declared.
@@ -202,11 +201,10 @@ impl<'a> Emitter<'a> {
     /// would read differently gets its stable suffix; a shadowing or duplicate
     /// spelling then takes the counter, which steps over keywords and listed
     /// names as well as the function's used names.
-    pub(crate) fn unique_source_local(&mut self, name: &str) -> String {
-        let base = source_c_name(name);
-        let candidate = first_free_spelling(base, |candidate| self.used_names.contains(candidate), true);
-        self.used_names.insert(candidate.clone());
-        candidate
+    pub(crate) fn unique_source_local(&mut self, name: &str) -> CIdent {
+        let local = CIdent::source_local(name, |candidate| self.used_names.contains(candidate));
+        self.used_names.insert(local.as_str().to_owned());
+        local
     }
 
     /// Reserves the C names the emitter generates for a function body.
@@ -216,11 +214,7 @@ impl<'a> Emitter<'a> {
     /// source binding that shares one de-duplicates instead of colliding with
     /// it.
     pub(crate) fn seed_generated_names(&mut self, temps: usize) {
-        self.used_names.insert("__env".to_owned());
-        self.used_names.insert("__cl_ret".to_owned());
-        for index in 0..temps {
-            self.used_names.insert(format!("__cl_tmp{index}"));
-        }
+        self.used_names.extend(generated_names(temps));
     }
 
     /// The signature of a non-generic function.
@@ -253,28 +247,20 @@ impl<'a> Emitter<'a> {
         decl: &ir::FunctionDecl,
         subst: &BTreeMap<String, Ty>,
         forms: Option<&[ParameterForm]>,
-        symbol: &str,
+        symbol: &CIdent,
     ) -> String {
         let storage = if decl.exported { "" } else { "static " };
         let ret = substitute_in(&decl.returns, subst);
-        let mut params: Vec<String> = Vec::new();
-        let c_names = self.param_c_names(decl);
-        for (index, param) in decl.params.iter().enumerate() {
+        let mut params: Vec<CDeclarator> = Vec::new();
+        for (index, (param, c_name)) in decl.params.iter().zip(self.param_c_names(decl)).enumerate() {
             let ty = substitute_in(&param.ty, subst);
-            let c_name = &c_names[index];
             let form = forms
                 .and_then(|forms| forms.get(index).copied())
                 .unwrap_or_else(|| self.types.forms.form(&ty, param.mode));
-            if form == ParameterForm::ByPointer {
-                params.push(declarator(&Ty::raw(ty), c_name, self.types));
-            } else {
-                params.push(declarator(&ty, c_name, self.types));
-            }
+            params.push(CDeclarator::named(parameter_type(&ty, form, self.types), c_name));
         }
-        // The shared declarator adds the hidden destination for a by-value
-        // fixed-array return and nests a func-typed return in place.
-        let signature = function_declarator(&ret, params, symbol, None, self.types);
-        format!("{storage}{signature}")
+        let signature = CDeclarator::named(function_type(&ret, params, self.types), symbol.clone());
+        format!("{storage}{}", print::declarator(&signature, symbol))
     }
 
     /// The C names of a declaration's parameters, in order.
@@ -285,7 +271,7 @@ impl<'a> Emitter<'a> {
     /// is found by its declaration: its parameter list is the declaration's in
     /// order, and masking never changes the count. A declaration without an
     /// emitted body keeps its written names.
-    pub(super) fn param_c_names(&self, decl: &ir::FunctionDecl) -> Vec<String> {
+    pub(super) fn param_c_names(&self, decl: &ir::FunctionDecl) -> Vec<CIdent> {
         let ir_function = self
             .body_graphs
             .get(&decl.id)
@@ -314,25 +300,20 @@ impl<'a> Emitter<'a> {
         &self,
         temps: usize,
         names: impl Iterator<Item = &'n str>,
-    ) -> Vec<String> {
-        let mut used: BTreeSet<String> = BTreeSet::new();
+    ) -> Vec<CIdent> {
         // The generated spellings are fixed strings in the emitted C — the
         // closure environment, the hoisted result, and the temporaries — so
         // they are reserved first: a parameter that shares one de-duplicates
         // instead of colliding with it. The reservation is part of this one
         // pure pass, so the signature and the body agree by construction.
-        used.insert("__env".to_owned());
-        used.insert("__cl_ret".to_owned());
-        for index in 0..temps {
-            used.insert(format!("__cl_tmp{index}"));
-        }
-        let mut resolved: Vec<String> = Vec::new();
-        for name in names {
-            let candidate = first_free_spelling(source_c_name(name), |candidate| used.contains(candidate), true);
-            used.insert(candidate.clone());
-            resolved.push(candidate);
-        }
-        resolved
+        let mut used: BTreeSet<String> = generated_names(temps).collect();
+        names
+            .map(|name| {
+                let local = CIdent::source_local(name, |candidate| used.contains(candidate));
+                used.insert(local.as_str().to_owned());
+                local
+            })
+            .collect()
     }
 
     /// What the called name `name` may stand for in the module being written.
@@ -385,4 +366,13 @@ impl<'a> Emitter<'a> {
         let keys: Vec<String> = args.iter().map(type_key).collect();
         keys.join("_")
     }
+}
+
+/// The C names every function body reserves for the emitter: the closure
+/// environment, the hoisted result and the temporaries.
+fn generated_names(temps: usize) -> impl Iterator<Item = String> {
+    [CIdent::runtime("__env"), CIdent::runtime("__cl_ret")]
+        .into_iter()
+        .chain((0..temps).map(CIdent::temp))
+        .map(|name| name.as_str().to_owned())
 }

@@ -6,9 +6,11 @@ use clc_front::backend::ir::{self, BodyPlan, CaptureKind};
 use clc_front::backend::types::{substitute_instance, Ty, TyKind};
 
 use super::super::types::{
-    c_type, declarator, function_declarator, lambda_name, scalar_of, type_key, LambdaPart,
+    c_type, declarator, declared_type, environment_parameter, function_type, scalar_of, type_key,
 };
-use super::super::names::hook_wrapper_symbol;
+use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::print;
+use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::Emitter;
 
 use super::struct_units::{StructUnit, collect_value_deps, order_struct_units};
@@ -46,8 +48,9 @@ impl<'a> Emitter<'a> {
                 .map(|(subst, _)| subst.clone())
                 .unwrap_or_default();
             let key = instance.as_ref().map(|(_, key)| key.as_str());
-            let env_name = lambda_name(LambdaPart::Environment, site, key);
-            let closure_name = lambda_name(LambdaPart::Callable, site, key);
+            let env_name = CIdent::environment(site, key);
+            let closure_name = CTypeName::closure(site, key);
+            let closure_name = closure_name.as_str();
             self.push(&format!("struct {env_name} {{"));
             for capture in &info.captures {
                 let field = &capture.name;
@@ -64,23 +67,14 @@ impl<'a> Emitter<'a> {
             // builder, so the environment prefix, a by-value fixed-array
             // return's hidden destination, and a nested func-typed return all
             // spell the same way on both sides.
-            let params: Vec<String> = info
+            let params = info
                 .params
                 .iter()
-                .map(|ty| {
-                    declarator(&super::super::substitute_in(ty, &subst), "", self.types)
-                        .trim()
-                        .to_owned()
-                })
-                .collect();
+                .map(|ty| CDeclarator::unnamed(declared_type(&super::super::substitute_in(ty, &subst), self.types)));
+            let params = std::iter::once(environment_parameter(site, key)).chain(params).collect();
             let returns = super::super::substitute_in(&info.returns, &subst);
-            let field = function_declarator(
-                &returns,
-                params,
-                "(*fn)",
-                Some(format!("struct {env_name} *__env")),
-                self.types,
-            );
+            let pointer = CType::attached_pointer(function_type(&returns, params, self.types));
+            let field = print::declarator(&CDeclarator::named(pointer, CIdent::member("fn")), closure_name);
             self.push(&format!("typedef struct {closure_name} {{"));
             self.push(&format!("    {field};"));
             self.push(&format!("    struct {env_name} *env;"));
@@ -293,7 +287,7 @@ impl<'a> Emitter<'a> {
             let signature = self.ffi_function_declarator(
                 &wrapper.returns,
                 self.hook_wrapper_params(wrapper),
-                &hook_wrapper_symbol(wrapper),
+                &CIdent::hook_wrapper(wrapper.id),
             );
             lines.push(format!("static {signature};"));
         }
@@ -332,16 +326,9 @@ impl<'a> Emitter<'a> {
         if let TyKind::Func(signature) = &ty.kind {
             return self.ffi_function_pointer_type(signature);
         }
-        let backing = match &ty.kind {
-            TyKind::Enum(name) => self
-                .declarations
-                .enums
-                .get(name)
-                .and_then(|decl| decl.abi_backing.as_ref())
-                .and_then(scalar_of),
-            _ => None,
-        };
-        crate::abi::ffi_type_with(&ty, backing)
+        crate::abi::ffi_type_with(&ty, &|name| {
+            self.declarations.enums.get(name).and_then(|decl| decl.abi_backing.as_ref()).and_then(scalar_of)
+        })
     }
 
     /// The unnamed C function-pointer type of an `ffi` callback signature.

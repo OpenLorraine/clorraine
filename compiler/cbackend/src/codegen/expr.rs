@@ -13,7 +13,7 @@ use clc_front::backend::types::{Ty, TyKind};
 
 use super::render::{element_type, escape_c_string, float_literal, index_text};
 use super::types::{c_type, declarator, points_to_row_or_function, type_key};
-use super::drop::box_alloc_symbol;
+use super::ctree::ident::{CIdent, Helper};
 use super::Emitter;
 
 mod calls;
@@ -256,7 +256,7 @@ impl<'a> Emitter<'a> {
                 let box_callee = self
                     .body_plan
                     .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_element(site)))
-                    .map(|element| box_alloc_symbol(&type_key(element)));
+                    .map(|element| CIdent::helper(Helper::BoxAlloc(&type_key(element))));
                 let callee = box_callee.as_deref().unwrap_or(callee);
                 self.call_with_form(
                     self.call_form(value),
@@ -436,17 +436,9 @@ impl<'a> Emitter<'a> {
     /// The C spelling of a place's root.
     fn place_base(&self, base: &PlaceBase) -> String {
         match base {
-            PlaceBase::Local(name) => self
-                .local_names
-                .get(name)
-                .cloned()
-                .unwrap_or_else(|| super::sanitize_identifier(name)),
+            PlaceBase::Local(name) => self.local_ident(name).as_str().to_owned(),
             PlaceBase::Param(name) => {
-                let c_name = self
-                    .local_names
-                    .get(name)
-                    .cloned()
-                    .unwrap_or_else(|| super::sanitize_identifier(name));
+                let c_name = self.local_ident(name).as_str().to_owned();
                 if self.pointer_params.contains(name) {
                     // A writable lend of a non-duplicable struct is a C
                     // pointer, so a member access dereferences first.
@@ -455,7 +447,7 @@ impl<'a> Emitter<'a> {
                     c_name
                 }
             }
-            PlaceBase::Global(id) => self.global_symbol(id),
+            PlaceBase::Global(id) => self.global_symbol(id).as_str().to_owned(),
             PlaceBase::Temp(id) => format!("__cl_tmp{id}"),
             // A capture is reached through the lifted function's environment
             // parameter, which is always named `__env`. A pointer field is

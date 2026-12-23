@@ -5,7 +5,8 @@ use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::render::escape_c_string;
 use super::super::names::called_hook;
-use super::super::types::{c_type, lambda_name, type_key, LambdaPart};
+use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::types::{c_type, type_key};
 use super::super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -163,14 +164,11 @@ impl<'a> Emitter<'a> {
         let spelled = self
             .local_names
             .get(callee)
-            .cloned()
-            .or_else(|| {
-                self.called_ffi(callee)
-                    .map(|decl| decl.id.name.clone())
-            })
-            .unwrap_or_else(|| match callee {
-                "panic" if receiver.is_none() => "cl_panic".to_owned(),
-                _ => callee.to_owned(),
+            .map(CIdent::as_str)
+            .or_else(|| self.called_ffi(callee).map(|decl| decl.id.name.as_str()))
+            .unwrap_or(match callee {
+                "panic" if receiver.is_none() => "cl_panic",
+                _ => callee,
             });
         format!("{spelled}({argument_list})")
     }
@@ -242,12 +240,7 @@ impl<'a> Emitter<'a> {
             );
         for (name, ty) in declared {
             if name == callee && matches!(self.substitute(ty).kind, TyKind::Func(_)) {
-                return Some(
-                    self.local_names
-                        .get(name)
-                        .cloned()
-                        .unwrap_or_else(|| name.clone()),
-                );
+                return Some(self.local_names.get(name).map_or(name.as_str(), CIdent::as_str).to_owned());
             }
         }
         if let Some(site) = function.lambda_site {
@@ -272,7 +265,7 @@ impl<'a> Emitter<'a> {
         // a qualified or imported spelling names the exact binding, and a
         // bare name is taken only when the current module declares it or a
         // single module does.
-        self.callee(callee).global.as_ref().map(|id| self.global_symbol(id))
+        self.callee(callee).global.as_ref().map(|id| self.global_symbol(id).as_str().to_owned())
     }
 
     /// Renders a lambda value.
@@ -284,12 +277,12 @@ impl<'a> Emitter<'a> {
     /// in a generic body names the active instance's specialization.
     pub(super) fn closure_value(&self, value: &Value, captures: &[Value]) -> String {
         let lambda = self.closure_lambda(value);
-        let name = |part| lambda_name(part, lambda.site, lambda.instance.as_deref());
-        let symbol = name(LambdaPart::Function);
+        let symbol = CIdent::lambda(lambda.site, lambda.instance.as_deref());
         if captures.is_empty() {
-            return symbol;
+            return symbol.as_str().to_owned();
         }
-        let closure_type = name(LambdaPart::Callable);
+        let closure_type = CTypeName::closure(lambda.site, lambda.instance.as_deref());
+        let closure_type = closure_type.as_str();
         let environment = self.environment_literal(&lambda, captures);
         format!("(({closure_type}){{ {symbol}, &({environment}) }})")
     }
@@ -353,7 +346,7 @@ impl<'a> Emitter<'a> {
         if matches!(form, Some(CallForm::ClosureLiteral)) {
             if let ValueKind::Call { args: captures, .. } = &callable.kind {
                 let lambda = self.closure_lambda(callable);
-                let symbol = lambda_name(LambdaPart::Function, lambda.site, lambda.instance.as_deref());
+                let symbol = CIdent::lambda(lambda.site, lambda.instance.as_deref());
                 if captures.is_empty() {
                     return format!("{symbol}({argument_list})");
                 }
@@ -391,7 +384,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|capture| self.capture_initializer(capture))
             .collect();
-        let environment_type = lambda_name(LambdaPart::Environment, lambda.site, lambda.instance.as_deref());
+        let environment_type = CIdent::environment(lambda.site, lambda.instance.as_deref());
         format!("((struct {environment_type}){{ {} }})", fields.join(", "))
     }
 
