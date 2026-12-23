@@ -227,3 +227,23 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Older defects found by it:** #380 (a silent wrong value in release builds: a null `static str?` field in a struct literal), #381 (a panic), #382, #383; #362 and #374 extended. #380 is fixed (AR-53): the expression form of a literal wrote a field as a bare value, and the field-by-field form typed the store by the value and did not build; both now store a view field by its declared type.
 - **All suites at the first fix** (`cargo test --workspace --no-fail-fast`, 6,493 tests): red were the six cases of RV-451 and `should_accept_a_thousand_term_plus_chain`, which reached its 10 s limit under a load of 16 on 4 cores. That program takes the same CPU time on the baseline (3.08 s in a debug build, 0.35 s in a release build).
 - **Memory audit at `9fa36557` and of the fixed rules:** no regression of memory safety. 1,936 programs that let views escape, 93 of module initializers and 856 ownership shapes under AddressSanitizer; 10,854 programs compared with the phase base, 6,798 accepted by both, none with different C. Of 4,751 programs the reviewed compiler rejects, the fixed one accepts 60, all clean. A `static str` now counts as a view that cannot end (`FactId::CanHoldEndingView`), apart from the facts the borrow rules read.
+
+## Phase 5: statements converted
+
+- **Stores that may name their own source (5.1.1, ST-42):** nine cases in `typed_c_emission_spec_test.rs` with a handle that counts its releases, on the host, under AddressSanitizer and on m68k. All pass on today's emitter.
+- **Each text comparison forced (5.1.3)** in a scratch copy of the compiler, the nine cases run under AddressSanitizer:
+
+| Comparison | forced equal | forced different |
+|---|---|---|
+| 1 `arms.rs`, an arm names the target | 3 cases fail | 2 fail |
+| 2 `arms.rs`, the save's destination | none | 1 fails (double free) |
+| 3 `array_arms.rs`, same text | 1 fails | none: comparison 4 catches it |
+| 4 `array_arms.rs`, same object | 1 fails | 1 fails |
+| 5 `array_store.rs` | 3 fail | 1 fails |
+| 6 `array_fill.rs` | 1 fails | none |
+| 7 `function.rs`, a fixed array through a pointer | 1 fails | none |
+| 8 `function.rs`, an owned value through a pointer | 1 fails | none |
+| 9 `statements.rs`, a move | 2 fail | none |
+| 10 `take_moves.rs` | 1 fails | none |
+
+  Every comparison fails at least one case. The outcomes no case notices do not occur: over 6,244 programs of the test suites, the corpus, the examples and the fuzzer seeds, 769 reach a comparison, 6 to 10 are never equal there and 2 is never different, because the front end answers a store of a place into itself before the emitter sees it.

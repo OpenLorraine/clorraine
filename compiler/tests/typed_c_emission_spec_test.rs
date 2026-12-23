@@ -132,11 +132,13 @@ fn run_bounded(tag: &str, command: &mut Command, dir: &Path, limit: Duration) ->
     Output { status, stdout: read(&stdout_path), stderr: read(&stderr_path) }
 }
 
-/// One case: its files in a scratch folder, the entry module first.
+/// One case: its files in a scratch folder, the entry module first, and the C
+/// files its `ffi` functions come from.
 struct Case {
     tag: &'static str,
     scratch: ScratchDir,
     sources: Vec<String>,
+    linked: Vec<&'static str>,
 }
 
 impl Case {
@@ -151,7 +153,14 @@ impl Case {
         for (name, program) in modules {
             std::fs::write(scratch.path().join(name), program).unwrap_or_else(|error| panic!("{tag}: cannot write {name}: {error}"));
         }
-        Self { tag, scratch, sources: modules.iter().map(|(name, _)| (*name).to_owned()).collect() }
+        Self { tag, scratch, sources: modules.iter().map(|(name, _)| (*name).to_owned()).collect(), linked: Vec::new() }
+    }
+
+    /// Adds the C file `name`, linked into every build of the case.
+    fn linking(mut self, name: &'static str, text: &str) -> Self {
+        std::fs::write(self.scratch.path().join(name), text).unwrap_or_else(|error| panic!("{}: cannot write {name}: {error}", self.tag));
+        self.linked.push(name);
+        self
     }
 
     /// Runs `clc` on the case with `args`, bounded in time.
@@ -200,7 +209,7 @@ impl Case {
         self.emit("host", "host.c");
         self.build(
             "host GCC",
-            Command::new("cc").args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o", "host-program", "host.c"]),
+            Command::new("cc").args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o", "host-program", "host.c"]).args(&self.linked),
             TOOL_TIMEOUT,
         );
         let program = self.scratch.path().join("host-program");
@@ -209,7 +218,9 @@ impl Case {
         if std::env::var_os(ASAN_VARIABLE).is_some() {
             self.build(
                 "host GCC with AddressSanitizer",
-                Command::new("cc").args(["-std=c99", "-O0", "-g", "-fsanitize=address", "-no-pie", "-o", "asan-program", "host.c"]),
+                Command::new("cc")
+                    .args(["-std=c99", "-O0", "-g", "-fsanitize=address", "-no-pie", "-o", "asan-program", "host.c"])
+                    .args(&self.linked),
                 TOOL_TIMEOUT,
             );
             let program = self.scratch.path().join("asan-program");
@@ -228,7 +239,7 @@ impl Case {
         self.emit("hosted-amiga", "amiga.c");
         self.build(
             "m68k GCC",
-            m68k_gcc().args(["-o", "amiga-program", "amiga.c", "-lamiga", "-lm"]),
+            m68k_gcc().args(["-o", "amiga-program", "amiga.c"]).args(&self.linked).args(["-lamiga", "-lm"]),
             TOOL_TIMEOUT,
         );
         let run = run_bounded(self.tag, Command::new("vamos").arg("amiga-program"), self.scratch.path(), TOOL_TIMEOUT);
@@ -787,6 +798,240 @@ func main(): i32 {
     )
     .runs(
         "true 7\ntrue 1\ntrue 3\ntrue 4\ntrue 5\nfalse 5\ntrue 8\nfalse 9 10\ntrue 11\ntrue 12\ntrue s 13\ntrue 14 6\ntrue 15\ntrue 16\n",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Stores that may name their own source
+// ---------------------------------------------------------------------------
+
+/// The C side of a handle that counts its releases.
+const TOKENS_C: &str = r#"#include <stdint.h>
+#include <stdlib.h>
+static int32_t released;
+void *tok_new(int32_t id) { int32_t *token = malloc(sizeof(*token)); if (token) *token = id; return token; }
+void tok_free(void *token) { if (token) { released++; free(token); } }
+int32_t tok_released(void) { return released; }
+"#;
+
+/// The program side: an owned value with a number to tell it by.
+const TOKENS: &str = r#"module m;
+import { println } from std.io;
+handle Tok freedBy freeTok;
+ffi tokens {
+    func tok_new(id: i32): Tok;
+    func tok_free(take t: Tok): void;
+    func tok_released(): i32;
+}
+func freeTok(take t: Tok): void { tok_free(take t); }
+struct Elem { t: Tok; n: i32; }
+struct Pair { a: Elem; b: Elem; }
+struct Rows { r: Elem[2][2]; }
+func elem(n: i32): Elem { return Elem { t: tok_new(n), n: n }; }
+func renew(borrow e: Elem): Elem { e.t = tok_new(8); e.n = 8; return elem(9); }
+func at(n: i32): i32 { return n; }
+"#;
+
+/// Runs `body`, which declares `run(own: bool)`: first with the store that
+/// names its own source, then with the one that does not. `run` prints the
+/// destination and how many values are released so far; `main` prints the total
+/// at the end, which is every value the program made, once each.
+fn stores(tag: &'static str, body: &str, stdout: &str) {
+    let program = format!("{TOKENS}{body}\nfunc main(): i32 {{ run(true); run(false); println($\"{{tok_released()}}\"); return 0; }}\n");
+    Case::new(tag, &program).linking("tokens.c", TOKENS_C).runs(stdout);
+}
+
+/// An arm that names the destination leaves the value where it is; the other
+/// arm replaces it, and the old value is released once.
+#[test]
+fn should_keep_a_place_that_a_conditional_assigns_to_itself() {
+    stores(
+        "own-arm-local",
+        r#"func run(own: bool): void {
+    let e: Elem = elem(1);
+    let u: Elem = elem(2);
+    e = own ? e : u;
+    println($"{e.n} {tok_released()}");
+}"#,
+        "1 0\n2 3\n4\n",
+    );
+    stores(
+        "own-arm-element",
+        r#"func run(own: bool): void {
+    let a: Elem[2] = [elem(1), elem(2)];
+    a[1] = own ? a[1] : elem(3);
+    println($"{a[1].n} {tok_released()}");
+}"#,
+        "2 0\n3 3\n5\n",
+    );
+}
+
+/// An arm that lends the destination writably can replace what it holds. What
+/// is released afterwards is the value the arm left there, not the one from
+/// before.
+#[test]
+fn should_release_the_value_an_arm_left_in_the_destination() {
+    stores(
+        "changed-destination",
+        r#"func run(own: bool): void {
+    let e: Elem = elem(1);
+    e = own ? renew(borrow e) : elem(2);
+    println($"{e.n} {tok_released()}");
+}"#,
+        "9 2\n2 4\n5\n",
+    );
+    stores(
+        "changed-part",
+        r#"func run(own: bool): void {
+    let p: Pair = Pair { a: elem(1), b: elem(2) };
+    p = own ? Pair { a: own ? renew(borrow p.b) : elem(3), b: elem(4) } : p;
+    println($"{p.a.n} {p.b.n} {tok_released()}");
+}"#,
+        "9 4 3\n1 2 5\n7\n",
+    );
+}
+
+/// The same for a whole array, named directly and through a pointer.
+#[test]
+fn should_keep_an_array_that_a_conditional_assigns_to_itself() {
+    stores(
+        "own-arm-array",
+        r#"func run(own: bool): void {
+    let a: Elem[2] = [elem(1), elem(2)];
+    let b: Elem[2] = [elem(3), elem(4)];
+    a = own ? a : b;
+    println($"{a[0].n} {a[1].n} {tok_released()}");
+}"#,
+        "1 2 0\n3 4 6\n8\n",
+    );
+    stores(
+        "own-arm-row",
+        r#"func store(p: raw Rows, own: bool): void {
+    unsafe { *(&(*p).r[1]) = own ? (*p).r[1] : [elem(5), elem(6)]; }
+}
+func run(own: bool): void {
+    let w: Rows = Rows { r: [[elem(1), elem(2)], [elem(3), elem(4)]] };
+    store(unsafe &w, own);
+    println($"{w.r[1][0].n} {w.r[1][1].n} {tok_released()}");
+}"#,
+        "3 4 0\n5 6 6\n10\n",
+    );
+}
+
+/// An array assigned to itself needs no copy, and C compilers reject one; an
+/// array assigned to another is copied.
+#[test]
+fn should_copy_an_array_only_into_another_one() {
+    stores(
+        "own-array",
+        r#"func run(own: bool): void {
+    let a: i32[2] = [1, 2];
+    let b: i32[2] = [3, 4];
+    if (own) { a = a; } else { a = b; }
+    println($"{a[0]} {a[1]}");
+}"#,
+        "1 2\n3 4\n0\n",
+    );
+}
+
+/// A row stored into a volatile array is copied element by element.
+#[test]
+fn should_copy_a_row_into_a_volatile_array() {
+    stores(
+        "volatile-row",
+        r#"volatile let v: i32[3][2] = [; [; 0]];
+func run(own: bool): void {
+    let row: i32[2] = [7, 8];
+    if (own) { v = [row; [1, 9]]; } else { v = [[3, 4]; row]; }
+    println($"{v[0][0]} {v[0][1]} {v[2][1]}");
+}"#,
+        "7 8 9\n3 4 8\n0\n",
+    );
+}
+
+/// A row chosen at run time takes another array: the old row is released and
+/// the new one moved in.
+#[test]
+fn should_move_an_array_into_a_row_chosen_at_run_time() {
+    stores(
+        "row-store",
+        r#"func run(own: bool): void {
+    let r: Elem[2][2] = [[elem(1), elem(2)], [elem(3), elem(4)]];
+    let v: Elem[2] = [elem(5), elem(6)];
+    let i: i32 = at(1);
+    if (!own) { r[i] = v; }
+    println($"{r[1][0].n} {r[1][1].n} {tok_released()}");
+}"#,
+        "3 4 0\n5 6 8\n12\n",
+    );
+    stores(
+        "plain-row-store",
+        r#"func run(own: bool): void {
+    let r: i32[2][2] = [[1, 2], [3, 4]];
+    let v: i32[2] = [5, 6];
+    let i: i32 = at(1);
+    if (own) { r[i] = r[i]; } else { r[i] = v; }
+    println($"{r[1][0]} {r[1][1]}");
+}"#,
+        "3 4\n5 6\n0\n",
+    );
+}
+
+/// Two pointers may name one object, in the text or only at run time. The value
+/// then stays; through different objects it moves.
+#[test]
+fn should_move_between_pointers_only_when_they_name_two_objects() {
+    stores(
+        "one-object-at-run-time",
+        r#"func run(own: bool): void {
+    let s: Elem = elem(1);
+    let u: Elem = elem(2);
+    unsafe { let p: raw Elem = &s; let q: raw Elem = own ? &s : &u; *p = *q; }
+    println($"{s.n} {tok_released()}");
+}"#,
+        "1 0\n2 3\n4\n",
+    );
+    stores(
+        "one-pointer",
+        r#"func run(own: bool): void {
+    let s: Elem = elem(1);
+    let u: Elem = elem(2);
+    unsafe { let p: raw Elem = &s; let q: raw Elem = &u; if (own) { *p = *p; } else { *p = *q; } }
+    println($"{s.n} {tok_released()}");
+}"#,
+        "1 0\n2 3\n4\n",
+    );
+}
+
+/// A field assigned to itself keeps its value; from another field it moves.
+#[test]
+fn should_move_a_field_only_from_another_one() {
+    stores(
+        "own-field",
+        r#"func run(own: bool): void {
+    let p: Pair = Pair { a: elem(1), b: elem(2) };
+    if (own) { p.a = p.a; } else { p.a = p.b; }
+    println($"{p.a.n} {tok_released()}");
+}"#,
+        "1 0\n2 3\n4\n",
+    );
+}
+
+/// An arm may take the destination or another object through a pointer. Only
+/// when it took the destination is the old value gone already; otherwise it is
+/// still to be released.
+#[test]
+fn should_release_the_old_value_unless_an_arm_took_it() {
+    stores(
+        "taken-through-a-pointer",
+        r#"func run(own: bool): void {
+    let v: Elem = elem(1);
+    let y: Elem = elem(2);
+    let z: Elem = elem(3);
+    unsafe { let p: raw Elem = &v; let q: raw Elem = &z; v = own ? (*p) : (*q); }
+    println($"{v.n} {y.n} {tok_released()}");
+}"#,
+        "1 2 0\n3 2 4\n6\n",
     );
 }
 
