@@ -149,6 +149,13 @@ fn should_give_a_qualified_or_aliased_member_a_value_only_when_its_enum_is_the_o
     for name in ["T.Red", "one.Tint.Red"] {
         assert_eq!(*value(&mixed, "m", name), member("Tint", 6), "{name}");
     }
+    // Nothing else of the program answers for a mixed member: not an enum and
+    // not a binding of another module with the alias's name.
+    for other in ["enum L: u8 { Low = 9 }\n", "struct P { Low: i32; }\nlet L: P = P { Low: 9 };\n"] {
+        let third = format!("module three;\n{other}");
+        let (records, _) = emitted(&[main, one, ("two.clo", "module two;\nenum Level: u8 { Low = 5 }\n"), ("three.clo", &third)], |_| {});
+        assert_eq!(*value(&records, "m", "L.Low"), ValueName::Unresolved, "beside {other}");
+    }
 }
 
 #[test]

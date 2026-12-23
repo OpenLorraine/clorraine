@@ -122,6 +122,22 @@ impl Loaded {
         self.modules.contains_key(name) || stdlib::lookup(name).is_some()
     }
 
+    /// True when a module path written in the module `from` reaches the
+    /// declaration `name` of `module`.
+    ///
+    /// A module reaches its own declarations by their full names. In another
+    /// module the exported ones count, and an `ffi` function or a compiler
+    /// intrinsic too: neither carries `export`, and qualified access reaches
+    /// both. A private function is not reached, so it never hides something
+    /// else the written name can mean.
+    pub fn path_reaches(&self, from: &str, module: &str, name: &str) -> bool {
+        let declared = self.modules.get(module).and_then(|module| module.decl(name));
+        if module == from {
+            return declared.is_some();
+        }
+        self.module_exports(module, name) || declared.is_some_and(|decl| matches!(decl.kind, DeclKind::Ffi | DeclKind::Intrinsic))
+    }
+
     /// True when the module exports the name.
     ///
     /// A loaded module's own `export` markers decide, except for a

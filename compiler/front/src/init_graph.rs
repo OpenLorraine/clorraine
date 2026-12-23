@@ -16,7 +16,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, QualifiedName, TemplatePiece};
+use crate::ast::{Expr, ExprKind, IntrinsicArg, Item, QualifiedName, TemplatePiece, Type, TypeKind};
 use crate::load::{DeclKind, Loaded, Module};
 use crate::span::Span;
 
@@ -59,12 +59,12 @@ pub fn resolve_name_global(loaded: &Loaded, module: &Module, name: &str) -> Opti
 /// The number of leading segments of a dotted name that spell a module, as
 /// `module` reads the name.
 ///
-/// The longest prefix whose module declares the next segment wins, so a
+/// The longest prefix that reaches the next segment in its module wins, so a
 /// nested module wins over its parent's prefix. A prefix that only happens to
-/// spell a module reaches nothing in it, and must not hide a binding of
-/// `module` with the name of the first segment: `b.g` is a field of the
-/// binding `b` when no module `b` declares `g`. Without such a binding the
-/// name is a module path that does not resolve.
+/// spell a module must not hide a binding of `module` with the name of the
+/// first segment: `b.g` is a field of the binding `b` when no path reaches a
+/// `g` in a module `b`. Without such a binding the name is a module path that
+/// does not resolve.
 pub fn module_path_len(loaded: &Loaded, module: &Module, segments: &[String]) -> Option<usize> {
     let longest = |accepts: &dyn Fn(&str, &str) -> bool| {
         (1..segments.len()).rev().find(|split| {
@@ -72,14 +72,7 @@ pub fn module_path_len(loaded: &Loaded, module: &Module, segments: &[String]) ->
             loaded.has_module(&path) && accepts(&path, &segments[*split])
         })
     };
-    let declares = |path: &str, name: &str| {
-        if path == module.name {
-            module.decl(name).is_some()
-        } else {
-            loaded.module_exports(path, name)
-        }
-    };
-    longest(&declares).or_else(|| {
+    longest(&|path, name| loaded.path_reaches(&module.name, path, name)).or_else(|| {
         let head = segments.first()?;
         resolve_name_global(loaded, module, head).is_none().then(|| longest(&|_, _| true))?
     })
@@ -204,10 +197,14 @@ fn resolve_segments(loaded: &Loaded, module: &Module, segments: &[String]) -> Op
             continue;
         }
         let binding = &segments[split];
-        if path != module.name
-            && !(loaded.has_module(&path) && loaded.module_exports(&path, binding))
-        {
+        if !loaded.path_reaches(&module.name, &path, binding) {
             continue;
+        }
+        // A function reached by its full name is not a field of a binding that
+        // shares the module's name.
+        let kind = loaded.module(&path).and_then(|target| target.decl(binding)).map(|decl| decl.kind);
+        if matches!(kind, Some(DeclKind::Func | DeclKind::Ffi | DeclKind::Intrinsic)) {
+            return None;
         }
         if let Some((found, name)) = binding_in_module(loaded, &path, binding) {
             return Some(GlobalRef {
@@ -290,8 +287,11 @@ impl<'a> Collector<'a> {
                 }
             }
             ExprKind::Qualified(name) => self.walk_qualified(name),
-            ExprKind::Call { callee, args, .. } => {
+            ExprKind::Call { callee, type_args, args } => {
                 self.walk(callee);
+                for ty in type_args {
+                    self.walk_type(ty);
+                }
                 for arg in args {
                     self.walk(&arg.value);
                 }
@@ -319,8 +319,15 @@ impl<'a> Collector<'a> {
                 self.walk(then_value);
                 self.walk(else_value);
             }
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => self.walk(value),
-            ExprKind::StructLiteral { fields, .. } => {
+            ExprKind::Cast { ty, value } | ExprKind::RawCast { ty, value } => {
+                self.walk_type(ty);
+                self.walk(value);
+            }
+            ExprKind::StructLiteral { name, type_args, fields } => {
+                self.note_qualifier(name);
+                for ty in type_args {
+                    self.walk_type(ty);
+                }
                 for field in fields {
                     self.walk(&field.value);
                 }
@@ -336,8 +343,9 @@ impl<'a> Collector<'a> {
             ExprKind::Unsafe(inner) => self.walk(inner),
             ExprKind::IntrinsicCall { args, .. } => {
                 for arg in args {
-                    if let IntrinsicArg::Expr(inner) = arg {
-                        self.walk(inner);
+                    match arg {
+                        IntrinsicArg::Expr(inner) => self.walk(inner),
+                        IntrinsicArg::Type(ty) => self.walk_type(ty),
                     }
                 }
             }
@@ -349,6 +357,35 @@ impl<'a> Collector<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Records the modules the names of a written type name.
+    fn walk_type(&mut self, ty: &Type) {
+        match &ty.kind {
+            TypeKind::Named { name, args } => {
+                self.note_qualifier(name);
+                for arg in args {
+                    self.walk_type(arg);
+                }
+            }
+            TypeKind::Raw(inner) => self.walk_type(inner),
+            TypeKind::Array { element, .. } => self.walk_type(element),
+            TypeKind::Function { params, returns } => {
+                for param in params {
+                    self.walk_type(&param.ty);
+                }
+                self.walk_type(returns);
+            }
+            _ => {}
+        }
+    }
+
+    /// Records the module a dotted type name is written with: a method called
+    /// on a value of the type can read that module's bindings.
+    fn note_qualifier(&mut self, name: &QualifiedName) {
+        if let Some((_, module)) = name.segments.split_last().filter(|(_, module)| !module.is_empty()) {
+            self.note_module(&module.join("."));
         }
     }
 

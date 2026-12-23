@@ -1819,7 +1819,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// judges exactly like its plain twin.
     pub(super) fn resolved_callee(&self, name: &str) -> Option<Callee<'a>> {
         if let Some((module, simple)) = name.rsplit_once('.') {
-            if let Some(target) = self.loaded.module(module) {
+            let reached = self.loaded.path_reaches(&self.module.name, module, simple);
+            if let Some(target) = self.loaded.module(module).filter(|_| reached) {
                 if let Some(decl) = declared_function(target, simple) {
                     return Some(Callee::User(decl));
                 }

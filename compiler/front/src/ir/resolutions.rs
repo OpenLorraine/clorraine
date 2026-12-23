@@ -230,6 +230,12 @@ impl<'a> Names<'a> {
             return ValueName::Unresolved;
         };
         let (first, rest) = match self.enum_path(module, segments) {
+            // The program's types tell enums apart by name only, so a name
+            // that several modules declare has no answer: one module's values
+            // would meet the other's in a comparison. The member stays a name
+            // nothing declares, and the C build fails instead of the program
+            // reading a plausible wrong value.
+            Some((name, _)) if self.enums.get(name.as_str()) != Some(&1) => return ValueName::Unresolved,
             Some((name, member)) => (name, std::slice::from_ref(member)),
             None => (first, rest),
         };
@@ -251,26 +257,19 @@ impl<'a> Names<'a> {
 
     /// The declared name and the member of an enum member written with its
     /// module (`lib.Color.Red`) or through an import alias of the enum.
-    ///
-    /// The program's types tell enums apart by name only, so a name that
-    /// several modules declare has no answer here: one module's values would
-    /// meet the other's in a comparison. Such a member stays a name nothing
-    /// declares, and the C build fails instead of the program reading a
-    /// plausible wrong value.
     fn enum_path<'s>(&'s self, module: &str, segments: &'s [String]) -> Option<(&'s String, &'s String)> {
         let (member, path) = segments.split_last()?;
         let (name, qualifier) = path.split_last()?;
         let declares = |module: &str, name: &str| {
             self.loaded.module(module).and_then(|module| module.decl(name)).is_some_and(|decl| matches!(decl.kind, DeclKind::Enum))
         };
-        let declared = if qualifier.is_empty() {
+        if qualifier.is_empty() {
             let module = self.loaded.module(module).filter(|module| module.decl(name).is_none())?;
             let binding = module.import(name).filter(|binding| binding.original != *name)?;
-            declares(&binding.module, &binding.original).then_some(&binding.original)?
+            declares(&binding.module, &binding.original).then_some((&binding.original, member))
         } else {
-            declares(&qualifier.join("."), name).then_some(name)?
-        };
-        (self.enums.get(declared.as_str()) == Some(&1)).then_some((declared, member))
+            declares(&qualifier.join("."), name).then_some((name, member))
+        }
     }
 
     /// The module-level binding a dotted name reaches, with the fields after

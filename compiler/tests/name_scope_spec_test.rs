@@ -180,3 +180,56 @@ func main(): i32 { return b.v.g(2) + b.v.n + early + b.g(3); }
 "#;
     exits(&[("main.clo", app)], 10);
 }
+
+/// A module path reaches an `ffi` function although nothing exports one, also
+/// beside a binding named like the module or like a part of its path.
+#[test]
+fn should_call_an_ffi_function_by_its_full_name_beside_a_binding_of_its_module_name() {
+    exits(
+        &[
+            (
+                "main.clo",
+                "module app;\nimport { box } from a;\nstruct V { n: i32; }\nlet lib: V = V { n: 1 };\n\
+                 let early: i32 = lib.abs(-2);\nfunc twice(): i32 { return ((n: i32) => lib.abs(n) * 2)(-4); }\n\
+                 func main(): i32 { return lib.abs(-5) + lib.n + early + twice() + a.b.abs(-3) + a.b.n + box; }\n",
+            ),
+            ("lib.clo", "module lib;\nffi clib { func abs(n: i32): i32; }\n"),
+            ("ab.clo", "module a.b;\nffi clib { func abs(n: i32): i32; }\n"),
+            ("a.clo", "module a;\nexport struct W { n: i32; }\nexport let b: W = W { n: 10 };\nexport let box: i32 = 100;\n"),
+        ],
+        129,
+    );
+}
+
+/// A private function is not reached by a module path, so `m.g` is the field
+/// of the binding `m`, read, called and in an initializer.
+#[test]
+fn should_read_a_field_beside_a_private_function_of_a_module_of_the_binding_name() {
+    exits(
+        &[
+            (
+                "main.clo",
+                "module app;\nstruct V { g: func(i32): i32; }\nfunc id(n: i32): i32 { return n + 6; }\nlet m: V = V { g: id };\n\
+                 let early: i32 = m.g(0);\nfunc main(): i32 { let f: func(i32): i32 = m.g; return m.g(1) * 100 + f(2) * 10 + early - 700; }\n",
+            ),
+            ("m.clo", "module m;\nfunc g(n: i32): i32 { return n + 90; }\nexport func z(): i32 { return g(1); }\n"),
+        ],
+        86,
+    );
+}
+
+/// The initialization order counts the module of a called function beside a
+/// binding of the module's name, and the module of a type an initializer
+/// writes, whose methods can read that module's bindings.
+#[test]
+fn should_initialize_a_module_that_an_initializer_names_beside_a_binding_or_by_a_type() {
+    let zz = "module zz;\nlet k: i32 = one() + 3;\nfunc one(): i32 { return 1; }\nexport struct V { n: i32; }\n\
+              export func f(n: i32): i32 { return n + k; }\nexport func size(v: V): i32 { return v.n * k; }\n";
+    let app = "module app;\nstruct T { n: i32; }\nlet zz: T = T { n: 2 };\nlet x: i32 = zz.f(1);\n\
+               func main(): i32 { return x * 10 + zz.n; }\n";
+    exits(&[("main.clo", app), ("zz.clo", zz)], 52);
+    let same = "module app;\nlet zz: i32 = zz.f(1);\nfunc main(): i32 { return zz; }\n";
+    exits(&[("main.clo", same), ("zz.clo", zz)], 5);
+    let literal = "module app;\nlet x: i32 = zz.V { n: 3 }.size();\nfunc main(): i32 { return x; }\n";
+    exits(&[("main.clo", literal), ("zz.clo", zz)], 12);
+}

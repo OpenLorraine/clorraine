@@ -34,6 +34,12 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | RV-221 | 2 | MAJOR | same defect as RV-201 | fixed |
 | RV-225 | 2 (re-review) | MINOR | known-limitations #361 too narrow | fixed |
 | RV-226 | 2 (re-review) | MINOR | known-limitations #318, capture case | fixed |
+| RV-401 | 4.0 | MAJOR | init_graph.rs, an `ffi` function by its full name beside a binding | fixed |
+| RV-402 | 4.0 | MAJOR | sema and own, a private function hides a binding's field | fixed |
+| RV-403 | 4.0 | MAJOR | init_graph.rs, #365 beside a binding of the module's name | fixed |
+| RV-404 | 4.0 | MINOR | init_graph.rs, a module named by a written type | fixed |
+| RV-405 | 4.0 | MINOR | ir/resolutions.rs, a mixed enum member finds another answer | fixed |
+| RV-406 | 4.0 | MINOR | known limitations, `case` labels | fixed |
 
 ## Phase 1: baseline, red specifications and proof tools
 
@@ -163,6 +169,8 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Kept out:** a qualified member of an enum name that two modules declare stays unresolved and fails the C build, because half a fix of #148 would let one module disagree with itself (AR-40).
 - **Listed difference:** only `14535a6e` changes the C of the comparison set: 18 of 2,322 jobs, in the fixtures `ffi_aliased_enum` (`Tint.green` becomes `(2)`) and `import_aliases` (`State.on` becomes `(1)`). Neither built before. **The emission baseline is `14535a6e` from here on** (AR-50).
 - **Shared rules:** five copies of the module-path rule and two of the module order are one function each in `init_graph.rs`; the typing rules left the type vocabulary (`types/rules.rs`), a pure move.
+- **Correctness review at `dd91bad7`:** 3 major, 3 minor; two of the major ones were regressions of `ca539866`. What a module path reaches was decided in three places by three rules; `Loaded::path_reaches` is now the one rule for the resolver, the checker and the lowering. Three specification cases and one record case were red at `dd91bad7` first.
+- **Older defects found by it:** #367 (needs a ruling: does a lambda in an initializer name a module?), #368, #369.
 
 ## Phase 4: types and expressions converted
 

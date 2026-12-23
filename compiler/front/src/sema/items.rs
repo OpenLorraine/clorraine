@@ -424,7 +424,7 @@ impl Checker<'_, '_> {
             return false;
         }
         let module = module.join(".");
-        if self.table.function(&module, name).is_some() {
+        if self.path_function(&module, name).is_some() {
             return true;
         }
         match self.qualified_decl_kind(&module, name) {

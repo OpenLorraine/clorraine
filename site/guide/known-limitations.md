@@ -227,9 +227,9 @@ Examples include:
   (`let V: u8 = unsafe R8.readVolatile8();`) reports `E10212`; write
   `readVolatile8(R8)`. On a generic receiver whose instance has a callable
   field of that name, the field is not called (`E10200`).
-- A module-qualified enum member as a `case` label (`case lib.Color.blue:`)
-  reports `E10224`; import the enum and write `case Color.blue:`
-  (issue #150).
+- An enum member written with its module or through an import alias as a
+  `case` label (`case lib.Color.blue:`) reports `E10224`; import the enum
+  under its own name and write `case Color.blue:` (issue #150).
 - A `panic` message that reads a field known only at a generic instance
   can emit C that does not build, including through a raw sum or an inferred
   local. Read the field in a concrete helper or pass a typed message parameter.
@@ -292,8 +292,12 @@ Examples include:
   (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
   array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
-- Modules named `a.b` and `a_b` in one program are accepted but fail the C
-  build (issue #362).
+- A module that an initializer names only inside a lambda is not initialized
+  first, so the lambda can read zeros; import the function (issue #367).
+- These are accepted but fail the C build: modules named `a.b` and `a_b` in
+  one program (issue #362), a callable field of a binding whose name a module
+  shares when that module exports a value of the field's name (issue #368),
+  and a function imported under the name of an `Array` method (issue #369).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.

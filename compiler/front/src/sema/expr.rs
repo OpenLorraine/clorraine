@@ -1148,7 +1148,7 @@ impl Checker<'_, '_> {
                 if let Some((last, head)) = name.segments.split_last() {
                     if !head.is_empty() {
                         let module = head.join(".");
-                        if let Some(signature) = self.table.function(&module, last) {
+                        if let Some(signature) = self.path_function(&module, last) {
                             return Ty::func(signature.ty());
                         }
                     }
@@ -1249,7 +1249,7 @@ impl Checker<'_, '_> {
         if let Some((last, head)) = name.segments.split_last() {
             if !head.is_empty() {
                 let module = head.join(".");
-                if let Some(signature) = self.table.function(&module, last) {
+                if let Some(signature) = self.path_function(&module, last) {
                     return Ty::func(signature.ty());
                 }
             }

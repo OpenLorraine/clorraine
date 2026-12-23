@@ -2319,6 +2319,14 @@ impl<'a, 'd> Checker<'a, 'd> {
             .map(|decl| decl.kind)
     }
 
+    /// The function a module path written here reaches.
+    ///
+    /// A private function of another module is not reached, so it does not
+    /// take the place of a binding's field with the same dotted name.
+    fn path_function(&self, module: &str, name: &str) -> Option<&'a crate::types::FuncSig> {
+        self.table.function(module, name).filter(|_| self.loaded.path_reaches(&self.module.name, module, name))
+    }
+
     /// The kind of a declaration reached through a module path.
     ///
     /// The own module answers from its declaration table. A standard module's

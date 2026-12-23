@@ -196,7 +196,7 @@ impl Checker<'_, '_> {
             if name.segments.len() >= 2 && !self.is_local(&name.segments[0]) {
                 let last = name.segments.last().cloned().unwrap_or_default();
                 let module = name.segments[..name.segments.len() - 1].join(".");
-                if let Some(signature) = self.table.function(&module, &last) {
+                if let Some(signature) = self.path_function(&module, &last) {
                     if signature.type_params.is_empty() {
                         self.check_non_generic_type_args(&last, type_args, span);
                         self.check_args_direct(
