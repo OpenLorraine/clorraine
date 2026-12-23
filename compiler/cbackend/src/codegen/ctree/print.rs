@@ -137,12 +137,6 @@ pub fn expr(node: &CExpr, owner: &str) -> String {
     printer.out
 }
 
-/// The text of an expression, for a part of the emitter that builds no nodes
-/// yet.
-pub(in crate::codegen) fn bridge_text(node: &CExpr) -> String {
-    expr(node, "an expression")
-}
-
 /// Prints a type as an unnamed declarator: `i32 *`, `i32 (*)[3]`.
 ///
 /// The nesting of a type is not measured: the front end limits written types to

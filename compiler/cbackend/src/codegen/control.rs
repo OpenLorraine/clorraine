@@ -28,7 +28,10 @@ use clc_front::backend::ir::{
     self, BlockId, BranchShape, LoopKind, Statement, Terminator, Value,
 };
 
-use super::ctree::print::bridge_text;
+use super::ctree::expr::{CExpr, PrefixToken};
+use super::ctree::ident::{CIdent, CTypeName};
+use super::ctree::stmt::{CClause, CStmt};
+use super::ctree::ty::{CDeclarator, CType};
 use super::Emitter;
 
 /// The enclosing `break` and `continue` targets while a region is emitted.
@@ -72,6 +75,20 @@ enum Jump {
     Plain,
 }
 
+/// The test of a loop whose condition needs statements of its own.
+struct LoopTest<'v> {
+    /// The block whose terminator tests the condition.
+    branch: BlockId,
+    /// The first block of the condition; `branch` when it has no other.
+    header: BlockId,
+    /// The tested condition.
+    condition: &'v Value,
+    /// The jump targets inside the loop.
+    inner: FlowContext,
+    /// The jump targets around the loop.
+    outer: FlowContext,
+}
+
 impl<'a> Emitter<'a> {
     /// Emits the function body and its cleanup ladder as structured C.
     ///
@@ -85,17 +102,16 @@ impl<'a> Emitter<'a> {
         self.prepare_regions(function);
         self.pending_labels.clear();
         self.sink.discard(true);
-        self.sink.open_list();
-        self.emitted.clear();
-        self.defer_copies.clear();
-        self.active_defers.clear();
-        self.label_copy = 0;
-        self.copy_region = None;
-        self.used_rung_labels.clear();
-        self.deferred_result_store = false;
-        self.emit_regions(function, has_cleanup);
-        self.print_body();
+        self.emit_walk(function, has_cleanup);
         self.sink.discard(false);
+        self.emit_walk(function, has_cleanup);
+    }
+
+    /// Walks the whole body once and prints its statements.
+    ///
+    /// Only the labels an earlier walk recorded, the names it took and the
+    /// loop table outlive a walk.
+    fn emit_walk(&mut self, function: &'a ir::Function, has_cleanup: bool) {
         self.emitted.clear();
         self.defer_copies.clear();
         self.active_defers.clear();
@@ -129,15 +145,6 @@ impl<'a> Emitter<'a> {
                 self.loop_entry.insert(entry, block.id);
             }
         }
-    }
-
-    /// Emits a `while` header and its per-iteration test.
-    ///
-    /// The condition was settled by the front end; any check statements live
-    /// in the loop body's test position, so the header prints one pure test.
-    fn emit_while_header(&mut self, condition: &Value) {
-        let condition_c = self.value(condition);
-        self.push(&format!("    while ({condition_c}) {{"));
     }
 
     /// Emits the reachable body and then the cleanup ladder.
@@ -232,11 +239,11 @@ impl<'a> Emitter<'a> {
             match terminator {
                 Terminator::Goto(target) => match self.classify_jump(*target, stop, ctx) {
                     Jump::Continue => {
-                        self.push("    continue;");
+                        self.statement(CStmt::continue_loop(4));
                         return;
                     }
                     Jump::Break => {
-                        self.push("    break;");
+                        self.statement(CStmt::break_loop(4));
                         return;
                     }
                     Jump::Fallthrough => return,
@@ -300,7 +307,7 @@ impl<'a> Emitter<'a> {
     fn emit_block_label(&mut self, entry: BlockId, id: BlockId) {
         let namespace = self.label_namespace(id);
         if id != entry && self.pending_labels.contains(&(id, namespace)) {
-            self.push(&format!("{}:", self.block_label(id)));
+            self.statement(CStmt::label(self.block_label(id)));
         }
     }
 
@@ -324,13 +331,9 @@ impl<'a> Emitter<'a> {
     /// walk labels, so its `goto` keeps the plain spelling. Labels are
     /// function-scoped, so a copy must never re-use the main walk's name for a
     /// block it prints itself.
-    fn block_label(&self, id: BlockId) -> String {
-        let namespace = self.label_namespace(id);
-        if namespace == 0 {
-            format!("__cl_b{id}")
-        } else {
-            format!("__cl_b{id}__{namespace}")
-        }
+    fn block_label(&self, id: BlockId) -> CIdent {
+        let copy = self.label_namespace(id);
+        CIdent::block_label(id, (copy != 0).then_some(copy))
     }
 
     /// Classifies a `goto` edge against the surrounding structure.
@@ -357,9 +360,14 @@ impl<'a> Emitter<'a> {
 
     /// Prints a surviving `goto` and records the label it needs.
     fn emit_goto(&mut self, target: BlockId) {
-        self.pending_labels
-            .insert((target, self.label_namespace(target)));
-        self.push(&format!("    goto {};", self.block_label(target)));
+        let jump = self.goto_block(target);
+        self.statement(jump);
+    }
+
+    /// The `goto` to a block, whose label the next walk prints.
+    fn goto_block(&mut self, target: BlockId) -> CStmt {
+        self.pending_labels.insert((target, self.label_namespace(target)));
+        CStmt::goto(4, self.block_label(target))
     }
 
     /// Prints a branch with no structured form as a label-and-`goto` pair.
@@ -371,16 +379,9 @@ impl<'a> Emitter<'a> {
         on_false: BlockId,
     ) {
         self.emit_statement_line(span);
-        let condition_c = self.value(condition);
-        self.pending_labels
-            .insert((on_true, self.label_namespace(on_true)));
-        self.pending_labels
-            .insert((on_false, self.label_namespace(on_false)));
-        let true_label = self.block_label(on_true);
-        let false_label = self.block_label(on_false);
-        self.push(&format!(
-            "    if ({condition_c}) goto {true_label}; else goto {false_label};"
-        ));
+        let condition = self.value(condition);
+        let [taken, other] = [on_true, on_false].map(|target| self.goto_block(target));
+        self.statement(CStmt::short_branch(4, condition, taken, Some(other)));
     }
 
     /// Prints an `if`/`else` and lets the caller continue at the join.
@@ -397,16 +398,17 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_statement_line(span);
-        let condition_c = self.value(condition);
-        self.push(&format!("    if ({condition_c}) {{"));
+        let condition = self.value(condition);
         let mut inner = stop.clone();
         inner.insert(join);
-        self.emit_flow(function, on_true, &inner, ctx);
-        if on_false != join {
-            self.push("    } else {");
-            self.emit_flow(function, on_false, &inner, ctx);
-        }
-        self.push("    }");
+        let then_body = self.flow_body(function, on_true, &inner, ctx);
+        let else_body = (on_false != join).then(|| self.flow_body(function, on_false, &inner, ctx));
+        self.statement(CStmt::branch(4, condition, then_body, else_body));
+    }
+
+    /// The statements of the flow from `start`, as a body of their own.
+    fn flow_body(&mut self, function: &'a ir::Function, start: BlockId, stop: &BTreeSet<BlockId>, ctx: FlowContext) -> Vec<CStmt> {
+        self.nested(|emitter| emitter.emit_flow(function, start, stop, ctx))
     }
 
     /// Prints a structured loop and returns its exit block.
@@ -434,119 +436,66 @@ impl<'a> Emitter<'a> {
         };
         let (kind, header, body, exit) = (*kind, *header, *body, *exit);
         let step = *step;
-        let span = function.blocks[branch].terminator_span;
         // The branch block is the printed loop header, so it is never printed
         // as a separate labelled block.
         self.emitted.insert(branch);
-        let mut body_stop = BTreeSet::new();
-        body_stop.insert(exit);
+        self.emit_statement_line(function.blocks[branch].terminator_span);
+        // A check-test condition stores its temporaries and emits its planned
+        // checks before every test, so the test moves into the structured loop
+        // body. A condition lowered into explicit check blocks starts at
+        // `header` and joins at the shaped branch block before testing.
+        let tested_in_body = header != branch || !function.blocks[branch].statements.is_empty();
+        let mut body_stop = BTreeSet::from([exit]);
+        // A `for` step runs before each test in the C `for` header, and a
+        // `continue` reaches it there.
+        let continue_target = match kind {
+            LoopKind::For => step.unwrap_or(header),
+            LoopKind::While | LoopKind::DoWhile => header,
+        };
+        let inner = ctx.in_loop(continue_target, exit);
+        let test = LoopTest {
+            branch,
+            header,
+            condition,
+            inner,
+            outer: ctx,
+        };
         match kind {
+            LoopKind::While if tested_in_body => {
+                let loop_body = self.nested(|emitter| {
+                    emitter.emit_loop_test(function, &test, 4);
+                    emitter.emit_flow(function, body, &body_stop, inner);
+                });
+                self.statement(CStmt::while_loop(4, CExpr::integer(1), loop_body));
+            }
             LoopKind::While => {
-                self.emit_statement_line(span);
-                let head_statements = !function.blocks[branch].statements.is_empty();
-                let multi_block = header != branch;
-                if head_statements || multi_block {
-                    // A check-test condition stores its temporaries and emits
-                    // its planned checks before every test, so the test moves
-                    // into the structured loop body. A condition lowered into
-                    // explicit check blocks starts at `header` and joins at the
-                    // shaped branch block before testing.
-                    self.push("    while (1) {");
-                    let inner = ctx.in_loop(header, exit);
-                    if multi_block {
-                        let mut cond_stop = BTreeSet::new();
-                        cond_stop.insert(branch);
-                        self.emit_flow(function, header, &cond_stop, inner);
-                    }
-                    let _ = self.emit_block_body(function, branch, false, ctx);
-                    let condition_c = self.value(condition);
-                    self.push(&format!("    if (!({condition_c})) break;"));
-                    self.emit_flow(function, body, &body_stop, inner);
-                    self.push("    }");
-                } else {
-                    // The printed header is the branch block's terminator.
-                    self.emit_while_header(condition);
-                    let inner = ctx.in_loop(header, exit);
-                    self.emit_flow(function, body, &body_stop, inner);
-                    self.push("    }");
-                }
+                let condition = self.value(condition);
+                let loop_body = self.flow_body(function, body, &body_stop, inner);
+                self.statement(CStmt::while_loop(4, condition, loop_body));
             }
             LoopKind::DoWhile => {
-                self.emit_statement_line(span);
-                let inner = ctx.in_loop(header, exit);
-                let mut inner_stop = body_stop.clone();
                 // A `do` body falls into its test at `header`; the continue
                 // edge reaches the same block, so both are handled by the loop
                 // context and the block is never printed on its own.
-                inner_stop.insert(header);
-                inner_stop.insert(branch);
-                let head_statements = !function.blocks[branch].statements.is_empty();
-                let multi_block = header != branch;
-                if head_statements || multi_block {
-                    // The check-test statements must run before every test. A
-                    // `do`/`while` test would sit after a `continue` and read
-                    // stale temporaries, so the loop is flag-first: the first
-                    // iteration skips the test, and every later iteration
-                    // reaches it at the top of the loop, where the fall-through
-                    // and every `continue` land.
-                    let first = self.unique_local("__cl_first");
-                    self.push("    {");
-                    self.push(&format!("        i32 {first} = 0;"));
-                    self.push("        for (;;) {");
-                    self.push(&format!("            if ({first}) {{"));
-                    if multi_block {
-                        let mut cond_stop = BTreeSet::new();
-                        cond_stop.insert(branch);
-                        self.emit_flow(function, header, &cond_stop, inner);
-                    }
-                    if head_statements || multi_block {
-                        let _ = self.emit_block_body(function, branch, false, ctx);
-                    }
-                    let condition_c = self.value(condition);
-                    self.push(&format!("                if (!({condition_c})) break;"));
-                    self.push("            }");
-                    self.push(&format!("            {first} = 1;"));
-                    self.emit_flow(function, body, &inner_stop, inner);
-                    self.push("        }");
-                    self.push("    }");
+                body_stop.extend([header, branch]);
+                if tested_in_body {
+                    self.emit_flag_first_loop(function, &test, body, &body_stop);
                 } else {
-                    self.push("    do {");
-                    self.emit_flow(function, body, &inner_stop, inner);
-                    let condition_c = self.value(condition);
-                    self.push(&format!("    }} while ({condition_c});"));
+                    let loop_body = self.flow_body(function, body, &body_stop, inner);
+                    let condition = self.value(condition);
+                    self.statement(CStmt::do_loop(4, loop_body, condition));
                 }
             }
             LoopKind::For => {
-                self.emit_statement_line(span);
-                let step_c = match step {
-                    Some(step) => self.for_step_text(function, step),
-                    None => String::new(),
-                };
-                let head_statements = !function.blocks[branch].statements.is_empty();
-                let multi_block = header != branch;
-                let continue_target = step.unwrap_or(header);
-                let inner = ctx.in_loop(continue_target, exit);
-                if head_statements || multi_block {
-                    // As with `while`, a check-test condition moves into the
-                    // body; the step still runs before each test in the C `for`
-                    // header.
-                    self.push(&format!("    for (; ; {step_c}) {{"));
-                    if multi_block {
-                        let mut cond_stop = BTreeSet::new();
-                        cond_stop.insert(branch);
-                        self.emit_flow(function, header, &cond_stop, inner);
+                let step_c = step.and_then(|step| self.for_step(function, step));
+                let condition = (!tested_in_body).then(|| self.value(condition));
+                let loop_body = self.nested(|emitter| {
+                    if tested_in_body {
+                        emitter.emit_loop_test(function, &test, 4);
                     }
-                    if head_statements || multi_block {
-                        let _ = self.emit_block_body(function, branch, false, ctx);
-                    }
-                    let condition_c = self.value(condition);
-                    self.push(&format!("    if (!({condition_c})) break;"));
-                } else {
-                    let condition_c = self.value(condition);
-                    self.push(&format!("    for (; {condition_c}; {step_c}) {{"));
-                }
-                self.emit_flow(function, body, &body_stop, inner);
-                self.push("    }");
+                    emitter.emit_flow(function, body, &body_stop, inner);
+                });
+                self.statement(CStmt::for_loop(4, None, condition, step_c, loop_body));
                 if let Some(step) = step {
                     self.emitted.insert(step);
                 }
@@ -555,22 +504,55 @@ impl<'a> Emitter<'a> {
         exit
     }
 
-    /// Renders a `for` step's assignments as a C comma expression.
-    fn for_step_text(&self, function: &'a ir::Function, step: BlockId) -> String {
+    /// Emits the test of a loop inside its body: the condition's own blocks
+    /// and statements, then the `break` that ends the loop.
+    fn emit_loop_test(&mut self, function: &'a ir::Function, test: &LoopTest<'_>, indent: usize) {
+        if test.header != test.branch {
+            self.emit_flow(function, test.header, &BTreeSet::from([test.branch]), test.inner);
+        }
+        let _ = self.emit_block_body(function, test.branch, false, test.outer);
+        let failed = CExpr::prefix(PrefixToken::Not, CExpr::group(self.value(test.condition)));
+        self.statement(CStmt::short_branch(indent, failed, CStmt::break_loop(indent), None));
+    }
+
+    /// Prints a `do ... while` loop whose test needs statements of its own.
+    ///
+    /// The check-test statements must run before every test. A `do`/`while`
+    /// test would sit after a `continue` and read stale temporaries, so the
+    /// loop is flag-first: the first iteration skips the test, and every later
+    /// iteration reaches it at the top of the loop, where the fall-through and
+    /// every `continue` land.
+    fn emit_flag_first_loop(&mut self, function: &'a ir::Function, test: &LoopTest<'_>, body: BlockId, stop: &BTreeSet<BlockId>) {
+        let first = self.unique_local("__cl_first");
+        self.block(4, |emitter| {
+            let flag = CDeclarator::named(CType::name(CTypeName::builtin("i32")), first.clone());
+            emitter.statement(CStmt::declaration(8, flag, Some(CExpr::integer(0))));
+            let first = CExpr::name(first);
+            let loop_body = emitter.nested(|emitter| {
+                let test_body = emitter.nested(|emitter| emitter.emit_loop_test(function, test, 16));
+                emitter.statement(CStmt::branch(12, first.clone(), test_body, None));
+                emitter.assign(12, first, CExpr::integer(1));
+                emitter.emit_flow(function, body, stop, test.inner);
+            });
+            emitter.statement(CStmt::endless_loop(8, loop_body));
+        });
+    }
+
+    /// The assignments of a `for` step as one C comma expression.
+    fn for_step(&self, function: &'a ir::Function, step: BlockId) -> Option<CExpr> {
         function.blocks[step]
             .statements
             .iter()
             .filter_map(|instr| match &instr.statement {
                 // A value-position integer update keeps its unsigned
                 // read-once, write-once form inside the header.
-                Statement::Assign { target, value } => match self.integer_update(value) {
-                    Some(update) => Some(bridge_text(&self.update_fill_expression(target, &update))),
-                    None => Some(format!("{} = {}", self.place(target), self.value(value))),
-                },
+                Statement::Assign { target, value } => Some(match self.integer_update(value) {
+                    Some(update) => self.update_fill_expression(target, &update),
+                    None => CExpr::assign(self.place(target), self.value(value)),
+                }),
                 _ => None,
             })
-            .collect::<Vec<String>>()
-            .join(", ")
+            .reduce(CExpr::comma)
     }
 
     /// Prints a C `switch` over the arm blocks, preserving IR fallthrough.
@@ -585,39 +567,32 @@ impl<'a> Emitter<'a> {
         ctx: FlowContext,
     ) {
         self.emit_statement_line(span);
-        let value_c = self.value(value);
-        self.push(&format!("    switch ({value_c})"));
-        self.push("    {");
-        let mut clauses: Vec<(Option<&Value>, BlockId)> =
+        let value = self.value(value);
+        let mut targets: Vec<(Option<&Value>, BlockId)> =
             arms.iter().map(|(label, block)| (Some(label), *block)).collect();
         // A switch with no written default uses the join as its no-match edge,
         // so there is no default clause to print.
         if default != join {
-            clauses.push((None, default));
+            targets.push((None, default));
         }
-        clauses.sort_by_key(|(_, block)| *block);
-        let mut stop: BTreeSet<BlockId> = clauses.iter().map(|(_, block)| *block).collect();
+        targets.sort_by_key(|(_, block)| *block);
+        let mut stop: BTreeSet<BlockId> = targets.iter().map(|(_, block)| *block).collect();
         stop.insert(join);
         let inner = ctx.in_switch(join);
-        let last = clauses.len().saturating_sub(1);
-        for (index, (label, block)) in clauses.into_iter().enumerate() {
-            match label {
-                Some(label) => self.push(&format!("    case {}: {{", self.value(label))),
-                None => self.push("    default: {"),
-            }
+        let last = targets.len().saturating_sub(1);
+        let mut clauses = Vec::with_capacity(targets.len());
+        for (index, (label, block)) in targets.into_iter().enumerate() {
+            let label = label.map(|label| self.value(label));
             // The arm's own chain ends at any other arm or the join. A jump to
             // another arm is IR fallthrough, so it is left to the next `case`.
             let mut arm_stop = stop.clone();
             arm_stop.remove(&block);
-            self.emit_flow(function, block, &arm_stop, inner);
-            self.push("    }");
-            // GCC and Clang recognize this comment as an intentional
+            let body = self.flow_body(function, block, &arm_stop, inner);
+            // GCC and Clang recognize the clause's comment as an intentional
             // fallthrough. It silences `-Werror=implicit-fallthrough` when an
             // arm reaches the next clause and is inert when the arm exited.
-            if index < last {
-                self.push("    /* fallthrough */");
-            }
+            clauses.push(CClause::new(4, label, body, index < last));
         }
-        self.push("    }");
+        self.statement(CStmt::switch(4, value, clauses));
     }
 }

@@ -8,6 +8,7 @@ calls.rs
 checks.rs
 cleanup.rs
 cleanup/returns.rs
+control.rs
 drop.rs
 expr.rs
 expr/calls.rs

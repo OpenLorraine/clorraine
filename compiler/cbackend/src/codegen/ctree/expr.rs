@@ -522,7 +522,7 @@ impl CExpr {
 /// statement nodes yet.
 impl std::fmt::Display for CExpr {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(&print::bridge_text(self))
+        formatter.write_str(&print::expr(self, "an expression"))
     }
 }
 
