@@ -2214,6 +2214,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
         self.defer_entries.push(DeferEntry {
             depth: self.scopes.len(),
+            names: self.scopes.last().map(|scope| scope.names.clone()).unwrap_or_default(),
             block,
             registration,
         });

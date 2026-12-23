@@ -462,7 +462,6 @@ cases.
 | A float literal too large for `f64` (`1e400`) (issue #350) | Accepted instead of reporting `E20004`; the emitted C holds `inf.0` and does not build. | Keep the literal in range. |
 | A struct literal written through an import alias (`import { N as M } from n;`, then `M { w: 2, v: 1 }`) (issue #352) | Accepted, but the emitted C names an undeclared `ClM`, with the fields in source order, so the C build fails. | Import the struct under its own name for literals. |
 | A fixed array of structs in the parameter of a function-pointer field (`struct A { f: func(B[2]): u8; }`), or behind a pointer or slice in a generic field (`struct A<T> { p: raw T; }` as `A<B[2]>`) (issue #353) | Accepted, but C needs the element type complete there, and the compiler does not order the definitions for it: the C build fails when the element struct comes later in the emitted order, which follows the struct names and not the source, or is the struct itself. | Pass a slice (`B[]`) or a pointer. |
-| A `defer` that reads a local, in a function where an inner or later local has the same name (issue #366) | Rejected with `E10021`, although the deferred block reads the outer local. | Give one of the locals another name. |
 | Two modules whose names differ only in `.` and `_` (`a.b` and `a_b`) in one program (issue #362) | Accepted, but both produce the same C symbols, so the C build fails. | Rename one module. |
 
 The enum member policy uses the target ABI layout for `sizeof`, so an enum

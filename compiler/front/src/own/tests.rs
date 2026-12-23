@@ -101,6 +101,24 @@ fn an_uninitialized_out_parameter_slot_is_rejected() {
 }
 
 #[test]
+fn a_deferred_read_of_a_moved_local_is_reported_beside_another_of_its_name() {
+    // The deferred block reads the outer local on every exit, whatever local
+    // of that name the exit has in scope: a deeper one, or a later one of the
+    // scope that registered the block.
+    for body in [
+        "defer { read(s); } if (on) { eat(s); let s: String = stringOf(\"b\"); read(s); return; }",
+        "{ defer { read(s); } eat(s); let s: String = stringOf(\"b\"); read(s); }",
+    ] {
+        let source = format!(
+            "module test;\nimport {{ String, stringOf }} from std.text;\nfunc eat(take s: String): void {{ }}\n\
+             func read(s: String): void {{ }}\n\
+             func f(on: bool): void {{ let s: String = stringOf(\"a\"); {body} }}\nfunc main(): i32 {{ f(true); return 0; }}\n"
+        );
+        assert_eq!(error_codes(&source), vec!["E10020"], "{body}");
+    }
+}
+
+#[test]
 fn an_initialized_out_parameter_slot_is_accepted() {
     let source = "module t;\n\
         handle File freedBy CloseFile;\n\

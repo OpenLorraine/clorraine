@@ -292,8 +292,6 @@ Examples include:
   (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
   array, can fail the C build; pass a slice or a pointer to one struct
   (issue #353).
-- A `defer` that reads a local is rejected when another local of the function
-  has the same name (issue #366).
 - Modules named `a.b` and `a_b` in one program are accepted but fail the C
   build (issue #362).
 - A local or global within a few hundred bytes of the 2 GiB limit is

@@ -197,7 +197,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     // diagnostic it re-reports describes the same source
                     // occurrence; drop the repeats while keeping distinct ones.
                     let reported = self.diagnostics.items().len();
-                    self.check_defer_exit(block, anchor);
+                    self.check_defer_exit(block, registration, anchor);
                     self.diagnostics.dedupe_from(reported);
                     self.restore_enclosing_state(&saved, scope_index);
                     self.active_defer_checks.remove(&registration);
@@ -251,10 +251,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// control flow inside the block: only the graph, the binding table, and
     /// the scopes are rolled back, so a write the defer makes to an outer
     /// binding stays visible on the flow that leaves the scope.
-    pub(super) fn check_defer_exit(&mut self, block: &'a Block, anchor: BlockId) {
+    ///
+    /// The block sees the names that were in scope where it is written, not
+    /// those of the exit.
+    pub(super) fn check_defer_exit(&mut self, block: &'a Block, registration: u32, anchor: BlockId) {
         let saved_builder = self.builder.clone();
         let saved_bindings = self.bindings.len();
         let saved_scopes = self.scopes.clone();
+        if let Some(entry) = self.defer_entries.iter().find(|entry| entry.registration == registration) {
+            for scope in self.scopes.iter_mut().skip(entry.depth) {
+                scope.names.clear();
+            }
+            if let Some(scope) = self.scopes.get_mut(entry.depth - 1) {
+                scope.names.clone_from(&entry.names);
+            }
+        }
         let saved_defers = self.defer_entries.len();
         let saved_temps = self.temps.len();
         let saved_releases = self.pending_releases.len();

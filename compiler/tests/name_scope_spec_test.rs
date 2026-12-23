@@ -150,7 +150,6 @@ fn should_initialize_a_module_that_an_initializer_names_in_a_qualified_call() {
 
 /// A deferred block reads the local that is in scope where it is written.
 #[test]
-#[ignore = "a deferred block looks its locals up by name (issue #366)"]
 fn should_run_a_defer_with_its_own_local_beside_another_of_its_name() {
     let app = r#"module app;
 let g: i32 = 0;

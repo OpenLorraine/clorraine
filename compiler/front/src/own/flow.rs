@@ -401,6 +401,10 @@ impl ExitFrame {
 pub(super) struct DeferEntry<'a> {
     /// Depth of the scope that registered the defer.
     pub(super) depth: usize,
+    /// The names that scope bound when it registered the defer. The block is
+    /// checked again on every exit, where a later or a deeper local can have
+    /// the name of one it reads.
+    pub(super) names: BTreeMap<String, usize>,
     /// The deferred statements.
     pub(super) block: &'a Block,
     /// Registration order shared with the scope's bindings, so the checker can
