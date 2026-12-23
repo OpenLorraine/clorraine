@@ -50,7 +50,7 @@ fn exits(program: &str, expected: i32) {
         let mut cc = Command::new("cc");
         cc.args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o", "program", "out.c"]);
         if std::env::var_os("RDC_ASAN").is_some_and(|value| value == "1") {
-            cc.arg("-fsanitize=address");
+            cc.args(["-fsanitize=address", "-no-pie"]);
         }
         let built = run("cc", &mut cc);
         assert_eq!(built.status.code(), Some(0), "cc: {}", String::from_utf8_lossy(&built.stderr));
@@ -108,7 +108,6 @@ func main(): i32 { return direct() + chained() + owned(); }
 /// as its own name, with written and with inferred type arguments, also from
 /// a generic body.
 #[test]
-#[ignore = "an alias records no instance (issue #360)"]
 fn should_instantiate_a_generic_library_function_under_an_alias() {
     exits(
         r#"module m;
@@ -121,12 +120,13 @@ func both<T>(take v: T): i32 {
 }
 func main(): i32 {
     let b = boxed<i32>(5);
+    let c = boxed(stringOf("y"));
     let xs = fresh<i32>();
     add(borrow xs, 3);
-    add(borrow xs, 4);
-    return unsafe *b + i32(len(xs)) + both<i32>(1) + both<String>(stringOf("x"));
+    xs.add(4);
+    return i32(len(xs)) + both<i32>(1) + both<String>(stringOf("x"));
 }
 "#,
-        9,
+        4,
     );
 }

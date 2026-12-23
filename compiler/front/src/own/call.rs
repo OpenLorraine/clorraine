@@ -464,6 +464,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             self.func_field_receiver(callee)
         };
+        let name = if local_callee || receiver.is_some() {
+            name
+        } else {
+            self.aliased_callee_path(&name).unwrap_or(name)
+        };
         // The dot receiver is the call's argument position zero, so its
         // evaluation position matters exactly like a written argument's: an
         // update in the receiver must run where it is written, and an update in
@@ -1085,6 +1090,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             _ => return None,
         };
         Some(format!("{}.{}", id.module, id.name))
+    }
+
+    /// The full name of the function an import alias binds, when a called
+    /// name is such an alias.
+    ///
+    /// Later stages look a call up by its name, and a local of the function
+    /// can have the alias's name without being in scope. The declaring
+    /// module and the declared name cannot be mistaken for a local, and they
+    /// name one declaration, so a generic function's instances are recorded
+    /// under it. A name imported as it is declared keeps its spelling: a local
+    /// that shares it takes another IR name.
+    fn aliased_callee_path(&self, name: &str) -> Option<String> {
+        if name.contains('.') || declared_function(self.module, name).is_some() || declared_ffi(self.module, name).is_some() {
+            return None;
+        }
+        let binding = self.module.import(name).filter(|binding| !binding.poisoned && binding.original != name)?;
+        let target = self.loaded.module(&binding.module)?;
+        let declared = declared_function(target, &binding.original).is_some() || declared_ffi(target, &binding.original).is_some();
+        declared.then(|| format!("{}.{}", binding.module, binding.original))
     }
 
     /// True when the caller's own module declares a function of the name, or

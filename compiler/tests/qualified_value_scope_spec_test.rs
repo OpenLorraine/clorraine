@@ -59,7 +59,7 @@ fn exits(body: &str, expected: i32) {
     let mut cc = Command::new("cc");
     cc.args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o", "program", "out.c"]);
     if std::env::var_os("RDC_ASAN").is_some_and(|value| value == "1") {
-        cc.arg("-fsanitize=address");
+        cc.args(["-fsanitize=address", "-no-pie"]);
     }
     let built = run("cc", &mut cc);
     assert_eq!(built.status.code(), Some(0), "cc: {}", String::from_utf8_lossy(&built.stderr));

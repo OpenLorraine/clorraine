@@ -52,7 +52,7 @@ fn exits(modules: &[(&str, &str)], expected: i32) {
     let mut cc = Command::new("cc");
     cc.args(["-std=c99", "-O0", "-g", "-Wall", "-Wextra", "-Werror", "-o", "program", "out.c"]);
     if std::env::var_os("RDC_ASAN").is_some_and(|value| value == "1") {
-        cc.arg("-fsanitize=address");
+        cc.args(["-fsanitize=address", "-no-pie"]);
     }
     let built = run("cc", &mut cc);
     assert_eq!(built.status.code(), Some(0), "cc: {}", String::from_utf8_lossy(&built.stderr));
@@ -66,7 +66,6 @@ const MODULE_A: (&str, &str) = ("a.clo", "module a;\nexport func g(n: i32): i32 
 /// A call through an import alias reaches the import before a local of that
 /// name is declared and after its block, and the local inside it.
 #[test]
-#[ignore = "a local out of scope still answers for an import alias (issue #363)"]
 fn should_call_an_aliased_import_beside_a_local_of_its_name() {
     let app = r#"module app;
 import { g as c } from a;
