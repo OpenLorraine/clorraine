@@ -156,12 +156,6 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// The text of [`Self::null_constant`], for a part of the emitter that
-    /// builds no nodes.
-    pub(crate) fn null_literal(&self) -> String {
-        print::expr(&self.null_constant(), self.body_owner())
-    }
-
     /// The initializer that puts a value of type `ty` in its empty state under
     /// the selected profile.
     pub(crate) fn empty_value(&self, ty: &Ty) -> CExpr {

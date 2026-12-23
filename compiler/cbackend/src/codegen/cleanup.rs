@@ -19,7 +19,6 @@ use super::{CleanupFrame, Emitter};
 
 mod returns;
 
-
 /// One cleanup entry of a scope, in registration order.
 #[derive(Clone)]
 pub(crate) enum Action {
@@ -471,9 +470,7 @@ impl<'a> Emitter<'a> {
             .find(|frame| frame.scope == scope)
             .map(|frame| frame.position)
     }
-
 }
-
 
 /// True when a scope's deferred bodies contain a control-flow edge that leaves
 /// the body's own block range.

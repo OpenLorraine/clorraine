@@ -92,7 +92,6 @@ impl<'a> Emitter<'a> {
         self.push("{");
         self.emit_local_declarations(function, body);
         self.emit_structured_body(function, has_cleanup);
-        self.emit_closing_return();
         self.push("}");
         self.push("");
 
@@ -190,7 +189,6 @@ impl<'a> Emitter<'a> {
             self.push("    if (sizeof(&__env)) { }");
         }
         self.emit_structured_body(function, has_cleanup);
-        self.emit_closing_return();
         self.push("}");
         self.push("");
 

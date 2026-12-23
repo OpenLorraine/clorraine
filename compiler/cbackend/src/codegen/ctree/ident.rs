@@ -112,7 +112,7 @@ impl CIdent {
     /// ```ignore
     /// assert_eq!(CIdent::cleanup_label(3).as_str(), "__cl_c3");
     /// ```
-    pub fn cleanup_label(number: u32) -> Self {
+    pub fn cleanup_label(number: usize) -> Self {
         CIdent(format!("__cl_c{number}"))
     }
 

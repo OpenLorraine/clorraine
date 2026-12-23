@@ -105,6 +105,7 @@ impl<'a> Emitter<'a> {
         self.deferred_result_store = false;
         self.sink.open_list();
         self.emit_regions(function, has_cleanup);
+        self.emit_closing_return();
         self.print_body();
     }
 

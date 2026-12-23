@@ -6,6 +6,8 @@ arms.rs
 array_arms.rs
 calls.rs
 checks.rs
+cleanup.rs
+cleanup/returns.rs
 drop.rs
 expr.rs
 expr/calls.rs

@@ -128,6 +128,11 @@ pub(super) fn zero_view_helper(ty: &Ty) -> Option<CIdent> {
     }
 }
 
+/// The helper that returns the zero value of the struct type `ty`.
+pub(super) fn zero_struct_helper(ty: &Ty, table: Spelling<'_>) -> CIdent {
+    CIdent::helper(Helper::ZeroStruct(&c_type(ty, table)))
+}
+
 /// True when a type's innermost array element is a struct.
 ///
 /// A row-element type such as `P[2]` names the struct by value in the array

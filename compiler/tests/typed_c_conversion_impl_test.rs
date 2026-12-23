@@ -24,7 +24,6 @@ const TREE: &str = "ctree";
 /// converted yet. The list only shrinks.
 const TEXT_ENTRIES: &[(&str, &str)] = &[
     ("function/views.rs", "store_text"),
-    ("helpers.rs", "null_literal"),
     ("helpers.rs", "empty_state"),
     ("helpers.rs", "signature_with_symbol"),
     ("types.rs", "c_type"),
