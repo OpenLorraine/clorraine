@@ -427,6 +427,24 @@ Every test of the phase was run against the compiler of phase 7: each fails ther
 
 The proof for RV-812 to RV-814 is a matrix of 399 generated programs (57 positions, seven types), plain and with forced helpers, under both sanitizers with a count of handles made and released: 778 of 798 runs are clean and 20 are programs the language rejects. Before the fixes 584 were clean. #417 (an unused null local) was found on the way.
 
+## Phase 9: acceptance and close-out
+
+- **Baseline of the phase:** `a3dc0c0b`, the commit that closes phase 8.
+- **`make bench`, `make bench-compare` (9.1.1, ST-36)** on `036eeffd` against the G4 baseline: passed; instructions, GCC `.text` and linked vbcc text are the same to the byte for all eight programs.
+- **`make asan` (9.1.1):** 58 suites, 2,546 tests, on `32cc523b` (gate of phase 8).
+- **Compile time and memory (9.1.1, AR-26):** release builds measured in turn, twice, best run of each. A first round showed `mixed-4000` (4,000 functions, one call of each) at 1,293 ms where phase 6 had 1,115 ms: phase 8 asked for each call whether it names an `ffi` function by walking the whole module. It is a lookup now (`036eeffd`). Files: `build/perf/g4/p9-*.json`, `p9w-*.json`.
+
+| | G4 baseline `8e3204e1` | end of the plan `036eeffd` |
+|---|---:|---:|
+| CPU, sum of 30 workloads | 5,857 ms | 6,217 ms |
+| CPU, geometric mean against the baseline | 1 | 1.032 |
+| Peak memory, geometric mean against the baseline | 1 | 1.027 |
+| CPU of the 16 real programs, benchmarks and the corpus, geometric mean | 1 | 0.993 |
+| 512 wrappers, CPU / peak memory | 4,004 ms / 646,772 KB | 4,149 ms / 648,512 KB |
+
+  The cost sits in generated programs with thousands of declarations (`mixed-4000` +128 ms, a ring of 5,000 structs +55 ms), where each declaration is a tree before it is text. Reported on #340.
+- **Triage (9.1.2):** #106, #113 and #190 closed with ST-26 to ST-28; 20 issues carry the reason of their re-batch or, #151, why they wait for toolchain work. Of 62 reproductions from about 50 open issues, only #375 (first case) and #404 (host half) behave differently from the baseline. ASM-WS3-008 is on #50 with its limit measured again: 126 arms build with vbcc, 127 crash it, 128 are rejected.
+
 ## Owner rulings of 2026-12-23
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.

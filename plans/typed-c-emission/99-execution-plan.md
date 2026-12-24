@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-24 12:30
-> **Progress**: 95/99 tasks (96%)
+> **Last Updated**: 2026-12-24 12:58
+> **Progress**: 96/99 tasks (97%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -409,7 +409,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 01 §Issue dispositions · AR-04, AR-26
 **Objective**: Settle numbers and issues
 
-- [ ] 9.1.1 Run `make bench`, `make bench-compare` (ST-36), `make bench-compile`, `make asan`; report compiler cost on #340 — `05-findings.md`
+- [x] 9.1.1 Run `make bench`, `make bench-compare` (ST-36), `make bench-compile`, `make asan`; report compiler cost on #340 — `05-findings.md` ✅ (completed: 2026-12-24 12:58)
 - [x] 9.1.2 Record ASM-WS3-008 on #50; close or re-batch every issue in 01 with its test or reason; add the correctness batch before B2 — `plans/00-roadmap.md`, `plans/v1.5.0-release/00-index.md` ✅ (completed: 2026-12-24 12:30)
 - [ ] 9.1.3 Re-check both known-limitations pages, `CHANGELOG.md`, RD-04 and the requirements index — `docs/`, `site/`, `requirements/`
 
