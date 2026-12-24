@@ -31,8 +31,8 @@ pub enum Storage {
 
 /// One member of a struct definition.
 ///
-/// A volatile member keeps the `volatile` qualifier before its declarator, so
-/// the emitted field reads as `volatile u8 *p;`.
+/// The object the member names is what `volatile` qualifies: `volatile u16 r;`,
+/// and `u8 *volatile p;` for a pointer.
 ///
 /// # Example
 ///
@@ -55,6 +55,7 @@ impl CMember {
     /// assert!(!member.is_volatile());
     /// ```
     pub fn new(declarator: CDeclarator, volatile: bool) -> Self {
+        let (declarator, volatile) = if volatile { declarator.volatile_object() } else { (declarator, false) };
         CMember {
             declarator,
             volatile,
@@ -78,7 +79,7 @@ impl CMember {
         self.declarator.ctype().needs(visit);
     }
 
-    /// Whether the member is qualified `volatile`.
+    /// Whether `volatile` stands in front of the member's declaration.
     pub(super) fn is_volatile(&self) -> bool {
         self.volatile
     }
@@ -255,7 +256,9 @@ impl CItem {
         })
     }
 
-    /// A global variable with an optional `volatile` qualifier and initializer.
+    /// A global variable, `volatile` or not, with an optional initializer.
+    ///
+    /// As for a [`CMember`], a pointer is qualified behind its star.
     ///
     /// # Example
     ///
@@ -270,6 +273,7 @@ impl CItem {
         volatile: bool,
         initializer: Option<CExpr>,
     ) -> Self {
+        let (declarator, volatile) = if volatile { declarator.volatile_object() } else { (declarator, false) };
         CItem::node(ItemKind::Global {
             storage,
             declarator,
@@ -420,7 +424,7 @@ mod tests {
         let structure = CItem::structure(tag, vec![member_a(), pointer_member]);
         assert_eq!(
             text(&structure),
-            "struct ClS {\n    A a;\n    volatile u8 *p;\n};\n"
+            "struct ClS {\n    A a;\n    u8 *volatile p;\n};\n"
         );
 
         let inline = CItem::inline_structure(CIdent::runtime("T"), vec![member_a(), member_b()]);
@@ -490,6 +494,31 @@ mod tests {
         for (storage, volatile, initializer, expected) in cases {
             let item = CItem::global(storage, declarator(), volatile, initializer.map(CExpr::integer));
             assert_eq!(text(&item), expected);
+        }
+    }
+
+    /// In front of a pointer's declaration C takes `volatile` for a part of what
+    /// it points at, so the word stands behind the star next to the name.
+    #[test]
+    fn should_qualify_a_volatile_pointer_and_not_its_target() {
+        let i32_ty = || builtin("i32");
+        let function = || CType::function(i32_ty(), vec![CDeclarator::unnamed(i32_ty())]);
+        let cases = [
+            (CType::attached_pointer(i32_ty()), "i32 *volatile g;\n"),
+            (CType::pointer(i32_ty()), "i32 *volatile g;\n"),
+            (CType::attached_pointer(CType::attached_pointer(i32_ty())), "i32 **volatile g;\n"),
+            (CType::array(CType::pointer(i32_ty()), vec![2]), "i32 *volatile g[2];\n"),
+            (CType::pointer(function()), "i32 (*volatile g)(i32);\n"),
+            (CType::pointer(CType::pointer(function())), "i32 (**volatile g)(i32);\n"),
+            (CType::array(CType::pointer(function()), vec![2]), "i32 (*volatile g[2])(i32);\n"),
+            (CType::attached_pointer(CType::array(i32_ty(), vec![3])), "i32 (*volatile g)[3];\n"),
+            (CType::array(i32_ty(), vec![2]), "volatile i32 g[2];\n"),
+        ];
+        for (ty, expected) in cases {
+            let declarator = CDeclarator::named(ty, CIdent::source_local("g", |_| false));
+            assert_eq!(text(&CItem::global(Storage::External, declarator.clone(), true, None)), expected);
+            let member = text(&CItem::structure(CIdent::runtime("S"), vec![CMember::new(declarator, true)]));
+            assert_eq!(member, format!("struct S {{\n    {expected}}};\n"));
         }
     }
 

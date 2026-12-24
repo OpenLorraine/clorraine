@@ -19,8 +19,9 @@ use super::print;
 pub(super) enum TypeKind {
     /// A base type name: `i32`, `ClStr`, `struct Library`.
     Name(CTypeName),
-    /// A pointer to `target`; `attached` selects `T *x` instead of `T * x`.
-    Pointer { target: CType, attached: bool },
+    /// A pointer to `target`; `attached` selects `T *x` instead of `T * x`, and
+    /// `volatile` qualifies the pointer itself: `T *volatile x`.
+    Pointer { target: CType, attached: bool, volatile: bool },
     /// A fixed array of `element` with the extents outermost first; `attached`
     /// selects `T[3]` instead of `T [3]` when no name stands between them.
     Array { element: CType, extents: Vec<usize>, attached: bool },
@@ -77,6 +78,7 @@ impl CType {
             kind: Box::new(TypeKind::Pointer {
                 target,
                 attached: false,
+                volatile: false,
             }),
         }
     }
@@ -97,11 +99,12 @@ impl CType {
     /// ```
     pub fn attached_pointer(target: CType) -> Self {
         CType {
-            kind: Box::new(TypeKind::Pointer { target, attached: true }),
+            kind: Box::new(TypeKind::Pointer { target, attached: true, volatile: false }),
         }
     }
 
     /// The same type, where the star of a pointer touches what follows it.
+    /// The pointer is not `volatile`.
     ///
     /// # Example
     ///
@@ -115,6 +118,24 @@ impl CType {
             TypeKind::Pointer { target, .. } => CType::attached_pointer(target),
             kind => CType { kind: Box::new(kind) },
         }
+    }
+
+    /// The type of an object of this type that is `volatile`, and whether the
+    /// declaration still needs the word in front.
+    ///
+    /// In front of a declaration C reads `volatile` as part of the base type, so
+    /// for a pointer it would qualify what the pointer points at. A pointer, and
+    /// each one of an array of pointers, takes the word behind its star instead.
+    pub(super) fn volatile_object(self) -> (Self, bool) {
+        let (kind, in_front) = match *self.kind {
+            TypeKind::Pointer { target, .. } => (TypeKind::Pointer { target, attached: true, volatile: true }, false),
+            TypeKind::Array { element, extents, attached } => {
+                let (element, in_front) = element.volatile_object();
+                (TypeKind::Array { element, extents, attached }, in_front)
+            }
+            kind => (kind, true),
+        };
+        (CType { kind: Box::new(kind) }, in_front)
     }
 
     /// A fixed array of `element` with `extents` outermost first.
@@ -300,6 +321,13 @@ impl CDeclarator {
     /// ```
     pub fn unnamed(ctype: CType) -> Self {
         CDeclarator { ctype, name: None }
+    }
+
+    /// The declarator of a `volatile` object, and whether the declaration still
+    /// needs the word in front of it.
+    pub(super) fn volatile_object(self) -> (Self, bool) {
+        let (ctype, in_front) = self.ctype.volatile_object();
+        (CDeclarator { ctype, ..self }, in_front)
     }
 
     /// The declared type, for the printer.

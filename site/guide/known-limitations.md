@@ -293,9 +293,6 @@ Examples include:
   a second local in a loop; use an owned `String` (issue #370). An owned temporary behind `&&` in a loop
   condition (issue #371), and an array of owned values lent straight from one
   call to the next (issue #372), leak.
-- `volatile` on a pointer (`list: volatile raw u8`) does not protect the pointer
-  itself, so writes to such a register can be dropped (issue #405). Declare the
-  register `volatile usize` and cast.
 - In a generic body an argument can be evaluated although `&&` or a conditional
   skips its call (issue #391).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue

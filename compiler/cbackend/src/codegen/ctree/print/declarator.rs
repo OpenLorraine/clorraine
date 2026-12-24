@@ -4,7 +4,8 @@
 //! name the way C reads them. The pointer constructors keep their spacing
 //! form: plain pointers separate their star from a following name, attached
 //! pointers keep it touching, and a pointer chain ending in an array or
-//! function parenthesizes its stars around the name.
+//! function parenthesizes its stars around the name. A `volatile` pointer has
+//! the word behind its star.
 
 use super::super::ty::{CDeclarator, CType, TypeKind};
 use super::push_usize;
@@ -21,6 +22,11 @@ pub(super) fn write_declarator_to(out: &mut String, declarator: &CDeclarator) {
         None => String::new(),
     };
     write_type_with(out, declarator.ctype(), inner, false);
+}
+
+/// Writes the star of one pointer, with the word that qualifies the pointer.
+fn push_star(out: &mut String, volatile: bool) {
+    out.push_str(if volatile { "*volatile" } else { "*" });
 }
 
 /// Writes the declarator text of `ty` around the text `inner` built so far.
@@ -44,18 +50,18 @@ fn write_type_with(out: &mut String, ty: &CType, inner: String, attached: bool) 
         TypeKind::Pointer { .. } => {
             let mut chain = Vec::new();
             let mut current = ty;
-            while let TypeKind::Pointer { target, attached } = current.kind() {
-                chain.push(*attached);
+            while let TypeKind::Pointer { target, attached, volatile } = current.kind() {
+                chain.push((*attached, *volatile));
                 current = target;
             }
             match current.kind() {
                 TypeKind::Name(_) => {
                     let mut text = inner;
-                    for (position, star_attached) in chain.into_iter().enumerate() {
+                    for (position, (star_attached, volatile)) in chain.into_iter().enumerate() {
                         let touches = star_attached || (attached && position == 0);
                         let mut starred = String::with_capacity(text.len() + 2);
-                        starred.push('*');
-                        if !touches && !text.is_empty() {
+                        push_star(&mut starred, volatile);
+                        if (!touches || volatile) && !text.is_empty() {
                             starred.push(' ');
                         }
                         starred.push_str(&text);
@@ -66,8 +72,11 @@ fn write_type_with(out: &mut String, ty: &CType, inner: String, attached: bool) 
                 _ => {
                     let mut text = String::with_capacity(inner.len() + chain.len() + 2);
                     text.push('(');
-                    for _ in 0..chain.len() {
-                        text.push('*');
+                    for (_, volatile) in chain.into_iter().rev() {
+                        push_star(&mut text, volatile);
+                        if volatile && !inner.is_empty() {
+                            text.push(' ');
+                        }
                     }
                     text.push_str(&inner);
                     text.push(')');

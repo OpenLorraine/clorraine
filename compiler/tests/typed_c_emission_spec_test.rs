@@ -752,6 +752,59 @@ func main(): i32 { println($"{made(true)} {made(false)}"); return 0; }
     .runs("text\n1 0\n");
 }
 
+/// `volatile` on a pointer qualifies the pointer: C reads the word in front of
+/// the declaration as part of what the pointer points at, and may then drop a
+/// store to the register.
+#[test]
+fn should_qualify_a_volatile_pointer_itself() {
+    let case = Case::new(
+        "volatile-pointer",
+        r#"module m;
+import { println } from std.io;
+struct Regs {
+    list: volatile raw u8;
+    ctl: volatile u16;
+    rows: volatile raw u8[2];
+    call: volatile func(i32): i32;
+    name: volatile cstring;
+}
+volatile let last: raw u8 = null;
+volatile let hook: func(i32): i32 = twice;
+func twice(n: i32): i32 { return n * 2; }
+func start(p: raw Regs, a: raw u8, b: raw u8): raw u8 {
+    unsafe {
+        (*p).list = a;
+        (*p).list = b;
+        (*p).rows[1] = a;
+        (*p).call = twice;
+        return (*p).list;
+    }
+}
+func set(a: raw u8, b: raw u8): raw u8 { last = a; last = b; return last; }
+func main(): i32 {
+    let bytes: u8[4] = [1, 2, 3, 4];
+    let space: usize[16] = [; 0];
+    unsafe {
+        let p: raw u8 = &bytes[0];
+        let q: raw u8 = &bytes[1];
+        let r: raw Regs = raw Regs(&space[0]);
+        println($"{*start(r, p, q)} {*set(p, q)} {*(*r).rows[1]} {(*r).call(4)} {hook(5)}");
+    }
+    return 0;
+}
+"#,
+    );
+    let c = case.emit("host", "text.c");
+    for declaration in [
+        "    u8 *volatile list;\n    volatile u16 ctl;\n    u8 *volatile rows[2];\n    i32 (*volatile call)(i32);\n    char *volatile name;\n",
+        "static u8 *volatile cl_m_last = ",
+        "static i32 (*volatile cl_m_hook)(i32) = ",
+    ] {
+        assert!(c.contains(declaration), "no `{declaration}` in:\n{c}");
+    }
+    case.runs("2 2 1 8 10\n");
+}
+
 /// A trigraph in a program string or a template literal prints as written:
 /// every C compiler reads the unit with trigraphs enabled.
 #[test]
