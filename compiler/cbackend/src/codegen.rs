@@ -43,7 +43,7 @@ mod plan;
 mod program;
 mod render;
 mod setup;
-mod types;
+pub(crate) mod types;
 mod updates;
 
 #[cfg(feature = "test-support")]

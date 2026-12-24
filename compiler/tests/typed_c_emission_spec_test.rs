@@ -1464,6 +1464,31 @@ fn should_report_every_name_clash_in_order_and_write_no_c() {
     }
 }
 
+/// Two modules may bind one C function when their prototypes agree in C. With
+/// different types the second binding is an error that names the first's module.
+#[test]
+fn should_report_a_c_function_that_two_modules_bind_with_different_types() {
+    let modules = |second: &'static str| {
+        [
+            ("main.clo", "module m;\nimport { fa } from a;\nimport { fb } from b;\nfunc main(): i32 { return fa() + fb() - 6; }\n"),
+            ("a.clo", "module a;\nffi c { func triple(n: i32): i32; }\nexport func fa(): i32 { return triple(1); }\n"),
+            ("b.clo", second),
+        ]
+    };
+    let other = Case::of_modules("bound-twice", &modules("module b;\nffi c { func triple(n: u8): i32; }\nexport func fb(): i32 { return triple(1); }\n"));
+    let output = other.clc(&["--profile", "host", "-o", "bound.c"]);
+    let expected = "\
+error E11101: duplicate declaration of 'triple' in module 'b'
+  --> b.clo:2:14
+  help: module 'a' binds this C function with another type; declare it in one module and import it
+";
+    assert_eq!(text(&output.stderr), expected);
+    assert_eq!(output.status.code(), Some(1));
+    Case::of_modules("bound-alike", &modules("module b;\nffi c { func triple(n: i32): i32; }\nexport func fb(): i32 { return triple(1); }\n"))
+        .linking("triple.c", "#include <stdint.h>\nint32_t triple(int32_t n) { return 3 * n; }\n")
+        .runs("");
+}
+
 /// The variable that lowers the printer's nesting bound in a debug build.
 const FORCE_C_NESTING: &str = "CLORRAINE_FORCE_C_NESTING";
 
@@ -1493,6 +1518,40 @@ static int twice(int value) { return 2 * value; }
 int (*pick(int which))(int);
 int (*pick(int which))(int) { return which == 1 ? twice : 0; }
 ";
+
+/// A handle or struct keeps the name of its own type in an `ffi` prototype
+/// when that name has a `_` or a `Q`, which the C type name escapes.
+#[test]
+fn should_name_an_escaped_handle_or_struct_in_an_ffi_prototype() {
+    Case::new(
+        "ffi-escaped-names",
+        r#"module m;
+import { println } from std.io;
+export handle Queue freedBy queueFree;
+handle Event_Port freedBy portFree;
+struct My_Node { n: i32; next: raw u8; }
+ffi lib {
+    func queueNew(): Queue;
+    func queueFree(take q: Queue): void;
+    func portNew(borrow q: Queue): Event_Port;
+    func portFree(take p: Event_Port): void;
+    func freed(): i32;
+}
+func use(): i32 {
+    let q: Queue = queueNew();
+    let p: Event_Port = portNew(q);
+    let node: My_Node = My_Node { n: 4, next: null };
+    return node.n;
+}
+func main(): i32 { println($"{use()} {freed()}"); return 0; }
+"#,
+    )
+    .linking(
+        "queue.c",
+        "#include <stdint.h>\n#include <stdlib.h>\nstatic int32_t count;\nvoid *queueNew(void) { return malloc(4); }\nvoid queueFree(void *q) { if (q) { count++; free(q); } }\nvoid *portNew(void *q) { return q ? malloc(8) : 0; }\nvoid portFree(void *p) { if (p) { count++; free(p); } }\nint32_t freed(void) { return count; }\n",
+    )
+    .runs("4 2\n");
+}
 
 /// An `ffi` function that returns a function pointer has a prototype C can
 /// read, and the pointer it returns can be called.

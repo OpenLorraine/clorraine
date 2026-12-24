@@ -165,6 +165,9 @@ impl<'a> Emitter<'a> {
                 embedded.insert(&decl.id.name, self.ffi_function_type(decl));
             }
         }
+        // The first user module that binds each C function, with its prototype:
+        // the unit declares the function once for every module that binds it.
+        let mut bound: BTreeMap<&str, (&str, CType)> = BTreeMap::new();
         let mut conflicts = Vec::new();
         for (decl, library) in self.ffi_functions() {
             if library {
@@ -197,7 +200,18 @@ impl<'a> Emitter<'a> {
                 None
             };
             if let Some(help) = cause {
-                conflicts.push((decl, help));
+                conflicts.push((decl, help.to_owned()));
+                continue;
+            }
+            let declared = self.ffi_function_type(decl);
+            match bound.get(name) {
+                Some((first, expected)) if !expected.same_c(&declared) => {
+                    conflicts.push((decl, format!("module '{first}' binds this C function with another type; declare it in one module and import it")));
+                }
+                Some(_) => {}
+                None => {
+                    bound.insert(name, (&decl.id.module, declared));
+                }
             }
         }
         for (decl, help) in conflicts {

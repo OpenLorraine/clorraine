@@ -11,6 +11,7 @@ use clc_ir::types::{Ty, TyKind};
 use crate::codegen::ctree::ident::CTypeName;
 use crate::codegen::ctree::print;
 use crate::codegen::ctree::ty::{CDeclarator, CType};
+use crate::codegen::types::{handle_type, struct_name};
 
 /// The C ABI type a handle name maps to, when a contract names one.
 ///
@@ -63,14 +64,14 @@ pub fn ffi_type_with(ty: &Ty, enum_backing: &dyn Fn(&str) -> Option<ScalarType>)
 
 /// The C ABI type of [`ffi_type_with`] as a node.
 pub(crate) fn ffi_ctype(ty: &Ty, enum_backing: &dyn Fn(&str) -> Option<ScalarType>) -> CType {
-    let nominal = |name: &str| CType::name(CTypeName::nominal(name));
     match &ty.kind {
         TyKind::Void => builtin("void"),
         TyKind::CString => CType::pointer(builtin("char")),
         TyKind::Str | TyKind::StaticStr | TyKind::Raw(_) | TyKind::Array { .. } => builtin("APTR"),
         TyKind::Box(_) => CType::pointer(builtin("void")),
-        TyKind::Handle(name) => contract_type(name).unwrap_or_else(|| nominal(name)),
-        TyKind::Struct(name, _) | TyKind::Param(name) => nominal(name),
+        // The names of the unit's own typedefs, whatever they contain.
+        TyKind::Handle(name) => handle_type(name),
+        TyKind::Struct(..) | TyKind::Param(_) => CType::name(struct_name(ty)),
         TyKind::Enum(name) => builtin(enum_backing(name).map(scalar_c_type).unwrap_or("i32")),
         TyKind::Scalar(scalar) => builtin(scalar_c_type(*scalar)),
         // A `func` parameter crosses the boundary as a C function pointer, not

@@ -134,7 +134,7 @@ pub(super) fn zero_struct_helper(ty: &Ty) -> CIdent {
 
 /// The C type name of a struct: its bare name, or the key of a generic
 /// instance.
-pub(super) fn struct_name(ty: &Ty) -> CTypeName {
+pub(crate) fn struct_name(ty: &Ty) -> CTypeName {
     match &ty.kind {
         TyKind::Struct(name, args) if args.is_empty() => CTypeName::nominal(&type_component(name)),
         _ => CTypeName::nominal(&type_key(ty)),
@@ -250,7 +250,7 @@ pub(super) fn function_type(returns: &Ty, mut params: Vec<CDeclarator>, table: S
 }
 
 /// The C type of a handle: its contract ABI type, or an opaque `Cl<Name>`.
-fn handle_type(name: &str) -> CType {
+pub(crate) fn handle_type(name: &str) -> CType {
     if name == "String" {
         return CType::name(CTypeName::builtin("ClString"));
     }
