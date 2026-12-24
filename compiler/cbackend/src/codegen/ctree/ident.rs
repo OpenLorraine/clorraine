@@ -174,6 +174,12 @@ impl CIdent {
         renamed_symbol(format!("cl_{}_{name}", mangle_module(module)), &reserved, &taken)
     }
 
+    /// The initializer of a module whose path spells an earlier module's in C:
+    /// `cl_init_a_b__user` for `a_b` beside `a.b`, grown while `taken` holds.
+    pub fn shared_initializer(module: &str, taken: impl Fn(&str) -> bool) -> Self {
+        renamed_symbol(CIdent::helper(Helper::ModuleInit(module)).0, &|_: &str| true, &taken)
+    }
+
     /// The C symbol of a generic function instance: `cl_<function>__<instance>`.
     ///
     /// The suffix rule is the one [`CIdent::user_symbol`] uses: when

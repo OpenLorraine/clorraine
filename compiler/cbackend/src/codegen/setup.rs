@@ -60,6 +60,8 @@ impl<'a> Emitter<'a> {
             line_paths: BTreeMap::new(),
             reserved_symbols: BTreeSet::new(),
             user_symbols: BTreeSet::new(),
+            shared_symbols: BTreeMap::new(),
+            module_initializers: BTreeMap::new(),
             generic_prefixes: BTreeSet::new(),
             generated_symbols: BTreeSet::new(),
             instance_symbols: BTreeMap::new(),
@@ -129,6 +131,7 @@ impl<'a> Emitter<'a> {
         self.collect_reserved_symbols();
         self.collect_generated_symbols();
         self.assign_instance_symbols();
+        self.assign_shared_symbols();
         self.check_ffi_collisions();
     }
 
@@ -221,16 +224,13 @@ impl<'a> Emitter<'a> {
     /// True when `symbol` is the generated initializer `cl_init_<module>` of
     /// one of the program's modules.
     pub(super) fn is_module_initializer(&self, symbol: &str) -> bool {
-        self.declarations
-            .modules
-            .iter()
-            .any(|module| symbol == CIdent::helper(Helper::ModuleInit(&module.name)).as_str())
+        self.module_initializers.values().any(|initializer| initializer.as_str() == symbol)
     }
 
     /// Records the C names the runtime and generated helpers define.
     ///
     /// The shim scan covers its functions, typedefs, globals, and macros. The
-    /// generated set adds every `cl_init_<module>` initializer and every
+    /// generated set adds the initializer of every module and every
     /// embedded-module FFI name, because those bindings are also emitted into
     /// the same unit.
     pub(super) fn collect_reserved_symbols(&mut self) {
@@ -239,14 +239,49 @@ impl<'a> Emitter<'a> {
             crate::shim::shim(self.profile),
             crate::shim::shim_suffix(self.profile)
         ));
-        for module in &self.declarations.modules {
-            self.reserved_symbols
-                .insert(CIdent::helper(Helper::ModuleInit(&module.name)).as_str().to_owned());
-        }
         for (decl, library) in self.ffi_functions() {
             if library {
                 self.reserved_symbols.insert(decl.id.name.clone());
             }
+        }
+        // Every module keeps the ordinary name of its initializer but one whose
+        // path spells an earlier module's in C.
+        let mut spelled = BTreeSet::new();
+        let shared = |module: &&'a decls::ModuleDecl| !spelled.insert(CIdent::helper(Helper::ModuleInit(&module.name)).as_str().to_owned());
+        let (shared, first): (Vec<_>, Vec<_>) = self.declarations.modules.iter().partition(shared);
+        for module in first {
+            self.add_module_initializer(module, CIdent::helper(Helper::ModuleInit(&module.name)));
+        }
+        for module in shared {
+            let symbol = CIdent::shared_initializer(&module.name, |candidate| self.is_taken_symbol(candidate));
+            self.add_module_initializer(module, symbol);
+        }
+    }
+
+    fn add_module_initializer(&mut self, module: &decls::ModuleDecl, symbol: CIdent) {
+        self.reserved_symbols.insert(symbol.as_str().to_owned());
+        self.module_initializers.insert(module.name.clone(), symbol);
+    }
+
+    /// Names the declarations whose ordinary spelling an earlier one has.
+    ///
+    /// The first in declaration-record order keeps the name every declaration
+    /// has without the clash. The others take the suffix, grown until it misses
+    /// the first, each other and every exact set.
+    fn assign_shared_symbols(&mut self) {
+        let functions = self.declarations.functions.keys().map(|id| (&id.module, &id.name));
+        let globals = self.declarations.globals.keys().map(|id| (&id.module, &id.name));
+        let mut spelled = BTreeSet::new();
+        let mut given = BTreeSet::new();
+        for (module, name) in functions.chain(globals) {
+            if spelled.insert(CIdent::user_symbol(module, name, |_| false, |_| false).as_str().to_owned()) {
+                continue;
+            }
+            // The first one's name follows from the spelling they share.
+            given.insert(self.user_symbol(module, name).as_str().to_owned());
+            let symbol = CIdent::user_symbol(module, name, |_| true, |candidate| self.is_taken_symbol(candidate) || given.contains(candidate));
+            given.insert(symbol.as_str().to_owned());
+            self.shared_symbols.insert((module.clone(), name.clone()), symbol);
         }
     }
 

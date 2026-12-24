@@ -1205,6 +1205,20 @@ fn should_call_the_c_symbol_when_an_ffi_function_is_used_as_a_function_value() {
     );
 }
 
+/// The modules `way.point.end`, `way_point.end` and `way.point_end` spell one
+/// path in C, and the function `end_first` of `way.point` spells `first` of the
+/// first of them. Each keeps its own functions, private function, counter,
+/// text and initializer: the program prints what every module answers.
+#[test]
+fn should_build_and_run_on_every_leg_when_the_paths_of_modules_spell_one_name() {
+    assert_legs(
+        "modules-spell-one-path",
+        &fixture_program("modules_spell_one_path", &["main.clo", "dotted.clo", "joined.clo", "last.clo", "meets.clo"]),
+        "1 2 3 4\n11 12 21 31 22\nmodule 1 module 2 module 3\n1 2 3\n",
+        RUN_LEGS,
+    );
+}
+
 /// The non-generic `helper` of module `Main` collides with nothing, so every
 /// profile names it `cl_Main_helper` as a whole identifier and gives it no
 /// other spelling that starts with that symbol.

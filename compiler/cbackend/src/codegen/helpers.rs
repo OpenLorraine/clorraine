@@ -265,6 +265,11 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The initializer of a module.
+    pub(super) fn module_initializer_symbol(&self, module: &str) -> CIdent {
+        self.module_initializers.get(module).cloned().unwrap_or_else(|| CIdent::helper(super::ctree::ident::Helper::ModuleInit(module)))
+    }
+
     /// The mangled symbol of a module-level binding.
     pub(crate) fn global_symbol(&self, id: &graph::GlobalId) -> CIdent {
         self.user_symbol(&id.module, &id.name)
@@ -281,8 +286,14 @@ impl<'a> Emitter<'a> {
     /// generated helper already defines that name, the declaration gets a
     /// `__user` suffix; the suffix grows until it also misses every other user
     /// declaration, so two renamed symbols cannot meet. The result is stable
-    /// for a given program and does not change any non-colliding spelling.
+    /// for a given program and does not change any non-colliding spelling. A
+    /// declaration that spells an earlier one's name has a name of its own.
     pub(super) fn user_symbol(&self, module: &str, name: &str) -> CIdent {
+        if !self.shared_symbols.is_empty() {
+            if let Some(symbol) = self.shared_symbols.get(&(module.to_owned(), name.to_owned())) {
+                return symbol.clone();
+            }
+        }
         CIdent::user_symbol(module, name, |base| self.is_reserved_symbol(base), |candidate| self.is_taken_symbol(candidate))
     }
 

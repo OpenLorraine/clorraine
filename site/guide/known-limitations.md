@@ -308,8 +308,7 @@ Examples include:
   it (issue #395).
 - A `[borrow s]` capture of a moved local is accepted and reads an empty value
   (issue #373).
-- These are accepted but fail the C build: modules named `a.b` and `a_b` in
-  one program (issue #362), a callable field of a binding whose name a module
+- These are accepted but fail the C build: a callable field of a binding whose name a module
   shares when that module exports a value of the field's name (issue #368),
   a function imported under the name of an `Array` method (issue #369), a
   growable array of owned values stored into an element chosen at run time

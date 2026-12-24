@@ -6,7 +6,7 @@ use clc_ir::{concrete, graph};
 use clc_ir::types::Ty;
 
 use super::super::ctree::expr::CExpr;
-use super::super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::super::ctree::ident::{CIdent, CTypeName};
 use super::super::ctree::item::Storage;
 use super::super::ctree::ty::{CDeclarator, CType};
 use super::super::Emitter;
@@ -38,7 +38,7 @@ impl<'a> Emitter<'a> {
             self.emit_line_directive(span);
         }
         let ty = CType::function(CType::name(CTypeName::builtin("void")), Vec::new());
-        let signature = CDeclarator::named(ty, CIdent::helper(Helper::ModuleInit(module_name)));
+        let signature = CDeclarator::named(ty, self.module_initializer_symbol(module_name));
         self.define(Storage::Static, signature, write);
     }
 

@@ -92,6 +92,12 @@ pub(super) struct Emitter<'a> {
     /// The collision suffix must not land on another user declaration, so the
     /// renamed candidate is checked against this set as well.
     user_symbols: BTreeSet<String>,
+    /// The names of the declarations whose unsuffixed spelling an earlier one
+    /// has, by module and name: `a.b` and `a_b` spell one module path, and so
+    /// do `A.B` with `c` and `A` with `B_c`.
+    shared_symbols: BTreeMap<(String, String), CIdent>,
+    /// The initializer of every module, by the module's path.
+    module_initializers: BTreeMap<String, CIdent>,
     /// The instance prefix `cl_<function>__` of every declared generic
     /// function.
     ///

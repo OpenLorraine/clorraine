@@ -1,0 +1,18 @@
+module Main;
+
+import { println } from std.io;
+import { first, name as dottedName, step as dottedStep, three as dottedThree } from way.point.end;
+import { first as joined, name as joinedName, step as joinedStep, three as joinedThree } from way_point.end;
+import { first as last, name as lastName, step as lastStep, three as lastThree } from way.point_end;
+import { end_first } from way.point;
+
+func main(): i32 {
+    println($"{first()} {joined()} {last()} {end_first()}");
+    println($"{dottedStep()} {dottedStep()} {joinedStep()} {lastStep()} {joinedStep()}");
+    println($"{dottedName()} {joinedName()} {lastName()}");
+    let dotted: func(): i32 = dottedThree();
+    let under: func(): i32 = joinedThree();
+    let end: func(): i32 = lastThree();
+    println($"{dotted()} {under()} {end()}");
+    return 0;
+}

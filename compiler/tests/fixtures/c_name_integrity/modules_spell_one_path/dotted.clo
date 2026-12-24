@@ -1,0 +1,11 @@
+module way.point.end;
+
+let count: i32 = 10;
+let label: static str = "module 1";
+
+func hidden(): i32 { return 1; }
+
+export func first(): i32 { return hidden(); }
+export func step(): i32 { count += 1; return count; }
+export func name(): String { return $"{label}"; }
+export func three(): func(): i32 { return hidden; }

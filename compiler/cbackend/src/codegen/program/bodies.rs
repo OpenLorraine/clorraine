@@ -4,7 +4,7 @@ use clc_ir::{decls, graph};
 use clc_ir::concrete::{ConcreteBody, Origin};
 
 use super::super::ctree::expr::CExpr;
-use super::super::ctree::ident::{CIdent, CTypeName, Helper};
+use super::super::ctree::ident::{CIdent, CTypeName};
 use super::super::ctree::item::Storage;
 use super::super::ctree::stmt::CStmt;
 use super::super::ctree::ty::{CDeclarator, CType};
@@ -55,7 +55,8 @@ impl<'a> Emitter<'a> {
         self.define(Storage::External, signature, |emitter| {
             let call = |name| CExpr::call(CExpr::name(name), Vec::new());
             for module in &emitter.declarations.init_order {
-                emitter.statement(CStmt::expression(4, call(CIdent::helper(Helper::ModuleInit(module)))));
+                let initializer = emitter.module_initializer_symbol(module);
+                emitter.statement(CStmt::expression(4, call(initializer)));
             }
             for symbol in &references {
                 emitter.mark_address_used(symbol);
