@@ -366,6 +366,7 @@ Together 533 jobs change; 47 without the `#line` directives, all of the six fixt
 
 - **Tests:** every suite of the workspace on `44c0250e`: 223 suites, 6,513 tests, none failed.
 - **`make bench` and `make bench-compare`** against the G4 baseline `8e3204e1`: passed. Net instructions, GCC `.text` and linked vbcc text are the same to the byte for all eight programs; the C text grows by 58 to 89 bytes, the `#line` directives of S8. The host times of this run are higher and say nothing: three reviews ran beside it.
+- **Gate** (`make gate BASE=e5cb7a9b` on `32cc523b`, after the review fixes): `make check` with 223 suites and 6,524 tests, `make ubsan` with 27 suites and 1,087 tests, `make asan` with 58 suites and 2,546 tests, `make corpus-amiga` and `make differential`; nothing failed. The machine ran out of memory through another process during `make asan` and the run was stopped after 30 suites; the other 28 suites and the last two legs were run afterwards on the same tree.
 - **Cases that stay** have issues of their own: #413 (from #178), #414 (from #179), #415 (from #181), and the cycle half of #353.
 
 ### Rewritten pins (8.3.1)

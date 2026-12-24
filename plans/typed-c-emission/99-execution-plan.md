@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-24 07:52
-> **Progress**: 93/99 tasks (94%)
+> **Last Updated**: 2026-12-24 12:25
+> **Progress**: 94/99 tasks (95%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -392,7 +392,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Checkpoint
 
 - [x] 8.3.1 One pin per change; list every rewritten pin with its reason — `compiler/tests/typed_c_emission_impl_test.rs`, `05-findings.md` ✅ (completed: 2026-12-24 07:52)
-- [ ] 8.3.2 Run the phase gate, `make bench`, `make bench-compare` and review; check every difference against 03-04 §4 — `05-findings.md`
+- [x] 8.3.2 Run the phase gate, `make bench`, `make bench-compare` and review; check every difference against 03-04 §4 — `05-findings.md` ✅ (completed: 2026-12-24 12:25)
 
 **Emission**: every difference is in 03-04 §4 (each task diffs against the previous one)
 **Verify (gate)**: `make gate BASE=<phase 8 baseline>`
@@ -401,7 +401,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 9: Acceptance and close-out
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: the commit that closes phase 8
 > **Reasoning**: high — evidence, triage and final review
 
 ### Step 9.1: Measurements and triage
