@@ -268,7 +268,11 @@ impl Printer {
                 self.write_line_directive(line);
                 self.last_statement_line = Some((line.path().clone(), line.number()));
             }
-            LineNode::Close(line) | LineNode::Item(line) => self.write_line_directive(line),
+            LineNode::Close(line) => {
+                self.write_line_directive(line);
+                self.last_statement_line = None;
+            }
+            LineNode::Item(line) => self.write_line_directive(line),
             LineNode::Runtime(file) => self.write_runtime_line(file),
         }
     }

@@ -275,8 +275,7 @@ Examples include:
 - `$"{r}"` with `r = c.v << 1` (`c: C`) emits an undeclared
   `cl_text_unknown`; `c.v + 2` works (issue #223).
 - Several C lines written for one source line share one `#line`, so a C
-  diagnostic can name a later source line (issue #351), and a function's
-  implicit `return` maps to its closing brace (issue #344).
+  diagnostic can name a later source line (issue #351).
 - A value cannot be read or written through a dereferenced `Box`
   (`unsafe *b`); the C does not build. Use `boxWith` and `boxSet` from
   `std.mem` (issue #114).

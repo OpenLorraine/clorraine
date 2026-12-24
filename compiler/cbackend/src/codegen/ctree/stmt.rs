@@ -66,7 +66,9 @@ impl Line {
 ///
 /// The four kinds differ in how the printer's per-body memory treats them: a
 /// repeated `Statement` line is written once, while `Item`, `Close` and
-/// `Runtime` lines always print. A close line and an item line leave the
+/// `Runtime` lines always print. A close line clears the memory, so the next
+/// statement is named again even on the line it had before, or on the line of
+/// the brace: generated cleanup can stand between them. An item line leaves the
 /// memory alone.
 ///
 /// # Example

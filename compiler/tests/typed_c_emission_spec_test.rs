@@ -1145,7 +1145,6 @@ fn should_release_the_old_value_unless_an_arm_took_it() {
 /// The implicit return of a function belongs to its last statement's line, so
 /// after the directive of the closing brace that line is named again.
 #[test]
-#[ignore = "needs a closing line to clear the remembered statement line"]
 fn should_name_a_statements_line_again_after_a_closing_line() {
     let case = Case::new(
         "line-after-close",

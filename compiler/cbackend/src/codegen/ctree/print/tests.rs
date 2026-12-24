@@ -49,7 +49,7 @@ fn should_escape_program_literals_and_line_paths_beyond_the_spec() {
 }
 
 #[test]
-fn should_share_line_memory_across_nested_bodies_and_leave_it_on_item_and_close_lines() {
+fn should_share_line_memory_across_nested_bodies_and_clear_it_on_close_lines() {
     let line = |number| Line::new("m.clo", number);
     let body = vec![
         CStmt::line(LineNode::Statement(line(4))),
@@ -80,6 +80,7 @@ fn should_share_line_memory_across_nested_bodies_and_leave_it_on_item_and_close_
         directives,
         vec![
             "#line 4 \"m.clo\"",
+            "#line 5 \"m.clo\"",
             "#line 5 \"m.clo\"",
             "#line 5 \"m.clo\"",
             "#line 5 \"m.clo\"",
