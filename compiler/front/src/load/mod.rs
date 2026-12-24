@@ -99,6 +99,15 @@ impl Module {
         self.decls.get(name)
     }
 
+    /// True when the module declares an `ffi` function of the name.
+    ///
+    /// The name of an `ffi` block is in the declaration table too, with the same
+    /// kind, but it is no function.
+    pub fn declares_ffi(&self, name: &str) -> bool {
+        let in_block = |item: &Item| matches!(item, Item::Ffi(block) if block.decls.iter().any(|decl| decl.name == name));
+        self.decl(name).is_some_and(|decl| decl.kind == DeclKind::Ffi) && self.items.iter().any(in_block)
+    }
+
     /// Looks up an import binding by its local name.
     pub fn import(&self, name: &str) -> Option<&ImportBinding> {
         self.imports.iter().find(|binding| binding.local == name)

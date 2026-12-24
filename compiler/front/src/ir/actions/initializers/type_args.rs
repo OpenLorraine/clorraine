@@ -87,6 +87,10 @@ fn call_args(loaded: &Loaded, sema: &SemaOutput, module: &Module, callee: &Expr,
     };
     let name = match (&receiver, &callee.kind) {
         (None, ExprKind::Qualified(path)) if path.segments.len() >= 2 => path.segments.join("."),
+        (Some(receiver), _) => {
+            let method = simple.unwrap_or_default();
+            crate::own::methods::method_path(loaded, &sema.table, module, receiver, &method).unwrap_or(method)
+        }
         _ => simple.unwrap_or_default(),
     };
     let Some((_, decl)) = crate::ir::concrete::resolve_callee(loaded, &module.name, &name) else {

@@ -585,7 +585,13 @@ fn record_call(
     sema: &SemaOutput,
     mono: &mut Monomorphization,
 ) {
-    let Some(name) = callee_call_name(callee, visible.module, program) else {
+    let method = match (dot_receiver(callee, visible, sema), callee_simple_name(callee)) {
+        (DotReceiver::Argument(receiver), Some(method)) => {
+            super::methods::method_path(program.loaded, &sema.table, visible.module, &receiver, &method)
+        }
+        _ => None,
+    };
+    let Some(name) = method.or_else(|| callee_call_name(callee, visible.module, program)) else {
         return;
     };
     // The caller's own `ffi` function is no instance of a generic function that

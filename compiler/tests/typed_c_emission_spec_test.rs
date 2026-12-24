@@ -636,6 +636,69 @@ func main(): i32 {
         .runs("3 4 3 3 6 7 5 5\n3 1003 9 4\n");
 }
 
+/// The name of an `ffi` block is no function: a method and an array operation of
+/// that name keep their own modes and instances.
+#[test]
+fn should_not_take_the_name_of_an_ffi_block_for_a_function() {
+    let app = r#"module app;
+import { println } from std.io;
+import { H, held } from geo;
+ffi renew { func abs(n: i32): i32; }
+func turn(c: bool): i32 { let h: H = held(4); h = c ? h.renew() : held(2); return h.n; }
+func turns<T>(x: T, c: bool): i32 { let h: H = held(4); h = c ? h.renew() : held(2); return h.n; }
+func main(): i32 { println($"{turn(true)} {turn(false)} {turns<i32>(1, true)} {abs(-2)}"); return 0; }
+"#;
+    let geo = "module geo;\nimport { String, stringOf } from std.text;\nexport struct H { s: String; n: i32; }\n\
+        export func held(n: i32): H { return H { s: stringOf(\"held\"), n: n }; }\n\
+        export func renew(borrow h: H): H { h.s = stringOf(\"new\"); return H { s: stringOf(\"ret\"), n: h.n + 1 }; }\n";
+    Case::of_modules("block-name-method", &[("app.clo", app), ("geo.clo", geo)]).runs_on_the_host("5 2 5 2\n");
+    Case::new(
+        "block-name-array",
+        r#"module app;
+import { println } from std.io;
+import { Array, arrayNew } from std.mem;
+ffi get { func abs(n: i32): i32; }
+func nums(): Array<i32> { let a = arrayNew<i32>(); a.push(4); a.push(5); return a; }
+let first: i32 = nums().get(0)[0];
+func main(): i32 { println($"{first} {nums().get(1)[0]} {abs(-2)}"); return 0; }
+"#,
+    )
+    .runs_on_the_host("4 5 2\n");
+}
+
+/// A dot call on a member of a type parameter's value reaches the function of
+/// the instance's type too: not a C function of the caller, and not a function
+/// or a function value that an unrelated module keeps to itself.
+#[test]
+fn should_call_the_function_of_the_receivers_module_at_an_instance() {
+    let geo = ("geo.clo", "module geo;\nexport struct P { x: i32; }\nexport func mk(x: i32): P { return P { x: x }; }\nexport func size(p: P): i32 { return p.x; }\n");
+    let app = |own: &str| {
+        format!("module app;\nimport {{ println }} from std.io;\nimport {{ P, mk }} from geo;\n{own}struct W<T> {{ v: T; }}\nfunc path<C>(c: C): i32 {{ return c.v.size(); }}\nfunc main(): i32 {{ println($\"{{path<W<P>>(W<P> {{ v: mk(3) }})}}\"); return 0; }}\n")
+    };
+    let value = ("zz.clo", "module zz;\nimport { P } from geo;\nfunc big(p: P): i32 { return p.x + 1000; }\nlet size: func(P): i32 = big;\n");
+    let function = ("zz.clo", "module zz;\nstruct Q { y: i32; }\nfunc size(q: Q): i32 { return q.y; }\n");
+    let plain = app("");
+    Case::of_modules("instance-method-value", &[("app.clo", &plain), geo, value]).runs("3\n");
+    Case::of_modules("instance-method-function", &[("app.clo", &plain), geo, function]).runs("3\n");
+    Case::of_modules("instance-method-ffi", &[("app.clo", &app("ffi c { func size(const v: P): i32; }\n")), geo])
+        .linking("size.c", "#include <stdint.h>\nstruct p { int32_t x; };\nint32_t size(struct p v) { return v.x + 1000; }\n")
+        .runs("3\n");
+}
+
+/// A message names the function of a dot call as it is written, also where the
+/// call needs its full path because another module has the name.
+#[test]
+fn should_name_the_function_of_a_dot_call_as_written() {
+    let app = "module app;\nimport { P } from geo;\nfunc eat(s: cstring): i32 { return 0; }\n\
+        func main(): i32 { let p: P = P { x: 1 }; let q: P = P { x: 2 }; let r: i32 = p.add(take q); return r + eat(p.name()); }\n";
+    let geo = "module geo;\nexport struct P { x: i32; }\nexport func name(p: P): cstring? { return null; }\nexport func add(p: P, borrow q: P): i32 { return p.x; }\n";
+    let other = "module zz;\nfunc name(n: i32): i32 { return n; }\nfunc add(n: i32): i32 { return n; }\n";
+    let output = Case::of_modules("shown-name", &[("app.clo", app), ("geo.clo", geo), ("zz.clo", other)]).clc(&["--profile", "host", "-o", "shown.c"]);
+    let shown = text(&output.stderr);
+    assert!(shown.contains("call-site marker does not match the declaration of 'add'"), "{shown}");
+    assert!(shown.contains("value 'name()' may be null here"), "{shown}");
+}
+
 /// An operation of a growable array is the library's, also where an import gives
 /// its name to another function.
 #[test]
@@ -1842,6 +1905,11 @@ error E11101: duplicate declaration of 'triple' in module 'b'
     Case::of_modules("bound-alike", &modules("module b;\nffi c { func triple(n: i32): i32; }\nexport func fb(): i32 { return triple(1); }\n"))
         .linking("triple.c", "#include <stdint.h>\nint32_t triple(int32_t n) { return 3 * n; }\n")
         .runs("");
+    // Which scalars share a type is the profile's: a `bool` is an `int` on the
+    // host and a `short` on the Amiga.
+    let flags = Case::of_modules("bound-flags", &modules("module b;\nffi c { func triple(n: bool): i32; }\nexport func fb(): i32 { return triple(true); }\n"));
+    assert_eq!(flags.clc(&["--profile", "host", "-o", "flags.c"]).status.code(), Some(0));
+    assert_eq!(flags.clc(&["--profile", "hosted-amiga", "-o", "flags.c"]).status.code(), Some(1));
     // An opaque handle, another module's handle and an untyped pointer are one
     // type in C.
     let main = "module m;\nimport { fa } from a;\nimport { fb } from b;\nimport { fc } from c;\nfunc main(): i32 { return fa() + fb() + fc(); }\n";

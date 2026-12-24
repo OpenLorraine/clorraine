@@ -445,6 +445,18 @@ The proof for RV-812 to RV-814 is a matrix of 399 generated programs (57 positio
   The cost sits in generated programs with thousands of declarations (`mixed-4000` +128 ms, a ring of 5,000 structs +55 ms), where each declaration is a tree before it is text. Reported on #340.
 - **Triage (9.1.2):** #106, #113 and #190 closed with ST-26 to ST-28; 20 issues carry the reason of their re-batch or, #151, why they wait for toolchain work. Of 62 reproductions from about 50 open issues, only #375 (first case) and #404 (host half) behave differently from the baseline. ASM-WS3-008 is on #50 with its limit measured again: 126 arms build with vbcc, 127 crash it, 128 are rejected.
 
+### Review of the fix commits
+
+The commits that fixed the review findings of phase 8 (`918d9017`, `32cc523b`) and the lookup of `036eeffd` were reviewed on their own: one critical finding, one major, three minor. `make verify` was running on that tree and was stopped.
+
+| Finding | Fix |
+|---|---|
+| RV-824 (critical, new in `036eeffd`, in no release) the table of declarations gives the name of an `ffi` block the same kind as its functions, so a dot call named like the caller's own block (`ffi renew { … }`, `h.renew()`) was planned as a C call: a double free in safe code, and generic instances that were not recorded | an `ffi` name counts only when a block declares a function of that name; the walk through the blocks runs for such names only |
+| RV-825 (major, older; for an `ffi` function new since v1.5.0, in no release) a dot call on a member of a type parameter's value took the name by scope and could run the caller's own C function or an unrelated function value | such a call names the exported function; at an instance of another module's type the C build fails, it no longer runs something else |
+| RV-826 (minor, older) array calls in module initializers beside a clash of names | function bodies, generic bodies and initializers ask one rule (`own/methods.rs`) |
+| RV-827 (minor, new) messages showed the full path of a dot call when another module has the name | they show the name as written |
+| RV-828 (minor, new) no test for the scalars that share a type | `bool` against `i32`: accepted on the host, `E11101` on the Amiga |
+
 ## Owner rulings of 2026-12-23
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.

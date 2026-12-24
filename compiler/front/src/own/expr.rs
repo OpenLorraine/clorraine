@@ -1403,7 +1403,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // conditional callee has no name, so the report uses the call
             // fallback rather than silently accepting the widened null.
             let name = self
-                .callee_name(callee)
+                .shown_callee(callee)
                 .map(|name| format!("{name}()"))
                 .unwrap_or_else(|| "call()".to_owned());
             self.report_null_once(&name, span);
@@ -1858,7 +1858,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if let ExprKind::Call { callee, .. } = &expr.kind {
             return self
-                .callee_name(callee)
+                .shown_callee(callee)
                 .map(|name| format!("{name}()"))
                 .unwrap_or_else(|| "call()".to_owned());
         }

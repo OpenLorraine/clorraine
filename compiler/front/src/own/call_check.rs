@@ -79,7 +79,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // module function's modes are never applied to it. A
                 // call-site marker must still match the declared mode.
                 self.eval_dot_receiver(callee);
-                if let Some(name) = self.callee_name(callee) {
+                if let Some(name) = self.shown_callee(callee) {
                     self.check_marker_matches(&name, args, &params);
                 }
                 let effective: Vec<Ty> = params.iter().map(|(_, ty)| ty.clone()).collect();
@@ -108,7 +108,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // written marker must match it exactly like any other
                 // value callee's; the inner callee names the declaration.
                 if let ExprKind::Call { callee: inner, .. } = &callee.kind {
-                    if let Some(name) = self.callee_name(inner) {
+                    if let Some(name) = self.shown_callee(inner) {
                         self.check_marker_matches(&name, args, &params);
                     }
                 }
@@ -284,7 +284,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 } else {
                     params.iter().map(|(_, ty)| ty.clone()).collect()
                 };
-                self.check_marker_matches(&name, args, written_params);
+                self.check_marker_matches(&self.shown_callee(callee).unwrap_or_default(), args, written_params);
                 let mut lent: BTreeSet<usize> = BTreeSet::new();
                 if is_dot {
                     self.check_dot_receiver(
@@ -453,50 +453,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Qualified(name) => name.segments.last().cloned(),
             ExprKind::Member { base, name } => {
-                self.method_path(&self.ty(base), name).or_else(|| Some(name.clone()))
+                self.recorded_ty(base).and_then(|receiver| self.method_path(&receiver, name)).or_else(|| Some(name.clone()))
             }
             _ => None,
         }
     }
 
-    /// The full path of the function a dot call on `receiver` reaches without a
-    /// scope: an operation of the growable array, or a function the module of
-    /// the receiver's type exports.
-    ///
-    /// The checker asks in this order: a field, the array's operations, a
-    /// function in scope, the type's module; an `ffi` function is never the one
-    /// a dot call reaches. `None` when the call reaches something else, or when
-    /// neither another module-level declaration nor an import alias has the
-    /// name, so that the name alone is enough.
-    fn method_path(&self, receiver: &Ty, method: &str) -> Option<String> {
-        let TyKind::Struct(name, _) = &receiver.kind else { return None };
-        let renamed = self.module.import(method).is_some_and(|binding| binding.original != method);
-        let foreign = self.program.ffi_functions.keys().any(|(_, name)| name == method);
-        let ambiguous = renamed || foreign || self.sema.table.name_is_shared(method);
-        if !ambiguous || self.sema.table.instance_field(receiver, method).is_some() {
-            return None;
+    /// The name a message gives a callee: a dot call's as it is written, whatever
+    /// path the later stages need.
+    pub(super) fn shown_callee(&self, callee: &Expr) -> Option<String> {
+        match &callee.kind {
+            ExprKind::Member { name, .. } => Some(name.clone()),
+            ExprKind::Qualified(name) if self.is_dot_call(callee) => name.segments.last().cloned(),
+            _ => self.callee_name(callee),
         }
-        let module = if name == "Array" && self.sema.table.function("std.mem", method).is_some() {
-            "std.mem"
-        } else if self.receives_in_scope(method) {
-            return None;
-        } else {
-            self.loaded.struct_module(name).filter(|module| self.loaded.module_exports(module, method))?
-        };
-        let declared = module != self.module.name && self.sema.table.function(module, method).is_some();
-        declared.then(|| format!("{module}.{method}"))
     }
 
-    /// True when a function that the caller's module declares, or one of its
-    /// imports binds, can take the receiver of a dot call: it has a body and a
-    /// parameter.
-    fn receives_in_scope(&self, name: &str) -> bool {
-        let table = &self.sema.table;
-        let signature = table.function(&self.module.name, name).or_else(|| {
-            let binding = self.module.import(name).filter(|binding| !binding.poisoned)?;
-            table.function(&binding.module, &binding.original)
-        });
-        signature.is_some_and(|signature| !signature.params.is_empty())
+    /// The full path of the function a dot call reaches, where its name alone
+    /// could mean another declaration.
+    fn method_path(&self, receiver: &Ty, method: &str) -> Option<String> {
+        super::methods::method_path(self.loaded, &self.sema.table, self.module, receiver, method)
     }
 
     /// The simple name of a compiler intrinsic reached through a module path.

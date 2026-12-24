@@ -276,18 +276,13 @@ fn call_type_args(
 /// Such a name reaches no function of the program, whatever other modules
 /// declare.
 pub(crate) fn names_ffi(loaded: &Loaded, current: &str, name: &str) -> bool {
-    let kind = |module: &str, simple: &str| loaded.module(module)?.decl(simple).map(|decl| decl.kind);
+    let declares = |module: &str, simple: &str| loaded.module(module).is_some_and(|module| module.declares_ffi(simple));
     if let Some((module, simple)) = name.rsplit_once('.') {
-        return kind(module, simple) == Some(DeclKind::Ffi);
+        return declares(module, simple);
     }
-    match kind(current, name) {
-        Some(DeclKind::Func) => false,
-        Some(DeclKind::Ffi) => true,
-        _ => loaded
-            .module(current)
-            .and_then(|module| module.import(name))
-            .is_some_and(|binding| kind(&binding.module, &binding.original) == Some(DeclKind::Ffi)),
-    }
+    let Some(module) = loaded.module(current) else { return false };
+    let function = module.decl(name).is_some_and(|decl| decl.kind == DeclKind::Func);
+    !function && (module.declares_ffi(name) || module.import(name).is_some_and(|binding| declares(&binding.module, &binding.original)))
 }
 
 /// The declared function a call's callee names, seen from `current`.
