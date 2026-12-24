@@ -327,7 +327,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.emit_update_statements(op, place, ty)
             }
             ValueKind::Unary { op, operand } => {
-                let operand = self.settle_operand_effect(*operand);
+                // The operand of an address is a place, not a value: a
+                // temporary would hold a copy and lend its own address.
+                let operand = match op {
+                    UnaryOp::AddressOf => self.settle_call_operand(*operand),
+                    _ => self.settle_operand_effect(*operand),
+                };
                 Value::new(
                     ty,
                     ValueKind::Unary {
@@ -409,13 +414,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 element,
                 form,
             } => {
-                let source = self.settle_check_operand(*source);
+                let source = self.settle_slice_source(*source);
                 let lo = self.settle_check_operand(*lo);
                 let hi = self.settle_check_operand(*hi);
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::Bounds,
                     operands: crate::ir::CheckOperands::SliceRange {
-                        source: source.clone(),
+                        source: Self::range_check_source(&source),
                         lo: lo.clone(),
                         hi: hi.clone(),
                     },
@@ -709,6 +714,86 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Settles the source of a view on its evaluated path.
+    ///
+    /// A view of a fixed array points into the array, so the source stays the
+    /// place it names once its indexes are checked.
+    fn settle_slice_source(&mut self, source: Value) -> Value {
+        if !source.ty.is_fixed_array() {
+            return self.settle_check_operand(source);
+        }
+        let source = self.settle_call_operand(source);
+        if self.roots_in_conditional(&source) {
+            return self.bind_fixed_array_root(source);
+        }
+        source
+    }
+
+    /// True when a value names storage: a view of it, or of a part of it, must
+    /// point there, because a temporary would hold a copy.
+    pub(in crate::own) fn names_storage(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(_) | ValueKind::Temp(_) | ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => Self::names_storage(base),
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                Self::is_check_pure_value(condition) && Self::names_storage(then_value) && Self::names_storage(else_value)
+            }
+            _ => false,
+        }
+    }
+
+    /// True when a fixed-array value names storage.
+    pub(in crate::own) fn names_array_storage(value: &Value) -> bool {
+        value.ty.is_fixed_array() && Self::names_storage(value)
+    }
+
+    /// Runs the checks of a conditional on the chosen path and keeps the
+    /// conditional, when each arm names storage; any other value is unchanged.
+    ///
+    /// The source of a view takes this form, so the view points into the arm
+    /// the condition chose.
+    pub(in crate::own) fn settle_chosen_place(&mut self, value: Value) -> Value {
+        fn places(arm: &Value) -> bool {
+            match &arm.kind {
+                ValueKind::Conditional { then_value, else_value, .. } => places(then_value) && places(else_value),
+                _ => FunctionChecker::names_storage(arm),
+            }
+        }
+        match value.kind {
+            ValueKind::Conditional { condition, then_value, else_value }
+                if places(&then_value)
+                    && places(&else_value)
+                    && (self.split_safe_branch_work(&then_value) || self.split_safe_branch_work(&else_value)) =>
+            {
+                self.settle_conditional_read(value.ty, *condition, *then_value, *else_value, true)
+            }
+            kind => Value { kind, ..value },
+        }
+    }
+
+    /// The source of a view whose fixed array is a part of a chosen value.
+    ///
+    /// `(c ? a : b).f` is a part of a copy in C. The projection moves into the
+    /// arms, so the view points into the value the condition chose.
+    pub(in crate::own) fn bind_view_source(&mut self, source: Value) -> Value {
+        let projected = matches!(source.kind, ValueKind::Member { .. } | ValueKind::Index { .. });
+        if source.ty.is_fixed_array() && projected && self.roots_in_conditional(&source) {
+            return self.bind_fixed_array_root(source);
+        }
+        source
+    }
+
+    /// The value the range check of a view reads for its source.
+    ///
+    /// The check needs only the length, which the type of a fixed array gives,
+    /// so a source that is no pure operand is not read for it.
+    pub(in crate::own) fn range_check_source(source: &Value) -> Value {
+        if source.ty.is_fixed_array() && !Self::is_check_pure_value(source) {
+            return Value::new(source.ty.clone(), ValueKind::Aggregate);
+        }
+        source.clone()
+    }
+
     /// Settles one call receiver or argument on its evaluated path.
     ///
     /// A call receiver or argument must carry no effect form, but a trapping
@@ -716,7 +801,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// owned element read passed to a read-only parameter stays a read of the
     /// container, with no move into a temporary, while an effect form still
     /// binds to a statement temporary at its source position.
-    fn settle_call_operand(&mut self, value: Value) -> Value {
+    pub(in crate::own) fn settle_call_operand(&mut self, value: Value) -> Value {
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Index { base, index } => self.settle_call_index_operand(ty, *base, *index),

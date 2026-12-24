@@ -1644,8 +1644,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let operands: Vec<(&Expr, Option<Mode>)> = args.iter().map(|arg| (&arg.value, None)).collect();
         let pins = self.operand_pins(&operands);
         let mut lowered: Vec<Value> = Vec::with_capacity(args.len());
-        for (arg, pin) in args.iter().zip(pins) {
+        for (index, (arg, pin)) in args.iter().zip(pins).enumerate() {
+            self.view_source_conditional = name == "slice" && index == 0 && projects_conditional(&arg.value);
             let value = self.lower_value(&arg.value);
+            let value = if name == "slice" && index == 0 { self.bind_view_source(value) } else { value };
             // The view's source is lent to the view, not copied: a pin keeps
             // only the location of a fixed array, whose storage the view must
             // point into.
@@ -1717,7 +1719,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && self.defer_move_outs == 0
             && !self.in_loop_condition
         {
-            for value in lowered.iter_mut().take(3) {
+            // The view points into the storage a fixed-array source names.
+            let first = usize::from(Self::names_array_storage(&lowered[0]));
+            for value in lowered.iter_mut().take(3).skip(first) {
                 let pending =
                     std::mem::replace(value, Value::new(Ty::unknown(), ValueKind::Aggregate));
                 *value = self.purify_division_operand(pending);
@@ -1725,7 +1729,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.emit(Statement::Check {
                 code: crate::ir::CheckCode::Bounds,
                 operands: crate::ir::CheckOperands::SliceRange {
-                    source: lowered[0].clone(),
+                    source: Self::range_check_source(&lowered[0]),
                     lo: lowered[1].clone(),
                     hi: lowered[2].clone(),
                 },
@@ -2127,6 +2131,15 @@ fn is_place_expression(expr: &Expr) -> bool {
             is_place_expression(base) && !expression_has_effects(index)
         }
         ExprKind::Cast { value, .. } | ExprKind::Unsafe(value) => is_place_expression(value),
+        _ => false,
+    }
+}
+
+/// True for a conditional, or a field or element of one.
+fn projects_conditional(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Conditional { .. } => true,
+        ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => projects_conditional(base),
         _ => false,
     }
 }

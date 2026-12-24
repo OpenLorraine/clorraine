@@ -683,6 +683,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 then_value,
                 else_value,
             } => {
+                let view_source = std::mem::take(&mut self.view_source_conditional);
                 let condition = self.lower_value(condition);
                 let condition = self.settle_scalar_child(condition);
                 // Each arm runs only when the condition selects it, so a
@@ -715,6 +716,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && !self.in_loop_condition
                     && !self.speculative_lowering
                 {
+                    let value = if view_source { self.settle_chosen_place(value) } else { value };
+                    if view_source && Self::names_storage(&value) {
+                        return value;
+                    }
                     let value = self.split_eager_check_value(value);
                     if matches!(value.kind, ValueKind::Temp(_)) {
                         return value;

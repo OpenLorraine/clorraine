@@ -308,6 +308,9 @@ Examples include:
 - In a generic body, safe code that reads an owned field straight from a struct
   literal frees it twice or leaks another (issue #390). Bind the literal to a
   local first.
+- In a generic body, a growable array whose element is a fixed array of more than
+  64 owned values crashes when it is released (issue #401). Put the fixed array
+  in a struct.
 - In a generic body an argument can be evaluated although `&&` or a conditional
   skips its call (issue #391).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue

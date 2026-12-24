@@ -114,6 +114,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             force_checks: false,
             in_loop_condition_check: false,
             eager_conditional_arm: false,
+            view_source_conditional: false,
             destination_temps: Vec::new(),
             lent_snapshot_temps: Vec::new(),
             pin_lends: false,

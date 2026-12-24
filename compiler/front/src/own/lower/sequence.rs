@@ -653,10 +653,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.settle_deferred_value(Value::new(ty, ValueKind::Unary { op, operand }))
             }
             ValueKind::Unary { op, operand } => {
-                let operand = if matches!(op, UnaryOp::AddressOf) {
-                    *operand
-                } else {
-                    self.settle_branch_expression(*operand, false, emit_checks)
+                let operand = match op {
+                    // The operand of an address stays the place it names; its
+                    // indexes are checked on this path.
+                    UnaryOp::AddressOf if emit_checks => self.settle_call_operand(*operand),
+                    UnaryOp::AddressOf => *operand,
+                    _ => self.settle_branch_expression(*operand, false, emit_checks),
                 };
                 Value::new(
                     ty,
@@ -784,7 +786,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let lo = self.settle_branch_expression(*lo, false, emit_checks);
                 let hi = self.settle_branch_expression(*hi, false, emit_checks);
                 let (source, lo, hi) = if emit_checks {
-                    let source = if Self::is_check_pure_value(&source) {
+                    let source = if Self::is_check_pure_value(&source) || Self::names_array_storage(&source) {
                         source
                     } else {
                         self.materialize_pure_operand(source)
@@ -802,7 +804,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Bounds,
                         operands: crate::ir::CheckOperands::SliceRange {
-                            source: source.clone(),
+                            source: Self::range_check_source(&source),
                             lo: lo.clone(),
                             hi: hi.clone(),
                         },

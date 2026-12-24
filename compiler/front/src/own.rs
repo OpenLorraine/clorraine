@@ -512,6 +512,9 @@ struct FunctionChecker<'a, 'd> {
     /// The flag stays set through nested conditionals, because their arms are
     /// stored by the same construct.
     eager_conditional_arm: bool,
+    /// True while the conditional about to be lowered is what a view points
+    /// into: an arm that names storage stays that place instead of a copy.
+    view_source_conditional: bool,
     /// Which temporaries are destinations the compiler releases at the
     /// statement's end, parallel to `temps`.
     ///
