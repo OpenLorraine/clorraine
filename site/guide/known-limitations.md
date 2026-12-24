@@ -281,8 +281,7 @@ Examples include:
   (`unsafe *b`); the C does not build. Use `boxWith` and `boxSet` from
   `std.mem` (issue #114).
 - A string literal loses some bytes: `\xE9` and other bytes that are not
-  UTF-8 become U+FFFD, and the text ends at a `\0` (issue #347); a C
-  trigraph such as `"a??=b"` fails the strict C build (issue #346).
+  UTF-8 become U+FFFD, and the text ends at a `\0` (issue #347).
 - A user function named like a runtime helper can receive the compiler's own
   call: a `cl_assert_fail()` without parameters silently disables `assert`.
   Do not start a function name with `cl_` (issue #348).

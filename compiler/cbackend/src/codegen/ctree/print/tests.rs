@@ -38,6 +38,7 @@ fn should_escape_program_literals_and_line_paths_beyond_the_spec() {
     assert_eq!(escape_c_string(b"a\rb"), "\"a\\rb\"");
     assert_eq!(escape_c_string(b"\0\x7f\x80"), "\"\\000\\177\\200\"");
     assert_eq!(escape_c_string(b"AZaz09 !~"), "\"AZaz09 !~\"");
+    assert_eq!(escape_c_string(b"a??=b ???/ ?"), "\"a?\\?=b ?\\?\\?/ ?\"");
     assert_eq!(escape_c_string(b"\"\\"), "\"\\\"\\\\\"");
 
     assert_eq!(c_string_body("plain.clo"), "plain.clo");

@@ -724,7 +724,6 @@ func main(): i32 {
 /// A trigraph in a program string or a template literal prints as written:
 /// every C compiler reads the unit with trigraphs enabled.
 #[test]
-#[ignore = "needs program literals that cannot form a trigraph"]
 fn should_print_a_trigraph_in_a_literal_as_written() {
     Case::new(
         "trigraph",

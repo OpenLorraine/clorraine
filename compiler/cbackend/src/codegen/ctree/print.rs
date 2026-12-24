@@ -68,18 +68,23 @@ fn c_string_body(text: &str) -> String {
 /// A backslash, a double quote, newline, carriage return and tab use their
 /// short escapes. Printable ASCII from space to `~` is kept. Every other byte
 /// becomes a three-digit octal escape, so a following digit cannot extend it
-/// and every byte outside ASCII is written the same way on every target.
+/// and every byte outside ASCII is written the same way on every target. A `?`
+/// that follows a `?` is written `\?`, as in [`c_string_body`]: the C compilers
+/// replace trigraphs under `-std=c99`.
 ///
 /// # Example
 ///
 /// ```ignore
 /// assert_eq!(escape_c_string(b"a\n"), "\"a\\n\"");
 /// assert_eq!(escape_c_string(&[0xE9, b'7']), "\"\\3517\"");
+/// assert_eq!(escape_c_string(b"a??=b"), "\"a?\\?=b\"");
 /// ```
 pub(crate) fn escape_c_string(bytes: &[u8]) -> String {
     let mut text = String::from("\"");
+    let mut after_question = false;
     for byte in bytes {
         match *byte {
+            b'?' if after_question => text.push_str("\\?"),
             b'\\' => text.push_str("\\\\"),
             b'"' => text.push_str("\\\""),
             b'\n' => text.push_str("\\n"),
@@ -88,6 +93,7 @@ pub(crate) fn escape_c_string(bytes: &[u8]) -> String {
             0x20..=0x7e => text.push(*byte as char),
             other => text.push_str(&format!("\\{other:03o}")),
         }
+        after_question = *byte == b'?';
     }
     text.push('"');
     text
