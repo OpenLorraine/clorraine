@@ -138,9 +138,8 @@ Examples include:
   definitions alone build in close to linear time.
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
-- `S {}` for a struct whose first field is a nested array or struct fails the
-  strict C build (issue #179); `T {}` with an enum `T` emits an undeclared
-  type (issue #181).
+- `S {}` for a very deeply nested struct can fail the strict C build
+  (issue #179).
 - A 2 GiB module array with a fill initializer does not finish compiling
   (issue #180).
 - In the SDK image, `vc +aos68k …` can report `No config file!` at random;

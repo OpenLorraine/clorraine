@@ -159,6 +159,13 @@ impl<'a> Emitter<'a> {
             });
             return;
         }
+        if self.type_parameter_zero(value).is_some() {
+            if self.planned_only(self.store_owned()) {
+                self.emit_planned_release(&target.text, array_recipe, ty);
+            }
+            self.zero_array(4, target);
+            return;
+        }
         if same_c(&self.value(value), &target.text) {
             return;
         }
@@ -215,6 +222,11 @@ impl<'a> Emitter<'a> {
                 },
             );
         });
+    }
+
+    /// Writes zeros over a fixed array: the value of `T {}` for an array `T`.
+    pub(in crate::codegen) fn zero_array(&mut self, indent: usize, target: &ArrayTarget) {
+        self.call_runtime(indent, "memset", vec![target.address.clone(), CExpr::integer(0), target.bytes.clone()]);
     }
 
     /// Declares the temporary `rhs` and fills it with an array literal.

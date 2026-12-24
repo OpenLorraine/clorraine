@@ -324,7 +324,7 @@ impl<'a> Emitter<'a> {
         fields: &[(String, Value)],
     ) {
         for (name, field) in fields {
-            let field_ty = self.substitute(&field.ty);
+            let field_ty = self.type_parameter_zero(field).unwrap_or_else(|| self.substitute(&field.ty));
             let field_c = CExpr::member(target_c.clone(), CIdent::member(name));
             let part = self.part_plan(field);
             if field_ty.is_fixed_array() {

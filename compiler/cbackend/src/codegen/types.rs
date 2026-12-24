@@ -285,6 +285,11 @@ pub(super) enum EmptyState {
     Zero,
 }
 
+/// True when a value of type `ty` is a struct or an array in C.
+pub(super) fn is_aggregate(ty: &Ty) -> bool {
+    matches!(empty_state(ty), EmptyState::Zeroed)
+}
+
 /// The empty state of a type.
 ///
 /// A droppable type's empty state is the all-zero pattern, so a hoisted

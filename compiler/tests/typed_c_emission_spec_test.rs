@@ -563,7 +563,6 @@ func main(): i32 {
 /// nested arrays, structs of structs, float pairs, and a struct that starts
 /// with a string; and every field reads zero.
 #[test]
-#[ignore = "needs zero values spelled from the C type"]
 fn should_spell_a_nested_zero_value_that_strict_compilers_accept() {
     let case = Case::new(
         "nested-zero",
@@ -596,7 +595,6 @@ func main(): i32 {
 /// `T {}` in a generic body is the zero of the type the instance has for `T`:
 /// an enum, a scalar, a struct and a fixed array.
 #[test]
-#[ignore = "needs a literal of a type parameter spelled from its instance"]
 fn should_spell_the_zero_of_a_type_parameter_from_its_instance() {
     Case::new(
         "type-parameter-zero",

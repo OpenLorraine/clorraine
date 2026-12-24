@@ -357,6 +357,10 @@ impl<'a> Emitter<'a> {
                     self.statement(CStmt::expression(4, call));
                 }
             }
+            _ if self.type_parameter_zero(value).is_some() => {
+                let destination = ArrayTarget::parameter(returned_array(), self.array_param_bytes(&returned_array(), &ty));
+                self.zero_array(4, &destination);
+            }
             _ => {
                 // A form other than a literal or a place has no C array value
                 // to copy. Keep the generic store, so an unsupported form fails

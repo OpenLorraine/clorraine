@@ -6,7 +6,7 @@ use clc_ir::{decls, graph};
 use clc_ir::plan::{BodyPlan, ParameterForm};
 use clc_ir::profile::Profile;
 use clc_ir::span::{FileId, Span};
-use clc_ir::types::{Ty, TyKind};
+use clc_ir::types::{is_float_scalar, Ty, TyKind};
 
 use super::Emitter;
 use super::ctree::expr::{CExpr, ListForm};
@@ -18,6 +18,10 @@ use super::names::substitute_in;
 use super::render::runtime_call;
 use super::types::{declared_type, function_type, parameter_type, type_key, EmptyState};
 use super::types;
+
+/// The most zeros and brace lists one struct literal spells for the fields it
+/// leaves out.
+const ZERO_NODES: usize = 256;
 
 impl<'a> Emitter<'a> {
     // -- shared helpers ------------------------------------------------------
@@ -178,6 +182,53 @@ impl<'a> Emitter<'a> {
             EmptyState::Zeroed => CExpr::list(ListForm::Tight, vec![CExpr::integer(0)]),
             EmptyState::Zero => CExpr::integer(0),
         }
+    }
+
+    /// The zeros of the fields a struct literal leaves out, one for each of
+    /// `types`.
+    ///
+    /// They are spelled out where strict C asks for it, up to [`ZERO_NODES`] for
+    /// the literal. Past that every field keeps `{0}`: a struct can hold millions
+    /// of leaves in a few lines of source.
+    pub(super) fn omitted_fields(&self, types: &[Ty]) -> Vec<CExpr> {
+        let mut left = ZERO_NODES;
+        let spelled: Option<Vec<CExpr>> = types.iter().map(|ty| self.nested_zero(ty, &mut left)).collect();
+        spelled.unwrap_or_else(|| types.iter().map(|ty| self.empty_value(ty)).collect())
+    }
+
+    /// The zero of a member or element of type `ty` inside a brace list, which
+    /// prints at most `left` zeros and brace lists; `None` when it would print
+    /// more.
+    ///
+    /// C reads `{0}` as "all zero" for a whole object, but a strict build warns
+    /// about a nested one whose first member is an aggregate (its braces are
+    /// missing) or a float with members behind it (they have no initializer).
+    /// Those are spelled member by member.
+    fn nested_zero(&self, ty: &Ty, left: &mut usize) -> Option<CExpr> {
+        *left = left.checked_sub(1)?;
+        match &ty.kind {
+            TyKind::Array { element, extents } if ty.is_fixed_array() => {
+                let part = if extents.len() > 1 { Ty::array((**element).clone(), extents[1..].to_vec()) } else { (**element).clone() };
+                if types::is_aggregate(&part) {
+                    return Some(CExpr::list(ListForm::Tight, vec![self.nested_zero(&part, left)?]));
+                }
+            }
+            TyKind::Struct(name, _) => {
+                let fields = self.declarations.structs.get(name).map(|decl| decl.fields.as_slice()).unwrap_or_default();
+                let members: Vec<Ty> = fields.iter().map(|field| self.field_type(ty, &field.name)).collect();
+                let form = match members.first() {
+                    Some(first) if types::is_aggregate(first) => Some(ListForm::Spaced),
+                    Some(first) if members.len() > 1 && types::scalar_of(first).is_some_and(is_float_scalar) => Some(ListForm::Tight),
+                    _ => None,
+                };
+                if let Some(form) = form {
+                    let zeros: Option<Vec<CExpr>> = members.iter().map(|member| self.nested_zero(member, left)).collect();
+                    return Some(CExpr::list(form, zeros?));
+                }
+            }
+            _ => {}
+        }
+        Some(self.empty_value(ty))
     }
 
     /// The source line of the byte at `offset` in `file`, for a `#line`

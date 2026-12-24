@@ -1,6 +1,7 @@
 //! Calls, closures, templates, and array and struct literals.
 
 use clc_ir::concrete::OperandSite;
+use clc_ir::decls::FieldDecl;
 use clc_ir::graph::{Place, Statement, TextForm, Value, ValueKind};
 use clc_ir::plan::{CallForm, CaptureKind, LambdaId};
 use clc_ir::types::{FuncParam, FuncTy, Ty, TyKind};
@@ -10,7 +11,7 @@ use super::super::ctree::ident::{CIdent, CTypeName};
 use super::super::ctree::ty::CType;
 use super::super::names::called_hook;
 use super::super::render::{builtin_cast, runtime_call};
-use super::super::types::{type_key, value_type};
+use super::super::types::{type_key, value_type, zero_view_helper};
 use super::super::Emitter;
 use super::captured;
 
@@ -418,6 +419,31 @@ impl<'a> Emitter<'a> {
         CExpr::list(ListForm::Spaced, items)
     }
 
+    /// The type of a literal `T {}` of a type parameter: what the instance being
+    /// written has for `T`. `None` for any other value.
+    pub(in crate::codegen) fn type_parameter_zero(&self, value: &Value) -> Option<Ty> {
+        let literal = matches!(&value.kind, ValueKind::StructLit { fields, .. } if fields.is_empty());
+        (literal && self.substitute(&value.ty).is_unknown()).then(|| self.resolved_value_ty(value)).filter(|ty| !ty.is_unknown())
+    }
+
+    /// The zero value of type `ty`, written `name {}`, as an expression.
+    ///
+    /// C has no array values: where one is passed on instead of stored or
+    /// returned, the type parameter's own name stays in the C, which no compiler
+    /// accepts, so no wrong value can go through.
+    pub(super) fn zero_literal(&self, ty: &Ty, name: &str) -> CExpr {
+        match &ty.kind {
+            TyKind::Struct(declared, _) => self.struct_literal(ty, declared, &[]),
+            TyKind::Array { .. } if ty.is_fixed_array() => {
+                CExpr::compound(CType::name(CTypeName::nominal(name)), CExpr::list(ListForm::Tight, vec![CExpr::integer(0)]))
+            }
+            _ => match zero_view_helper(ty) {
+                Some(helper) => CExpr::call(CExpr::name(helper), Vec::new()),
+                None => self.empty_value(ty),
+            },
+        }
+    }
+
     /// A struct literal with its fields in declaration order.
     ///
     /// The cast names the literal's concrete type so a generic instantiation
@@ -435,16 +461,16 @@ impl<'a> Emitter<'a> {
         let values = if declared.is_empty() {
             fields.iter().map(|(_, value)| self.value(value)).collect()
         } else {
-            declared
-                .iter()
-                .map(|field| {
-                    let field_ty = self.field_type(ty, &field.name);
-                    match fields.iter().find(|(written, _)| *written == field.name) {
-                        Some((_, value)) => self.store_value(value, &field_ty),
-                        None => self.empty_value(&field_ty),
-                    }
-                })
-                .collect()
+            // A field written `T {}` is one the literal could have left out.
+            let written = |name: &str| fields.iter().find(|(written, _)| written == name).map(|(_, value)| value).filter(|value| self.type_parameter_zero(value).is_none());
+            let types: Vec<Ty> = declared.iter().map(|field| self.field_type(ty, &field.name)).collect();
+            let omitted: Vec<Ty> = declared.iter().zip(&types).filter(|(field, _)| written(&field.name).is_none()).map(|(_, ty)| ty.clone()).collect();
+            let mut zeros = self.omitted_fields(&omitted).into_iter();
+            let value = |(field, ty): (&FieldDecl, &Ty)| match written(&field.name) {
+                Some(value) => Some(self.store_value(value, ty)),
+                None => zeros.next(),
+            };
+            declared.iter().zip(&types).filter_map(value).collect()
         };
         let concrete = match &ty.kind {
             TyKind::Struct(..) => value_type(ty, self.types),

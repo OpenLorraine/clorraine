@@ -141,9 +141,10 @@ impl<'a> Emitter<'a> {
                     self.conditional_arm(else_value, &result),
                 ))
             }
-            ValueKind::StructLit { name, fields } => {
-                self.struct_literal(&self.substitute(&value.ty), name, fields)
-            }
+            ValueKind::StructLit { name, fields } => match self.type_parameter_zero(value) {
+                Some(ty) => self.zero_literal(&ty, name),
+                None => self.struct_literal(&self.substitute(&value.ty), name, fields),
+            },
             ValueKind::ArrayLit { elements, fill } => {
                 self.array_literal(&self.substitute(&value.ty), elements, fill.as_deref())
             }

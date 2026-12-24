@@ -173,6 +173,9 @@ impl Emitter<'_> {
                     field
                 }
             }
+            // `T {}` in a generic body is recorded without a type: it is the
+            // zero of what the instance has for `T`.
+            ValueKind::StructLit { name, fields } if fields.is_empty() => self.subst.get(name).cloned().unwrap_or(ty),
             // A store target's pointer records the pointee type, which the
             // operand's projection chain carries. A generic declaration records
             // that type opaquely, so the address resolves through the element
