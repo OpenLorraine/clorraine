@@ -304,6 +304,8 @@ Examples include:
   later fields with an effect; bind it to a local first (issue #420).
 - A field read off a struct literal in a conditional whose other arm is a call
   leaks the literal's other owned fields (issue #422).
+- `len` of a conditional of calls that hand an owned value on leaks it when the
+  condition uses `&&` or `||`; bind the conditional to a local (issue #423).
 - In a generic body an argument can be evaluated although `&&` or a conditional
   skips its call (issue #391).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue

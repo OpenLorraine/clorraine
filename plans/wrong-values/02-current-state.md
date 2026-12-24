@@ -31,6 +31,7 @@ The table leaves out #372, which alone makes 1 of 10 functions wrong. #372 came 
 | #420, #331 | `own/lower/value.rs:773`, `:969` | settling in order is all or nothing: one operand that no list names turns it off for the literal |
 | AR-12 | `own/lower/value.rs:499`, `:513`, `:553` | settling of binary operands is off in loop conditions |
 | #422 | `own/lower/cfg_checks.rs:344` | the `Member` arm does not bind the literal's root |
+| #423 | `own/lower/` (`len` of a conditional) | the arms' owner is not registered when the condition branches; found last, cause to be confirmed in 3.2.6 |
 | #392 | `ir/actions/pointer_stores.rs:139` | the old value is saved again only for `&name` |
 | #393 | `ir/actions/conditionals.rs:167`, `ir/modifies.rs:42` | only named places count as moved from |
 | #395 | `ir/actions/stores.rs:100`, `:149` | a whole `*p` is left out of the comparison before emptying |

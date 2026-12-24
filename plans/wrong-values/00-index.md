@@ -3,13 +3,13 @@
 > **Feature**: Ordinary programs that compile print the right values, run exactly the parts the language says, and release every value once
 > **Status**: Planning Complete
 > **Created**: 2026-12-25
-> **Implements**: gh:111, gh:123, gh:148, gh:312, gh:331, gh:341, gh:342, gh:347, gh:348, gh:371, gh:372, gh:373, gh:377, gh:391, gh:392, gh:393, gh:394, gh:395, gh:396, gh:420, gh:421, gh:422
+> **Implements**: gh:111, gh:123, gh:148, gh:312, gh:331, gh:341, gh:342, gh:347, gh:348, gh:371, gh:372, gh:373, gh:377, gh:391, gh:392, gh:393, gh:394, gh:395, gh:396, gh:420, gh:421, gh:422, gh:423
 > **Mode**: auto-design (`ad-20261224-t151`), strict scope · **Effort**: X
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
 
-While this plan was prepared, random programs with a known output showed five regressions since v1.5.0: loops that ignore half of their condition, skipped operands that run, a borrowed array that loses an element, a leak, and a wrong order. None is in a release, and no gate had seen them. The same programs show that the restructuring of the compiler removed far more defects than it added.
+While this plan was prepared, random programs with a known output showed six regressions since v1.5.0: loops that ignore half of their condition, skipped operands that run, a borrowed array that loses an element, two leaks, and a wrong order. None is in a release, and no gate had seen them. The same programs show that the restructuring of the compiler removed far more defects than it added.
 
 The plan first makes that generator a permanent gate. Then it repairs the regressions and the order of evaluation, the stores through raw pointers, the passing of arrays, and six smaller defects. Prototypes of nearly all fixes exist and were tested together: 1 of 8,000 new random functions was still wrong, by a defect that has its own task.
 

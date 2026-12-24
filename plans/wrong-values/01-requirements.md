@@ -5,7 +5,7 @@
 
 ## Feature Overview
 
-An ordinary Clorraine program that compiles must print the right values, run exactly the parts the language says, and neither free memory twice nor leak it. 25 known defects break that. Five of them are regressions since v1.5.0, in no release.
+An ordinary Clorraine program that compiles must print the right values, run exactly the parts the language says, and neither free memory twice nor leak it. 26 known defects break that. Six of them are regressions since v1.5.0, in no release.
 
 ## Functional Requirements
 
@@ -15,7 +15,7 @@ An ordinary Clorraine program that compiles must print the right values, run exa
 - [ ] R2 An operand that `&&`, `||` or `? :` skips does not run, and one that is not skipped runs once, in every position and every loop form (#371, #421, #391, #312).
 - [ ] R3 Operands, fields, elements and arguments run in source order, also in loop conditions, literals and `slice` (#420, #331, #341, AR-12, AR-19, AR-20).
 - [ ] R4 A lend changes nothing in the caller: returning a view of an element leaves the element there (#372).
-- [ ] R5 Every owned value is released once: projected literal arms (#422) and stores through raw pointers (#392, #393, #395, AR-12).
+- [ ] R5 Every owned value is released once: projected literal arms (#422), `len` of a conditional (#423) and stores through raw pointers (#392, #393, #395, AR-12).
 - [ ] R6 `return *p` of a fixed array returns its elements (#394), and `&x` of an array parameter is the array's address (#396).
 - [ ] R7 A lambda that captures a moved local reports `E10020` (#373).
 - [ ] R8 A fixed array of duplicable elements is copied when it is passed (#123, AR-07 to AR-09).
@@ -40,7 +40,7 @@ An ordinary Clorraine program that compiles must print the right values, run exa
 
 | Ref | External | Provenance |
 |---|---|---|
-| gh:371, gh:372, gh:421, gh:422 | no | Regressions; memory audit of G4 and random programs |
+| gh:371, gh:372, gh:421, gh:422, gh:423 | no | Regressions; memory audit of G4 and random programs |
 | gh:420, gh:331, gh:312, gh:341 | no | Evaluation order; random programs and earlier reviews |
 | gh:391, gh:392, gh:393, gh:394, gh:395, gh:396 | no | Memory review of G4 phase 5 |
 | gh:373, gh:377 | no | Memory audit and name fixes before G4 phase 4 |
