@@ -588,6 +588,11 @@ fn record_call(
     let Some(name) = callee_call_name(callee, visible.module, program) else {
         return;
     };
+    // The caller's own `ffi` function is no instance of a generic function that
+    // another module gives its name.
+    if crate::ir::concrete::names_ffi(program.loaded, &visible.module.name, &name) {
+        return;
+    }
     let Some(decl) = program.user_function(&name) else {
         return;
     };
@@ -1226,6 +1231,9 @@ fn record_call_instance(
     mono: &mut Monomorphization,
     enclosing: Option<&str>,
 ) {
+    if crate::ir::concrete::names_ffi(program.loaded, &function.module, callee) {
+        return;
+    }
     let mut resolved = stamped_type_args(type_args, bindings, enclosing, mono);
     if resolved.iter().any(|ty| ty.is_param() || ty.is_unknown()) {
         if let Some(inferred) =

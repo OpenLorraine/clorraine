@@ -628,7 +628,15 @@ impl<'c> Checker<'c> {
             path = parent.to_vec();
         }
         let literal = self.value_at(site.block, site.position, &path)?;
-        matches!(literal.kind, ValueKind::StructLit { .. }).then(|| Key { root: Root::Built(path), fields })
+        self.builds_struct(literal).then(|| Key { root: Root::Built(path), fields })
+    }
+
+    /// True for a struct literal that builds a struct. The empty literal of a
+    /// type parameter builds whatever the instance has for it: a fixed array has
+    /// no fields, and its elements are written where they belong.
+    pub(super) fn builds_struct(&self, value: &Value) -> bool {
+        let ValueKind::StructLit { name, .. } = &value.kind else { return false };
+        !self.body.substitution().get(name).is_some_and(crate::types::Ty::is_fixed_array)
     }
 }
 

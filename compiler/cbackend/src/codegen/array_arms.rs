@@ -128,6 +128,10 @@ impl Emitter<'_> {
                 self.copy_array(16, target, address_of(result.clone()));
                 self.emit_move_zero(&result, ty);
             }
+            _ if self.type_parameter_zero(arm).is_some() => {
+                self.refresh_array_save(arm, target, save);
+                self.zero_array(16, target);
+            }
             _ => {
                 self.refresh_array_save(arm, target, save);
                 let stored = self.store_value(arm, ty);

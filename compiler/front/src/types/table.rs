@@ -581,6 +581,13 @@ impl TypeTable {
         self.functions.get(module).and_then(|fns| fns.get(name))
     }
 
+    /// True when more than one module-level function or binding has the name.
+    pub fn name_is_shared(&self, name: &str) -> bool {
+        let functions = self.functions.values().filter(|functions| functions.contains_key(name));
+        let globals = self.globals.values().filter(|globals| globals.contains_key(name));
+        functions.count() + globals.count() > 1
+    }
+
     /// The declared type of a module-level `let` or `const`.
     pub fn global(&self, module: &str, name: &str) -> Option<&Ty> {
         self.globals.get(module).and_then(|globals| globals.get(name))

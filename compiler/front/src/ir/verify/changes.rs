@@ -127,18 +127,16 @@ impl Checker<'_> {
             Some((module, simple)) => self.types.function(module, simple).is_some(),
             None => self.types.functions_named(callee).next().is_some(),
         };
+        // The caller's module may declare or import an `ffi` function of a name
+        // that another module gives to a function or a binding of its own.
+        let calls = &crate::ir::origins::of(self.graph).calls;
+        if !binding && calls.iter().any(|call| call.callee == callee && call.ffi) {
+            return Vec::new();
+        }
         if !binding && !declared {
             return self.global_modes(callee);
         }
-        // The caller's module may declare or import an `ffi` function of a name
-        // that another module gives to one of its functions.
-        crate::ir::origins::of(self.graph)
-            .calls
-            .iter()
-            .find(|call| call.callee == callee && call.modes.len() == count)
-            .filter(|call| binding || !call.ffi)
-            .map(|call| call.modes.clone())
-            .unwrap_or_default()
+        calls.iter().find(|call| call.callee == callee && call.modes.len() == count).map(|call| call.modes.clone()).unwrap_or_default()
     }
 }
 

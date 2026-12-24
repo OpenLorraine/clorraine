@@ -179,6 +179,15 @@ impl<'a> Names<'a> {
         self.declarations.ffi_index.contains_key(&id).then_some(Declaration::Ffi(id))
     }
 
+    /// The declaration a path names exactly, or a simple name does in the scope
+    /// of `module`.
+    fn bound(&self, module: &str, name: &str) -> Option<Declaration> {
+        match name.rsplit_once('.') {
+            Some((module, simple)) => self.declared(module, simple),
+            None => self.in_scope(module, name),
+        }
+    }
+
     /// The declaration of a simple name that `module` declares or imports.
     fn in_scope(&self, module: &str, name: &str) -> Option<Declaration> {
         self.declared(module, name).or_else(|| {
@@ -194,11 +203,7 @@ impl<'a> Names<'a> {
     /// names the binding exactly; a simple one prefers the calling module, and is
     /// taken from another only when a single module declares such a binding.
     fn func_global(&self, module: &str, name: &str) -> Option<GlobalId> {
-        let declared = match name.rsplit_once('.') {
-            Some((module, simple)) => self.declared(module, simple),
-            None => self.in_scope(module, name),
-        };
-        if declared.is_some() {
+        if self.bound(module, name).is_some() {
             return None;
         }
         let callable = |id: &GlobalId| self.declarations.globals.get(id).is_some_and(|decl| matches!(decl.ty.kind, TyKind::Func(_)));
@@ -219,7 +224,8 @@ impl<'a> Names<'a> {
     ///
     /// An enum name wins over everything, a full or aliased one first. A
     /// function is a value only when it is not generic. A module-level binding
-    /// is found last.
+    /// is found last, and never in place of an `ffi` function the module
+    /// declares or imports: that one's name is written as it stands.
     fn value_name(&self, module: &str, segments: &[String]) -> ValueName {
         let Some((first, rest)) = segments.split_first() else {
             return ValueName::Unresolved;
@@ -239,10 +245,14 @@ impl<'a> Names<'a> {
             let value = decl.members.iter().find(|(name, _)| *name == member).map(|(_, value)| *value);
             return ValueName::Enum { name: first.clone(), value };
         }
-        if let Some(id) = self.function(module, &segments.join(".")) {
+        let path = segments.join(".");
+        if let Some(id) = self.function(module, &path) {
             if self.declarations.functions[&id].type_params.is_empty() {
                 return ValueName::Function(id);
             }
+        }
+        if matches!(self.bound(module, &path), Some(Declaration::Ffi(_))) {
+            return ValueName::Unresolved;
         }
         match self.global_path(module, segments) {
             Some((id, fields)) => ValueName::Global { id, fields },

@@ -240,9 +240,7 @@ impl<'a> Emitter<'a> {
         if matches!(value.kind, ValueKind::Null) || self.carries_null_shape(value) {
             return self.null_value(result);
         }
-        // Where the result has no type, the context decides what the nulls are:
-        // a comparison with an integer handle takes them as they are.
-        if let Some(nulls) = self.null_conditional(value, result).filter(|_| !clc_ir::types::is_null_shaped(&self.substitute(result))) {
+        if let Some(nulls) = self.null_conditional(value, result) {
             return nulls;
         }
         if let ValueKind::Conditional {

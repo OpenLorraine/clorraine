@@ -2839,7 +2839,7 @@ fn dot_call_report(
     if call.free_candidate || name == "len" || call.intrinsic {
         return None;
     }
-    if let Some(module) = struct_name.and_then(|struct_name| struct_module(loaded, struct_name)) {
+    if let Some(module) = struct_name.and_then(|struct_name| loaded.struct_module(struct_name)) {
         if (module == call.module || loaded.module_exports(module, name)) && receiving(module) {
             return None;
         }
@@ -2848,17 +2848,6 @@ fn dot_call_report(
         Diagnostic::error("E10212", format!("'{name}' is not a member of '{}'", receiver.display()), call.span)
             .with_help("check the declaration or the spelling"),
     )
-}
-
-/// The module that declares the struct `name`, as the dot-call lookup finds
-/// it.
-fn struct_module<'a>(loaded: &'a Loaded, name: &str) -> Option<&'a str> {
-    loaded.modules.values().find_map(|module| {
-        module.items.iter().find_map(|item| match item {
-            crate::ast::Item::Struct(decl) if decl.name == name => Some(module.name.as_str()),
-            _ => None,
-        })
-    })
 }
 
 /// How an opaque read's member path resolves on one instance's base type.

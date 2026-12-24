@@ -2263,25 +2263,6 @@ impl<'a, 'd> Checker<'a, 'd> {
             .cloned()
     }
 
-    /// The module that declares a struct type.
-    ///
-    /// A dot call on a value can reach a method-shaped free function exported
-    /// from the type's own module, even when the caller imported only the type.
-    /// The program-wide type table stores the simple name, so the declaring
-    /// module is recovered from the loaded items.
-    fn struct_module(&self, name: &str) -> Option<&'a str> {
-        for module in self.loaded.modules.values() {
-            for item in &module.items {
-                if let crate::ast::Item::Struct(decl) = item {
-                    if decl.name == name {
-                        return Some(module.name.as_str());
-                    }
-                }
-            }
-        }
-        None
-    }
-
     /// The written signature of an `ffi` function declared in this module.
     ///
     /// An `ffi` declaration is not registered in the type table: its C

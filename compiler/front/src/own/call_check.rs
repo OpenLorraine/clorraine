@@ -435,21 +435,54 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// qualified path whose receiver names a lexical binding or a module-level
     /// binding is a member access (a dot call), and its callee is the last
     /// segment; the receiver may itself be a module-path binding, so the whole
-    /// receiver path decides the question.
+    /// receiver path decides the question. The function of a dot call that no
+    /// scope binds has its full path where its name alone could mean another
+    /// declaration.
     pub(super) fn callee_name(&self, callee: &Expr) -> Option<String> {
         match &callee.kind {
             ExprKind::Name(name) => Some(name.clone()),
             ExprKind::Qualified(name) if name.segments.len() >= 2 => {
                 if self.is_dot_call(callee) {
-                    name.segments.last().cloned()
+                    let method = name.segments.last()?;
+                    self.receiver_path_type(&name.segments)
+                        .and_then(|receiver| self.method_path(&receiver, method))
+                        .or_else(|| Some(method.clone()))
                 } else {
                     Some(name.segments.join("."))
                 }
             }
             ExprKind::Qualified(name) => name.segments.last().cloned(),
-            ExprKind::Member { name, .. } => Some(name.clone()),
+            ExprKind::Member { base, name } => {
+                self.method_path(&self.ty(base), name).or_else(|| Some(name.clone()))
+            }
             _ => None,
         }
+    }
+
+    /// The full path of the function a dot call on `receiver` reaches without a
+    /// scope: an operation of the growable array, or a function the module of
+    /// the receiver's type exports.
+    ///
+    /// The checker asks in this order: a field, the array's operations, a
+    /// function in scope, the type's module. `None` when the call reaches
+    /// something else, or when neither another module-level declaration nor an
+    /// import alias has the name, so that the name alone is enough.
+    fn method_path(&self, receiver: &Ty, method: &str) -> Option<String> {
+        let TyKind::Struct(name, _) = &receiver.kind else { return None };
+        let renamed = self.module.import(method).is_some_and(|binding| binding.original != method);
+        let ambiguous = renamed || self.sema.table.name_is_shared(method);
+        if !ambiguous || self.sema.table.instance_field(receiver, method).is_some() {
+            return None;
+        }
+        let module = if name == "Array" && self.sema.table.function("std.mem", method).is_some() {
+            "std.mem"
+        } else if self.function_in_scope(method) {
+            return None;
+        } else {
+            self.loaded.struct_module(name).filter(|module| self.loaded.module_exports(module, method))?
+        };
+        let declared = module != self.module.name && self.sema.table.function(module, method).is_some();
+        declared.then(|| format!("{module}.{method}"))
     }
 
     /// The simple name of a compiler intrinsic reached through a module path.

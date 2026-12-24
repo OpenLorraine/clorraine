@@ -8,9 +8,9 @@ use clc_ir::decls::Program;
 use clc_ir::diag::Diagnostics;
 use clc_ir::profile::Profile;
 use clc_ir::span::Span;
-use clc_ir::types::Ty;
+use clc_ir::types::{type_component, Ty};
 
-use super::ctree::ident::{CIdent, Helper};
+use super::ctree::ident::{CIdent, CTypeName, Helper};
 use super::ctree::item::CItem;
 use super::ctree::print;
 use super::ctree::sink::Sink;
@@ -203,10 +203,11 @@ impl<'a> Emitter<'a> {
                 conflicts.push((decl, help.to_owned()));
                 continue;
             }
-            let declared = self.ffi_function_type(decl);
+            let declared = self.ffi_function_type(decl).without_typedefs(&|name| self.abi_typedef(name));
             match bound.get(name) {
                 Some((first, expected)) if !expected.same_c(&declared) => {
-                    conflicts.push((decl, format!("module '{first}' binds this C function with another type; declare it in one module and import it")));
+                    let help = format!("module '{first}' binds this C function with another type; bind it once and call it through an exported function of that module");
+                    conflicts.push((decl, help));
                 }
                 Some(_) => {}
                 None => {
@@ -223,6 +224,23 @@ impl<'a> Emitter<'a> {
                 )
                 .with_help(help),
             );
+        }
+    }
+
+    /// The type an `ffi` prototype's typedef stands for on this profile, when
+    /// another one stands for the same: every opaque handle is a `void *`, and
+    /// some of the ABI's scalars share a type.
+    fn abi_typedef(&self, name: &CTypeName) -> Option<CType> {
+        let builtin = |name: &'static str| CType::name(CTypeName::builtin(name));
+        let hosted = matches!(self.profile, Profile::HostedAmiga | Profile::HostedAmiga13);
+        match name.as_str() {
+            "BPTR" if hosted => Some(builtin("LONG")),
+            "BOOL" => Some(builtin(if hosted { "WORD" } else { "LONG" })),
+            "APTR" | "BPTR" | "ClString" => Some(CType::pointer(builtin("void"))),
+            other => {
+                let opaque = |handle: &&String| CTypeName::nominal(&type_component(handle)).as_str() == other;
+                self.declarations.handles.iter().any(|handle| opaque(&handle)).then(|| CType::pointer(builtin("void")))
+            }
         }
     }
 

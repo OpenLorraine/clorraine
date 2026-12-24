@@ -160,10 +160,21 @@ impl<'a> Emitter<'a> {
             return;
         }
         if self.type_parameter_zero(value).is_some() {
-            if self.planned_only(self.store_owned()) {
-                self.emit_planned_release(&target.text, array_recipe, ty);
+            match save_recipe.filter(|_| array_recipe.is_none() && self.planned_only(self.store_owned())) {
+                // The plan of a store through a pointer or into an element
+                // chosen at run time releases the old value from a save.
+                Some(recipe) => self.block(4, |emitter| {
+                    let save = emitter.saved_array(target, ty);
+                    emitter.zero_array(8, target);
+                    emitter.emit_typed_release(&save, recipe, ty);
+                }),
+                None => {
+                    if self.planned_only(self.store_owned()) {
+                        self.emit_planned_release(&target.text, array_recipe, ty);
+                    }
+                    self.zero_array(4, target);
+                }
             }
-            self.zero_array(4, target);
             return;
         }
         if same_c(&self.value(value), &target.text) {
@@ -227,6 +238,55 @@ impl<'a> Emitter<'a> {
     /// Writes zeros over a fixed array: the value of `T {}` for an array `T`.
     pub(in crate::codegen) fn zero_array(&mut self, indent: usize, target: &ArrayTarget) {
         self.call_runtime(indent, "memset", vec![target.address.clone(), CExpr::integer(0), target.bytes.clone()]);
+    }
+
+    /// Fills the fresh temporary `target` with a fixed-array value.
+    ///
+    /// What the temporary held before is not released. A call writes through its
+    /// hidden destination and releases what it finds there, so the temporary is
+    /// emptied first: in a loop it still has the bytes it handed on.
+    pub(super) fn adopt_array(&mut self, target: &ArrayTarget, value: &Value) {
+        match &value.kind {
+            ValueKind::Conditional { condition, then_value, else_value } if self.array_arm_needs_statement(value) => {
+                let condition = self.value(condition);
+                self.branch(
+                    4,
+                    condition,
+                    |emitter| emitter.adopt_array(target, then_value),
+                    |emitter| emitter.adopt_array(target, else_value),
+                );
+            }
+            // A selection between arrays is not an lvalue; it already decays to
+            // the chosen array's first element.
+            ValueKind::Conditional { .. } => {
+                let source = self.value(value);
+                self.copy_array(4, target, source);
+            }
+            ValueKind::Call { .. } => {
+                self.zero_array(4, target);
+                if let Some(call) = self.call_into(value, &target.text) {
+                    self.statement(CStmt::expression(4, call));
+                }
+            }
+            _ if self.type_parameter_zero(value).is_some() => self.zero_array(4, target),
+            _ => {
+                let stored = self.value(value);
+                let source = self.array_source_address(value, &stored);
+                self.copy_array(4, target, source);
+            }
+        }
+    }
+
+    /// True for a conditional of arrays with an arm that C has no array for: a
+    /// call, or the zero of a type parameter.
+    fn array_arm_needs_statement(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.array_arm_needs_statement(then_value) || self.array_arm_needs_statement(else_value)
+            }
+            ValueKind::Call { .. } => true,
+            _ => self.type_parameter_zero(value).is_some(),
+        }
     }
 
     /// Declares the temporary `rhs` and fills it with an array literal.

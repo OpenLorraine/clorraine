@@ -137,6 +137,17 @@ impl Loaded {
         self.module_exports(module, name) || declared.is_some_and(|decl| matches!(decl.kind, DeclKind::Ffi | DeclKind::Intrinsic))
     }
 
+    /// The module that declares a struct type.
+    ///
+    /// A dot call on a value can reach a free function exported from the
+    /// type's own module, even when the caller imported only the type. The type
+    /// table stores the simple name, so the declaring module is recovered from
+    /// the loaded items.
+    pub fn struct_module(&self, name: &str) -> Option<&str> {
+        let declares = |item: &Item| matches!(item, Item::Struct(decl) if decl.name == name);
+        self.modules.values().find(|module| module.items.iter().any(declares)).map(|module| module.name.as_str())
+    }
+
     /// True when the module exports the name.
     ///
     /// A loaded module's own `export` markers decide, except for a

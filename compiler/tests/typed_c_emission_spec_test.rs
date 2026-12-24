@@ -536,6 +536,90 @@ fn should_call_the_c_function_that_the_calling_module_declares() {
     Case::of_modules("own-ffi", &[("app.clo", app), other]).runs_on_the_host("95 5\n");
 }
 
+/// A C function that a module uses as a value stays its own too: passed on,
+/// stored, in an array, returned, and in a module's initializer.
+#[test]
+fn should_take_the_value_of_the_c_function_that_the_module_declares() {
+    let app = "module app;\nimport { println } from std.io;\nimport { arg, store, arr, ret, tab } from lib;\n\
+        func more(n: i32): i32 { return n + 100; }\nlet abs: func(i32): i32 = more;\n\
+        func main(): i32 { let r: func(i32): i32 = ret(); println($\"{abs(-5)} {arg(-5)} {store(-5)} {arr(-5)} {r(-5)} {tab(-5)}\"); return 0; }\n";
+    let lib = "module lib;\nffi c { func abs(n: i32): i32; }\nfunc ap(f: func(i32): i32, n: i32): i32 { return f(n); }\n\
+        export let table: func(i32): i32 = abs;\nexport func arg(n: i32): i32 { return ap(abs, n); }\n\
+        export func store(n: i32): i32 { let g: func(i32): i32 = abs; return g(n); }\n\
+        export func arr(n: i32): i32 { let g: (func(i32): i32)[2] = [abs, abs]; return g[1](n); }\n\
+        export func ret(): func(i32): i32 { return abs; }\nexport func tab(n: i32): i32 { return table(n); }\n";
+    Case::of_modules("own-ffi-value", &[("app.clo", app), ("lib.clo", lib)]).runs_on_the_host("95 5 5 5 5 5\n");
+}
+
+/// A library's own C function is no instance of a generic function to which
+/// another module gives its name.
+#[test]
+fn should_keep_the_library_call_when_a_generic_function_has_its_name() {
+    Case::new(
+        "library-name-generic",
+        r#"module app;
+import { println } from std.io;
+struct S { x: i32; }
+func Write<T>(f: T, n: i32, k: i32): i32 { return f.x + n + k; }
+func main(): i32 { println($"{Write<S>(S { x: 3 }, 1, 2)}"); return 0; }
+"#,
+    )
+    .runs("6\n");
+}
+
+/// The owner of a call's result does not depend on what another module gives the
+/// name of the C function that is called: a function value or a function, each
+/// with a writable lend that the C function does not have.
+#[test]
+fn should_plan_a_call_of_a_c_function_by_its_own_declaration() {
+    let lib = "module lib;\nexport handle Port freedBy portFree;\nffi c {\n    func portNew(): Port;\n    func portFree(take q: Port): void;\n    func step(borrow q: Port): Port;\n}\n\
+        export func mk(): Port { return portNew(); }\nexport func turn(c: bool): i32 { let q: Port = portNew(); q = c ? step(q) : portNew(); return 1; }\n\
+        export func whole(): i32 { let q: Port = portNew(); q = step(q); return 1; }\n";
+    let c = "#include <stdlib.h>\nvoid *portNew(void) { return malloc(4); }\nvoid portFree(void *q) { free(q); }\nvoid *step(void *q) { return q ? malloc(5) : NULL; }\n";
+    let main = "func main(): i32 { return turn(true) + turn(false) + whole() - 3; }\n";
+    let value = format!("module app;\nimport {{ turn, whole, Port, mk }} from lib;\nfunc other(borrow q: Port): Port {{ return mk(); }}\nlet step: func(borrow Port): Port = other;\n{main}");
+    let function = format!("module app;\nimport {{ turn, whole, Port, mk }} from lib;\nfunc step(borrow q: Port): Port {{ return mk(); }}\n{main}");
+    for (tag, app) in [("ffi-modes-value", value), ("ffi-modes-function", function)] {
+        Case::of_modules(tag, &[("app.clo", &app), ("lib.clo", lib)]).linking("port.c", c).runs("");
+    }
+}
+
+/// A dot call reaches the function its checker found: one that the module of the
+/// receiver's type exports, whatever a third module gives its name, with its own
+/// parameter modes.
+#[test]
+fn should_call_the_function_of_the_receivers_module() {
+    let app = r#"module app;
+import { println } from std.io;
+import { P, W, H, mk, held } from geo;
+let first: i32 = mk(7).norm();
+func inner<T>(x: T, p: P): i32 { return p.norm(); }
+func main(): i32 {
+    let p: P = mk(3);
+    let w: W = W { p: p };
+    let h: H = held(1);
+    let f: func(i32): i32 = (n: i32) => mk(n).norm();
+    println($"{p.norm()} {mk(4).norm()} {w.p.norm()} {inner<i32>(1, p)} {f(6)} {first} {p.addTo(2)} {h.bump() + h.bump()}");
+    return 0;
+}
+"#;
+    let geo = "module geo;\nimport { String, stringOf } from std.text;\nexport struct P { x: i32; }\nexport struct W { p: P; }\nexport struct H { s: String; n: i32; }\nexport func held(n: i32): H { return H { s: stringOf(\"h\"), n: n }; }\nexport func norm(p: P): i32 { return p.x; }\n\
+        export func addTo(p: P, n: i32): i32 { return p.x + n; }\nexport func bump(borrow h: H): i32 { h.n += 1; return h.n; }\nexport func mk(x: i32): P { return P { x: x }; }\n";
+    let other = "module zother;\nimport { P } from geo;\nimport { String } from std.text;\nfunc big(p: P): i32 { return p.x + 1000; }\nlet norm: func(P): i32 = big;\n\
+        func addTo(take n: P, m: i32): i32 { return m; }\nfunc bump(take s: String): i32 { return 1; }\n";
+    Case::of_modules("receiver-module", &[("app.clo", app), ("geo.clo", geo), ("zother.clo", other)]).runs("3 4 3 3 6 7 5 5\n");
+}
+
+/// An operation of a growable array is the library's, also where an import gives
+/// its name to another function.
+#[test]
+fn should_call_the_array_operation_when_an_import_has_its_name() {
+    let app = "module app;\nimport { println } from std.io;\nimport { Array, arrayNew } from std.mem;\nimport { other as push } from o;\n\
+        func main(): i32 { let xs: Array<i32> = arrayNew<i32>(); xs.push(3); println($\"{len(xs)} {push(1, 2)}\"); return 0; }\n";
+    let other = "module o;\nexport func other(a: i32, b: i32): i32 { return a + b; }\n";
+    Case::of_modules("array-operation", &[("app.clo", app), ("o.clo", other)]).runs("1 3\n");
+}
+
 /// The entry stub calls the program's checked `main`, not a function that the
 /// last module imports under that name.
 #[test]
@@ -621,6 +705,15 @@ func main(): i32 { return make<E>() + make<i32>() + make<S>() + make<i32[3]>(); 
 "#,
     )
     .runs("");
+}
+
+/// A struct that needs many zeros still has them written out: 128 zeros in 127
+/// brace lists.
+#[test]
+fn should_write_out_the_zeros_of_a_wide_struct() {
+    let nest: String = (1..=6).map(|level| format!("struct S{level} {{ a: S{0}; b: S{0}; }}\n", level - 1)).collect();
+    let program = format!("module m;\nstruct S0 {{ a: f32; b: i32; }}\n{nest}struct T {{ s: S6; n: i32; }}\nfunc main(): i32 {{ let t: T = T {{}}; return t.n + t.s.b.b.b.b.b.b.b; }}\n");
+    Case::new("wide-zero", &program).runs("");
 }
 
 /// An inferred conditional with two null arms builds where the profile spells
@@ -803,6 +896,41 @@ func main(): i32 {
         assert!(c.contains(declaration), "no `{declaration}` in:\n{c}");
     }
     case.runs("2 2 1 8 10\n");
+}
+
+/// Nulls passed to a lambda with captures, or through a function value, are typed
+/// by the parameter as in any other call.
+#[test]
+fn should_type_the_nulls_a_function_value_or_a_lambda_takes() {
+    for (at, ty) in ["String?", "raw u8?", "File?", "str?", "i32[]?"].iter().enumerate() {
+        let program = format!(
+            r#"module m;
+import {{ println }} from std.io;
+import {{ File }} from std.io;
+import {{ String }} from std.text;
+let turns: i32 = 0;
+func turn(): bool {{ turns += 1; return turns > 1; }}
+func seen(): i32 {{ return turns; }}
+func ap<F: func({ty}, i32): i32>(f: F): i32 {{ return f(turn() ? null : null, seen()) + f(null, 10); }}
+func plain(x: {ty}, n: i32): i32 {{ return x == null ? n : 0; }}
+func main(): i32 {{
+    let k: i32 = 100;
+    let value: func({ty}, i32): i32 = plain;
+    println($"{{ap([k] (x: {ty}, n: i32) => x == null ? n + k : 0)}} {{value(turn() ? null : null, 5)}}");
+    return 0;
+}}
+"#
+        )
+        .replace("import { File } from std.io;\n", if *ty == "File?" { "import { File } from std.io;\n" } else { "" })
+        .replace("import { String } from std.text;\n", if *ty == "String?" { "import { String } from std.text;\n" } else { "" });
+        const TAGS: [&str; 5] = ["null-string", "null-raw", "null-file", "null-text", "null-slice"];
+        Case::new(TAGS[at], &program).runs("211 5\n");
+    }
+    Case::new(
+        "null-box",
+        "module m;\nfunc g(x: Box<i32>?): i32 { return x == null ? 0 : 1; }\nfunc main(): i32 { let h: func(Box<i32>?): i32 = g; let c: bool = h(null) == 0; return h(c ? null : null); }\n",
+    )
+    .runs("");
 }
 
 /// A trigraph in a program string or a template literal prints as written:
@@ -1229,6 +1357,85 @@ func main(): i32 {
     Case::new("growable-of-arrays", &program).linking("tokens.c", TOKENS_C).runs("3 6\n3 18\n3 213\n3\n");
 }
 
+/// `T {}` stored over an owning fixed array releases what was there, once:
+/// through a pointer, into an element chosen at run time, in a loop, from an arm
+/// of a conditional, and as an element or a field of a literal or a result.
+#[test]
+fn should_release_the_array_that_the_zero_of_a_type_parameter_replaces() {
+    let program = format!(
+        "{TOKENS}{}",
+        r#"
+struct G<T> { v: T; n: i32; }
+func mk(n: i32): Tok[2] { return [tok_new(n), tok_new(n)]; }
+func eat<T>(take x: T): void { }
+func element<T>(take u: T, take w: T): void { let xs: T[2] = [u, w]; xs[at(1)] = T {}; println($"{tok_released()}"); }
+func pointer<T>(take u: T): void { let x: T = u; unsafe { let p: raw T = &x; *p = T {}; } println($"{tok_released()}"); }
+func field<T>(take u: T): void { let g: G<T> = G<T> { v: u, n: 1 }; unsafe { let p: raw G<T> = &g; (*p).v = T {}; } println($"{tok_released()}"); }
+func loops<T>(take u: T, take w: T): void {
+    let xs: T[2] = [u, w];
+    for (let i: i32 = 0; i < 4; i += 1) { xs[i % 2] = T {}; }
+    println($"{tok_released()}");
+}
+func arm<T>(own: bool, take u: T, take w: T): void { let x: T = u; x = own ? T {} : w; println($"{tok_released()}"); }
+func result<T>(): T { return T {}; }
+func pair<T>(take u: T): T[2] { return [T {}, u]; }
+func held<T>(): G<T> { return G<T> { v: T {}, n: 2 }; }
+func main(): i32 {
+    element<Tok[2]>(mk(1), mk(2));
+    pointer<Tok[2]>(mk(3));
+    field<Tok[2]>(mk(4));
+    loops<Tok[2]>(mk(5), mk(6));
+    arm<Tok[2]>(true, mk(7), mk(8));
+    arm<Tok[2]>(false, mk(9), mk(10));
+    eat<Tok[2]>(result<Tok[2]>());
+    eat(pair<Tok[2]>(mk(11)));
+    let g: G<Tok[2]> = held<Tok[2]>();
+    println($"{tok_released()} {g.n}");
+    return 0;
+}
+"#
+    );
+    Case::new("zero-over-array", &program).linking("tokens.c", TOKENS_C).runs("2\n6\n8\n12\n14\n18\n22 2\n");
+}
+
+/// A call whose result is a fixed array only at the instance fills an element
+/// or a field of a literal: through a function value or by name, in a
+/// declaration, a store, an argument, a result and an arm.
+#[test]
+fn should_fill_a_literal_from_calls_that_return_an_array_at_the_instance() {
+    let program = format!(
+        "{TOKENS}{}",
+        r#"
+struct G<T> { v: T; n: i32; }
+func mk(n: i32): Tok[2] { return [tok_new(n), tok_new(n)]; }
+func eat<T>(take x: T): void { }
+func id<T>(take x: T): T { return x; }
+func literals<T>(own: bool, take u: T, f: func(i32): T): void {
+    let xs: T[2] = [f(1), id<T>(f(2))];
+    xs = [f(3), f(4)];
+    let g: G<T> = G<T> { v: f(5), n: 1 };
+    g = G<T> { v: own ? f(6) : f(7), n: 2 };
+    let ys: T[2] = [own ? f(8) : u, f(9)];
+    eat<T[1]>([f(10)]);
+    for (let i: i32 = 0; i < 2; i += 1) { eat<G<T>>(G<T> { v: f(11), n: i }); }
+}
+func rows<T>(f: func(i32): T): T[2] { return [f(12), f(13)]; }
+func main(): i32 {
+    literals<Tok[2]>(true, mk(0), mk);
+    println($"{tok_released()}");
+    literals<Tok[2]>(false, mk(0), mk);
+    println($"{tok_released()}");
+    eat(rows<Tok[2]>(mk));
+    println($"{tok_released()}");
+    let n: i32[2][3] = rows<i32[3]>((n: i32) => [n, n + 1, n + 2]);
+    println($"{n[0][2]} {n[1][0]}");
+    return 0;
+}
+"#
+    );
+    Case::new("array-calls-in-literals", &program).linking("tokens.c", TOKENS_C).runs("24\n46\n50\n14 13\n");
+}
+
 /// Two pointers may name one object, in the text or only at run time. The value
 /// then stays; through different objects it moves.
 #[test]
@@ -1591,12 +1798,21 @@ fn should_report_a_c_function_that_two_modules_bind_with_different_types() {
     let expected = "\
 error E11101: duplicate declaration of 'triple' in module 'b'
   --> b.clo:2:14
-  help: module 'a' binds this C function with another type; declare it in one module and import it
+  help: module 'a' binds this C function with another type; bind it once and call it through an exported function of that module
 ";
     assert_eq!(text(&output.stderr), expected);
     assert_eq!(output.status.code(), Some(1));
     Case::of_modules("bound-alike", &modules("module b;\nffi c { func triple(n: i32): i32; }\nexport func fb(): i32 { return triple(1); }\n"))
         .linking("triple.c", "#include <stdint.h>\nint32_t triple(int32_t n) { return 3 * n; }\n")
+        .runs("");
+    // An opaque handle, another module's handle and an untyped pointer are one
+    // type in C.
+    let main = "module m;\nimport { fa } from a;\nimport { fb } from b;\nimport { fc } from c;\nfunc main(): i32 { return fa() + fb() + fc(); }\n";
+    let a = "module a;\nexport handle Foo freedBy fooFree;\nffi c { func fooNew(): Foo; func fooFree(take f: Foo): void; }\nexport func fa(): i32 { let f: Foo = fooNew(); return 0; }\n";
+    let b = "module b;\nexport handle Bar freedBy fooFree;\nffi c { func fooNew(): Bar; func fooFree(take f: Bar): void; }\nexport func fb(): i32 { let f: Bar = fooNew(); return 0; }\n";
+    let c = "module c;\nffi c { func fooNew(): raw u8; func fooFree(p: raw u8): void; }\nexport func fc(): i32 { unsafe { fooFree(fooNew()); } return 0; }\n";
+    Case::of_modules("bound-as-handles", &[("main.clo", main), ("a.clo", a), ("b.clo", b), ("c.clo", c)])
+        .linking("foo.c", "#include <stdlib.h>\nvoid *fooNew(void) { return malloc(4); }\nvoid fooFree(void *p) { free(p); }\n")
         .runs("");
 }
 
@@ -1661,12 +1877,13 @@ ffi lib {
     func queueFree(take q: Queue): void;
     func portNew(borrow q: Queue): Event_Port;
     func portFree(take p: Event_Port): void;
+    func nodeNew(n: i32): My_Node;
     func freed(): i32;
 }
 func use(): i32 {
     let q: Queue = queueNew();
     let p: Event_Port = portNew(q);
-    let node: My_Node = My_Node { n: 4, next: null };
+    let node: My_Node = nodeNew(4);
     return node.n;
 }
 func main(): i32 { println($"{use()} {freed()}"); return 0; }
@@ -1674,7 +1891,7 @@ func main(): i32 { println($"{use()} {freed()}"); return 0; }
     )
     .linking(
         "queue.c",
-        "#include <stdint.h>\n#include <stdlib.h>\nstatic int32_t count;\nvoid *queueNew(void) { return malloc(4); }\nvoid queueFree(void *q) { if (q) { count++; free(q); } }\nvoid *portNew(void *q) { return q ? malloc(8) : 0; }\nvoid portFree(void *p) { if (p) { count++; free(p); } }\nint32_t freed(void) { return count; }\n",
+        "#include <stdint.h>\n#include <stdlib.h>\nstatic int32_t count;\nvoid *queueNew(void) { return malloc(4); }\nvoid queueFree(void *q) { if (q) { count++; free(q); } }\nvoid *portNew(void *q) { return q ? malloc(8) : 0; }\nvoid portFree(void *p) { if (p) { count++; free(p); } }\nint32_t freed(void) { return count; }\nstruct node { int32_t n; uint8_t *next; };\nstruct node nodeNew(int32_t n) { struct node made = { n, 0 }; return made; }\n",
     )
     .runs("4 2\n");
 }

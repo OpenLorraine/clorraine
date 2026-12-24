@@ -2216,7 +2216,7 @@ impl Checker<'_, '_> {
         // parameter, so the ordinary dot-call check enforces the borrow and
         // ownership rules.
         if let TyKind::Struct(struct_name, _) = &base.kind {
-            if let Some(module) = self.struct_module(struct_name) {
+            if let Some(module) = self.loaded.struct_module(struct_name) {
                 if module == self.module.name || self.loaded.module_exports(module, name) {
                     if let Some(signature) = self.table.function(module, name) {
                         if !signature.params.is_empty() {

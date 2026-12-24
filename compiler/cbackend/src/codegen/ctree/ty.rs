@@ -232,6 +232,35 @@ impl CType {
         print::ty(self, "same_c") == print::ty(other, "same_c")
     }
 
+    /// The same type with the names that `stands_for` knows replaced, so two
+    /// types that C takes for one compare equal whatever typedefs they use.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let void = CType::pointer(CType::name(CTypeName::builtin("void")));
+    /// let aptr = CType::name(CTypeName::builtin("APTR"));
+    /// assert!(aptr.without_typedefs(&|name| (name.as_str() == "APTR").then(|| void.clone())).same_c(&void));
+    /// ```
+    pub fn without_typedefs(&self, stands_for: &impl Fn(&CTypeName) -> Option<CType>) -> Self {
+        let plain = |ty: &CType| ty.without_typedefs(stands_for);
+        let kind = match &*self.kind {
+            TypeKind::Name(name) => return stands_for(name).unwrap_or_else(|| self.clone()),
+            TypeKind::Pointer { target, attached, volatile } => {
+                TypeKind::Pointer { target: plain(target), attached: *attached, volatile: *volatile }
+            }
+            TypeKind::Array { element, extents, attached } => {
+                TypeKind::Array { element: plain(element), extents: extents.clone(), attached: *attached }
+            }
+            TypeKind::OpenArray { element } => TypeKind::OpenArray { element: plain(element) },
+            TypeKind::Function { returns, params } => TypeKind::Function {
+                returns: plain(returns),
+                params: params.iter().map(|param| CDeclarator { ctype: plain(&param.ctype), name: param.name.clone() }).collect(),
+            },
+        };
+        CType { kind: Box::new(kind) }
+    }
+
     /// The kind this type holds, for the printer and the tree's tests.
     pub(super) fn kind(&self) -> &TypeKind {
         &self.kind

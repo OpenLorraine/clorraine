@@ -12,8 +12,13 @@
 - A name in a call reaches, in this order, what its own module declares, what an
   import binds, the only function of that name elsewhere in the program, and the
   only `ffi` function. A module's own `ffi` function came last before, so a
-  user function named `Write` or `abs` could take a library's call, in the worst
-  case without a message (#238).
+  user function, a generic function or a function value named `Write` or `abs`
+  could take a library's call, in the worst case without a message (#238).
+- A dot call reaches the function its type check found: an operation of the
+  growable array, or a function the module of the receiver's type exports. A
+  function value of the same name in an unrelated module could take the call
+  without a message; an unrelated function or an import of that name got the
+  program rejected or failed the C build (#369, #376).
 - Every declaration of a type follows the types it needs. Slices of slices, row
   slices that only a function field names, and arrays of a later struct in a
   parameter list build now (#125, #198); types that need each other complete
@@ -60,7 +65,8 @@ Programs that ran with a wrong value or freed memory twice:
 
 Programs that were accepted and failed the C build:
 
-- Conditionals of two nulls on the Amiga profiles (#332); literals with a field
+- Conditionals of two nulls on the Amiga profiles (#332); nulls passed to a
+  lambda with captures (#375); literals with a field
   left out whose zero needs inner braces, up to a limit (#179); `T {}` in a
   generic body (#181); generic structs that only a constant names (#178);
   strings with `??` (#346).
@@ -76,7 +82,8 @@ Programs that were accepted and failed the C build:
 
 Programs that get a clear answer now:
 
-- Two modules that bind one C function with different types are `E11101` (#407),
+- Two modules that bind one C function with types that differ in C are `E11101`
+  (#407),
   and a generic `main` is `E11104` (#410). Both failed the C build.
 - A private function is no longer reached by its full path when a type has the
   path's first name (#378).

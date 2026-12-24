@@ -382,6 +382,36 @@ Together 533 jobs change; 47 without the `#line` directives, all of the six fixt
 
 New: one pin for each change in `typed_c_emission_impl_test.rs`, `should_write_the_pinned_c_of_each_switch_change`.
 
+### Reviews of phase 8
+
+**Correctness review:** no critical finding, five major, six minor.
+
+| Finding | Fix |
+|---|---|
+| RV-801 (major, new) a debug `clc` stopped when an unrelated module has a function value with the name of the `ffi` function that is called: the verifier took the modes from that value | the recorded call says that it is an `ffi` one before anything else is asked |
+| RV-802 (major, new) `E11101` of #407 refused bindings that agree in C: `void *` under the names of two handles and `raw` | the prototypes are compared with their typedefs replaced; 1,318 pairs of types on two profiles get the answer of GCC |
+| RV-803 (major, older) an `ffi` function used as a value was taken for another module's function value (95 instead of 5) | a name bound to an `ffi` function in scope is written as it stands |
+| RV-804 (major, older) a generic function still captured a library's `ffi` call | the instance collector asks the same question as the other lookups |
+| RV-805 (major, older) a dot call could run an unrelated module's private function value | the lowering names the function its check found by its full path where the name alone is not enough; this also fixes #376 and #369 |
+| RV-806 (minor, older) nulls passed to a lambda with captures failed on the Amiga | one function types the nulls of every call; this fixes the first case of #375 |
+| RV-807 (minor, new) the help of the new `E11101` proposed to import an `ffi` function, which is not allowed | it proposes an exported function |
+| RV-808 (minor, new) the row of #353 left out generic structs that point at an array of the struct | added |
+| RV-809 (minor, new) six parts had no test that fails without them | tests for the verifier's `ffi` flag, `struct` names in prototypes, `T {}` as a result and as a field, and the limit of zeros; undoing the `ffi` question in `modifies.rs` and `concrete.rs` changes no program anyone found, it only makes them ask what the others ask |
+| RV-810 (minor, new) two branches looked redundant | one was and is gone; the other is what types a null `Box` behind a function value, which has a test now |
+| RV-811 (minor, older) a debug `clc` stops on a lambda called in a discarded `&&` | filed with a second shape as #416 |
+
+**Memory review:** no critical finding; no double free and no use after free in 453 programs, plain and with forced helpers.
+
+| Finding | Fix |
+|---|---|
+| RV-812 (major, new) `T {}` stored over an owning fixed array through a pointer or into an element chosen at run time leaked the old elements; a debug `clc` stopped | the old value is saved, the zeros are written and the save is released, as the plan says |
+| RV-813 (major, a regression since v1.5.0 that is in no release) a call whose result is a fixed array at the instance could not fill an element or a field of a literal | the temporary takes the result through the call's hidden destination |
+| RV-814 (minor, older) `T {}` in an arm failed at a fixed-array instance; `return [T {}, u]` stopped a debug `clc` | both work |
+| RV-815 (minor, older) a forced drop helper does not take a `volatile` field | not fixed: the variable is a test switch, and a large struct that gets a helper without it builds |
+| RV-816 (minor, older) a user function named `boxPtr` in an earlier module | known as #310 |
+
+The proof for RV-812 to RV-814 is a matrix of 399 generated programs (57 positions, seven types), plain and with forced helpers, under both sanitizers with a count of handles made and released: 778 of 798 runs are clean and 20 are programs the language rejects. Before the fixes 584 were clean. #417 (an unused null local) was found on the way.
+
 ## Owner rulings of 2026-12-23
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.

@@ -60,22 +60,12 @@ impl<'a> Emitter<'a> {
                 // float-cast check; its planned checks already ran before the
                 // store.
                 let target_c = self.place(target);
-                let value_c = self.value(value);
-                // A fixed-array instance has no C assignment form, so the
-                // adopted bytes are copied; the previous contents are still
-                // never released.
+                // A fixed-array instance has no C assignment form.
                 if ty.is_fixed_array() {
-                    let array = ArrayTarget::object(target_c);
-                    // A selection between arrays is not an lvalue; it already
-                    // decays to the chosen array's first element.
-                    let source = if matches!(value.kind, ValueKind::Conditional { .. }) {
-                        value_c
-                    } else {
-                        self.array_source_address(value, &value_c)
-                    };
-                    self.copy_array(4, &array, source);
+                    self.adopt_array(&ArrayTarget::object(target_c), value);
                     return;
                 }
+                let value_c = self.value(value);
                 self.assign(4, target_c, value_c);
             }
             Statement::Assign { target, value } => {

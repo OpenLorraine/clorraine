@@ -121,10 +121,7 @@ impl SiteRun<'_, '_> {
     /// True when the site is a struct literal or one of its fields.
     fn in_literal(&self, site: &OperandSite) -> bool {
         let literal = |path: &[u32]| {
-            matches!(
-                self.checker.value_at(site.block, site.position, path).map(|value| &value.kind),
-                Some(ValueKind::StructLit { .. })
-            )
+            self.checker.value_at(site.block, site.position, path).is_some_and(|value| self.checker.builds_struct(value))
         };
         literal(&site.path) || site.path.split_last().is_some_and(|(_, parent)| literal(parent))
     }

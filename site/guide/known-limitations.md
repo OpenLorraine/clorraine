@@ -282,9 +282,10 @@ Examples include:
   build (issue #350).
 - A struct literal through an import alias (`import { N as M }`, then
   `M { … }`) names an undeclared C type (issue #352).
-- A struct with a function-pointer field that takes a fixed array of the
-  struct itself (`struct S { x: u8; f: func(S[2]): u8; }`) fails the C build;
-  pass a slice or a pointer (issue #353).
+- A struct that needs a fixed array of itself complete, in a parameter of a
+  function-pointer field (`struct S { x: u8; f: func(S[2]): u8; }`) or behind a
+  generic struct's pointer (`G<S[2]>`), fails the C build; pass a slice, or point
+  at one element (issue #353).
 - A lambda called in a module-level initializer reads a later binding of its
   own module as zero; declare that binding first (issue #377).
 - A view of a temporary is accepted and reads freed memory when it leaves
@@ -302,10 +303,9 @@ Examples include:
   it (issue #395).
 - A `[borrow s]` capture of a moved local is accepted and reads an empty value
   (issue #373).
-- These are accepted but fail the C build: a callable field of a binding whose
-  name a module shares when that module exports a value of the field's name
-  (issue #368), and a function imported under the name of an `Array` method
-  (issue #369).
+- A callable field of a binding whose name a module shares, when that module
+  exports a value of the field's name, is accepted but fails the C build
+  (issue #368).
 - A store to a field of a slice element whose index has a side effect
   (`ds[next()].n = 4;`) stops the compiler; put the index in a local first
   (issue #381).
@@ -314,8 +314,6 @@ Examples include:
 - A returned struct that can hold a view, from a call that gets a temporary for
   a view parameter, is rejected with `E10030` even when the called function does
   not keep the view.
-- A dot call can be judged with the parameter mode of an unrelated function of
-  the same name in another module (issue #376).
 - A local or global within a few hundred bytes of the 2 GiB limit is
   accepted but fails the m68k C build (issue #172); a type over the limit
   reports `E11202` where it is written or built by a literal.

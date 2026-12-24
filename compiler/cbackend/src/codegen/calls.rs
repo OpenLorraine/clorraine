@@ -83,34 +83,8 @@ impl Emitter<'_> {
             .map(|(index, arg)| {
                 let expected = param_types.as_ref().and_then(|types| types.get(index));
                 let mode = modes.as_ref().and_then(|modes| modes.get(index)).copied();
-                // A null argument is typed by its parameter: a struct-typed
-                // view wants the zero view, while an `ffi` parameter keeps the
-                // plain null its mode-ignoring ABI prototype spells. A value
-                // inferred from `null` carries the same shape, so it takes the
-                // parameter's null value too.
-                let null_parameter = expected.filter(|expected| {
-                    !crosses_ffi
-                        && (matches!(arg.kind, ValueKind::Null)
-                            || (self.is_null_shaped(arg) && self.carries_null_value(expected)))
-                });
-                let nulls = expected.filter(|_| !crosses_ffi).and_then(|expected| self.null_conditional(arg, expected));
-                let passed = match (nulls, null_parameter) {
-                    (Some(nulls), _) => nulls,
-                    // A computed value still runs before the parameter takes
-                    // its own empty value; the null literal itself has nothing
-                    // to run; and a conditional takes the parameter's own null
-                    // value in each arm.
-                    (None, Some(expected)) => {
-                        if matches!(arg.kind, ValueKind::Null) || self.carries_null_shape(arg) {
-                            self.null_value(expected)
-                        } else if matches!(arg.kind, ValueKind::Conditional { .. }) {
-                            self.conditional_arm(arg, expected)
-                        } else {
-                            CExpr::group(CExpr::comma(self.value(arg), self.null_value(expected)))
-                        }
-                    }
-                    (None, None) => self.argument(arg, expected),
-                };
+                let nulls = expected.filter(|_| !crosses_ffi).and_then(|expected| self.null_argument(arg, expected));
+                let passed = nulls.unwrap_or_else(|| self.argument(arg, expected));
                 let passed = match expected {
                     Some(expected) if crosses_ffi => self.ffi_argument(arg, expected, passed),
                     _ => passed,
@@ -243,8 +217,37 @@ impl Emitter<'_> {
     pub(super) fn closure_arguments(&self, args: &[Value], params: Option<&[Ty]>) -> Vec<CExpr> {
         args.iter()
             .enumerate()
-            .map(|(index, arg)| self.argument(arg, params.and_then(|params| params.get(index))))
+            .map(|(index, arg)| {
+                let expected = params.and_then(|params| params.get(index));
+                expected.and_then(|expected| self.null_argument(arg, expected)).unwrap_or_else(|| self.argument(arg, expected))
+            })
             .collect()
+    }
+
+    /// A null argument, typed by its parameter: a struct-typed view wants the
+    /// zero view, an integer handle its `0`.
+    ///
+    /// A value inferred from `null` carries the same shape, so it takes the
+    /// parameter's null value too. `None` for any other argument. An `ffi`
+    /// parameter does not come here: it keeps the plain null its mode-ignoring
+    /// prototype spells.
+    fn null_argument(&self, arg: &Value, expected: &Ty) -> Option<CExpr> {
+        if let Some(nulls) = self.null_conditional(arg, expected) {
+            return Some(nulls);
+        }
+        let null = matches!(arg.kind, ValueKind::Null);
+        if !null && !(self.is_null_shaped(arg) && self.carries_null_value(expected)) {
+            return None;
+        }
+        Some(if null || self.carries_null_shape(arg) {
+            self.null_value(expected)
+        } else if matches!(arg.kind, ValueKind::Conditional { .. }) {
+            self.conditional_arm(arg, expected)
+        } else {
+            // A computed value still runs before the parameter takes its own
+            // empty value.
+            CExpr::group(CExpr::comma(self.value(arg), self.null_value(expected)))
+        })
     }
 
     /// One argument, widening an owned `String` to the `str` view a parameter
