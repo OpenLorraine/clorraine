@@ -321,6 +321,10 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 | RV-709 (minor) unused scanner code | removed |
 
   The review also listed older holes: a type beside its recipe in the initializer plan (`occurrences`, `slots`), a key or type read by the path of the method, through a helper bound to the name `body`, in a constant, or behind another name of its type. They are closed too. One stays: `BodyPlan::default()` gives the backend an empty plan, which it cannot fill. All 34 changes of the review were run again; every other one fails a suite now.
+- **Emission review:** nothing in the emitted C, the exit status or stderr changed: 5,922 of 5,922 jobs over 423 programs outside the comparison set, on all four profiles, also with forced helpers, JSON diagnostics, `--deny-warnings`, `--max-errors` and the forced nesting limit; the driver, the documentation and the language server too. One minor finding, RV-710: `body_plan` filled nine fields with `..Default::default()`, so a new one could stay empty unseen; they are named now.
+- **Memory lens:** the same review ran 342 programs under AddressSanitizer and UndefinedBehaviorSanitizer with leak detection, plain and with forced helpers: no double free and no use after free; nine leak as #109 says. With `make asan` and equal C this stands for the memory review of the phase.
+- **Older defects found by it:** #408 (a `sizeof` divided by a `sizeof`, a regression since v1.5.0 that is in no release), #409, #410 and #411 filed.
+- **Gate:** on `eb7dc5f5`: every suite of the workspace (223 suites, 6,474 tests; two cases of `front_end_limits_spec_test` hit their 10 s limit under load and pass alone), `make asan` (58 suites, 2,504 tests), 2,331 of 2,331 comparison jobs identical, the Windows cross check and `make dist-check` (441 checks). After the review fixes: both boundary suites.
 
 ## Owner rulings of 2026-12-23
 

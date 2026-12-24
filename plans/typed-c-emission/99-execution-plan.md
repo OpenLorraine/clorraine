@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-24 04:23
-> **Progress**: 81/99 tasks (82%)
+> **Last Updated**: 2026-12-24 06:40
+> **Progress**: 82/99 tasks (83%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -352,7 +352,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Checkpoint
 
 - [x] 7.3.1 Extend the source-scanning tests to the new crate — `compiler/tests/{front_end_limits,move_authority}_impl_test.rs` ✅ (completed: 2026-12-24 04:23)
-- [ ] 7.3.2 Run the phase gate, `make dist-check` and the Windows cross check; review; judge the moved files — `05-findings.md`
+- [x] 7.3.2 Run the phase gate, `make dist-check` and the Windows cross check; review; judge the moved files — `05-findings.md` ✅ (completed: 2026-12-24 06:40)
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
 **Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54)
@@ -361,7 +361,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 8: The switch
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: the commit that closes phase 7
 > **Reasoning**: xhigh — the only phase that changes emitted C
 
 ### Step 8.1: Specification tests

@@ -91,7 +91,7 @@ pub struct BodyPlanParts {
 /// The [`BodyPlan`] with the given parts; the lowering sets its forms afterwards.
 pub fn body_plan(parts: BodyPlanParts) -> BodyPlan {
     let BodyPlanParts { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, registrations, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions } = parts;
-    BodyPlan { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, registrations, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions, ..Default::default() }
+    BodyPlan { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, registrations, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions, len_forms: BTreeMap::new(), slice_forms: BTreeMap::new(), text_forms: BTreeMap::new(), template_forms: BTreeMap::new(), template_owned: BTreeSet::new(), panic_forms: BTreeMap::new(), box_allocs: BTreeMap::new(), call_forms: BTreeMap::new(), closure_forms: BTreeMap::new() }
 }
 
 /// Everything the planner decides about one [`InitializerPlan`].
