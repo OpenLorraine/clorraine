@@ -66,6 +66,7 @@
 | AR-55 | Constraint (runtime) | #378: a specification test expected two functions without `export` to be reached by their full path behind the name of an enum, against MOD-4 | A private function is not reached by its full path from another module. The two functions of `should_keep_ordinary_qualified_function_resolution_inside_fold_only_arrays` get `export`; no other change to a specification test | Owner, 2026-12-23 | ✅ Resolved |
 | AR-56 | Constraint (runtime) | #379: does a type that `sizeof` measures in an initializer name its module? | No. Chapter 10, section 6 gets one sentence; the behavior of v1.5.0 stays | Owner, 2026-12-23 | ✅ Resolved |
 | AR-57 | Stakeholder (runtime) | Nine older memory and value defects found by the phase 5 memory review (AR-29): #389 to #397 | #389, #390 and #397 are fixed now, each as its own commit with a specification test, before phase 7. #391 to #396 go to the correctness batch after this plan (T-15) | Owner, 2026-12-24 | ✅ Resolved |
+| AR-58 | Scope (runtime) | Two older defects would have gone to the correctness batch or stopped for the owner: #401 (memory: the release of a growable array of fixed arrays in a generic body crashes) and #405 (a silent wrong result: `volatile` on a pointer qualifies the target). Both are small, and #401 is in the function #398 changed | Both are fixed in phase 8, one commit each with a specification test | Owner, 2026-12-24: yes to both | ✅ Resolved |
 
 ## Coverage Map
 

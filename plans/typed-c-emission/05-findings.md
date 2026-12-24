@@ -326,6 +326,56 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 - **Older defects found by it:** #408 (a `sizeof` divided by a `sizeof`, a regression since v1.5.0 that is in no release), #409, #410 and #411 filed.
 - **Gate:** on `eb7dc5f5`: every suite of the workspace (223 suites, 6,474 tests; two cases of `front_end_limits_spec_test` hit their 10 s limit under load and pass alone), `make asan` (58 suites, 2,504 tests), 2,331 of 2,331 comparison jobs identical, the Windows cross check and `make dist-check` (441 checks). After the review fixes: both boundary suites.
 
+## Phase 8: the switch
+
+- **Baseline of the phase:** `e5cb7a9b`, the commit that closes phase 7. Its compiler writes the C of `14535a6e` for all 2,331 comparison jobs.
+- **Held cases (8.1.1):** all 19 were run on the baseline with `--ignored`; each failed with the message its hold names (an undeclared type, an incomplete element type, a missing brace, a trigraph, a captured call, a missing `#line`). Each step lifted its own; none is held now.
+
+### Changes and their differences
+
+Each step is one commit and was compared with the step before it. "Jobs" counts the 2,331 comparison jobs that change.
+
+| Step | Commit | Jobs that change | Programs | Size of a program that built before |
+|---|---|---:|---|---|
+| S1 declaration order | `1f6ea9ff` | 0 | none; of 500 generated programs 157 build now that did not, 41 built before with the same C, and 77 fail only because two types need each other complete | – |
+| S5 trigraphs | `01847eeb` | 0 | none holds such a literal | GCC 69,272 and vbcc 184,076 bytes, before and after |
+| S8 line memory | `f5764063` | 495, `#line` only (0 with `--ignore-line-directives`) | 110 programs with a statement after a closing brace on an earlier line | – |
+| S2 structs of initializers | `04f13cb5` | 0 | none | – |
+| S3 zero values | `ea4e3d39` | 0 | none | GCC 69,292 and vbcc 187,268, before and after |
+| S4 nulls of a conditional | `3cbde72c` | 13 | `null_conditionals.clo`, `null_text_and_boxes.clo`, which did not build on the Amiga profiles | – |
+| S6 call order | `68c5c90b` | 0 | none | – |
+| S7 compiler names, entry | `17c6c398` | 25 | `box_helper_name.clo`, `entry_alias.clo`, `helper_names.clo` | – |
+| #362 module paths | `5a59ea9e` | 0 | none | – |
+| #398, #399, #400 | `b3d961ff` | 0 | none | – |
+| #406, #407 | `72be2f14` | 0 | none | – |
+| #408, #409, #410 | `608b8c69` | 9 | `ffi_aliased_enum.clo`, which did not build | – |
+| #401 | `13365d1a` | 0 | none | – |
+| #405 | `57df7d1d` | 0 | none has a volatile pointer | – |
+
+Together 533 jobs change; 47 without the `#line` directives, all of the six fixtures above. Every one is in the table of [03-04](03-04-crate-split-and-switch.md) §4 or belongs to an issue in it.
+
+### Found on the way
+
+- **S6 fixed silent wrong calls too.** Where the types agreed, the wrong function ran: a program with its own `abs` got 95 from the library's `abs(-5)` instead of 5.
+- **S4 missed one shape at first.** A conditional of nulls held in a temporary was stored in a `File` field as a `void *`. The fixture showed it when it was built and not only compared; 120 generated programs (ten destination types, twelve positions) found no other.
+- **#362 is wider than two modules:** `A.B` with `c` and `A` with `B_c` meet too. Whoever comes later in the record order takes the `__user` suffix that every other clash has.
+- **#398 to #400, #406 to #410** came from the reviews of phases 5 to 7 and were held for this phase (AR-29). #411 stays open: the emitter would need the prototypes of library modules a program does not load.
+- **#401 and #405 on the owner's decision (AR-58).** #401: the release of a growable array of fixed arrays read the buffer through a pointer to the innermost element. #405: `volatile` stood in front of a pointer's declaration, where C applies it to the target. m68k GCC with `-O2` kept one of two stores to a field and none to a module binding, vbcc one of two to the binding; both keep all of them now.
+
+### Rewritten pins (8.3.1)
+
+| Test | Why |
+|---|---|
+| `ctree/print/tests.rs`, the line memory | S8: a close line clears the memory |
+| `declaration_records_impl_test.rs`, `should_stop_at_the_ffi_function_a_module_declares_or_imports` | S6: it pinned that a function elsewhere is asked before the module's own `ffi` function |
+| `declaration_records_impl_test.rs`, `should_enter_the_only_function_declared_as_main` | S7: it pinned the lookup from the module written last |
+| `declaration_records_impl_test.rs`, `should_resolve_an_ffi_type_like_the_type_of_any_other_declaration` | #409: it pinned that an `ffi` type was read without the constants and aliases of its module; the C of a constant extent is the same |
+| `ctree/item.rs`, the volatile member | #405: it pinned `volatile u8 *p;` |
+| `anf_lowering_impl_test.rs`, the wrapper's name | S7: `$cl_hookwrap__<n>` in the graph; the C name is the same |
+| `fixtures/drop_boundary/offered.txt` | S2 adds the structs of initializers, S6 a flag on a call's origin, S7 removes `box_elements`; none says whether a value is released |
+
+New: one pin for each change in `typed_c_emission_impl_test.rs`, `should_write_the_pinned_c_of_each_switch_change`.
+
 ## Owner rulings of 2026-12-23
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.
