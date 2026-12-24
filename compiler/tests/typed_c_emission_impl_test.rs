@@ -508,3 +508,94 @@ fn should_build_deferred_returns_whose_nesting_adds_up() {
     run("cc", &["-std=c99", "-O0", "-Wall", "-Wextra", "-Werror", "-o", "program", "main.c"]);
     run("./program", &[]);
 }
+
+/// A change of the emitted C that is made on purpose: its name, the profile, the
+/// modules of a program that shows it, and pieces of its C in the order they
+/// have to stand there.
+type Pin = (&'static str, &'static str, &'static [&'static str], &'static [&'static str]);
+
+/// The C of each change that was made after the emitter wrote its C from a tree.
+const PINS: &[Pin] = &[
+    (
+        "a struct stands before the parameter list that takes an array of it",
+        "host",
+        &["module m;\nstruct B { f: func(Q[2]): i32; }\nstruct Q { n: i32; }\nfunc main(): i32 { return 0; }\n"],
+        &["struct ClQ {\n    i32 n;\n};\n", "struct ClB {\n    i32 (*f)(ClQ [2]);\n};\n"],
+    ),
+    (
+        "a generic struct that only a constant names is declared",
+        "host",
+        &["module m;\nstruct Wrap<T> { a: T; b: i32; }\nconst size: usize = sizeof(Wrap<u8>);\nfunc main(): i32 { return i32(size) - 8; }\n"],
+        &["typedef struct ClWrap__u8 ClWrap__u8;\n", "struct ClWrap__u8 {\n    u8 a;\n    i32 b;\n};\n", "sizeof(ClWrap__u8)"],
+    ),
+    (
+        "a zero that starts with a float has all its members",
+        "host",
+        &["module m;\nstruct In { a: f32; b: i32; }\nstruct Out { n: i32; xs: i32[2]; p: In; }\nfunc zero<T>(): T { return T {}; }\nfunc main(): i32 { let o: Out = Out {}; let i: In = zero<In>(); return o.n + i.b; }\n"],
+        &["    o = (ClOut){ 0, {0}, {0, 0} };\n", "    return (ClIn){ 0, 0 };\n"],
+    ),
+    (
+        "a conditional of nulls has null pointers for arms where null is an integer",
+        "hosted-amiga",
+        &["module m;\nimport { String } from std.text;\nfunc pick(c: bool): String? { return c ? null : null; }\nfunc main(): i32 { return pick(true) == null ? 0 : 1; }\n"],
+        &["    return (c ? (void *)0 : (void *)0);\n"],
+    ),
+    (
+        "a program's string cannot form a trigraph",
+        "host",
+        &["module m;\nimport { println } from std.io;\nfunc main(): i32 { println(\"a??=b???\"); return 0; }\n"],
+        &["cl_str(\"a?\\?=b?\\?\\?\")"],
+    ),
+    (
+        "a library's call reaches its own `ffi` function",
+        "host",
+        &["module m;\nimport { println } from std.io;\nfunc Write(n: i32): i32 { return n; }\nfunc main(): i32 { println(\"x\"); return Write(0); }\n"],
+        &["    __cl_tmp0 = cl_m_Write(0);\n", "    __cl_tmp0 = Write(f, "],
+    ),
+    (
+        "the allocation of a box is no name the program can take",
+        "host",
+        &["module m;\nimport { boxNew } from std.mem;\nfunc cl_box_alloc__i32(): raw u8 { return null; }\nfunc main(): i32 { let b: Box<i32> = boxNew<i32>(1); return 0; }\n"],
+        &["    b = cl_box_alloc__i32();\n"],
+    ),
+    (
+        "a statement on the line of a closing brace names that line again",
+        "host",
+        &["module m;\nlet n: i32 = 0;\nfunc f(): void { if (n > 0) { n -= 1;\n    } n += 2; }\nfunc main(): i32 { f(); return 0; }\n"],
+        &["    }\n#line 4 \"0.clo\"\n    cl_m_n = "],
+    ),
+    (
+        "a module whose path spells another's has names of its own",
+        "host",
+        &[
+            "module m;\nimport { f } from a.b;\nimport { f as g } from a_b;\nfunc main(): i32 { return f() + g() - 3; }\n",
+            "module a.b;\nexport func f(): i32 { return 1; }\n",
+            "module a_b;\nexport func f(): i32 { return 2; }\n",
+        ],
+        &["static void cl_init_a_b(void)", "static void cl_init_a_b__user(void)", "i32 cl_a_b_f(void)\n", "i32 cl_a_b_f__user(void)\n", "    cl_init_a_b();\n    cl_init_a_b__user();\n"],
+    ),
+];
+
+#[test]
+fn should_write_the_pinned_c_of_each_switch_change() {
+    for (at, (change, profile, modules, pieces)) in PINS.iter().enumerate() {
+        let scratch = ScratchDir::new(&format!("pin-{at}"));
+        let files: Vec<String> = (0..modules.len()).map(|index| format!("{index}.clo")).collect();
+        for (file, module) in files.iter().zip(*modules) {
+            std::fs::write(scratch.path.join(file), module).expect("write a module");
+        }
+        let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+            .current_dir(&scratch.path)
+            .args(["--profile", profile, "-o", "out.c"])
+            .args(&files)
+            .output()
+            .expect("run the compiler");
+        assert!(output.status.success(), "{change}: {}", String::from_utf8_lossy(&output.stderr));
+        let emitted = std::fs::read_to_string(scratch.path.join("out.c")).expect("the emitted C");
+        let mut rest = emitted.as_str();
+        for piece in *pieces {
+            let at = rest.find(piece).unwrap_or_else(|| panic!("{change}: the C lacks, or has too early,\n{piece}"));
+            rest = &rest[at + piece.len()..];
+        }
+    }
+}
