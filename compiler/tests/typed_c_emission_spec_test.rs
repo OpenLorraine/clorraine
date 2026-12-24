@@ -1391,3 +1391,16 @@ fn should_declare_an_ffi_function_that_returns_a_function_pointer() {
     assert!(case.emit("host", "picked-unit.c").contains("LONG (*pick(LONG))(LONG);\n"), "the prototype");
     case.runs_on_the_host("");
 }
+
+/// So does one that takes such a pointer: a parameter whose own type returns a
+/// function pointer.
+#[test]
+fn should_declare_an_ffi_function_that_takes_a_function_returning_a_function_pointer() {
+    let case = Case::new(
+        "taken-function-pointer",
+        "module m;\nffi c { func visit(f: func(func(i32): i32): func(i32): i32): void; }\nfunc main(): i32 { return 0; }\n",
+    );
+    let prototype = "void visit(LONG (*(*)(LONG (*)(LONG)))(LONG));\n";
+    assert!(case.emit("host", "visit-unit.c").contains(prototype), "the prototype");
+    case.runs("");
+}

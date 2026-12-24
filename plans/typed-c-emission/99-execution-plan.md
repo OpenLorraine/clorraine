@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-23 21:36
-> **Progress**: 69/99 tasks (70%)
+> **Last Updated**: 2026-12-24 04:23
+> **Progress**: 81/99 tasks (82%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -312,7 +312,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Objective**: Checkpoint
 
 - [x] 6.3.1 Add the deep programs to the tests (ST-07, 250-level returning defers) — `compiler/tests/typed_c_emission_impl_test.rs` ✅ (completed: 2026-12-23 18:59)
-- [ ] 6.3.2 Lift the holds of ST-05b, ST-31 and ST-35; measure time and memory; add the bound to both known-limitations pages; run the phase gate and review — `05-findings.md`, `docs/`, `site/`
+- [x] 6.3.2 Lift the holds of ST-05b, ST-31 and ST-35; measure time and memory; add the bound to both known-limitations pages; run the phase gate and review — `05-findings.md`, `docs/`, `site/` ✅ (completed: 2026-12-24 04:23)
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
 **Verify (gate)**: every workspace suite (`cargo test --workspace --no-fail-fast`) and the emission comparison (AR-54)
@@ -321,7 +321,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 7: `clc-ir` and the end of the facade
 
-> **Phase baseline tree**: _(recorded by the exec-plan skill at phase start)_
+> **Phase baseline tree**: commit `f35d6689`, the end of phase 6 but for its last review
 > **Reasoning**: xhigh — moves the IR across a crate line and rewrites the boundary oracle
 
 ### Step 7.1: Specification tests
@@ -329,29 +329,29 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 03-04 §2, §3 · AR-03, AR-12, AR-36
 **Objective**: Rewrite the boundary under the owner's approval
 
-- [ ] 7.1.1 [spec-author] Rewrite the member, dependency and way-around checks (ST-29); ST-41 goes with the record it reads — `compiler/tests/backend_boundary_spec_test.rs`, `backend_boundary/`, `fixtures/backend_boundary/`
-- [ ] 7.1.2 [spec-author] Rewrite the drop-authority checks over `clc-ir` (ST-30), mapping every old check to a new one — `compiler/tests/drop_boundary_spec_test.rs`, `fixtures/drop_boundary/`
-- [ ] 7.1.3 Path-only edit of `type_key` — `compiler/tests/concrete_{actions,actions_stores,instances}_spec_test.rs`
-- [ ] 7.1.4 Run them and record red — `05-findings.md`
+- [x] 7.1.1 [spec-author] Rewrite the member, dependency and way-around checks (ST-29); ST-41 goes with the record it reads — `compiler/tests/backend_boundary_spec_test.rs`, `backend_boundary/`, `fixtures/backend_boundary/` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.1.2 [spec-author] Rewrite the drop-authority checks over `clc-ir` (ST-30), mapping every old check to a new one — `compiler/tests/drop_boundary_spec_test.rs`, `fixtures/drop_boundary/` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.1.3 Path-only edit of `type_key` — `compiler/tests/concrete_{actions,actions_stores,instances}_spec_test.rs` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.1.4 Run them and record red — `05-findings.md` ✅ (completed: 2026-12-24 04:23)
 
 ### Step 7.2: Implementation
 
 **Reference**: 03-04 §1–§3 · AR-10, AR-37
 **Objective**: Move, re-export, delete; the workspace builds after each task
 
-- [ ] 7.2.1 Create the crate; move `span`, `diag`, `profile`, `ops`, `types` and build it alone — `compiler/ir/`, `Cargo.toml`, `compiler/front/`
-- [ ] 7.2.2 Move `graph` and `concrete` data with their part of `build` — `compiler/ir/src/`, `compiler/front/src/ir/`
-- [ ] 7.2.3 Move plan and initializer records and views with their part of `build` — `compiler/ir/src/{plan,build}.rs`, `compiler/front/src/ir/`
-- [ ] 7.2.4 Move `decls` with `Program`; give `emit` its final signature; point the backend, driver and test support at `clc-ir`; delete the facade and its record — `compiler/ir/src/decls.rs`, `compiler/cbackend/`, `compiler/src/`, `compiler/front/src/backend*`, `compiler/tests/{codegen_internals,concrete_actions,concrete_instances}_impl_test.rs`
-- [ ] 7.2.5 Extend the gate rules and their tests — `tools/gate/`
-- [ ] 7.2.6 Update the documents that name members or paths — list in 03-04 §3
+- [x] 7.2.1 Create the crate; move `span`, `diag`, `profile`, `ops`, `types` and build it alone — `compiler/ir/`, `Cargo.toml`, `compiler/front/` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.2.2 Move `graph` and `concrete` data with their part of `build` — `compiler/ir/src/`, `compiler/front/src/ir/` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.2.3 Move plan and initializer records and views with their part of `build` — `compiler/ir/src/{plan,build}.rs`, `compiler/front/src/ir/` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.2.4 Move `decls` with `Program`; give `emit` its final signature; point the backend, driver and test support at `clc-ir`; delete the facade and its record — `compiler/ir/src/decls.rs`, `compiler/cbackend/`, `compiler/src/`, `compiler/front/src/backend*`, `compiler/tests/{codegen_internals,concrete_actions,concrete_instances}_impl_test.rs` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.2.5 Extend the gate rules and their tests — `tools/gate/` ✅ (completed: 2026-12-24 04:23)
+- [x] 7.2.6 Update the documents that name members or paths — list in 03-04 §3 ✅ (completed: 2026-12-24 04:23)
 
 ### Step 7.3: Implementation tests and hardening
 
 **Reference**: 07
 **Objective**: Checkpoint
 
-- [ ] 7.3.1 Extend the source-scanning tests to the new crate — `compiler/tests/{front_end_limits,move_authority}_impl_test.rs`
+- [x] 7.3.1 Extend the source-scanning tests to the new crate — `compiler/tests/{front_end_limits,move_authority}_impl_test.rs` ✅ (completed: 2026-12-24 04:23)
 - [ ] 7.3.2 Run the phase gate, `make dist-check` and the Windows cross check; review; judge the moved files — `05-findings.md`
 
 **Emission**: `make emission-diff BASE=<G4 baseline commit>` = 0 differences (ST-33)
