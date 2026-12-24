@@ -5,6 +5,7 @@
 
 | Path | Verdict | Reason | Lines | Date |
 |------|---------|--------|-------|------|
+| compiler/cbackend/src/codegen/ctree/ident.rs | keep-whole | the one place that builds C names: every constructor shares the escaping and the suffix rule, and a split would open the private text of a name | 779 | 2026-12-24 |
 | compiler/cbackend/src/codegen/expr.rs | keep-whole | value and place rendering share one dispatch with the instance type resolver they both call; converted in place and re-judged at phase end | 750 | 2026-12-22 |
 | compiler/front/src/ir/actions.rs | keep-whole | the planner's entry walk and the state its decision modules share; conditionals, moves, initializers and recipes are child modules and the records are in clc-ir | 822 | 2026-12-24 |
 | compiler/front/src/ir/actions/conditionals.rs | keep-whole | one conditional planner: arm plans, consumed ranges and saves share the same arm walk | 893 | 2026-12-21 |
@@ -31,11 +32,13 @@
 | compiler/tests/backend_boundary/audit.rs | keep-whole | one source scanner for the two boundary suites: comment and test stripping, items, impls and use trees share their brace and bracket matching | 1006 | 2026-12-24 |
 | compiler/tests/backend_boundary/surface.rs | keep-whole | one reader of what a crate offers, with its own example | 344 | 2026-12-24 |
 | compiler/tests/backend_boundary_spec_test.rs | keep-whole | one boundary rule set with its forbidden-use probes; the scanner, the rules and the refused names are modules | 373 | 2026-12-24 |
+| compiler/tests/c_name_integrity_spec_test.rs | keep-whole | one oracle for C names: every case shares the leg matrix and the fixture loader | 1781 | 2026-12-24 |
 | compiler/tests/cleanup_shapes_runtime_spec_test.rs | keep-whole | one runtime-control oracle for the cleanup shapes sharing the compile, strict-build, sanitizer and expectation harness across profiles | 2906 | 2026-12-15 |
 | compiler/tests/concrete_actions_impl_test.rs | keep-whole | implementation checks of the planner's records against one shared program-planning harness | 1333 | 2026-12-16 |
 | compiler/tests/concrete_actions_spec_test.rs | keep-whole | one planner oracle: copied plan model, invariants and the helper inventory read from emitted C | 2186 | 2026-12-16 |
 | compiler/tests/concrete_actions_stores_spec_test.rs | keep-whole | one store-planning oracle sharing the copied plan model and invariant checks | 1796 | 2026-12-16 |
 | compiler/tests/concrete_instances_impl_test.rs | keep-whole | implementation checks of the prepared concrete program sharing one analysis harness | 465 | 2026-12-16 |
+| compiler/tests/declaration_records_impl_test.rs | keep-whole | one check of the declaration records over one analysis helper | 324 | 2026-12-24 |
 | compiler/tests/determinism_spec_test.rs | keep-whole | one determinism oracle suite sharing one compile-matrix helper; splitting would duplicate private harness state | 354 | 2026-12-17 |
 | compiler/tests/drop_boundary_spec_test.rs | keep-whole | one authority check: every rule reads one source index and changed copies prove it red; scanner and surface reader are modules, a split would export the index | 1581 | 2026-12-24 |
 | compiler/tests/eval_emission_integrity_spec_test.rs | keep-whole | one shared strict-C/run harness across many spec cases has no small-interface seam; splitting would export private harness state and touch an immutable spec oracle during the plan | 5511 | 2026-12-17 |
@@ -45,6 +48,6 @@
 | compiler/tests/ir_verifier_spec_test.rs | keep-whole | one independently written verifier oracle sharing the seeded-plan harness and driver controls; splitting would export private harness state | 2067 | 2026-12-17 |
 | compiler/tests/move_authority_spec_test.rs | keep-whole | one specification suite for move authority sharing its plan, verifier-corruption and strict-C sanitizer runtime harness | 801 | 2026-12-21 |
 | compiler/tests/typed_c_emission_impl_test.rs | keep-whole | one fixture harness and the emitter's implementation tests that read the same entries; the length is the entry and compiler-run helpers | 372 | 2026-12-22 |
-| compiler/tests/typed_c_emission_spec_test.rs | keep-whole | one independently written oracle for the emitted C sharing its compile matrix and run harness; splitting would export private harness state | 939 | 2026-12-22 |
+| compiler/tests/typed_c_emission_spec_test.rs | keep-whole | one oracle for the emitted C: every case shares the compile matrix, the counting handle and the run legs; a split would export the harness | 1961 | 2026-12-24 |
 | tools/emission/tests/test_emission_diff.py | keep-whole | one suite around one fake-compiler harness for one tool; every case drives the same fixture root | 391 | 2026-12-22 |
 | tools/perf/tests/test_vbcc.py | keep-whole | One specification suite for the linked vbcc text guard; its builders and measure test serve that single requirement | 410 | 2026-12-13 |
