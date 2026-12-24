@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-24 06:40
-> **Progress**: 82/99 tasks (83%)
+> **Last Updated**: 2026-12-24 07:52
+> **Progress**: 93/99 tasks (94%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -361,7 +361,7 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 ## Phase 8: The switch
 
-> **Phase baseline tree**: the commit that closes phase 7
+> **Phase baseline tree**: commit `e5cb7a9b`, the end of phase 7
 > **Reasoning**: xhigh — the only phase that changes emitted C
 
 ### Step 8.1: Specification tests
@@ -369,29 +369,29 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 **Reference**: 07 · 03-04 §4
 **Objective**: Confirm the oracle
 
-- [ ] 8.1.1 Run every held case again and confirm it is still red for its own reason — `05-findings.md`
+- [x] 8.1.1 Run every held case again and confirm it is still red for its own reason — `05-findings.md` ✅ (completed: 2026-12-24 07:52)
 
 ### Step 8.2: Implementation
 
 **Reference**: 03-04 §4–§8 · AR-17, AR-21–AR-24, AR-27, AR-39, AR-41
 **Objective**: One listed change, commit, emission diff and size record per task; each lifts its holds and updates its limitation rows (#178 and #179 are narrowed, not removed)
 
-- [ ] 8.2.1 S1 declaration order and split typedefs (ST-09–ST-13, ST-37) — `codegen/program/{struct_units,typedefs,declarations}.rs`, `codegen/setup.rs`
-- [ ] 8.2.2 S2 structs named only in constants (ST-14, ST-38) — `compiler/front/src/ir/declarations.rs`, `codegen/program/declarations.rs`
-- [ ] 8.2.3 S3 zero values and literal types (ST-20, ST-21) — `codegen/{types,helpers}.rs`, `codegen/expr/calls.rs`, `codegen/function/array_store.rs`, `codegen/cleanup/returns.rs`
-- [ ] 8.2.4 S4 typed null (ST-22, ST-39, ST-44) — `codegen/expr.rs`, `codegen/expr/{operators,calls}.rs`, `codegen/calls.rs`, `codegen/function/{views,struct_store}.rs`, `codegen/cleanup/returns.rs`
-- [ ] 8.2.5 S5 trigraphs in program literals (ST-23) — `codegen/ctree/print.rs`
-- [ ] 8.2.6 S6 callee order (ST-15) — `compiler/front/src/ir/{resolutions,concrete,modifies}.rs`, `compiler/front/src/ir/verify/changes.rs`
-- [ ] 8.2.7 S7 hook and box names and the entry record (ST-19, ST-43) — `compiler/front/src/own/call.rs`, `compiler/front/src/ir/{declarations,resolutions}.rs`, `codegen/{expr,function}.rs`, `codegen/expr/{calls,operators}.rs`, `codegen/program/bodies.rs`
-- [ ] 8.2.8 S8 a close line clears the line memory (ST-25, ST-40) — `codegen/ctree/print.rs`
-- [ ] 8.2.9 #362: modules `a.b` and `a_b` get distinct C names or a diagnostic (AR-50) — `codegen/types.rs`
+- [x] 8.2.1 S1 declaration order and split typedefs (ST-09–ST-13, ST-37) — `codegen/program/{struct_units,typedefs,declarations}.rs`, `codegen/setup.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.2 S2 structs named only in constants (ST-14, ST-38) — `compiler/front/src/ir/declarations.rs`, `codegen/program/declarations.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.3 S3 zero values and literal types (ST-20, ST-21) — `codegen/{types,helpers}.rs`, `codegen/expr/calls.rs`, `codegen/function/array_store.rs`, `codegen/cleanup/returns.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.4 S4 typed null (ST-22, ST-39, ST-44) — `codegen/expr.rs`, `codegen/expr/{operators,calls}.rs`, `codegen/calls.rs`, `codegen/function/{views,struct_store}.rs`, `codegen/cleanup/returns.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.5 S5 trigraphs in program literals (ST-23) — `codegen/ctree/print.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.6 S6 callee order (ST-15) — `compiler/front/src/ir/{resolutions,concrete,modifies}.rs`, `compiler/front/src/ir/verify/changes.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.7 S7 hook and box names and the entry record (ST-19, ST-43) — `compiler/front/src/own/call.rs`, `compiler/front/src/ir/{declarations,resolutions}.rs`, `codegen/{expr,function}.rs`, `codegen/expr/{calls,operators}.rs`, `codegen/program/bodies.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.8 S8 a close line clears the line memory (ST-25, ST-40) — `codegen/ctree/print.rs` ✅ (completed: 2026-12-24 07:52)
+- [x] 8.2.9 #362: modules `a.b` and `a_b` get distinct C names or a diagnostic (AR-50) — `codegen/types.rs` ✅ (completed: 2026-12-24 07:52)
 
 ### Step 8.3: Implementation tests and hardening
 
 **Reference**: 07
 **Objective**: Checkpoint
 
-- [ ] 8.3.1 One pin per change; list every rewritten pin with its reason — `compiler/tests/typed_c_emission_impl_test.rs`, `05-findings.md`
+- [x] 8.3.1 One pin per change; list every rewritten pin with its reason — `compiler/tests/typed_c_emission_impl_test.rs`, `05-findings.md` ✅ (completed: 2026-12-24 07:52)
 - [ ] 8.3.2 Run the phase gate, `make bench`, `make bench-compare` and review; check every difference against 03-04 §4 — `05-findings.md`
 
 **Emission**: every difference is in 03-04 §4 (each task diffs against the previous one)
