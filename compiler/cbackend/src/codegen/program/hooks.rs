@@ -3,8 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{CallbackPlan, HookPlan};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::plan::{CallbackPlan, HookPlan};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::expr::{BinaryToken, CExpr, PrefixToken};
 use super::super::ctree::ident::{CIdent, CTypeName};

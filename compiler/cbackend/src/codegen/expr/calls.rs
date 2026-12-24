@@ -1,7 +1,9 @@
 //! Calls, closures, templates, and array and struct literals.
 
-use clc_front::backend::ir::{CallForm, CaptureKind, LambdaId, OperandSite, Place, Statement, TextForm, Value, ValueKind};
-use clc_front::backend::types::{FuncParam, FuncTy, Ty, TyKind};
+use clc_ir::concrete::OperandSite;
+use clc_ir::graph::{Place, Statement, TextForm, Value, ValueKind};
+use clc_ir::plan::{CallForm, CaptureKind, LambdaId};
+use clc_ir::types::{FuncParam, FuncTy, Ty, TyKind};
 
 use super::super::ctree::expr::{CExpr, ListForm, PrefixToken};
 use super::super::ctree::ident::{CIdent, CTypeName};

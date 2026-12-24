@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::{graph, plan};
+use clc_ir::graph::ValueKind;
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::control::FlowContext;
 use super::super::ctree::expr::CExpr;
@@ -28,9 +29,9 @@ impl<'a> Emitter<'a> {
     /// release.
     pub(in crate::codegen) fn emit_return(
         &mut self,
-        span: clc_front::backend::span::Span,
-        value: Option<&ir::Value>,
-        releases: &[ir::Release],
+        span: clc_ir::span::Span,
+        value: Option<&graph::Value>,
+        releases: &[graph::Release],
         jump: Option<usize>,
         deferred: &[usize],
         ctx: FlowContext,
@@ -67,8 +68,8 @@ impl<'a> Emitter<'a> {
     /// was emitted.
     fn emit_value_return(
         &mut self,
-        value: &ir::Value,
-        releases: &[ir::Release],
+        value: &graph::Value,
+        releases: &[graph::Release],
         deferred: &[usize],
         ctx: FlowContext,
     ) -> bool {
@@ -89,7 +90,7 @@ impl<'a> Emitter<'a> {
                 // The plan saves the result's old value around an owned
                 // conditional.
                 let return_ops = self.return_site.as_ref().and_then(|site| self.planned(site));
-                let planned_saved = return_ops.map(|ops| ops.iter().any(|op| matches!(op, ir::Operation::SaveOld { .. })));
+                let planned_saved = return_ops.map(|ops| ops.iter().any(|op| matches!(op, plan::Operation::SaveOld { .. })));
                 if self.planned_only(planned_saved) {
                     return self.emit_stored_return(&ret_ty, releases, deferred, ctx, |emitter, target| {
                         emitter.emit_planned_conditional_assign(target, &ret_ty, condition, then_value, else_value);
@@ -142,7 +143,7 @@ impl<'a> Emitter<'a> {
     fn emit_stored_return(
         &mut self,
         ret_ty: &Ty,
-        releases: &[ir::Release],
+        releases: &[graph::Release],
         deferred: &[usize],
         ctx: FlowContext,
         store: impl FnOnce(&mut Self, &CExpr),
@@ -163,7 +164,7 @@ impl<'a> Emitter<'a> {
 
     /// Emits the releases and the cleanup of a return whose value `local`
     /// holds, and the return itself.
-    fn emit_return_tail(&mut self, local: &CIdent, releases: &[ir::Release], deferred: &[usize], ctx: FlowContext) {
+    fn emit_return_tail(&mut self, local: &CIdent, releases: &[graph::Release], deferred: &[usize], ctx: FlowContext) {
         self.emit_temp_releases(releases);
         self.emit_deferred_return_cleanup(deferred, ctx);
         self.statement(CStmt::ret(8, Some(CExpr::named(local))));
@@ -176,7 +177,7 @@ impl<'a> Emitter<'a> {
     /// it just handed back. A projected place (a field or an element) is
     /// emptied through the same arm walk, and a duplicable instance's source
     /// owns nothing to empty.
-    fn emit_returned_source_move(&mut self, value: &ir::Value) {
+    fn emit_returned_source_move(&mut self, value: &graph::Value) {
         let source_ty = self.substitute(&value.ty);
         let planned = self.part_plan(value).map(super::super::plan::clears);
         if self.planned_only(planned) {
@@ -211,14 +212,14 @@ impl<'a> Emitter<'a> {
     /// control leaves, where the plan empties it. A by-value parameter, a
     /// local, a view, and a fresh temporary have no caller storage to empty
     /// and keep the direct emission.
-    fn return_source_needs_emptying(&self, value: &ir::Value) -> bool {
+    fn return_source_needs_emptying(&self, value: &graph::Value) -> bool {
         let emptied = self.part_plan(value).map(|ops| {
             ops.iter().any(|op| match op {
-                ir::Operation::Clear { target: ir::Target::Pointee(_) } => self.move_moves_pointee(value),
-                ir::Operation::Clear { target: ir::Target::Place(cleared) } => matches!(
+                plan::Operation::Clear { target: plan::Target::Pointee(_) } => self.move_moves_pointee(value),
+                plan::Operation::Clear { target: plan::Target::Place(cleared) } => matches!(
                     &value.kind,
-                    ir::ValueKind::Place(place) if place == cleared
-                        && matches!(&place.base, ir::PlaceBase::Param(name) if self.pointer_params.contains(name))
+                    graph::ValueKind::Place(place) if place == cleared
+                        && matches!(&place.base, graph::PlaceBase::Param(name) if self.pointer_params.contains(name))
                 ),
                 _ => false,
             })
@@ -244,8 +245,8 @@ impl<'a> Emitter<'a> {
             .and_then(|site| self.body_plan.map(|plan| plan.result_continuation(site).copied()));
         let release = continuation.map(|continuation| match continuation.map(|found| found.gate) {
             None => false,
-            Some(ir::SupersedeGate::Always) => true,
-            Some(ir::SupersedeGate::AfterDeferredStore) => self.deferred_result_store,
+            Some(plan::SupersedeGate::Always) => true,
+            Some(plan::SupersedeGate::AfterDeferredStore) => self.deferred_result_store,
         });
         // A return written inside a deferred body has stored a result a later
         // return may supersede.
@@ -288,7 +289,7 @@ impl<'a> Emitter<'a> {
     /// The checker records the releases newest first, and each drop is
     /// null-safe and empties its place, so an unevaluated conditional path
     /// releases nothing and a second drop would be a no-op.
-    fn emit_temp_releases(&mut self, releases: &[ir::Release]) {
+    fn emit_temp_releases(&mut self, releases: &[graph::Release]) {
         let ops = self.return_site.as_ref().and_then(|site| self.planned(site));
         for release in releases {
             let place = release.place();
@@ -307,7 +308,7 @@ impl<'a> Emitter<'a> {
     /// source once when it owns elements, so the scope cleanup does not release
     /// the value the caller now owns. A conditional evaluates only its chosen
     /// arm into the destination.
-    fn emit_fixed_array_return(&mut self, value: &ir::Value) {
+    fn emit_fixed_array_return(&mut self, value: &graph::Value) {
         let ty = self.return_ty.clone();
         match &value.kind {
             ValueKind::Conditional {

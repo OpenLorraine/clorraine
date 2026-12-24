@@ -266,12 +266,11 @@ pub fn run(args: Vec<String>) -> i32 {
             }
             // The backend reads declarations and names from records alone.
             let declarations = crate::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
-            let lowered = crate::backend::Lowered::new(ownership, &declarations, &analyzed.sources);
             // The emitter writes the prepared bodies, in their order, with
             // their concrete types, planned parameter forms and planned
             // ownership operations.
-            let reports = crate::backend::Reports::new(&mut analyzed.diagnostics);
-            codegen::emit(lowered, &program, plan.for_backend(), kind, reports, c_nesting_bound())
+            let input = crate::ir::declarations::program(ownership, &declarations, &program, &plan, &analyzed.sources);
+            codegen::emit(input, kind, &mut analyzed.diagnostics, c_nesting_bound())
         }
         _ => String::new(),
     };

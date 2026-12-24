@@ -3,11 +3,12 @@
 //! A [`Ty`] is the checked counterpart of an [`crate::ast::Type`]: the same
 //! surface forms (scalars, views, raw pointers, handles, structs, enums,
 //! arrays, function pointers, generic parameters) with an explicit nullability
-//! flag. The [`ty`] submodule holds the types and every question a type answers
-//! by its shape alone; the typing rules of the language are in [`rules`]; the
-//! type table, which collects a whole program's
-//! declarations, lives in the [`table`] submodule, and this module keeps the
-//! helpers that read the table or a written expression.
+//! flag. The types themselves, and every question a type answers by its shape
+//! alone, are in the IR crate ([`clc_ir::types`]) and re-exported here; the
+//! typing rules of the language are in [`rules`]; the type table, which
+//! collects a whole program's declarations, lives in the [`table`] submodule,
+//! and this module keeps the helpers that read the table or a written
+//! expression.
 //!
 //! The implicit conversions are the ones the specification calls the "T1a"
 //! widenings: same-signedness integer growth and `f32` to `f64`. Every other
@@ -17,26 +18,22 @@
 use crate::ast::{Expr, ExprKind};
 
 pub(crate) mod facts;
-pub(crate) mod graph;
-mod keys;
 mod layout;
 mod rules;
 mod table;
-pub(crate) mod ty;
 
-pub(crate) use keys::{closure_key, type_component, type_key, view_element, view_type};
+pub(crate) use clc_ir::types::{graph, view_element, view_type};
 pub use layout::AbiLayout;
 pub use table::{resolve_ty, resolve_ty_folded, resolve_ty_with, resolve_ty_with_alias, FuncSig, TypeParamSig, TypeTable, MAX_TYPE_BYTES};
-pub(crate) use ty::contains_param;
 pub use rules::{
     NullArmSettlement, accepts_bare_null, conditional_result, converts_view_pointer_member, implicit_conversion,
     int_fits, integer_scalar, len_operand_capable, null_arm_needs_report, nullable_value_needs_narrowing,
     scalar_cast_allowed, settle_null_arm, unify_numeric,
 };
-pub use ty::{
-    ClosureTy, FuncParam, FuncTy, Ty, TyKind, contains_closure, element_param, index_element, instance_bindings,
+pub use clc_ir::types::{
+    ClosureTy, FuncParam, FuncTy, Ty, TyKind, contains_closure, contains_param, element_param, index_element, instance_bindings,
     is_float_scalar, is_integer_scalar, is_null_shaped, is_signed_scalar, is_view, is_view_like, scalar_bits,
-    scalar_name, substitute, substitute_instance, view_member_ty,
+    scalar_name, substitute, substitute_instance, type_key, view_member_ty,
 };
 
 /// How a lambda captures one enclosing binding.

@@ -1,15 +1,15 @@
 //! Expression emission.
 //!
-//! The emitter translates an [`ir::Value`] to a C expression node. Runtime checks
+//! The emitter translates an [`graph::Value`] to a C expression node. Runtime checks
 //! are separate planned `Statement::Check` statements emitted before the
 //! statements that need them, and abort without running the cleanup ladder, so
 //! a fault never reaches generated cleanup. Because the values come from the
 //! typed IR, every type is read from the value rather than inferred again
 //! from the source tree.
 
-use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, TextForm, Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::ops::{BinaryOp, UnaryOp};
+use clc_ir::graph::{LenForm, Place, PlaceBase, Projection, RawViewKind, SliceForm, TextForm, Value, ValueKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::ctree::expr::{BinaryToken, CExpr, ListForm, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName, Helper};

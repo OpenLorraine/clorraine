@@ -4,7 +4,7 @@ role: amiga-platform-reviewer
 kind: reviewer
 description: Reviews hosted-amiga and AGA diffs against the Kickstart 1.3-3.1 availability matrix, m68k C crossing rules, and FS-UAE gate mechanics. Read-only.
 capability: "Catches Amiga platform defects a generic reviewer misses: wrong minimum OS/hardware claim, unavailable NDK header, wrong FFI crossing, and an FS-UAE gate that cannot prove what it asserts."
-scope: "stdlib/std.amiga.*, compiler/runtime/shim_hosted_amiga*.c, compiler/front/src/profile.rs module gates, docker/scripts/*smoke.sh and emulator.sh, examples/amiga, and docs/amiga-sdk/registry.tsv rows."
+scope: "stdlib/std.amiga.*, compiler/runtime/shim_hosted_amiga*.c, compiler/ir/src/profile.rs module gates, docker/scripts/*smoke.sh and emulator.sh, examples/amiga, and docs/amiga-sdk/registry.tsv rows."
 evidence: "docs/amiga-sdk/registry.tsv defines min_os/min_hw per capability; 37 stdlib/std.amiga.*.clo modules and nine hosted-amiga runtime shims ship against it; AGENTS.md lists 20 make sdk-* gates; past reviews found missing 1.3 NDK headers, 1.3 device-command differences, and wrong FFI array crossing."
 required-for: any diff that adds or changes std.amiga.*, a hosted-amiga shim, an FS-UAE gate, or an SDK registry row
 reasoning: max
@@ -33,7 +33,7 @@ whether the gate can actually observe the behavior it claims to prove.
 
 A capability is not available below its row's `min_os` and `min_hw`, even when
 the compiled program happens to start. The compiler's module gate
-(`compiler/front/src/profile.rs`) and the registry must agree with the documentation.
+(`compiler/ir/src/profile.rs`) and the registry must agree with the documentation.
 
 ## Invariants to check
 

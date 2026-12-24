@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir;
-use clc_front::backend::types::Ty;
+use clc_ir::{concrete, graph};
+use clc_ir::types::Ty;
 
 use super::super::ctree::expr::CExpr;
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};
@@ -17,9 +17,9 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn emit_init_functions(&mut self) {
         self.body = None;
         self.body_plan = None;
-        self.sites = ir::SiteIndex::default();
+        self.sites = concrete::SiteIndex::default();
         for module_name in &self.declarations.init_order {
-            if let Some(function) = self.ownership.initializer_function(module_name) {
+            if let Some(function) = self.program.initializers.get(module_name) {
                 self.emit_ir_init_function(module_name, function);
             } else {
                 self.emit_empty_init_function(module_name);
@@ -44,12 +44,12 @@ impl<'a> Emitter<'a> {
 
     /// Writes an IR-lowered initializer body with the ordinary IR statement
     /// renderer.
-    fn emit_ir_init_function(&mut self, module_name: &str, function: &'a ir::Function) {
+    fn emit_ir_init_function(&mut self, module_name: &str, function: &'a graph::Function) {
         self.open_body(function);
         self.name_locals(function);
         self.body = None;
         self.module_initializer = true;
-        self.body_plan = self.action.and_then(|plan| plan.initializer_body(module_name));
+        self.body_plan = self.program.plan.initializer_body(module_name);
         self.current_module = module_name.to_owned();
         self.return_ty = Ty::void();
         self.subst.clear();
@@ -63,7 +63,7 @@ impl<'a> Emitter<'a> {
             }
             for instr in &function.blocks[function.entry].statements {
                 match &instr.statement {
-                    ir::Statement::Nop | ir::Statement::ScopeEnd { .. } => {}
+                    graph::Statement::Nop | graph::Statement::ScopeEnd { .. } => {}
                     statement => emitter.emit_statement(instr.span, statement),
                 }
             }
@@ -74,7 +74,7 @@ impl<'a> Emitter<'a> {
 
     /// Declares the locals and temporaries of an initializer in their empty
     /// state, each marked as used.
-    fn declare_initializer_locals(&mut self, function: &ir::Function) {
+    fn declare_initializer_locals(&mut self, function: &graph::Function) {
         let mut written = BTreeSet::new();
         for local in function.locals.iter().filter(|local| written.insert(local.name.clone())) {
             self.declare_used(&local.ty, self.local_ident(&local.name));

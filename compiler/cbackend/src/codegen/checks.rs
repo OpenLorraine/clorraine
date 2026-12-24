@@ -4,9 +4,9 @@
 //! stores a pure condition (or an explicit omission) in the body plan, and
 //! this module writes that condition for a planned check statement.
 
-use clc_front::backend::ast::{BinaryOp, UnaryOp};
-use clc_front::backend::ir::{CheckCode, Value, ValueKind};
-use clc_front::backend::span::Span;
+use clc_ir::ops::{BinaryOp, UnaryOp};
+use clc_ir::graph::{CheckCode, Value, ValueKind};
+use clc_ir::span::Span;
 
 use super::ctree::expr::{CExpr, PrefixToken};
 use super::ctree::stmt::CStmt;

@@ -3,7 +3,7 @@
 > **Project**: Clorraine — the IR as the C backend's only contract (#147, gate batches G1–G4)
 > **Status**: Complete — [preflight passed with notes](00-preflight-report.md); all 23 ambiguity rows are resolved (AR-14 for RD-02, AR-04 for RD-03, and AR-19a/AR-19b for RD-04 ruled 2026-12-22). RD-01..RD-03 are complete; RD-04 is ready for its plan.
 > **Created**: 2026-12-12
-> **Architecture**: std-only Rust workspace (`clc`, `clc-front`, `clc-cbackend`), emitting one C99 translation unit per program for four profiles
+> **Architecture**: std-only Rust workspace (`clc`, `clc-ir`, `clc-front`, `clc-cbackend`), emitting one C99 translation unit per program for four profiles
 > **CodeOps Artifact Schema**: 1
 
 ---
@@ -28,10 +28,10 @@ C stays the target. The backend becomes replaceable because the boundary removes
 
 | Term | Definition |
 |---|---|
-| IR | The ownership stage's typed control-flow representation (`compiler/front/src/ir.rs`, spec/17-codegen.md §2) |
+| IR | The ownership stage's typed control-flow representation (`compiler/ir/src/graph.rs`, spec/17-codegen.md §2) |
 | Backend | The C emitter (`compiler/cbackend/src/codegen*`), its C name data and the C runtime shims |
 | Monomorphization | Specializing a generic body for each distinct set of concrete type arguments the program uses |
-| Facade | The one module of `clc-front` through which `clc-cbackend` may reach the front end: view types over the front-end outputs with named accessors; their names are the allowlist |
+| Facade | Until G4, the one module of `clc-front` through which `clc-cbackend` reached the front end. G4 replaced it with the crate `clc-ir`, the only member the backend depends on |
 | Drop authority | The single place that decides which owned places are released where |
 | Shadow compare | Running the old and new decision side by side and comparing them before switching |
 | IR verifier | A debug/test-build check of IR invariants after lowering |
@@ -69,7 +69,7 @@ RD-01 (G1 boundary) → RD-02 (G2 drops) → RD-03 (G3 ANF) → RD-04 (G4 printe
 | Decision | Choice | Rationale |
 |---|---|---|
 | Boundary enforcement | Leaf backend crate behind one facade of view types (AR-02, AR-13, AR-22) | rustc plus the boundary test bound field, method and path reach; avoids a premature `types`/`ir` crate |
-| Crate names | `clc`, `clc-front`, `clc-cbackend` (AR-07) | Top crate keeps the `clc` library name, so tests and imports keep working |
+| Crate names | `clc`, `clc-front`, `clc-cbackend` (AR-07), and `clc-ir` since G4 | Top crate keeps the `clc` library name, so tests and imports keep working |
 | Facade growth | Non-IR part only shrinks; IR items may be added (AR-09) | The IR legitimately grows as it takes over decisions |
 | Generic instances | Lower once, specialize in the IR and share immutable structure where practical (AR-14) | The verifier and emitter consume the same concrete cleanup actions |
 | Verifier | Debug assertions; internal error on violation; spec 17 "zero is empty" model (AR-10, AR-21) | No release cost; in debug and test builds a broken invariant never becomes C |

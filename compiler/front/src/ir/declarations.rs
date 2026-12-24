@@ -11,7 +11,7 @@ use super::actions::ActionPlan;
 use super::concrete::{ConcreteProgram, Origin};
 use super::decls::{
     Declarations, EntryDecl, EnumDecl, FfiDecl, FfiId, FfiParameter, FieldDecl, FunctionDecl, FunctionId, GlobalDecl,
-    ModuleDecl, ParameterDecl, StructDecl,
+    ModuleDecl, ParameterDecl, Program, StructDecl,
 };
 use super::resolutions;
 use super::GlobalId;
@@ -20,7 +20,31 @@ use crate::consts::ConstFolder;
 use crate::load::{Loaded, Module};
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
+use crate::span::SourceMap;
 use crate::types::{contains_param, int_literal_value, resolve_ty, resolve_ty_folded, view_element, Ty, TyKind};
+
+/// Everything the C backend reads about a program: the records of
+/// [`collect`], the lowered functions, the prepared `bodies` and their `plan`.
+pub fn program<'a>(
+    ownership: &'a OwnershipOutput,
+    declarations: &'a Declarations,
+    bodies: &'a ConcreteProgram,
+    plan: &'a ActionPlan,
+    sources: &'a SourceMap,
+) -> Program<'a> {
+    let mono = &ownership.monomorphization;
+    Program {
+        declarations,
+        functions: &ownership.functions,
+        initializers: &ownership.initializer_functions,
+        struct_instances: mono.struct_instances(),
+        lifted: mono.lifted_specializations(),
+        boxes: mono.boxes(),
+        bodies: bodies.bodies(),
+        plan: plan.for_backend(),
+        sources,
+    }
+}
 
 /// Collects every declaration record of a planned program.
 ///

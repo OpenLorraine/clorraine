@@ -1,8 +1,9 @@
 //! Fixed-array stores, conditional stores and place use markers.
 
-use clc_front::backend::ir::{Operation, Place, PlaceBase, Value, ValueKind};
-use clc_front::backend::ast::UnaryOp;
-use clc_front::backend::types::Ty;
+use clc_ir::graph::{Place, PlaceBase, Value, ValueKind};
+use clc_ir::plan::Operation;
+use clc_ir::ops::UnaryOp;
+use clc_ir::types::Ty;
 
 use super::super::ctree::expr::{same_c, CExpr, PrefixToken};
 use super::super::ctree::ident::CIdent;
@@ -70,8 +71,8 @@ impl<'a> Emitter<'a> {
         value: &Value,
         reads_target: bool,
         literal_self_read: bool,
-        save_recipe: Option<clc_front::backend::ir::RecipeId>,
-        array_recipe: Option<clc_front::backend::ir::RecipeId>,
+        save_recipe: Option<clc_ir::plan::RecipeId>,
+        array_recipe: Option<clc_ir::plan::RecipeId>,
     ) {
         // Only the direct store that asked for it uses the compare-first
         // order; a nested store keeps its own form.
@@ -249,7 +250,7 @@ impl<'a> Emitter<'a> {
         then_value: &Value,
         else_value: &Value,
         literal_self_read: bool,
-        save_recipe: Option<clc_front::backend::ir::RecipeId>,
+        save_recipe: Option<clc_ir::plan::RecipeId>,
     ) {
         if !self.planned_only(self.store_owned()) {
             let condition = self.value(condition);

@@ -5,8 +5,8 @@
 //! parameter mode is semantic and never shapes the prototype. The mapping is
 //! the table in the codegen contract, implemented literally.
 
-use clc_front::backend::ast::ScalarType;
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::ops::ScalarType;
+use clc_ir::types::{Ty, TyKind};
 
 use crate::codegen::ctree::ident::CTypeName;
 use crate::codegen::ctree::print;
@@ -109,7 +109,7 @@ pub fn scalar_c_type(scalar: ScalarType) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clc_front::backend::types::Ty;
+    use clc_ir::types::Ty;
 
     #[test]
     fn contracted_handles_use_their_declared_abi_type() {
@@ -148,7 +148,7 @@ mod tests {
 
     #[test]
     fn scalars_use_fixed_width_typedefs() {
-        use clc_front::backend::ast::ScalarType::*;
+        use clc_ir::ops::ScalarType::*;
         assert_eq!(scalar_c_type(I32), "LONG");
         assert_eq!(scalar_c_type(Usize), "ULONG");
         assert_eq!(scalar_c_type(Bool), "BOOL");
@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn enums_use_their_declared_backing_scalar() {
-        use clc_front::backend::ast::ScalarType::*;
+        use clc_ir::ops::ScalarType::*;
         let color = Ty {
             kind: TyKind::Enum("Color".to_owned()),
             nullable: false,

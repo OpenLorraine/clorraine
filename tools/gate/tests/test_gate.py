@@ -72,18 +72,23 @@ class SelectTest(unittest.TestCase):
             "compiler/front/src/ir/mono.rs",
             "compiler/front/src/own.rs",
             "compiler/front/src/ir.rs",
+            "compiler/ir/src/build/plan.rs",
+            "compiler/ir/src/diag/registry.rs",
+            "compiler/ir/src/graph.rs",
+            "compiler/ir/src/plan/recipes.rs",
+            "compiler/ir/src/types/ty.rs",
         ]:
             self.assertEqual(select([path]).legs, ["check", "ubsan", "asan"], path)
 
-    def test_backend_member_and_facade_add_the_target_legs(self):
+    def test_backend_member_and_its_input_add_the_target_legs(self):
         for path in [
             "compiler/cbackend/src/codegen.rs",
             "compiler/cbackend/src/shim.rs",
             "compiler/cbackend/src/abi.rs",
             "compiler/cbackend/src/lib.rs",
             "compiler/cbackend/src/codegen/c_names.txt",
-            "compiler/front/src/backend.rs",
-            "compiler/front/src/backend/ALLOWLIST",
+            "compiler/ir/src/decls.rs",
+            "compiler/ir/src/profile.rs",
         ]:
             self.assertEqual(
                 select([path]).legs,
@@ -91,17 +96,10 @@ class SelectTest(unittest.TestCase):
                 path,
             )
 
-    def test_moved_profile_adds_the_target_legs(self):
-        self.assertEqual(
-            select(["compiler/front/src/profile.rs"]).legs,
-            ["check", "ubsan", "corpus-amiga", "differential"],
-        )
-
     def test_other_member_files_run_check_and_ubsan(self):
         for path in [
             "compiler/front/src/ast/expr.rs",
             "compiler/front/src/consts/mod.rs",
-            "compiler/front/src/diag/registry.rs",
             "compiler/front/src/lex/literals.rs",
             "compiler/front/src/load/mod.rs",
             "compiler/front/src/parse/mod.rs",
@@ -110,6 +108,7 @@ class SelectTest(unittest.TestCase):
             "compiler/front/src/stdlib.rs",
             "compiler/front/Cargo.toml",
             "compiler/cbackend/Cargo.toml",
+            "compiler/ir/Cargo.toml",
             "compiler/src/driver.rs",
         ]:
             self.assertEqual(select([path]).legs, ["check", "ubsan"], path)

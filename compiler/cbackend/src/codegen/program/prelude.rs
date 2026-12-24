@@ -1,7 +1,7 @@
 //! What stands before the program in every unit: the header comment, the
 //! fixed-width and ABI typedefs, and the text view with its helpers.
 
-use clc_front::backend::profile::Profile;
+use clc_ir::profile::Profile;
 
 use super::super::ctree::expr::{CExpr, ListForm};
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};

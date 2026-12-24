@@ -4,9 +4,10 @@
 //! writable lend can take its place's address and a `String` widens to the
 //! `str` view a parameter expects.
 
-use clc_front::backend::ast::Mode;
-use clc_front::backend::ir::{ParameterForm, Value, ValueKind};
-use clc_front::backend::types::{contains_param, Ty, TyKind};
+use clc_ir::ops::Mode;
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::plan::ParameterForm;
+use clc_ir::types::{contains_param, Ty, TyKind};
 
 use super::ctree::expr::CExpr;
 use super::ctree::ident::CTypeName;

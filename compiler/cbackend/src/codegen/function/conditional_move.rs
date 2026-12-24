@@ -1,7 +1,7 @@
 //! Owned conditional stores and the record of what a `take` consumed.
 
-use clc_front::backend::ir::Value;
-use clc_front::backend::types::Ty;
+use clc_ir::graph::Value;
+use clc_ir::types::Ty;
 
 use super::super::ctree::expr::{BinaryToken, CExpr};
 use super::super::ctree::ident::{CIdent, CTypeName};

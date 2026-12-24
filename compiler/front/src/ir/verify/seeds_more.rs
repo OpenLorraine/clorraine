@@ -19,7 +19,7 @@ fn string_local(name: &str) -> Place {
 /// The id of the `String` recipe.
 fn string_recipe(plan: &crate::ir::actions::ActionPlan) -> RecipeId {
     let at = plan.recipes().iter().position(|recipe| recipe.ty == Ty::handle("String")).expect("the String recipe");
-    RecipeId::new(at as u32)
+    clc_ir::build::recipe_id(at as u32)
 }
 
 const READ: &str = r#"module t;

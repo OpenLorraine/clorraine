@@ -22,191 +22,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ast::Item;
-mod site_index;
-mod sites;
-mod slots;
-
-pub use site_index::SiteIndex;
-pub use sites::{
-    address_taken_roots,
-    for_each_operand, statement_operands, terminator_operands, value_children, OperandSite, Position,
-};
-
 use crate::ir::{Function, Statement, ValueKind};
-pub(crate) use slots::Slots;
 use crate::load::Loaded;
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
 use crate::types::{self, Ty, TypeTable};
 
-/// Where one concrete body comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Origin {
-    /// A non-generic declared function.
-    Declared {
-        /// The dotted module the function is declared in.
-        module: String,
-        /// The declared name.
-        name: String,
-    },
-    /// One recorded instance of a generic function.
-    Instance {
-        /// The dotted module the generic function is declared in.
-        module: String,
-        /// The declared name.
-        name: String,
-        /// The instance's position in the recorded instantiation order.
-        ordinal: usize,
-    },
-    /// A lifted lambda.
-    Lifted {
-        /// The lambda site the function was lifted from.
-        site: usize,
-        /// The enclosing instance's symbol key when the lambda is emitted once
-        /// per enclosing instance, or `None` for the single shared emission.
-        enclosing: Option<String>,
-    },
-}
+mod slots;
 
-/// One emitted function body with its concrete slot types.
-#[derive(Clone, Debug)]
-pub struct ConcreteBody {
-    origin: Origin,
-    function: usize,
-    key: Option<String>,
-    bindings: BTreeMap<String, Ty>,
-    substitution: BTreeMap<String, Ty>,
-    params: Vec<Ty>,
-    ret: Ty,
-    locals: Vec<Ty>,
-    temps: Vec<Ty>,
-    frame_temps: Vec<Ty>,
-    frame_bytes: usize,
-    operands: BTreeMap<OperandSite, Ty>,
-    calls: BTreeMap<OperandSite, Vec<Ty>>,
-}
-
-impl ConcreteBody {
-    /// Where the body comes from.
-    pub fn origin(&self) -> &Origin {
-        &self.origin
-    }
-
-    /// The index of the shared lowered graph in the ownership output's
-    /// function list. Every instance of one declaration names the same graph.
-    pub fn function(&self) -> usize {
-        self.function
-    }
-
-    /// The symbol key the emitted body is named with, or `None` for a declared
-    /// function and a shared lifted lambda.
-    pub fn key(&self) -> Option<&str> {
-        self.key.as_deref()
-    }
-
-    /// The type argument bound to each type parameter of the declaration.
-    pub fn bindings(&self) -> &BTreeMap<String, Ty> {
-        &self.bindings
-    }
-
-    /// The full substitution the body's types are resolved under: the
-    /// declared bindings plus the derived placeholders (an element of a
-    /// parameter, for example) the lowering records.
-    pub fn substitution(&self) -> &BTreeMap<String, Ty> {
-        &self.substitution
-    }
-
-    /// The concrete parameter types, in declaration order.
-    pub fn param_types(&self) -> &[Ty] {
-        &self.params
-    }
-
-    /// The concrete return type.
-    pub fn return_type(&self) -> &Ty {
-        &self.ret
-    }
-
-    /// The concrete local types, in the graph's local order.
-    pub fn local_types(&self) -> &[Ty] {
-        &self.locals
-    }
-
-    /// The concrete temporary types, by temporary id.
-    ///
-    /// A temporary whose recorded type is opaque takes the type of the first
-    /// value that fills it, exactly as the C printer declares it; one with no
-    /// resolving fill keeps its recorded type.
-    pub fn temp_types(&self) -> &[Ty] {
-        &self.temps
-    }
-
-    /// The types the body's stack frame is sized from: parameters, locals and
-    /// temporaries after substitution, before a temporary is refined from its
-    /// fill. An opaque temporary contributes nothing, so the frame-size
-    /// warning is decided by the same sizes on every instance.
-    pub fn frame_types(&self) -> Vec<&Ty> {
-        self.params.iter().chain(&self.locals).chain(&self.frame_temps).collect()
-    }
-
-    /// The bytes the body's stack frame needs for its [`Self::frame_types`].
-    ///
-    /// A type whose size is unknown is left out rather than guessed, so it
-    /// cannot hide the size of the others.
-    pub fn frame_bytes(&self) -> usize {
-        self.frame_bytes
-    }
-
-    /// The concrete type of an operand whose recorded type stays opaque after
-    /// substitution and resolves through its base, its projections or its
-    /// fill, or `None` when the substituted recorded type is already the
-    /// operand's type.
-    pub fn operand_type(&self, site: &OperandSite) -> Option<&Ty> {
-        self.operands.get(site)
-    }
-
-    /// A resolver for this body's places and values, for the front end's
-    /// later ownership stages. The resolved temporaries are the body's own.
-    pub(crate) fn slots<'a, 'b>(&'b self, context: &'b Context<'a>, graph: &'b Function) -> Slots<'a, 'b> {
-        let temps = graph
-            .temps
-            .iter()
-            .enumerate()
-            .map(|(id, _)| (id as crate::ir::TempId, self.temps[id].clone()))
-            .collect();
-        Slots {
-            context,
-            function: graph,
-            bindings: &self.substitution,
-            key: self.key.as_deref(),
-            temps,
-        }
-    }
-
-    /// The concrete type arguments of a call, keyed by the call's site (the
-    /// empty path for a call statement), or `None` when the call names none.
-    ///
-    /// A recorded argument that stays opaque after substitution (a member
-    /// read on an element placeholder, for example) is inferred from the
-    /// call's concrete argument types against the callee's declared
-    /// parameters, so the arguments name the instance the program declares.
-    pub fn call_type_args(&self, site: &OperandSite) -> Option<&[Ty]> {
-        self.calls.get(site).map(Vec::as_slice)
-    }
-}
-
-/// Every emitted body of a program, in emission order.
-#[derive(Clone, Debug, Default)]
-pub struct ConcreteProgram {
-    bodies: Vec<ConcreteBody>,
-}
-
-impl ConcreteProgram {
-    /// The bodies in emission order: declared functions in module and item
-    /// order, then generic instances in recorded order, then lifted lambdas.
-    pub fn bodies(&self) -> &[ConcreteBody] {
-        &self.bodies
-    }
-}
+pub use clc_ir::concrete::{
+    address_taken_roots, for_each_operand, statement_operands, terminator_operands, value_children, ConcreteBody, ConcreteProgram,
+    OperandSite, Origin, Position, SiteIndex,
+};
+pub(crate) use slots::Slots;
 
 /// A body that cannot be given definite types.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -359,7 +187,7 @@ pub fn prepare(
             )?);
         }
     }
-    Ok(ConcreteProgram { bodies })
+    Ok(clc_ir::build::concrete_program(bodies))
 }
 
 /// Prepares one graph under explicit bindings.
@@ -538,6 +366,20 @@ impl<'a> Index<'a> {
     }
 }
 
+/// A resolver for the places and values of `body`, whose graph is `graph`, for
+/// the front end's later ownership stages. The resolved temporaries are the
+/// body's own.
+pub(crate) fn slots_of<'a, 'b>(body: &'b ConcreteBody, context: &'b Context<'a>, graph: &'b Function) -> Slots<'a, 'b> {
+    let temps = (0..graph.temps.len()).map(|id| (id as crate::ir::TempId, body.temp_types()[id].clone())).collect();
+    Slots {
+        context,
+        function: graph,
+        bindings: body.substitution(),
+        key: body.key(),
+        temps,
+    }
+}
+
 /// The program facts every body's preparation reads.
 pub(crate) struct Context<'a> {
     pub(crate) types: &'a TypeTable,
@@ -646,7 +488,7 @@ impl Context<'_> {
         for (id, ty) in temps.iter().enumerate() {
             unresolved(format!("temporary {id}"), ty)?;
         }
-        Ok(ConcreteBody {
+        Ok(clc_ir::build::concrete_body(clc_ir::build::BodyParts {
             origin,
             function: position,
             key,
@@ -660,7 +502,7 @@ impl Context<'_> {
             frame_bytes,
             operands,
             calls,
-        })
+        }))
     }
 }
 

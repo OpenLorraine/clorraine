@@ -8,15 +8,23 @@ version = "1.5.0"
 dependencies = [
  "clc-cbackend",
  "clc-front",
+ "clc-ir",
 ]
 
 [[package]]
 name = "clc-cbackend"
 version = "1.5.0"
 dependencies = [
- "clc-front",
+ "clc-ir",
 ]
 
 [[package]]
 name = "clc-front"
+version = "1.5.0"
+dependencies = [
+ "clc-ir",
+]
+
+[[package]]
+name = "clc-ir"
 version = "1.5.0"

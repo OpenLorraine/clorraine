@@ -1,8 +1,9 @@
 //! Operators, literals, null tests, and move-out spellings.
 
-use clc_front::backend::ast::{BinaryOp, ScalarType, UnaryOp};
-use clc_front::backend::ir::{self, Value, ValueKind};
-use clc_front::backend::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
+use clc_ir::decls;
+use clc_ir::ops::{BinaryOp, ScalarType, UnaryOp};
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
 use super::super::ctree::expr::{BinaryToken, CExpr, PostfixToken, PrefixToken};
 use super::super::ctree::ident::CIdent;
@@ -45,24 +46,24 @@ impl<'a> Emitter<'a> {
             // value stays one operand. The literal has the same C type and
             // stays an integer constant expression, so it serves a case label,
             // an array extent, and a static initializer alike.
-            ir::ValueName::Enum { value: Some(value), .. } => CExpr::group(CExpr::integer(*value)),
+            decls::ValueName::Enum { value: Some(value), .. } => CExpr::group(CExpr::integer(*value)),
             // A member the emitted enum does not hold (two modules declaring
             // enums of one name, which the program's types do not tell apart)
             // is written as a reserved name that nothing in the unit declares,
             // so the C build always fails instead of reading a plausible wrong
             // value, a same-named local, or a header macro.
-            ir::ValueName::Enum { name, value: None } => CExpr::name(CIdent::undeclared_member(name, rest)),
+            decls::ValueName::Enum { name, value: None } => CExpr::name(CIdent::undeclared_member(name, rest)),
             // There is no `&`, so a function's name is its value: the emitted
             // symbol decays to the C function pointer the declared `func(...)`
             // signature expects.
-            ir::ValueName::Function(id) => CExpr::name(self.function_symbol(id)),
+            decls::ValueName::Function(id) => CExpr::name(self.function_symbol(id)),
             // Either the first segment is the binding, or the leading ones are
             // its module; the read names the one mangled symbol.
-            ir::ValueName::Global { id, fields } => members(CExpr::name(self.global_symbol(id)), fields),
+            decls::ValueName::Global { id, fields } => members(CExpr::name(self.global_symbol(id)), fields),
             // Nothing declares the name, so it is written as it stands: a
             // hook's generated trampoline, or a spelling the C build then
             // rejects.
-            ir::ValueName::Unresolved => members(CExpr::name(CIdent::generated(first, |_| false)), rest),
+            decls::ValueName::Unresolved => members(CExpr::name(CIdent::generated(first, |_| false)), rest),
         }
     }
 

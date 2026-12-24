@@ -1,7 +1,7 @@
 //! View guards, widening and text stores.
 
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::expr::CExpr;
 use super::super::render::{byte_pointer, char_pointer, runtime_call, widen_text_view};
@@ -107,7 +107,7 @@ impl<'a> Emitter<'a> {
         // the shape keeps the value's own rendering.
         if self.is_null_shaped(value)
             && !matches!(value.kind, ValueKind::Conditional { .. })
-            && !clc_front::backend::types::is_null_shaped(&self.substitute(ty))
+            && !clc_ir::types::is_null_shaped(&self.substitute(ty))
             && self.carries_null_value(ty)
         {
             let empty = self.null_value(ty);

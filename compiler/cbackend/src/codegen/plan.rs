@@ -6,9 +6,9 @@
 //! store takes ownership. The emitter reads those operations at the site it
 //! is writing and spells them; it never asks whether a type owns storage.
 
-use clc_front::backend::ir::{
-    DiscardForm, MovePlan, OperandSite, Operation, Place, PlaceBase, RecipeId, Target, Value,
-};
+use clc_ir::concrete::OperandSite;
+use clc_ir::graph::{Place, PlaceBase, Value};
+use clc_ir::plan::{DiscardForm, MovePlan, Operation, RecipeId, Target};
 
 use super::Emitter;
 
@@ -118,7 +118,7 @@ impl<'a> Emitter<'a> {
 
     /// The planned cleanup of the exit that leaves `scope` at `at`: the
     /// marker that announces it, or a statement of an exit without one.
-    pub(super) fn exit_cleanup(&self, scope: usize, at: (usize, usize)) -> Option<&'a clc_front::backend::ir::ExitCleanup> {
+    pub(super) fn exit_cleanup(&self, scope: usize, at: (usize, usize)) -> Option<&'a clc_ir::plan::ExitCleanup> {
         self.body_plan?
             .cleanups()
             .iter()
@@ -129,16 +129,16 @@ impl<'a> Emitter<'a> {
     /// The planned operations that store or empty the nested value `value`
     /// of the store being written: a literal field, an array element or row,
     /// or a source a literal, an array or an arm moves.
-    pub(super) fn part_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a [Operation]> {
+    pub(super) fn part_plan(&self, value: &clc_ir::graph::Value) -> Option<&'a [Operation]> {
         self.body_plan?.part(self.sites.site(value)?)
     }
 
     /// Whether the nested value `value` moves into the store being written:
     /// an owned conditional has an arm plan, and any other value's part
     /// transfers or empties a source.
-    pub(super) fn part_owned(&self, value: &clc_front::backend::ir::Value) -> Option<bool> {
+    pub(super) fn part_owned(&self, value: &clc_ir::graph::Value) -> Option<bool> {
         let plan = self.body_plan?;
-        if matches!(value.kind, clc_front::backend::ir::ValueKind::Conditional { .. })
+        if matches!(value.kind, clc_ir::graph::ValueKind::Conditional { .. })
             && self.sites.site(value).is_some_and(|site| plan.conditional(site).is_some())
         {
             return Some(true);
@@ -147,12 +147,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// The plan of the conditional arm `value`.
-    pub(super) fn arm_plan(&self, value: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::ArmPlan> {
+    pub(super) fn arm_plan(&self, value: &clc_ir::graph::Value) -> Option<&'a clc_ir::plan::ArmPlan> {
         self.body_plan?.arm(self.sites.site(value)?)
     }
 
     /// The per-arm plan of the owned conditional whose arm is `arm`.
-    pub(super) fn conditional_of_arm(&self, arm: &clc_front::backend::ir::Value) -> Option<&'a clc_front::backend::ir::ConditionalPlan> {
+    pub(super) fn conditional_of_arm(&self, arm: &clc_ir::graph::Value) -> Option<&'a clc_ir::plan::ConditionalPlan> {
         let mut site = self.sites.site(arm)?.clone();
         site.path.pop()?;
         self.body_plan?.conditional(&site)

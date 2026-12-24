@@ -1,15 +1,14 @@
 //! Calls and callee type queries.
 
-
-use clc_front::backend::ir;
-use clc_front::backend::types::{substitute_instance, Ty, TyKind};
+use clc_ir::graph;
+use clc_ir::types::{substitute_instance, Ty, TyKind};
 
 use super::super::{substitute_in, Emitter};
 
 impl<'a> Emitter<'a> {
 
     /// The declared parameter modes of a known user or `ffi` function.
-    pub(in crate::codegen) fn callee_modes(&self, callee: &str) -> Option<Vec<clc_front::backend::ast::Mode>> {
+    pub(in crate::codegen) fn callee_modes(&self, callee: &str) -> Option<Vec<clc_ir::ops::Mode>> {
         if let Some(decl) = self.called_function(callee) {
             return Some(decl.params.iter().map(|param| param.mode).collect());
         }
@@ -78,7 +77,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn callee_result_type(
         &self,
         callee: &str,
-        receiver: Option<&ir::Value>,
+        receiver: Option<&graph::Value>,
     ) -> Option<Ty> {
         if let Some(ty) = self.callee_func_type(callee, receiver) {
             if let TyKind::Func(signature) = &ty.kind {
@@ -100,7 +99,7 @@ impl<'a> Emitter<'a> {
     /// global all carry the signature the argument renderer needs. A declared
     /// function, an `ffi` function, and an intrinsic yield `None`, so those
     /// calls keep the declared-signature path.
-    pub(in crate::codegen) fn callee_func_type(&self, callee: &str, receiver: Option<&ir::Value>) -> Option<Ty> {
+    pub(in crate::codegen) fn callee_func_type(&self, callee: &str, receiver: Option<&graph::Value>) -> Option<Ty> {
         if let Some(receiver) = receiver {
             let ty = self.substitute(&receiver.ty);
             if matches!(ty.kind, TyKind::Func(_)) {

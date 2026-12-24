@@ -258,9 +258,9 @@ RULES = [
         "emission, ownership, IR, or runtime",
         (
             "compiler/cbackend/src/*",
-            "compiler/front/src/backend*",
             "compiler/front/src/ir*",
             "compiler/front/src/own*",
+            "compiler/ir/src/*",
             "compiler/runtime/*",
         ),
         ("check", "ubsan", "asan"),
@@ -272,8 +272,8 @@ RULES = [
         "target code path",
         (
             "compiler/cbackend/src/*",
-            "compiler/front/src/backend*",
-            "compiler/front/src/profile*",
+            "compiler/ir/src/decls*",
+            "compiler/ir/src/profile*",
             "compiler/runtime/*",
             "docker/scripts/corpus-amiga.sh",
             "docker/scripts/differential-seed.sh",

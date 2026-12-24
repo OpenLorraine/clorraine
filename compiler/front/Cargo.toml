@@ -1,5 +1,5 @@
 # The Clorraine front end: lexing, parsing, loading, checking, ownership
-# lowering and the IR, and the facade the C backend reads through.
+# lowering and planning. It builds the lowered program of the IR crate.
 [package]
 name = "clc-front"
 version = "1.5.0"
@@ -13,3 +13,6 @@ repository = "https://github.com/OpenLorraine/clorraine"
 [lib]
 name = "clc_front"
 path = "src/lib.rs"
+
+[dependencies]
+clc-ir = { path = "../ir" }

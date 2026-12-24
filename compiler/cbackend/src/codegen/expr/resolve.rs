@@ -4,9 +4,9 @@
 //! emitter picks a C form by the concrete type, so these queries substitute the
 //! instance's types and walk the projections again. They write no C.
 
-use clc_front::backend::ast::UnaryOp;
-use clc_front::backend::ir::{Place, PlaceBase, Projection, Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::ops::UnaryOp;
+use clc_ir::graph::{Place, PlaceBase, Projection, Value, ValueKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::render::element_type;
 use super::super::Emitter;
@@ -71,7 +71,7 @@ impl Emitter<'_> {
             TyKind::Raw(inner) => self.field_type(inner, field),
             // A view's ABI members resolve through the shared rule, so a
             // substituted member read types for the store's conversion.
-            _ => clc_front::backend::types::view_member_ty(base, field).unwrap_or_else(Ty::unknown),
+            _ => clc_ir::types::view_member_ty(base, field).unwrap_or_else(Ty::unknown),
         }
     }
 
@@ -284,6 +284,6 @@ impl Emitter<'_> {
     /// as the parameter's empty value just because the generic spelling was
     /// opaque and nullable.
     pub(in crate::codegen) fn is_null_shaped(&self, value: &Value) -> bool {
-        clc_front::backend::types::is_null_shaped(&self.resolved_value_ty(value))
+        clc_ir::types::is_null_shaped(&self.resolved_value_ty(value))
     }
 }

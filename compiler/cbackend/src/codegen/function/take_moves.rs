@@ -1,8 +1,9 @@
 //! Take-alias moves, address helpers and arm source moves.
 
-use clc_front::backend::ir::{self, Place, Value, ValueKind};
-use clc_front::backend::ast::UnaryOp;
-use clc_front::backend::types::Ty;
+use clc_ir::{graph, plan};
+use clc_ir::graph::{Place, Value, ValueKind};
+use clc_ir::ops::UnaryOp;
+use clc_ir::types::Ty;
 
 use super::super::ctree::expr::{same_c, BinaryToken, CExpr};
 use super::super::ctree::stmt::CStmt;
@@ -247,17 +248,17 @@ impl<'a> Emitter<'a> {
     /// zeroed afterwards so its handles are not released a second time.
     pub(in crate::codegen) fn emit_fixed_array_call_assign(
         &mut self,
-        span: clc_front::backend::span::Span,
+        span: clc_ir::span::Span,
         target: &Place,
         ty: &Ty,
-        form: Option<&ir::CallForm>,
+        form: Option<&plan::CallForm>,
         callee: &str,
         type_args: &[Ty],
-        args: &[ir::Value],
-        receiver: Option<&ir::Value>,
+        args: &[graph::Value],
+        receiver: Option<&graph::Value>,
     ) {
         self.emit_statement_line(span);
-        let fresh_temp = matches!(target.base, ir::PlaceBase::Temp(_)) && target.projections.is_empty();
+        let fresh_temp = matches!(target.base, graph::PlaceBase::Temp(_)) && target.projections.is_empty();
         if fresh_temp {
             self.emit_reassigned_target_drop(target);
         }

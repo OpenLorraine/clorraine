@@ -1,8 +1,8 @@
 //! Path-driven spelling helpers shared by the statement and plan emitters.
 
-use clc_front::backend::ast::{ScalarType, UnaryOp};
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::ops::{ScalarType, UnaryOp};
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::types::{Ty, TyKind};
 
 /// True when a value is a check-free, effect-free constant shape.
 ///

@@ -64,7 +64,7 @@ whether the gate can actually observe the behavior it claims to prove.
 
 A capability is not available below its row's `min_os` and `min_hw`, even when
 the compiled program happens to start. The compiler's module gate
-(`compiler/front/src/profile.rs`) and the registry must agree with the documentation.
+(`compiler/ir/src/profile.rs`) and the registry must agree with the documentation.
 
 ## Invariants to check
 

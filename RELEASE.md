@@ -42,8 +42,9 @@ Run gates with `TMPDIR` and `CODEOPS_TMPDIR` under `build/tmp`, and the FS-UAE
 legs of `make verify` on a private Xvfb display.
 
 1. **Freeze `main`.** Agree that nothing else is pushed to `main` until step 10.
-2. **Version.** Set `X.Y.Z` in `compiler/Cargo.toml`, `compiler/front/Cargo.toml`,
-   `compiler/cbackend/Cargo.toml`, all three packages in `Cargo.lock`,
+2. **Version.** Set `X.Y.Z` in `compiler/Cargo.toml`, `compiler/ir/Cargo.toml`,
+   `compiler/front/Cargo.toml`, `compiler/cbackend/Cargo.toml`, all four packages
+   in `Cargo.lock`,
    `tools/vscode/package.json`, and `tools/vscode/package-lock.json`; add the
    `CHANGELOG.md` and `tools/vscode/CHANGELOG.md` entries; write
    `RELEASE-NOTES.md`; move the install commands in `README.md`, `docs/`, and

@@ -6,7 +6,7 @@
 use super::seeds::{caught, clean, drops, named, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
-use crate::ir::actions::{Operation, RecipeId, Target};
+use crate::ir::actions::{Operation, Target};
 use crate::ir::{Place, PlaceBase, Statement};
 use crate::types::Ty;
 
@@ -105,7 +105,7 @@ fn release_on_the_flag_path(text: &str) -> Invariant {
     let result = seeded(text, |_| {}, |fixture, plan| {
         let at = plan.recipes().iter().position(|recipe| recipe.ty == Ty::handle("String")).expect("the String recipe");
         let fill = sites(fixture.graph("t::f"), |statement| matches!(statement, Statement::Assign { target, .. } if named(target, "t")));
-        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: RecipeId::new(at as u32) });
+        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: clc_ir::build::recipe_id(at as u32) });
     });
     caught(result, "t::f")
 }
@@ -166,9 +166,9 @@ fn a_lowering_that_lost_a_loop_initializer_exit_is_reported() {
                     }
                 }
             }
-            let before = graph.origins.scope_exits.len();
-            graph.origins.scope_exits.retain(|exit| exit.scope != scope);
-            assert!(lost + before - graph.origins.scope_exits.len() > 0, "the scope had exits to lose");
+            let before = clc_ir::build::origins_mut(graph).scope_exits.len();
+            clc_ir::build::origins_mut(graph).scope_exits.retain(|exit| exit.scope != scope);
+            assert!(lost + before - clc_ir::build::origins_mut(graph).scope_exits.len() > 0, "the scope had exits to lose");
         },
         |_, _| {},
     );

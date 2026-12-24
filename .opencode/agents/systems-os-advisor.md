@@ -32,7 +32,7 @@ In this repository (cite `file:line` for what exists):
 
 - `spec/15-profiles.md`, `spec/11-memory.md`, `spec/17-codegen.md`,
   `spec/12-ffi-contracts.md`, and the rest of `spec/`: the frozen contract.
-- The `freestanding` profile: `compiler/front/src/profile.rs`,
+- The `freestanding` profile: `compiler/ir/src/profile.rs`,
   `compiler/runtime/shim_freestanding.c`, `plans/clorraine-freestanding-profile/`.
 - Volatile/MMIO and per-chip wrappers, the ABI (`compiler/cbackend/src/abi.rs`), the
   emitted C, and `docs/known-limitations.md`.

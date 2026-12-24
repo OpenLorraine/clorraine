@@ -21,10 +21,12 @@ const FILL_COMPACT_THRESHOLD: usize = 16;
 const FILL_LOOP_THRESHOLD: usize = 64;
 
 
-use clc_front::backend::ir::{self, Operation, Place, RecipeId, Statement, Target, Value, ValueKind};
-use clc_front::backend::ast::UnaryOp;
+use clc_ir::graph;
+use clc_ir::graph::{Place, Statement, Value, ValueKind};
+use clc_ir::plan::{Operation, RecipeId, Target};
+use clc_ir::ops::UnaryOp;
 
-use clc_front::backend::types::Ty;
+use clc_ir::types::Ty;
 
 use super::ctree::expr::{same_object, BinaryToken, CExpr};
 use super::ctree::stmt::CStmt;
@@ -54,7 +56,7 @@ impl<'a> Emitter<'a> {
     ///
     /// The pointer-store arm stays in this module with the recipe lookup it
     /// performs; every other arm delegates to the statements child module.
-    fn emit_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
+    fn emit_statement_at(&mut self, span: clc_ir::span::Span, statement: &Statement) {
         match statement {
 Statement::StorePointer { pointer, value } => {
                 self.emit_statement_line(span);
@@ -233,11 +235,11 @@ Statement::StorePointer { pointer, value } => {
     /// Emits a call, a discarded expression statement, or a trap intrinsic.
     fn emit_call(
         &mut self,
-        span: clc_front::backend::span::Span,
+        span: clc_ir::span::Span,
         callee: &str,
         type_args: &[Ty],
-        args: &[ir::Value],
-        receiver: Option<&ir::Value>,
+        args: &[graph::Value],
+        receiver: Option<&graph::Value>,
         result: Option<&Place>,
     ) {
         self.emit_statement_line(span);
@@ -248,19 +250,19 @@ Statement::StorePointer { pointer, value } => {
             let form = self
                 .body_plan
                 .and_then(|plan| self.stmt_site.as_ref().and_then(|site| plan.panic_form(site)))
-                .unwrap_or(clc_front::backend::ir::PanicForm::None);
+                .unwrap_or(clc_ir::plan::PanicForm::None);
             let message = self.value(&args[0]);
             let (pointer, length) = match form {
-                clc_front::backend::ir::PanicForm::String => (
+                clc_ir::plan::PanicForm::String => (
                     runtime_call("cl_string_ptr", vec![message.clone()]),
                     runtime_call("cl_string_len", vec![message]),
                 ),
-                clc_front::backend::ir::PanicForm::Str => (view_pointer(message.clone()), view_length(message)),
-                clc_front::backend::ir::PanicForm::CString => (
+                clc_ir::plan::PanicForm::Str => (view_pointer(message.clone()), view_length(message)),
+                clc_ir::plan::PanicForm::CString => (
                     byte_pointer(message.clone()),
                     runtime_call("cl_cstring_len", vec![char_pointer(message)]),
                 ),
-                clc_front::backend::ir::PanicForm::None => (CExpr::integer(0), CExpr::unsigned_integer(0)),
+                clc_ir::plan::PanicForm::None => (CExpr::integer(0), CExpr::unsigned_integer(0)),
             };
             self.call_runtime(4, "cl_panic", vec![pointer, length]);
             return;
@@ -319,7 +321,7 @@ Statement::StorePointer { pointer, value } => {
 
     /// Emits an assignment, with the save recipe looked up at the pinned
     /// boundary in this module.
-    fn emit_assign(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value) {
+    fn emit_assign(&mut self, span: clc_ir::span::Span, target: &Place, value: &Value) {
         let ty = self.resolved_place_ty(target);
         let save_recipe = self.planned_save_recipe(&ty);
         self.emit_assign_with_recipe(span, target, value, ty, save_recipe);

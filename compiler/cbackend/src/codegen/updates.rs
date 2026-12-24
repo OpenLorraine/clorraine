@@ -23,9 +23,9 @@
 //! b = __cl_tmp1;
 //! ```
 
-use clc_front::backend::ast::{ScalarType, UnaryOp};
-use clc_front::backend::ir::{Place, Value, ValueKind};
-use clc_front::backend::types::{scalar_bits, Ty};
+use clc_ir::ops::{ScalarType, UnaryOp};
+use clc_ir::graph::{Place, Value, ValueKind};
+use clc_ir::types::{scalar_bits, Ty};
 
 use super::ctree::expr::{BinaryToken, CExpr};
 use super::ctree::ident::CTypeName;
@@ -69,7 +69,7 @@ impl<'a> Emitter<'a> {
         } else {
             ty
         };
-        let scalar = scalar_of(&ty).filter(|scalar| clc_front::backend::types::is_integer_scalar(*scalar))?;
+        let scalar = scalar_of(&ty).filter(|scalar| clc_ir::types::is_integer_scalar(*scalar))?;
         Some(IntegerUpdate {
             op: *op,
             place: operand,

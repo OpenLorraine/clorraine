@@ -25,7 +25,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::{Invariant, Violation};
-use crate::ir::actions::{BodyPlan, PartEntry};
+use crate::ir::actions::BodyPlan;
+use clc_ir::build::PartEntry;
 use crate::ir::concrete::{OperandSite, Position};
 
 /// Checks the part and field indexes of one body's plan.

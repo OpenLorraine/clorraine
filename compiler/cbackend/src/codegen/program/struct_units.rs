@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::ident::{CIdent, CTypeName};
 use super::super::ctree::ty::{CDeclarator, CType};
@@ -63,7 +63,7 @@ pub(super) fn collect_value_deps(ty: &Ty, deps: &mut Vec<CTypeName>) {
 /// end, as the repeated scan left them.
 pub(in crate::codegen) fn order_struct_units(units: Vec<StructUnit>) -> Vec<StructUnit> {
     let index: HashMap<&str, usize> = units.iter().enumerate().map(|(at, unit)| (unit.name.as_str(), at)).collect();
-    let mut graph = clc_front::backend::types::Graph::new(units.len());
+    let mut graph = clc_ir::types::graph::Graph::new(units.len());
     for (at, unit) in units.iter().enumerate() {
         for dep in &unit.deps {
             if let Some(&target) = index.get(dep.as_str()) {

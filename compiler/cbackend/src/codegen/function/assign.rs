@@ -1,8 +1,10 @@
 //! Assignment, reassigned-target drops and raw-alias moves.
 
 
-use clc_front::backend::ir::{self, Operation, Place, Target, Value, ValueKind};
-use clc_front::backend::types::Ty;
+use clc_ir::graph;
+use clc_ir::graph::{Place, Value, ValueKind};
+use clc_ir::plan::{Operation, Target};
+use clc_ir::types::Ty;
 
 use super::super::ctree::expr::CExpr;
 use super::super::render::address_of;
@@ -130,7 +132,7 @@ impl<'a> Emitter<'a> {
         self.assign(8, target_c.clone(), stored);
     }
 
-    pub(super) fn emit_assign_with_recipe(&mut self, span: clc_front::backend::span::Span, target: &Place, value: &Value, ty: Ty, save_recipe: Option<clc_front::backend::ir::RecipeId>) {
+    pub(super) fn emit_assign_with_recipe(&mut self, span: clc_ir::span::Span, target: &Place, value: &Value, ty: Ty, save_recipe: Option<clc_ir::plan::RecipeId>) {
         self.emit_statement_line(span);
         if ty.is_fixed_array() {
             self.emit_fixed_array_assign(target, &ty, value);
@@ -151,7 +153,7 @@ impl<'a> Emitter<'a> {
         let element_target = target.projections.iter().any(|projection| {
             matches!(
                 projection,
-                ir::Projection::Element(_) | ir::Projection::ElementTemp(_)
+                graph::Projection::Element(_) | graph::Projection::ElementTemp(_)
             )
         });
         let ops = self.statement_plan();
@@ -354,8 +356,8 @@ impl<'a> Emitter<'a> {
                 self.array_param_bytes(target_c, &target_ty)
             };
             self.call_runtime(4, "memcpy", vec![target_value, source_value, bytes]);
-        } else if clc_front::backend::types::is_null_shaped(&self.resolved_place_ty(source))
-            && !clc_front::backend::types::is_null_shaped(&self.resolved_place_ty(target))
+        } else if clc_ir::types::is_null_shaped(&self.resolved_place_ty(source))
+            && !clc_ir::types::is_null_shaped(&self.resolved_place_ty(target))
             && self.carries_null_value(&self.resolved_place_ty(target))
         {
             // A null-shaped source lowers to the target's own empty

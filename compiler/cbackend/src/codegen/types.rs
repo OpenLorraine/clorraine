@@ -9,14 +9,14 @@
 use std::collections::BTreeMap;
 
 use crate::abi;
-use clc_front::backend::ast::ScalarType;
-use clc_front::backend::ir::{ParameterForm, ParameterForms};
-use clc_front::backend::types::{contains_param, type_component, FuncTy, Ty, TyKind};
+use clc_ir::ops::ScalarType;
+use clc_ir::plan::{ParameterForm, ParameterForms};
+use clc_ir::types::{contains_param, type_component, FuncTy, Ty, TyKind};
 
 use super::ctree::ident::{CIdent, CTypeName, Helper};
 use super::ctree::ty::{CDeclarator, CType};
 
-pub(super) use clc_front::backend::types::{type_key, view_element};
+pub(super) use clc_ir::types::{type_key, view_element};
 
 /// What a C spelling reads beside the type itself: the planned passing form of
 /// every formal the program spells, so a function-pointer type passes each

@@ -7,8 +7,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ir::{RecipeId, RecipeKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::plan::{RecipeId, RecipeKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::ctree::expr::{BinaryToken, CExpr, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName, Helper};
@@ -44,7 +44,7 @@ impl<'a> Emitter<'a> {
         // Each boxed element's box recipe names how its helper releases the
         // element.
         let mut elements: BTreeMap<String, (Ty, Option<RecipeId>)> = BTreeMap::new();
-        for recipe in self.action.map(|plan| plan.box_helpers()).unwrap_or_default() {
+        for recipe in self.program.plan.box_helpers() {
             let RecipeKind::Box { element: element_recipe } = self.recipe(*recipe).kind() else {
                 continue;
             };
@@ -160,7 +160,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn generated_helper_symbols(&self) -> BTreeSet<String> {
         let helper = |helper: Helper<'_>| CIdent::helper(helper);
         let mut symbols: Vec<CIdent> = Vec::new();
-        for element in self.ownership.boxes() {
+        for element in self.program.boxes {
             let key = type_key(element);
             symbols.extend([helper(Helper::BoxAlloc(&key)), helper(Helper::BoxDrop(&key))]);
         }

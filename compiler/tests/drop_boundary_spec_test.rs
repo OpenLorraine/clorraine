@@ -1,49 +1,40 @@
 //! Specification tests for the single drop authority at the backend
 //! boundary.
 //!
-//! Once the drop decisions live in the IR, the C backend no longer decides
-//! which values to release: it translates the releases the IR names. So the
-//! facade the backend reads through (`backend.rs`, its modules and its
-//! `ALLOWLIST` record) must not offer any way to ask the question again:
+//! The drop decisions live in the IR: the C backend translates the releases a
+//! plan names and does not decide which values to release. It reads one crate,
+//! `clc-ir`, so that crate must not offer any way to ask the question again:
 //!
-//! - no record entry is tagged to leave with the drop decisions (`drops`);
-//! - no facade item, whether a view accessor, a facade function, a
-//!   re-exported front-end function or any public member of a re-exported
-//!   (`raw`) item, is one of the drop-deciding predicates (`needs_drop`,
-//!   `duplicable`, `emits_drop`, `maybe_owns`) or an accessor that
-//!   forwards one, directly or through front-end wrappers;
-//! - no facade item lists the recipes or looks one up by type, so the
-//!   backend cannot recompute a drop answer by searching them: no result,
-//!   public field or payload is a collection of recipes, no accessor returns
-//!   a collection of recipe identifiers but the box-helper inventory the
-//!   backend must emit, and no accessor takes a type or a type's key and
-//!   returns a recipe or its identifier, under any name;
-//! - the backend cannot build a key that selects a recipe or a helper: a
-//!   re-exported type that a recipe or helper lookup takes has no public
-//!   field and no public constructor (an inherent `pub fn` returning it, a
-//!   constructing trait impl, a derived `Default`, or enum variants), so
-//!   keys come only from the helper inventory or from a recipe; an
-//!   identifier's index is readable but cannot be written;
+//! - it defines none of the drop-deciding predicates (`duplicable`,
+//!   `emits_drop`, `maybe_owns`, `needs_release` and their like) and calls
+//!   neither them nor a front-end function that forwards one. It has no type table to ask, and it
+//!   depends on no crate that has;
+//! - every question about a type it answers is on a pinned list, so no
+//!   replacement predicate arrives under a new name;
+//! - it lists no recipes and finds none by type, so the backend cannot
+//!   recompute a drop answer by searching them: no result, public field or
+//!   payload is a collection of recipes, no accessor returns a collection of
+//!   recipe identifiers but the box-helper inventory the backend must emit, and
+//!   no accessor takes a type or a type's key and returns a recipe or its
+//!   identifier, under any name;
+//! - what does list recipes, find one by a helper's key, or change a plan is a
+//!   type or a method the backend may not name, and nothing hands such a type
+//!   on;
+//! - the backend cannot build a key that selects a recipe: a type that a recipe
+//!   lookup takes has no public field and no public constructor outside
+//!   `build`, which the backend may not name either;
 //! - only the backend code that spells helpers and recipes into C reads a
-//!   helper's key or a recipe's type, and only a pinned set of emitters
-//!   receives what it hands on: the helper inventory must exist, but with
-//!   forced helpers it names every droppable aggregate, so a new comparison
-//!   of keys or recipe types with a type would rebuild the drop answer;
-//! - the non-IR part of the record only shrinks from what it was when the
-//!   drop decisions moved, so no replacement predicate arrives under a new
-//!   name or tag;
-//! - every record row has a consumer in the backend: the backend writes its
-//!   name; or it is a re-exported item that a consumed row exposes as a
-//!   field, payload, parameter or return type; or it is a member or variant
-//!   (a variant's fields included) of such an exposed item, since the
-//!   structural record check requires every row of an exposed item's public
-//!   surface. And every facade path the backend writes is a record row.
+//!   helper's key or a recipe's type, and only a pinned set of emitters receives
+//!   what it hands on: the helper inventory must exist, but with forced helpers
+//!   it names every droppable aggregate, so a new comparison of keys or recipe
+//!   types with a type would rebuild the drop answer.
 //!
-//! The authority check is a function over a set of sources, so the same
-//! check runs on the real tree and on in-memory copies with a renamed
-//! forwarder injected. Such a forwarder, recorded as an `ir` item with
-//! matching counts, satisfies the structural record check of the boundary
-//! suite; only the authority check can reject it.
+//! "Offers" means public and outside the module `build`. The boundary suite
+//! rejects a backend that names `build`, a refused type or a refused method.
+//!
+//! The authority check is a function over a set of sources, so the same check
+//! runs on the real tree and on in-memory copies with one change each, which it
+//! must reject.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -51,47 +42,31 @@ use std::path::{Path, PathBuf};
 #[allow(dead_code)]
 #[path = "backend_boundary/audit.rs"]
 mod audit;
+#[path = "backend_boundary/refused.rs"]
+mod refused;
 
-use audit::{check_facade, derive, flatten_use, index, matching_brace, parse_record, rust_files, squeeze_paths, strip, top_items, without_test_items, Index};
+use audit::{index, matching_brace, rust_files, squeeze_paths, strip, without_test_items, Index};
+use refused::{REFUSED_METHODS, REFUSED_TYPES};
 
-/// The drop-deciding predicates of the front end.
-const PREDICATES: [&str; 4] = ["needs_drop", "duplicable", "emits_drop", "maybe_owns"];
+/// The drop-deciding predicates of the front end, with one name it no longer
+/// has.
+const PREDICATES: [&str; 6] = ["duplicable", "emits_drop", "maybe_owns", "needs_drop", "needs_release", "owns_drop"];
 
-/// The tag of record entries that leave the facade with the drop decisions.
-const DROPS: &str = "drops";
-
-/// The tag of record entries that stay with the IR.
-const IR: &str = "ir";
-
-/// Std trait methods a backend may call on any facade item through its path
-/// (`Ty::default()`); derivable traits are not record members.
-const DERIVABLE_METHODS: [&str; 10] = ["clone", "default", "eq", "ne", "cmp", "partial_cmp", "hash", "fmt", "to_string", "to_owned"];
-
-// ---------------------------------------------------------------------------
-// The sources the checks read.
-// ---------------------------------------------------------------------------
-
-/// The compiler directory.
-fn compiler_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).to_path_buf()
+/// The repository root.
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-fn read(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()))
-}
-
-/// One set of sources: the facade, its record, the front end (by module
-/// path, without the facade and test-only modules), and the backend (by
-/// file).
-#[derive(Clone)]
+/// One set of sources: the IR crate and the front end (by module path, without
+/// test-only modules), and the backend (by file).
+#[derive(Clone, Default)]
 struct Tree {
-    facade: Vec<String>,
-    record: String,
+    ir: Vec<(String, String)>,
     front: Vec<(String, String)>,
     backend: Vec<(String, String)>,
 }
 
-/// The module path of a front-end source file relative to `src`.
+/// The module path of a source file relative to `src`.
 fn module_path(relative: &Path) -> String {
     let mut segments: Vec<String> = relative.iter().map(|part| part.to_string_lossy().into_owned()).collect();
     if let Some(last) = segments.last_mut() {
@@ -126,30 +101,31 @@ fn test_only_modules(files: &[(String, String)]) -> BTreeSet<String> {
     found
 }
 
-/// The real tree.
-fn real_tree() -> Tree {
-    let front_src = compiler_dir().join("front/src");
-    let mut facade = vec![read(&front_src.join("backend.rs"))];
-    facade.extend(rust_files(&front_src.join("backend")).iter().map(|path| read(path)));
-    let record = read(&front_src.join("backend/ALLOWLIST"));
-    let files: Vec<(String, String)> = rust_files(&front_src)
+/// The sources of the member in `dir`, by module path.
+fn member(dir: &str) -> Vec<(String, String)> {
+    let src = root().join(dir).join("src");
+    let files: Vec<(String, String)> = rust_files(&src)
         .into_iter()
-        .map(|path| (module_path(path.strip_prefix(&front_src).expect("under src")), read(&path)))
-        .collect();
-    let test_only = test_only_modules(&files);
-    let front = files
-        .into_iter()
-        .filter(|(module, _)| {
-            module.split("::").next() != Some("backend")
-                && !test_only.iter().any(|path| module == path || module.starts_with(&format!("{path}::")))
+        .map(|path| {
+            let source = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+            (module_path(path.strip_prefix(&src).expect("under src")), source)
         })
         .collect();
-    let backend_src = compiler_dir().join("cbackend/src");
-    let backend = rust_files(&backend_src)
+    let test_only = test_only_modules(&files);
+    files
         .into_iter()
-        .map(|path| (path.strip_prefix(&backend_src).unwrap_or(&path).display().to_string(), read(&path)))
+        .filter(|(module, _)| !test_only.iter().any(|path| module == path || module.starts_with(&format!("{path}::"))))
+        .collect()
+}
+
+/// The real tree.
+fn real_tree() -> Tree {
+    let src = root().join("compiler/cbackend/src");
+    let backend = rust_files(&src)
+        .into_iter()
+        .map(|path| (path.strip_prefix(&src).unwrap_or(&path).display().to_string(), std::fs::read_to_string(&path).expect("a backend source")))
         .collect();
-    Tree { facade, record, front, backend }
+    Tree { ir: member("compiler/ir"), front: member("compiler/front"), backend }
 }
 
 // ---------------------------------------------------------------------------
@@ -264,13 +240,18 @@ fn calls_of<'a>(body: &str, names: &'a BTreeSet<String>) -> Vec<&'a str> {
         .collect()
 }
 
-/// The stripped, test-free code of each front-end module.
-fn front_code(tree: &Tree) -> Vec<(String, String)> {
-    tree.front.iter().map(|(module, source)| (module.clone(), without_test_items(&strip(source)))).collect()
+/// The stripped, test-free code of each module.
+fn code_of(files: &[(String, String)]) -> Vec<(String, String)> {
+    files.iter().map(|(module, source)| (module.clone(), without_test_items(&strip(source)))).collect()
 }
 
-/// The drop-deciding names: the predicates and every front-end function
-/// that forwards one of them, transitively.
+/// Whether `module` is `build` or below it, which the backend may not name.
+fn makes_plans(module: &str) -> bool {
+    module.split("::").next() == Some("build")
+}
+
+/// The drop-deciding names: the predicates and every function in `code` that
+/// forwards one of them, transitively.
 fn deciding_names(code: &[(String, String)]) -> BTreeSet<String> {
     let defs: Vec<(String, String)> = code.iter().flat_map(|(_, code)| fn_defs(code)).collect();
     let mut names: BTreeSet<String> = PREDICATES.iter().map(|name| (*name).to_owned()).collect();
@@ -286,136 +267,6 @@ fn deciding_names(code: &[(String, String)]) -> BTreeSet<String> {
         }
     }
 }
-
-/// The front-end items the facade re-exports: facade path → (front module,
-/// name).
-fn facade_reexports(facade: &[String]) -> BTreeMap<String, (String, String)> {
-    let mut out = BTreeMap::new();
-    for source in facade {
-        let code = without_test_items(&strip(source));
-        let mut scopes = vec![("backend".to_owned(), code.clone())];
-        let mut from = 0;
-        while let Some(at) = code[from..].find("pub mod ") {
-            let start = from + at + "pub mod ".len();
-            from = start;
-            let name: String = code[start..].chars().take_while(|&c| ident_char(c)).collect();
-            let Some(open) = code[start..].find('{').map(|at| start + at) else { continue };
-            if let Some(close) = matching_brace(&code, open) {
-                scopes.push((format!("backend::{name}"), code[open + 1..close].to_owned()));
-            }
-        }
-        for (path, body) in scopes {
-            for item in top_items(&body) {
-                let Some(tree) = item.trim().strip_prefix("pub use ") else { continue };
-                for (segments, local) in flatten_use(tree) {
-                    if segments.first().map(String::as_str) == Some("crate") && segments.len() >= 3 {
-                        let module = segments[1..segments.len() - 1].join("::");
-                        out.insert(format!("{path}::{local}"), (module, segments[segments.len() - 1].clone()));
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
-/// The public functions of the front-end `impl` blocks of type `name`
-/// defined in `module` (or below it): (method name, body).
-fn raw_methods(index: &Index, module: &str, name: &str) -> Vec<(String, String)> {
-    let within = |candidate: &str| candidate == module || candidate.starts_with(&format!("{module}::"));
-    let Some(def) = index.items.get(name).and_then(|defs| defs.iter().find(|def| def.module == module).or_else(|| defs.iter().find(|def| within(&def.module))))
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for found in &index.impls {
-        if found.trait_name.is_some() || !found.resolved.iter().any(|(m, n)| *m == def.module && n == name) {
-            continue;
-        }
-        for item in top_items(&found.body) {
-            let mut text = item.trim();
-            while text.starts_with("#[") {
-                let close = text.find(']').map_or(text.len(), |at| at + 1);
-                text = text[close..].trim_start();
-            }
-            if !text.starts_with("pub") {
-                continue;
-            }
-            out.extend(fn_defs(text).into_iter().take(1));
-        }
-    }
-    out
-}
-
-// ---------------------------------------------------------------------------
-// The checks.
-// ---------------------------------------------------------------------------
-
-/// Record entries tagged to leave with the drop decisions, and count lines
-/// for that tag.
-fn drop_tagged(tree: &Tree) -> Vec<String> {
-    let record = parse_record(&tree.record);
-    let mut found: Vec<String> =
-        record.entries.iter().filter(|(_, tag)| tag.as_str() == DROPS).map(|(entry, _)| format!("{} {DROPS} {}", entry.kind, entry.name)).collect();
-    found.extend(record.counts.iter().filter(|((_, tag), n)| tag == DROPS && **n > 0).map(|((kind, _), n)| format!("count {kind} {DROPS} {n}")));
-    found
-}
-
-/// Facade items, recorded or derived, that are one of the predicates by
-/// name.
-fn named_predicates(tree: &Tree, index: &Index) -> Vec<String> {
-    let mut names: BTreeSet<String> = parse_record(&tree.record).entries.keys().map(|entry| format!("{} {}", entry.kind, entry.name)).collect();
-    names.extend(derive(&tree.facade, index).entries.iter().map(|entry| format!("{} {}", entry.kind, entry.name)));
-    names.into_iter().filter(|line| line.rsplit("::").next().is_some_and(|last| PREDICATES.contains(&last))).collect()
-}
-
-/// Facade items that forward a drop-deciding name: a facade function body
-/// that calls one anywhere, and a re-exported front-end function or a public
-/// method of a re-exported item whose body forwards one.
-fn forwarders(tree: &Tree, index: &Index) -> Vec<String> {
-    let code = front_code(tree);
-    let deciding = deciding_names(&code);
-    let mut found = Vec::new();
-    for source in &tree.facade {
-        for (name, body) in fn_defs(&without_test_items(&strip(source))) {
-            for called in calls_of(&body, &deciding) {
-                found.push(format!("facade fn {name} calls {called}"));
-            }
-        }
-    }
-    let front_fns: Vec<(String, String, String)> =
-        code.iter().flat_map(|(module, code)| fn_defs(code).into_iter().map(move |(name, body)| (module.clone(), name, body))).collect();
-    for (path, (module, name)) in facade_reexports(&tree.facade) {
-        for (method, body) in raw_methods(index, &module, &name) {
-            if let Some(called) = forwarded_call(&body).filter(|called| deciding.contains(called)) {
-                found.push(format!("{path}::{method} forwards {called}"));
-            }
-        }
-        let within = |candidate: &str| candidate == module || candidate.starts_with(&format!("{module}::"));
-        if !index.items.contains_key(&name) {
-            for (_, _, body) in front_fns.iter().filter(|(m, n, _)| within(m) && *n == name) {
-                if let Some(called) = forwarded_call(body).filter(|called| deciding.contains(called)) {
-                    found.push(format!("{path} forwards {called}"));
-                }
-            }
-        }
-    }
-    found.sort();
-    found.dedup();
-    found
-}
-
-// ---------------------------------------------------------------------------
-// Recipe listings and type-indexed recipe lookups.
-// ---------------------------------------------------------------------------
-
-/// The facade items allowed to return a collection of recipe identifiers:
-/// the box-helper inventory, one recipe for each box helper the backend must
-/// emit.
-const ID_INVENTORIES: [&str; 1] = ["backend::ir::PlanView::box_helpers"];
-
-/// The words that name a type or a type's key in a parameter.
-const TYPE_INDEXES: [&str; 4] = ["Ty", "TyKind", "str", "String"];
 
 /// Whether `text` names `word` as a whole identifier.
 fn names_word(text: &str, word: &str) -> bool {
@@ -460,24 +311,6 @@ fn collection_of(ty: &str, item: &str) -> bool {
     names_word(&single, item) && single != item && !single.ends_with(&format!("::{item}"))
 }
 
-/// The facade path of the accessor that gives one recipe by identifier.
-const RECIPE_ACCESSOR: &str = "backend::ir::PlanView::recipe";
-
-/// The names of the types that carry a recipe: `Recipe`, and the type the
-/// one-recipe accessor returns, whatever it is called.
-fn recipe_types(callables: &[(String, String, String)]) -> Vec<String> {
-    let mut words = vec!["Recipe".to_owned()];
-    for (path, _, result) in callables.iter().filter(|(path, _, _)| path == RECIPE_ACCESSOR) {
-        let base = unwrapped(result);
-        let base = base.split('<').next().unwrap_or("").rsplit("::").next().unwrap_or("").to_owned();
-        assert!(!base.is_empty(), "{path} returns a named type: {result}");
-        words.push(base);
-    }
-    words.sort();
-    words.dedup();
-    words
-}
-
 /// Whether `text` names one of `words`.
 fn names_any(text: &str, words: &[String]) -> bool {
     words.iter().any(|word| names_word(text, word))
@@ -506,90 +339,6 @@ fn signature_parts(signature: &str) -> Option<(String, String)> {
     Some((params, result))
 }
 
-/// The public functions written in stripped `code`, `pub(…)` ones
-/// included: (name, parameters, result).
-fn public_signatures(code: &str) -> Vec<(String, String, String)> {
-    signatures(code, true)
-}
-
-/// The functions written in stripped `code` as `pub`, and as `pub(…)` too
-/// when `restricted` is set: (name, parameters, result).
-fn signatures(code: &str, restricted: bool) -> Vec<(String, String, String)> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(at) = code[from..].find("fn") {
-        let start = from + at;
-        from = start + 2;
-        if code[..start].chars().next_back().is_some_and(ident_char) || !code[start + 2..].starts_with(char::is_whitespace) {
-            continue;
-        }
-        let before = code[..start].trim_end();
-        let public = before.ends_with("pub")
-            || (restricted && before.ends_with(')') && before.rfind("pub(").is_some_and(|open| !before[open..].contains('\n')));
-        let name: String = code[start + 2..].trim_start().chars().take_while(|&c| ident_char(c)).collect();
-        if !public || name.is_empty() {
-            continue;
-        }
-        if let Some((params, result)) = signature_parts(&code[start..]) {
-            out.push((name, params, result));
-        }
-    }
-    out
-}
-
-/// The facade's callables as (path, parameters, result), and the public
-/// fields and payloads of its re-exported items as (path, type).
-fn facade_surface(tree: &Tree, index: &Index) -> (Vec<(String, String, String)>, Vec<(String, String)>) {
-    let mut callables = Vec::new();
-    for source in &tree.facade {
-        for (name, params, result) in public_signatures(&without_test_items(&strip(source))) {
-            callables.push((format!("facade fn {name}"), params, result));
-        }
-    }
-    let mut data = Vec::new();
-    for (path, (module, name)) in facade_reexports(&tree.facade) {
-        let within = |candidate: &str| candidate == module || candidate.starts_with(&format!("{module}::"));
-        let Some(def) = index.items.get(&name).and_then(|defs| defs.iter().find(|def| def.module == module).or_else(|| defs.iter().find(|def| within(&def.module))))
-        else {
-            for (_, signature) in index.functions.get(&name).into_iter().flatten().filter(|(candidate, _)| within(candidate)) {
-                if let Some((params, result)) = signature_parts(signature) {
-                    callables.push((path.clone(), params, result));
-                }
-            }
-            continue;
-        };
-        for found in &index.impls {
-            if found.trait_name.is_some() || !found.resolved.iter().any(|(m, n)| *m == def.module && *n == name) {
-                continue;
-            }
-            for (method, params, result) in public_signatures(&found.body) {
-                callables.push((format!("{path}::{method}"), params, result));
-            }
-        }
-        let text = def.text.as_str();
-        let Some(open) = text.find(['{', '(']) else { continue };
-        let close = if text[open..].starts_with('{') { matching_brace(text, open) } else { matching_paren(text, open) };
-        let body = &text[open + 1..close.unwrap_or(text.len())];
-        let enumeration = def.kind == "enum";
-        for part in split_fields(body) {
-            let part = part.trim();
-            if enumeration {
-                // Every payload of a public enum is visible.
-                if let Some(at) = part.find(['{', '(']) {
-                    for field in split_fields(&part[at + 1..part.len().saturating_sub(1)]) {
-                        let ty = field.split_once(':').map_or(field, |(_, ty)| ty);
-                        data.push((format!("{path}::{}", part[..at].trim()), ty.trim().to_owned()));
-                    }
-                }
-            } else if let Some(rest) = part.strip_prefix("pub") {
-                let ty = rest.split_once(':').map_or(rest, |(_, ty)| ty);
-                data.push((path.clone(), ty.trim().to_owned()));
-            }
-        }
-    }
-    (callables, data)
-}
-
 /// The top-level comma-separated parts of `body`.
 fn split_fields(body: &str) -> Vec<&str> {
     let mut parts = Vec::new();
@@ -609,34 +358,269 @@ fn split_fields(body: &str) -> Vec<&str> {
     parts.into_iter().filter(|part| !part.trim().is_empty()).collect()
 }
 
-/// Facade items that list recipes or look one up by type: a result, field
-/// or payload that is a collection of recipes, a result that is a collection
-/// of recipe identifiers outside the box-helper inventory, an accessor that
-/// takes a type or a type's key and returns a recipe or its identifier, and
-/// a map keyed by either holding them.
-fn recipe_listings(tree: &Tree, index: &Index) -> Vec<String> {
-    let (callables, data) = facade_surface(tree, index);
-    let recipes = recipe_types(&callables);
+/// The public functions written in stripped `code`: (name, parameters,
+/// result).
+fn signatures(code: &str) -> Vec<(String, String, String)> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    while let Some(at) = code[from..].find("fn") {
+        let start = from + at;
+        from = start + 2;
+        if code[..start].chars().next_back().is_some_and(ident_char) || !code[start + 2..].starts_with(char::is_whitespace) {
+            continue;
+        }
+        let before = code[..start].trim_end();
+        let before = ["const", "unsafe", "async"].iter().fold(before, |text, word| text.strip_suffix(word).map_or(text, str::trim_end));
+        let name: String = code[start + 2..].trim_start().chars().take_while(|&c| ident_char(c)).collect();
+        if !before.ends_with("pub") || name.is_empty() {
+            continue;
+        }
+        if let Some((params, result)) = signature_parts(&code[start..]) {
+            out.push((name, params, result));
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// What the IR crate offers.
+// ---------------------------------------------------------------------------
+
+/// One public function outside `build`: the type it is a method of, if any,
+/// its module, its name, its parameters and its result.
+struct Offered {
+    owner: String,
+    module: String,
+    name: String,
+    params: String,
+    result: String,
+}
+
+impl Offered {
+    /// `Type::method`, or `module::function`.
+    fn path(&self) -> String {
+        format!("{}::{}", if self.owner.is_empty() { &self.module } else { &self.owner }, self.name)
+    }
+
+    /// The types of the parameters, the receiver's written as its owner.
+    fn takes(&self) -> Vec<String> {
+        split_fields(&self.params)
+            .iter()
+            .map(|param| match param.split_once(':') {
+                Some((_, ty)) => ty.trim().to_owned(),
+                None => param.replace("self", &self.owner).trim().to_owned(),
+            })
+            .collect()
+    }
+
+    /// Whether the backend may not use it, by its name or its owner's.
+    fn refused(&self) -> bool {
+        REFUSED_METHODS.contains(&self.name.as_str()) || REFUSED_TYPES.contains(&self.owner.as_str())
+    }
+}
+
+/// The public functions of the IR crate outside `build`.
+fn offered(index: &Index) -> Vec<Offered> {
+    let mut out = Vec::new();
+    for (name, defs) in &index.functions {
+        for (module, signature) in defs.iter().filter(|(module, _)| !makes_plans(module)) {
+            if let Some((params, result)) = signature_parts(signature) {
+                out.push(Offered { owner: String::new(), module: module.clone(), name: name.clone(), params, result });
+            }
+        }
+    }
+    for found in index.impls.iter().filter(|found| found.trait_name.is_none() && !makes_plans(&found.module)) {
+        for (name, params, result) in signatures(&found.body) {
+            out.push(Offered { owner: found.target.clone(), module: found.module.clone(), name, params, result });
+        }
+    }
+    out
+}
+
+/// The types of the public fields and payloads the IR crate offers:
+/// (`Type::field` or `Type::Variant`, type).
+fn offered_data(index: &Index) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for (name, defs) in &index.items {
+        for def in defs.iter().filter(|def| !makes_plans(&def.module) && def.kind != "trait") {
+            let text = def.text.as_str();
+            if def.kind == "type" {
+                out.push((name.clone(), text.split_once('=').map_or("", |(_, ty)| ty).trim_end_matches(';').trim().to_owned()));
+                continue;
+            }
+            let Some(open) = text.find(['{', '(', ';']).filter(|&open| !text[open..].starts_with(';')) else { continue };
+            let close = if text[open..].starts_with('{') { matching_brace(text, open) } else { matching_paren(text, open) };
+            for part in split_fields(&text[open + 1..close.unwrap_or(text.len())]) {
+                let part = without_attributes(part);
+                if def.kind == "enum" {
+                    let Some(at) = part.find(['{', '(']) else { continue };
+                    for field in split_fields(&part[at + 1..part.len().saturating_sub(1)]) {
+                        let field = without_attributes(field);
+                        let ty = field.split_once(':').map_or(field, |(_, ty)| ty);
+                        out.push((format!("{name}::{}", part[..at].trim()), ty.trim().to_owned()));
+                    }
+                } else if let Some(rest) = part.strip_prefix("pub").filter(|rest| rest.starts_with(char::is_whitespace)) {
+                    let (field, ty) = rest.split_once(':').unwrap_or(("", rest));
+                    out.push((format!("{name}::{}", field.trim()), ty.trim().to_owned()));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `text` past its leading attributes.
+fn without_attributes(text: &str) -> &str {
+    let mut text = text.trim();
+    while text.starts_with("#[") {
+        text = text.find(']').map_or("", |at| &text[at + 1..]).trim_start();
+    }
+    text
+}
+
+// ---------------------------------------------------------------------------
+// The checks on the IR crate.
+// ---------------------------------------------------------------------------
+
+/// Functions and fields of the IR crate, `build` included, that have a
+/// predicate's name, and calls of a predicate or of a function that forwards
+/// one.
+fn asked_predicates(tree: &Tree) -> Vec<String> {
+    let ir = code_of(&tree.ir);
+    let mut all = code_of(&tree.front);
+    all.extend(ir.iter().cloned());
+    let deciding = deciding_names(&all);
     let mut found = Vec::new();
-    for (path, params, result) in &callables {
+    for (module, code) in &ir {
+        for name in PREDICATES {
+            for (at, _) in code.match_indices(name) {
+                let before = code[..at].trim_end();
+                let after = code[at + name.len()..].trim_start();
+                let whole = !code[..at].ends_with(ident_char) && !code[at + name.len()..].starts_with(ident_char);
+                let function = before.strip_suffix("fn").is_some_and(|text| !text.ends_with(ident_char));
+                if whole && (function || (after.starts_with(':') && !after.starts_with("::"))) {
+                    found.push(format!("{module} defines {name}"));
+                }
+            }
+        }
+        for (name, body) in fn_defs(code) {
+            for called in calls_of(&body, &deciding) {
+                found.push(format!("{module}::{name} calls {called}"));
+            }
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The words that name a type or a type's key in a parameter.
+const TYPE_INDEXES: [&str; 4] = ["Ty", "TyKind", "str", "String"];
+
+/// What the IR crate answers about a type, other than with a type, a text or
+/// nothing: whether it is a scalar, a view, a null, an array, and how a length,
+/// a slice, a text or a parameter of it is written. `Place` and `Value` keep the
+/// type they are made with. None says whether a value is released.
+const TYPE_QUESTIONS: &[&str] = &[
+    "LenForm::for_type",
+    "ParameterForms::form",
+    "Place::env",
+    "Place::with_type",
+    "SliceForm::for_type",
+    "TextForm::for_type",
+    "Ty::contains_closure",
+    "Ty::is_bool",
+    "Ty::is_box",
+    "Ty::is_closure",
+    "Ty::is_fixed_array",
+    "Ty::is_integer",
+    "Ty::is_numeric",
+    "Ty::is_param",
+    "Ty::is_slice",
+    "Ty::is_unknown",
+    "Ty::is_void",
+    "Value::bool",
+    "Value::new",
+    "types::ty::contains_closure",
+    "types::ty::contains_param",
+    "types::ty::instance_bindings",
+    "types::ty::is_null_shaped",
+    "types::ty::is_view",
+    "types::ty::is_view_like",
+];
+
+/// The offered functions that take a type and answer with anything but a type,
+/// a text or nothing.
+fn type_questions(index: &Index) -> BTreeSet<String> {
+    offered(index)
+        .into_iter()
+        .filter(|function| {
+            let asks = function.takes().iter().any(|ty| names_word(ty, "Ty") || names_word(ty, "TyKind"));
+            let answer = unwrapped(&function.result);
+            let answer = if answer == "Self" { function.owner.clone() } else { answer };
+            asks && !matches!(answer.as_str(), "" | "()" | "Ty" | "TyKind" | "String" | "str") && !function.refused()
+        })
+        .map(|function| function.path())
+        .collect()
+}
+
+/// The offered questions about a type outside the pinned list.
+fn new_type_questions(index: &Index) -> Vec<String> {
+    type_questions(index).into_iter().filter(|path| !TYPE_QUESTIONS.contains(&path.as_str())).map(|path| format!("{path} answers a new question about a type")).collect()
+}
+
+/// The accessors allowed to return a collection of recipe identifiers: the
+/// box-helper inventory, one recipe for each box helper the backend must emit.
+const ID_INVENTORIES: [&str; 1] = ["PlanView::box_helpers"];
+
+/// The accessor that gives one recipe by identifier.
+const RECIPE_ACCESSOR: &str = "PlanView::recipe";
+
+/// The names of the types that carry a recipe: `Recipe`, and the type the
+/// one-recipe accessor returns, whatever it is called.
+fn recipe_types(functions: &[Offered]) -> Vec<String> {
+    let mut words = vec!["Recipe".to_owned()];
+    for function in functions.iter().filter(|function| function.path() == RECIPE_ACCESSOR) {
+        let base = unwrapped(&function.result);
+        let base = base.split('<').next().unwrap_or("").rsplit("::").next().unwrap_or("").to_owned();
+        assert!(!base.is_empty(), "{RECIPE_ACCESSOR} returns a named type: {}", function.result);
+        words.push(base);
+    }
+    words.sort();
+    words.dedup();
+    words
+}
+
+/// What the IR crate offers that lists recipes or finds one by type: a result,
+/// field or payload that is a collection of recipes, a result that is a
+/// collection of recipe identifiers outside the box-helper inventory, an
+/// accessor that takes a type or a type's key and returns a recipe or its
+/// identifier, and a map keyed by either holding them. What the backend may not
+/// name is left out.
+fn recipe_listings(index: &Index) -> Vec<String> {
+    let functions = offered(index);
+    let recipes = recipe_types(&functions);
+    let mut found = Vec::new();
+    for function in functions.iter().filter(|function| !function.refused()) {
+        let (path, result) = (function.path(), &function.result);
         if recipes.iter().any(|word| collection_of(result, word)) {
             found.push(format!("{path} returns a collection of recipes: {result}"));
         }
         if collection_of(result, "RecipeId") && !ID_INVENTORIES.contains(&path.as_str()) {
             found.push(format!("{path} returns a collection of recipe identifiers: {result}"));
         }
-        let typed = split_fields(params).iter().any(|param| {
+        let typed = split_fields(&function.params).iter().any(|param| {
             let ty = param.split_once(':').map_or("", |(_, ty)| ty);
             TYPE_INDEXES.iter().any(|word| names_word(ty, word))
         });
         if typed && (names_any(result, &recipes) || names_word(result, "RecipeId")) {
-            found.push(format!("{path} looks a recipe up by type: ({params}) -> {result}"));
+            found.push(format!("{path} finds a recipe by type: ({}) -> {result}", function.params));
         }
         if type_keyed_recipe_map(result, &recipes) {
             found.push(format!("{path} returns a type-keyed recipe map: {result}"));
         }
     }
-    for (path, ty) in &data {
+    for (path, ty) in offered_data(index).iter().filter(|(path, _)| !refused_owner(path)) {
         if recipes.iter().any(|word| collection_of(ty, word)) {
             found.push(format!("{path} holds a collection of recipes: {ty}"));
         }
@@ -646,6 +630,55 @@ fn recipe_listings(tree: &Tree, index: &Index) -> Vec<String> {
     }
     found.sort();
     found.dedup();
+    found
+}
+
+/// Whether `path` is a field or payload of a refused type.
+fn refused_owner(path: &str) -> bool {
+    REFUSED_TYPES.contains(&path.split("::").next().unwrap_or(""))
+}
+
+/// Offered functions, fields and payloads that hand on a refused type, which
+/// the backend could then use without naming it.
+fn handed_on(index: &Index) -> Vec<String> {
+    let refused = |ty: &str| REFUSED_TYPES.into_iter().find(|name| names_word(ty, name));
+    let functions = offered(index);
+    let results = functions.iter().filter(|function| !function.refused()).filter_map(|function| Some(format!("{} hands on {}", function.path(), refused(&function.result)?)));
+    let data = offered_data(index);
+    let fields = data.iter().filter(|(path, _)| !refused_owner(path)).filter_map(|(path, ty)| Some(format!("{path} hands on {}", refused(ty)?)));
+    results.chain(fields).collect()
+}
+
+/// The modules whose records the backend reads and may not change.
+const RECORDS: [&str; 4] = ["concrete", "decls", "graph", "plan"];
+
+/// Offered functions of the record modules that change what they are given.
+fn changing(index: &Index) -> BTreeSet<String> {
+    offered(index)
+        .into_iter()
+        .filter(|function| RECORDS.contains(&function.module.split("::").next().unwrap_or("")))
+        .filter(|function| function.takes().iter().any(|ty| ty.starts_with('&') && names_word(ty, "mut")))
+        .map(|function| function.name)
+        .collect()
+}
+
+/// The traits a type of the IR crate may implement by hand: they compare,
+/// print, or give an empty value.
+const PLAIN_TRAITS: [&str; 10] = ["Clone", "Copy", "Debug", "Default", "Display", "Eq", "Error", "Hash", "Ord", "PartialEq"];
+
+/// Trait impls of the IR crate outside [`PLAIN_TRAITS`], and traits and macros
+/// it exports: each could list, find or change under a name no check reads.
+fn hidden_access(tree: &Tree, index: &Index) -> Vec<String> {
+    let mut found: Vec<String> = index
+        .impls
+        .iter()
+        .filter(|found| !makes_plans(&found.module))
+        .filter_map(|found| Some((found.trait_name.as_ref()?, &found.target)))
+        .filter(|(name, _)| !PLAIN_TRAITS.contains(&name.as_str()) && name.as_str() != "PartialOrd")
+        .map(|(name, target)| format!("{target} implements {name}"))
+        .collect();
+    found.extend(index.items.iter().flat_map(|(name, defs)| defs.iter().filter(|def| def.kind == "trait").map(move |_| format!("defines the trait {name}"))));
+    found.extend(code_of(&tree.ir).iter().filter(|(_, code)| code.contains("macro_export")).map(|(module, _)| format!("{module} exports a macro")));
     found
 }
 
@@ -660,36 +693,34 @@ const LOOKUP_RESULTS: [&str; 2] = ["RecipeId", "HelperKey"];
 /// The traits whose impl builds a value from outside its module.
 const CONSTRUCTING_TRAITS: [&str; 5] = ["From", "TryFrom", "FromStr", "FromIterator", "Default"];
 
-/// The front-end definition of the item `name` that `module` re-exports.
-fn reexported_def<'i>(index: &'i Index, module: &str, name: &str) -> Option<&'i audit::Def> {
-    let within = |candidate: &str| candidate == module || candidate.starts_with(&format!("{module}::"));
-    index.items.get(name).and_then(|defs| defs.iter().find(|def| def.module == module).or_else(|| defs.iter().find(|def| within(&def.module))))
-}
-
-/// The re-exported items a recipe or helper lookup takes as a parameter:
-/// (facade path, module, name). A lookup is a facade callable whose result
-/// names a recipe, a recipe identifier or a helper key.
-fn lookup_keys(tree: &Tree, index: &Index) -> Vec<(String, String, String)> {
-    let (callables, _) = facade_surface(tree, index);
-    let recipes = recipe_types(&callables);
-    let reexports = facade_reexports(&tree.facade);
+/// The types a recipe or helper lookup takes as a parameter: (module, name). A
+/// lookup is an offered function whose result names a recipe, a recipe
+/// identifier or a helper key.
+fn lookup_keys(index: &Index) -> Vec<(String, String)> {
+    let functions = offered(index);
+    let recipes = recipe_types(&functions);
     let mut keys = BTreeSet::new();
-    for (_, params, result) in &callables {
-        if !names_any(result, &recipes) && !LOOKUP_RESULTS.iter().any(|word| names_word(result, word)) {
+    for function in functions.iter().filter(|function| !function.refused()) {
+        if !names_any(&function.result, &recipes) && !LOOKUP_RESULTS.iter().any(|word| names_word(&function.result, word)) {
             continue;
         }
         // A receiver has no type written after a colon, so only the other
         // parameters are read.
-        for param in split_fields(params) {
+        for param in split_fields(&function.params) {
             let Some((_, ty)) = param.split_once(':') else { continue };
-            for (path, (module, name)) in &reexports {
-                if names_word(ty, name) && reexported_def(index, module, name).is_some() {
-                    keys.insert((path.clone(), module.clone(), name.clone()));
+            for (name, defs) in &index.items {
+                if names_word(ty, name) {
+                    keys.extend(defs.iter().map(|def| (def.module.clone(), name.clone())));
                 }
             }
         }
     }
     keys.into_iter().collect()
+}
+
+/// The definition of the type `name` in `module`.
+fn definition<'i>(index: &'i Index, module: &str, name: &str) -> Option<&'i audit::Def> {
+    index.items.get(name)?.iter().find(|def| def.module == module)
 }
 
 /// The public fields of a struct definition: names, or positions for a
@@ -714,59 +745,58 @@ fn public_fields(def: &audit::Def) -> Vec<String> {
     out
 }
 
-/// Whether the definition of `name` in `module` derives `wanted`.
-fn derives(tree: &Tree, module: &str, name: &str, wanted: &str) -> bool {
+/// The attribute lines written above the definition of `name` in `module`.
+fn attributes_of(tree: &Tree, module: &str, name: &str) -> Vec<String> {
     let Some((_, source)) =
-        tree.front.iter().filter(|(file, _)| module == file || module.starts_with(&format!("{file}::"))).max_by_key(|(file, _)| file.len())
+        tree.ir.iter().filter(|(file, _)| module == file || module.starts_with(&format!("{file}::"))).max_by_key(|(file, _)| file.len())
     else {
-        return false;
+        return Vec::new();
     };
     let code = strip(source);
-    ["struct", "enum"].iter().any(|keyword| {
+    for keyword in ["struct", "enum"] {
         let needle = format!("{keyword} {name}");
-        code.match_indices(&needle).any(|(at, _)| {
-            if code[..at].chars().next_back().is_some_and(ident_char) || code[at + needle.len()..].chars().next().is_some_and(ident_char) {
-                return false;
+        for (at, _) in code.match_indices(&needle) {
+            if code[..at].ends_with(ident_char) || code[at + needle.len()..].starts_with(ident_char) {
+                continue;
             }
             let before = code[..at].trim_end();
             let before = before.strip_suffix("pub").unwrap_or(before).trim_end();
-            before.lines().rev().map(str::trim).take_while(|line| line.starts_with("#[")).any(|line| line.starts_with("#[derive") && names_word(line, wanted))
-        })
-    })
+            // A stripped comment line is blank.
+            return before.lines().rev().map(str::trim).filter(|line| !line.is_empty()).take_while(|line| line.starts_with("#[")).map(str::to_owned).collect();
+        }
+    }
+    Vec::new()
 }
 
-/// Lookup keys the backend could build itself: a public field outside the
-/// allowed ones, an enum's variants, an inherent `pub fn` without a receiver
-/// that returns the key, a constructing trait impl, or a derived `Default`.
+/// Lookup keys the backend could build itself: a public field, an enum's
+/// variants, an inherent `pub fn` without a receiver that returns the key, a
+/// constructing trait impl, or a derived `Default`.
 fn constructible_keys(tree: &Tree, index: &Index) -> Vec<String> {
     let mut found = Vec::new();
-    for (path, module, name) in lookup_keys(tree, index) {
-        let Some(def) = reexported_def(index, &module, &name) else { continue };
+    for (module, name) in lookup_keys(index) {
+        let Some(def) = definition(index, &module, &name) else { continue };
         if def.kind == "enum" {
-            found.push(format!("{path} is an enum, so its variants build a lookup key"));
+            found.push(format!("{name} is an enum, so its variants build a lookup key"));
         }
         for field in public_fields(def) {
-            found.push(format!("{path}::{field} is a public field of a lookup key"));
+            found.push(format!("{name}::{field} is a public field of a lookup key"));
         }
-        if derives(tree, &def.module, &name, "Default") {
-            found.push(format!("{path} derives Default, which builds a lookup key"));
+        if attributes_of(tree, &module, &name).iter().any(|line| line.starts_with("#[derive") && names_word(line, "Default")) {
+            found.push(format!("{name} derives Default, which builds a lookup key"));
         }
-        for found_impl in &index.impls {
-            if !found_impl.resolved.iter().any(|(m, n)| *m == def.module && *n == name) {
-                continue;
-            }
-            match &found_impl.trait_name {
-                Some(name_of_trait) => {
-                    let base = name_of_trait.split('<').next().unwrap_or("").rsplit("::").next().unwrap_or("").trim();
+        for block in index.impls.iter().filter(|block| !makes_plans(&block.module) && block.resolved.iter().any(|(m, n)| *m == module && *n == name)) {
+            match &block.trait_name {
+                Some(implemented) => {
+                    let base = implemented.split('<').next().unwrap_or("").rsplit("::").next().unwrap_or("").trim();
                     if CONSTRUCTING_TRAITS.contains(&base) {
-                        found.push(format!("{path} implements {name_of_trait}, which builds a lookup key"));
+                        found.push(format!("{name} implements {implemented}, which builds a lookup key"));
                     }
                 }
                 None => {
-                    for (method, params, result) in signatures(&found_impl.body, false) {
+                    for (method, params, result) in signatures(&block.body) {
                         let first = split_fields(&params).first().map(|param| param.split(':').next().unwrap_or("").to_owned()).unwrap_or_default();
                         if !names_word(&first, "self") && (names_word(&result, "Self") || names_word(&result, &name)) {
-                            found.push(format!("{path}::{method} is a public constructor of a lookup key"));
+                            found.push(format!("{name}::{method} is a public constructor of a lookup key"));
                         }
                     }
                 }
@@ -776,6 +806,22 @@ fn constructible_keys(tree: &Tree, index: &Index) -> Vec<String> {
     found.sort();
     found.dedup();
     found
+}
+
+/// Records with public fields that only `build` may make: another crate can
+/// write no literal of a type marked `non_exhaustive`.
+const MADE_BY_BUILD: [&str; 1] = ["HelperKey"];
+
+/// The records of [`MADE_BY_BUILD`] that another crate could write.
+fn writable_records(tree: &Tree, index: &Index) -> Vec<String> {
+    MADE_BY_BUILD
+        .into_iter()
+        .filter(|name| {
+            let defs = index.items.get(*name).map(Vec::as_slice).unwrap_or(&[]);
+            defs.is_empty() || defs.iter().any(|def| !attributes_of(tree, &def.module, name).iter().any(|line| line == "#[non_exhaustive]"))
+        })
+        .map(|name| format!("{name} is not a `non_exhaustive` record of the IR crate"))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -998,447 +1044,100 @@ fn unpinned_key_and_type_users(tree: &Tree) -> Vec<String> {
     found
 }
 
-/// The authority check: every way the facade offers to decide a drop.
+/// The authority check: every way the backend could decide a drop.
 fn authority_violations(tree: &Tree) -> Vec<String> {
-    let index = index(&tree.front);
-    let mut found: Vec<String> = drop_tagged(tree).into_iter().map(|line| format!("drop-tagged: {line}")).collect();
-    found.extend(named_predicates(tree, &index).into_iter().map(|line| format!("predicate: {line}")));
-    found.extend(forwarders(tree, &index).into_iter().map(|line| format!("forwarder: {line}")));
-    found.extend(recipe_listings(tree, &index).into_iter().map(|line| format!("recipes: {line}")));
-    found.extend(constructible_keys(tree, &index).into_iter().map(|line| format!("keys: {line}")));
-    found.extend(unpinned_key_and_type_users(tree).into_iter().map(|line| format!("reads: {line}")));
+    let index = index(&tree.ir);
+    let tagged = |tag: &'static str, lines: Vec<String>| lines.into_iter().map(move |line| format!("{tag}: {line}"));
+    let mut found: Vec<String> = tagged("predicate", asked_predicates(tree)).collect();
+    found.extend(tagged("question", new_type_questions(&index)));
+    found.extend(tagged("recipes", recipe_listings(&index)));
+    found.extend(tagged("handed on", handed_on(&index)));
+    found.extend(tagged("changes", changing(&index).into_iter().filter(|name| !REFUSED_METHODS.contains(&name.as_str())).collect()));
+    found.extend(tagged("hidden", hidden_access(tree, &index)));
+    found.extend(tagged("keys", constructible_keys(tree, &index)));
+    found.extend(tagged("keys", writable_records(tree, &index)));
+    found.extend(tagged("reads", unpinned_key_and_type_users(tree)));
     found
-}
-
-/// The structural record check of the boundary suite.
-fn structural_errors(tree: &Tree) -> Vec<String> {
-    check_facade(&tree.facade, &index(&tree.front), &tree.record)
-}
-
-/// Non-IR record entries that are not in the baseline with the same tag, and
-/// non-IR counts above the baseline's.
-fn growth(tree: &Tree, baseline: &str) -> Vec<String> {
-    let base = parse_record(baseline);
-    assert!(base.errors.is_empty(), "the baseline parses: {:?}", base.errors);
-    let record = parse_record(&tree.record);
-    let mut found = Vec::new();
-    for (entry, tag) in record.entries.iter().filter(|(_, tag)| tag.as_str() != IR) {
-        if base.entries.get(entry) != Some(tag) {
-            found.push(format!("new non-IR entry: {} {tag} {}", entry.kind, entry.name));
-        }
-    }
-    let tally = |entries: &BTreeMap<audit::Entry, String>| {
-        let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
-        for (entry, tag) in entries.iter().filter(|(_, tag)| tag.as_str() != IR) {
-            *counts.entry((entry.kind.clone(), tag.clone())).or_insert(0) += 1;
-        }
-        counts
-    };
-    let before = tally(&base.entries);
-    for (key, n) in tally(&record.entries) {
-        let limit = before.get(&key).copied().unwrap_or(0);
-        if n > limit {
-            found.push(format!("{} {} grew from {limit} to {n}", key.0, key.1));
-        }
-    }
-    found
-}
-
-/// The identifiers of the backend's code.
-fn backend_identifiers(tree: &Tree) -> BTreeSet<String> {
-    let mut idents = BTreeSet::new();
-    for (_, source) in &tree.backend {
-        let code = strip(source);
-        let mut current = String::new();
-        for c in code.chars().chain(std::iter::once(' ')) {
-            if ident_char(c) {
-                current.push(c);
-            } else if !current.is_empty() {
-                idents.insert(std::mem::take(&mut current));
-            }
-        }
-    }
-    idents
-}
-
-/// Record rows the backend does not consume. A row is consumed when the
-/// backend writes its name; when it is a re-exported item that a consumed
-/// row exposes (a field, payload, parameter or return type of something the
-/// backend uses), which the backend handles without naming it; or when it is
-/// a member or variant, or a variant's field, of such an exposed item.
-fn rows_without_consumer(tree: &Tree) -> Vec<String> {
-    let idents = backend_identifiers(tree);
-    let record = parse_record(&tree.record);
-    let mut consumed: BTreeSet<String> = record
-        .entries
-        .keys()
-        .filter(|entry| entry.name.rsplit("::").next().is_some_and(|last| idents.contains(last)))
-        .map(|entry| entry.name.clone())
-        .collect();
-    let exposures = derive(&tree.facade, &index(&tree.front)).exposures;
-    let mut exposed_items: BTreeSet<String> = BTreeSet::new();
-    let within_exposed = |name: &str, exposed_items: &BTreeSet<String>| {
-        let segments: Vec<&str> = name.split("::").collect();
-        (1..segments.len()).any(|len| exposed_items.contains(&segments[..len].join("::")))
-    };
-    loop {
-        let before = (consumed.len(), exposed_items.len());
-        for (exposer, exposed) in &exposures {
-            if consumed.contains(exposer) {
-                consumed.insert(exposed.clone());
-                exposed_items.insert(exposed.clone());
-            }
-        }
-        for entry in record.entries.keys() {
-            if matches!(entry.kind.as_str(), "member" | "variant") && within_exposed(&entry.name, &exposed_items) {
-                consumed.insert(entry.name.clone());
-            }
-        }
-        if (consumed.len(), exposed_items.len()) == before {
-            break;
-        }
-    }
-    record
-        .entries
-        .iter()
-        .filter(|(entry, _)| !consumed.contains(&entry.name))
-        .map(|(entry, tag)| format!("{} {tag} {}", entry.kind, entry.name))
-        .collect()
-}
-
-/// The path text starting at byte `at` of squeezed code: identifiers, `::`
-/// and one brace tree.
-fn path_text(code: &str, at: usize) -> String {
-    let mut end = at;
-    let bytes = code.as_bytes();
-    while end < code.len() {
-        let c = bytes[end] as char;
-        if ident_char(c) || c == ':' || c == '*' {
-            end += 1;
-        } else if c == '{' && code[..end].ends_with("::") {
-            match matching_brace(code, end) {
-                Some(close) => {
-                    end = close + 1;
-                    break;
-                }
-                None => break,
-            }
-        } else {
-            break;
-        }
-    }
-    code[at..end].trim_end_matches(':').to_owned()
-}
-
-/// Facade paths the backend writes that no record row covers.
-fn uses_outside_the_record(tree: &Tree) -> Vec<String> {
-    let record = parse_record(&tree.record);
-    let entries: BTreeSet<&str> = record.entries.keys().map(|entry| entry.name.as_str()).collect();
-    let raws: BTreeSet<&str> = record.entries.keys().filter(|entry| entry.kind == "raw").map(|entry| entry.name.as_str()).collect();
-    let mut modules = BTreeSet::new();
-    for name in &entries {
-        let segments: Vec<&str> = name.split("::").collect();
-        for len in 1..segments.len() {
-            modules.insert(segments[..len].join("::"));
-        }
-    }
-    let covered = |path: &str| -> bool {
-        if entries.contains(path) || modules.contains(path) {
-            return true;
-        }
-        if let Some(prefix) = path.strip_suffix("::*") {
-            return entries.contains(prefix) || modules.contains(prefix);
-        }
-        path.rsplit_once("::").is_some_and(|(parent, last)| raws.contains(parent) && DERIVABLE_METHODS.contains(&last))
-    };
-    let mut found = BTreeSet::new();
-    for (shown, source) in &tree.backend {
-        let code = squeeze_paths(&strip(source));
-        let mut imports: BTreeMap<String, String> = BTreeMap::new();
-        for (at, _) in code.match_indices("clc_front::backend") {
-            if code[..at].chars().next_back().is_some_and(ident_char) {
-                continue;
-            }
-            let before = code[..at].trim_end();
-            let imported = before.ends_with("use") && !before[..before.len() - 3].chars().next_back().is_some_and(ident_char);
-            for (segments, local) in flatten_use(&path_text(&code, at)) {
-                let path = segments[1..].join("::");
-                if !covered(&path) {
-                    found.insert(format!("{shown}: {path}"));
-                }
-                if imported && local != "*" {
-                    imports.insert(local, path);
-                }
-            }
-        }
-        for (local, path) in &imports {
-            let pattern = format!("{local}::");
-            for (at, _) in code.match_indices(&pattern) {
-                let before = &code[..at];
-                if before.chars().next_back().is_some_and(ident_char) || before.ends_with("::") {
-                    continue;
-                }
-                let rest = path_text(&code, at + pattern.len());
-                if rest.is_empty() || rest.contains('{') {
-                    continue;
-                }
-                let full = format!("{path}::{rest}");
-                if !covered(&full) {
-                    found.insert(format!("{shown}: {full}"));
-                }
-            }
-        }
-    }
-    found.into_iter().collect()
-}
-
-// ---------------------------------------------------------------------------
-// Injected forwarders.
-// ---------------------------------------------------------------------------
-
-/// `record` with one more entry and its count line raised to match.
-fn with_entry(record: &str, kind: &str, tag: &str, name: &str) -> String {
-    let prefix = format!("# count {kind} {tag} ");
-    let mut counted = false;
-    let mut lines: Vec<String> = record
-        .lines()
-        .map(|line| match line.strip_prefix(&prefix).and_then(|n| n.trim().parse::<usize>().ok()) {
-            Some(n) => {
-                counted = true;
-                format!("{prefix}{}", n + 1)
-            }
-            None => line.to_owned(),
-        })
-        .collect();
-    if !counted {
-        lines.insert(0, format!("{prefix}1"));
-    }
-    lines.push(format!("{kind} {tag} {name}"));
-    lines.join("\n") + "\n"
-}
-
-/// The tree with a renamed forwarder to `duplicable` added to the `Lowered`
-/// view, which stays with the IR, and recorded as an `ir` method.
-fn with_view_forwarder(tree: &Tree) -> Tree {
-    let mut mutated = tree.clone();
-    let anchor = "impl<'a> Lowered<'a> {";
-    let facade = &mut mutated.facade[0];
-    assert!(facade.contains(anchor), "the facade defines the Lowered view's accessors");
-    *facade = facade.replacen(
-        anchor,
-        &format!("{anchor}\n    /// Whether a value of `ty` is plain.\n    pub fn plain_value(&self, ty: &types::Ty) -> bool {{\n        self.sema.table.duplicable(ty)\n    }}\n"),
-        1,
-    );
-    mutated.record = with_entry(&tree.record, "method", IR, "backend::Lowered::plain_value");
-    mutated
-}
-
-/// The tree with a renamed public method forwarding `duplicable` added to
-/// the front end's `Ty`, which the facade re-exports and the backend keeps
-/// using, and recorded as an `ir` member. Its signature names only `Ty`, so
-/// the injection depends on no other facade item.
-fn with_raw_forwarder(tree: &Tree) -> Tree {
-    let mut mutated = tree.clone();
-    let index = index(&tree.front);
-    let (module, name) = facade_reexports(&tree.facade).get("backend::types::Ty").cloned().expect("the facade re-exports Ty");
-    let within = |candidate: &str| candidate == module || candidate.starts_with(&format!("{module}::"));
-    let home = index.items.get(&name).and_then(|defs| defs.iter().find(|def| within(&def.module))).map(|def| def.module.clone()).expect("Ty is defined");
-    let source = mutated.front.iter_mut().find(|(module, _)| *module == home).map(|(_, source)| source).expect("Ty's module");
-    source.push_str(&format!(
-        "\nimpl {name} {{\n    /// Whether this value is plain.\n    pub fn plain_in(&self, within: &{name}) -> bool {{\n        within.duplicable(self)\n    }}\n}}\n"
-    ));
-    mutated.record = with_entry(&tree.record, "member", IR, "backend::types::Ty::plain_in");
-    mutated
-}
-
-/// The tree with `method` added to a second `impl` block of the front
-/// end's `PlanView`, which the facade re-exports, and recorded as an `ir`
-/// member named `name`.
-fn with_plan_view_method(tree: &Tree, method: &str, name: &str) -> Tree {
-    let mut mutated = tree.clone();
-    let index = index(&tree.front);
-    let (module, item) = facade_reexports(&tree.facade).get("backend::ir::PlanView").cloned().expect("the facade re-exports PlanView");
-    let within = |candidate: &str| candidate == module || candidate.starts_with(&format!("{module}::"));
-    let home =
-        index.items.get(&item).and_then(|defs| defs.iter().find(|def| within(&def.module))).map(|def| def.module.clone()).expect("PlanView is defined");
-    let source = mutated.front.iter_mut().find(|(module, _)| *module == home).map(|(_, source)| source).expect("PlanView's module");
-    source.push_str(&format!("\nimpl<'a> {item}<'a> {{\n{method}}}\n"));
-    mutated.record = with_entry(&tree.record, "member", IR, &format!("backend::ir::PlanView::{name}"));
-    mutated
-}
-
-/// Requires `mutated` to keep the structural check and the shrink check
-/// where `tree` had them while the recipe check rejects `name` with a
-/// finding containing `what`.
-fn assert_listing_caught(tag: &str, tree: &Tree, mutated: &Tree, name: &str, what: &str) {
-    assert_ne!(mutated.record, tree.record, "{tag}: the record changed");
-    let after = structural_errors(mutated);
-    assert!(structural_errors(tree).is_empty(), "{tag}: the real facade matches its record");
-    assert!(after.is_empty(), "{tag}: the injected accessor passes the structural check:\n{}", after.join("\n"));
-    let baseline = read(&compiler_dir().join("tests/fixtures/drop_boundary/non_ir_baseline.txt"));
-    assert_eq!(growth(mutated, &baseline), growth(tree, &baseline), "{tag}: the injection adds no non-IR entry");
-    let real = authority_violations(tree);
-    assert!(!real.iter().any(|line| line.contains(name)), "{tag}: the real tree has no {name}");
-    let caught: Vec<String> = authority_violations(mutated).into_iter().filter(|line| !real.contains(line)).collect();
-    assert!(
-        caught.iter().any(|line| line.starts_with("recipes:") && line.contains(name) && line.contains(what)),
-        "{tag}: the authority check rejects {name}; new findings: {caught:?}"
-    );
-}
-
-/// `record` without the entry `kind tag name`, its count line lowered to
-/// match; unchanged when the entry is absent.
-fn without_entry(record: &str, kind: &str, tag: &str, name: &str) -> String {
-    let entry = format!("{kind} {tag} {name}");
-    if !record.lines().any(|line| line == entry) {
-        return record.to_owned();
-    }
-    let prefix = format!("# count {kind} {tag} ");
-    let lines: Vec<String> = record
-        .lines()
-        .filter(|line| *line != entry)
-        .filter_map(|line| match line.strip_prefix(&prefix).and_then(|n| n.trim().parse::<usize>().ok()) {
-            Some(1) => None,
-            Some(n) => Some(format!("{prefix}{}", n - 1)),
-            None => Some(line.to_owned()),
-        })
-        .collect();
-    lines.join("\n") + "\n"
-}
-
-/// The tree whose plan view looks a recipe up by the front end's
-/// `HelperKey`, with every named field of the key made public (`open`) or
-/// private. Where the facade no longer re-exports the key or offers no
-/// lookup that takes it, both are added; the record gets the matching
-/// entries and counts. Returns the tree and the key's field names.
-fn with_helper_key_lookup(tree: &Tree, open: bool) -> (Tree, Vec<String>) {
-    let key_path = "backend::ir::HelperKey";
-    let mut mutated = tree.clone();
-    if !facade_reexports(&mutated.facade).contains_key(key_path) {
-        let facade = &mut mutated.facade[0];
-        assert!(facade.contains("pub mod ir {"), "the facade has an ir module");
-        *facade = facade.replacen("pub mod ir {", "pub mod ir {\n    pub use crate::ir::actions::HelperKey;", 1);
-        mutated.record = with_entry(&mutated.record, "raw", IR, key_path);
-    }
-    if !lookup_keys(&mutated, &index(&mutated.front)).iter().any(|(path, _, _)| path == key_path) {
-        mutated = with_plan_view_method(
-            &mutated,
-            "    /// The recipe of a helper.\n    pub fn helper_recipe(&self, key: &crate::ir::actions::HelperKey) -> Option<RecipeId> {\n        None\n    }\n",
-            "helper_recipe",
-        );
-    }
-    let index = index(&mutated.front);
-    let (module, item) = facade_reexports(&mutated.facade).get(key_path).cloned().expect("the facade re-exports HelperKey");
-    let home = reexported_def(&index, &module, &item).map(|def| def.module.clone()).expect("HelperKey is defined");
-    let source = mutated.front.iter_mut().find(|(module, _)| *module == home).map(|(_, source)| source).expect("HelperKey's module");
-    let header = format!("struct {item} {{");
-    let mut fields = Vec::new();
-    let mut inside = false;
-    let mut lines = Vec::new();
-    for line in source.lines() {
-        let trimmed = line.trim_start();
-        if trimmed.trim_start_matches("pub ").starts_with(&header) {
-            inside = true;
-        } else if inside && trimmed.starts_with('}') {
-            inside = false;
-        } else if inside && !trimmed.starts_with("//") && !trimmed.starts_with("#[") && trimmed.contains(':') {
-            let indent = &line[..line.len() - trimmed.len()];
-            let bare = if trimmed.starts_with("pub(") {
-                trimmed[trimmed.find(')').map_or(0, |at| at + 1)..].trim_start()
-            } else {
-                trimmed.strip_prefix("pub ").unwrap_or(trimmed)
-            };
-            fields.push(bare.split(':').next().unwrap_or("").trim().to_owned());
-            lines.push(if open { format!("{indent}pub {bare}") } else { format!("{indent}{bare}") });
-            continue;
-        }
-        lines.push(line.to_owned());
-    }
-    assert!(!fields.is_empty(), "HelperKey has named fields to change");
-    *source = lines.join("\n") + "\n";
-    for field in &fields {
-        let name = format!("{key_path}::{field}");
-        let present = mutated.record.lines().any(|line| line == format!("member {IR} {name}"));
-        if open && !present {
-            mutated.record = with_entry(&mutated.record, "member", IR, &name);
-        } else if !open {
-            mutated.record = without_entry(&mutated.record, "member", IR, &name);
-        }
-    }
-    (mutated, fields)
-}
-
-/// Requires `mutated` to keep the structural check and the shrink check
-/// where `tree` had them while the authority check rejects `name`.
-fn assert_caught(tag: &str, tree: &Tree, mutated: &Tree, name: &str) {
-    assert_ne!(mutated.record, tree.record, "{tag}: the record changed");
-    let (before, after) = (structural_errors(tree), structural_errors(mutated));
-    assert!(before.is_empty(), "{tag}: the real facade matches its record:\n{}", before.join("\n"));
-    assert!(after.is_empty(), "{tag}: the injected forwarder passes the structural check:\n{}", after.join("\n"));
-    let baseline = read(&compiler_dir().join("tests/fixtures/drop_boundary/non_ir_baseline.txt"));
-    assert_eq!(growth(mutated, &baseline), growth(tree, &baseline), "{tag}: the injection adds no non-IR entry");
-    let real = authority_violations(tree);
-    assert!(!real.iter().any(|line| line.contains(name)), "{tag}: the real tree has no {name}");
-    let caught: Vec<String> = authority_violations(mutated).into_iter().filter(|line| !real.contains(line)).collect();
-    assert!(
-        caught.iter().any(|line| line.contains(name) && line.contains("duplicable")),
-        "{tag}: the authority check rejects {name}; new findings: {caught:?}"
-    );
 }
 
 // ---------------------------------------------------------------------------
 // The real tree.
 // ---------------------------------------------------------------------------
 
-/// No record entry is tagged to leave with the drop decisions, and no count
-/// line counts such entries: they are gone.
+/// The IR crate neither defines nor asks a drop-deciding predicate. The front
+/// end does define them, so the check knows the names it looks for.
 #[test]
-fn no_record_entry_is_tagged_with_the_drop_decisions() {
-    let found = drop_tagged(&real_tree());
-    assert!(found.is_empty(), "entries still tagged `{DROPS}`:\n{}", found.join("\n"));
-}
-
-/// No facade item, recorded or derived from the sources, is a drop-deciding
-/// predicate by name, whatever its kind.
-#[test]
-fn no_facade_item_is_a_drop_deciding_predicate() {
+fn the_ir_crate_asks_no_drop_deciding_predicate() {
     let tree = real_tree();
-    let found = named_predicates(&tree, &index(&tree.front));
-    assert!(found.is_empty(), "drop-deciding predicates in the facade:\n{}", found.join("\n"));
-}
-
-/// No facade function calls a drop-deciding name, and no re-exported
-/// front-end function or public method of a re-exported item forwards one.
-#[test]
-fn no_facade_item_forwards_a_drop_deciding_predicate() {
-    let tree = real_tree();
-    let found = forwarders(&tree, &index(&tree.front));
-    assert!(found.is_empty(), "accessors that answer a drop question:\n{}", found.join("\n"));
-}
-
-/// No facade item lists the recipes or looks one up by type: the plan view
-/// gives one recipe by identifier, the helper inventory with each helper's
-/// recipe, and the box-helper inventory, and nothing that a type or a
-/// type's key selects.
-#[test]
-fn no_facade_item_lists_recipes_or_looks_one_up_by_type() {
-    let tree = real_tree();
-    let index = index(&tree.front);
-    let found = recipe_listings(&tree, &index);
-    assert!(found.is_empty(), "recipe listings and type-indexed lookups in the facade:\n{}", found.join("\n"));
-    let (callables, data) = facade_surface(&tree, &index);
-    for accessor in ["recipe", "helpers", "box_helpers"] {
-        let path = format!("backend::ir::PlanView::{accessor}");
-        assert!(callables.iter().any(|(found, _, _)| *found == path), "the scan reads {path}");
+    assert!(tree.ir.len() > 9, "the IR sources are found ({})", tree.ir.len());
+    assert_eq!(asked_predicates(&tree), Vec::<String>::new());
+    let front = code_of(&tree.front);
+    for name in PREDICATES.into_iter().filter(|name| *name != "needs_drop") {
+        assert!(front.iter().any(|(_, code)| fn_defs(code).iter().any(|(found, _)| found == name)), "the front end defines {name}");
     }
-    // The box-helper inventory is a collection of identifiers, so its
-    // exception is what lets it through, and the scan reaches the recipe
-    // structures' own fields.
-    assert!(
-        callables.iter().any(|(path, _, result)| ID_INVENTORIES.contains(&path.as_str()) && collection_of(result, "RecipeId")),
-        "the box-helper inventory returns recipe identifiers"
-    );
-    assert!(data.iter().any(|(path, ty)| path.starts_with("backend::ir::RecipeKind") && names_word(ty, "RecipeId")), "the scan reads recipe payloads");
+    assert!(deciding_names(&front).len() > PREDICATES.len(), "the scan finds the functions that forward a predicate");
+}
+
+/// Every question about a type the IR crate answers is on the pinned list, and
+/// every entry of the list is such a question.
+#[test]
+fn the_ir_crate_answers_only_the_pinned_questions_about_a_type() {
+    let found = type_questions(&index(&real_tree().ir));
+    assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), TYPE_QUESTIONS);
+}
+
+/// The IR crate lists no recipes and finds none by type: the plan view gives
+/// one recipe by identifier, the helper inventory with each helper's recipe,
+/// and the box-helper inventory, and nothing that a type or a type's key
+/// selects.
+#[test]
+fn the_ir_crate_lists_no_recipes_and_finds_none_by_type() {
+    let index = index(&real_tree().ir);
+    assert_eq!(recipe_listings(&index), Vec::<String>::new());
+    assert_eq!(handed_on(&index), Vec::<String>::new());
+    let functions = offered(&index);
+    for accessor in ["PlanView::recipe", "PlanView::helpers", "PlanView::box_helpers", "ActionPlan::recipes", "ActionPlan::recipe_ids"] {
+        assert!(functions.iter().any(|function| function.path() == accessor), "the scan reads {accessor}");
+    }
+    // The box-helper inventory is a collection of identifiers, so its exception
+    // is what lets it through, and the scan reaches the recipe structures' own
+    // fields.
+    let inventory = |function: &&Offered| ID_INVENTORIES.contains(&function.path().as_str()) && collection_of(&function.result, "RecipeId");
+    assert_eq!(functions.iter().filter(inventory).count(), ID_INVENTORIES.len(), "the box-helper inventory returns recipe identifiers");
+    assert!(offered_data(&index).iter().any(|(path, ty)| path.starts_with("RecipeKind::") && names_word(ty, "RecipeId")), "the scan reads recipe payloads");
+}
+
+/// Every offered method that changes a record is one the backend may not name,
+/// and every name on that list is a method of the IR crate.
+#[test]
+fn the_backend_may_name_no_method_that_changes_a_record() {
+    let tree = real_tree();
+    let index = index(&tree.ir);
+    let open: Vec<String> = changing(&index).into_iter().filter(|name| !REFUSED_METHODS.contains(&name.as_str())).collect();
+    assert!(open.is_empty(), "add to REFUSED_METHODS, or move to `build`: {open:?}");
+    let functions = offered(&index);
+    let missing: Vec<&&str> = REFUSED_METHODS.iter().filter(|name| !functions.iter().any(|function| function.name == **name)).collect();
+    assert!(missing.is_empty(), "refused methods the IR crate does not have: {missing:?}");
+    let undefined: Vec<&str> = REFUSED_TYPES.into_iter().filter(|name| !index.items.contains_key(*name)).collect();
+    assert!(undefined.is_empty(), "refused types the IR crate does not have: {undefined:?}");
+    assert_eq!(hidden_access(&tree, &index), Vec::<String>::new());
+}
+
+/// The backend cannot build a key that selects a recipe or a helper: the types
+/// the lookups take, the recipe identifier among them, have no public field and
+/// no public constructor outside `build`. Identifiers are dense indices into
+/// the recipes, so one the backend could build would let it read every recipe
+/// up to the largest identifier it has seen and compare their types.
+#[test]
+fn no_lookup_key_can_be_built_by_the_backend() {
+    let tree = real_tree();
+    let index = index(&tree.ir);
+    assert_eq!(constructible_keys(&tree, &index), Vec::<String>::new());
+    assert_eq!(writable_records(&tree, &index), Vec::<String>::new());
+    let keys = lookup_keys(&index);
+    let (module, name) = keys.iter().find(|(_, name)| name == "RecipeId").unwrap_or_else(|| panic!("the scan reads the recipe identifier as a lookup key: {keys:?}"));
+    let def = definition(&index, module, name).expect("RecipeId is defined");
+    assert_eq!(public_fields(def), Vec::<String>::new(), "the recipe identifier has no public field");
 }
 
 /// Only the pinned backend functions read a helper's key or a recipe's
@@ -1466,7 +1165,7 @@ fn only_spelled_c_keeps_a_key_from_being_handed_on() {
         let source = format!(
             "{items}\nfn symbol(helper: HelperRef<'_>) -> {result} {{ spell(helper.key()) }}\nfn emit(helper: HelperRef<'_>) {{ let used = symbol(helper); }}\n"
         );
-        let tree = Tree { facade: Vec::new(), record: String::new(), front: Vec::new(), backend: vec![("codegen/probe.rs".to_owned(), source)] };
+        let tree = Tree { backend: vec![("codegen/probe.rs".to_owned(), source)], ..Tree::default() };
         let (readers, receivers) = key_and_type_users(&tree);
         assert_eq!(readers.len(), 1, "{result}: the read is found");
         (receivers.into_iter().map(|((_, name), _)| name).collect::<Vec<_>>(), borrowed_tree_names(&tree))
@@ -1481,127 +1180,135 @@ fn only_spelled_c_keeps_a_key_from_being_handed_on() {
     assert_eq!(receivers("CIdent", "use other::Answer as CIdent;").1, ["codegen/probe.rs: as CIdent"]);
 }
 
-/// The non-IR part of the record only shrinks from its baseline: no entry
-/// is added to it or moved within it, and no non-IR count grows.
-#[test]
-fn the_non_ir_part_of_the_record_only_shrinks() {
-    let baseline = read(&compiler_dir().join("tests/fixtures/drop_boundary/non_ir_baseline.txt"));
-    let found = growth(&real_tree(), &baseline);
-    assert!(found.is_empty(), "the non-IR record grew:\n{}", found.join("\n"));
-}
-
-/// Every record row has a backend consumer: the backend writes its name, or
-/// it is a re-exported item a consumed row exposes, or a member or variant
-/// of such an item.
-#[test]
-fn every_record_row_has_a_backend_consumer() {
-    let found = rows_without_consumer(&real_tree());
-    assert!(found.is_empty(), "record rows the backend never uses:\n{}", found.join("\n"));
-}
-
-/// Every facade path the backend writes, directly or through a name it
-/// imported from the facade, is a record row or a facade module.
-#[test]
-fn every_backend_use_of_the_facade_is_a_record_row() {
-    let tree = real_tree();
-    let found = uses_outside_the_record(&tree);
-    assert!(found.is_empty(), "facade paths outside the record:\n{}", found.join("\n"));
-    assert!(tree.backend.iter().any(|(_, source)| source.contains("clc_front::backend")), "the backend's facade uses are found");
-}
-
 // ---------------------------------------------------------------------------
-// Mutation controls.
+// Changes the check must reject.
 // ---------------------------------------------------------------------------
 
-/// A renamed forwarder to `duplicable` on a view that stays with the IR,
-/// recorded as an `ir` method with its count, passes the structural record
-/// check and adds no non-IR entry, but the authority check rejects it.
-#[test]
-fn a_renamed_view_forwarder_passes_the_structural_check_but_not_the_authority_check() {
-    let tree = real_tree();
-    assert_caught("view", &tree, &with_view_forwarder(&tree), "plain_value");
+/// The tree with `find` in one IR source replaced by `with`.
+fn with_ir_change(tree: &Tree, find: &str, with: &str) -> Tree {
+    let mut changed = tree.clone();
+    let holding: Vec<usize> = (0..changed.ir.len()).filter(|&at| changed.ir[at].1.contains(find)).collect();
+    assert_eq!(holding.len(), 1, "`{find}` is in one IR source");
+    let source = &mut changed.ir[holding[0]].1;
+    *source = source.replacen(find, with, 1);
+    changed
 }
 
-/// A renamed public method forwarding `duplicable` on a re-exported front-end
-/// item, recorded as an `ir` member with its count, passes the structural
-/// record check and adds no non-IR entry, but the authority check rejects it.
-#[test]
-fn a_renamed_raw_member_forwarder_passes_the_structural_check_but_not_the_authority_check() {
-    let tree = real_tree();
-    assert_caught("raw member", &tree, &with_raw_forwarder(&tree), "plain_in");
+/// One change to the IR crate: what it adds, where, with which text, and the
+/// finding it must give.
+struct Change {
+    name: &'static str,
+    at: &'static str,
+    adds: &'static str,
+    found: &'static str,
 }
 
-/// A plan-view accessor returning every recipe, recorded as an `ir` member
-/// with its count, passes the structural record check and adds no non-IR
-/// entry, but the authority check rejects it as a recipe listing.
-#[test]
-fn a_recipe_listing_on_the_plan_view_passes_the_structural_check_but_not_the_authority_check() {
-    let tree = real_tree();
-    let (callables, _) = facade_surface(&tree, &index(&tree.front));
-    let one = callables.iter().find(|(path, _, _)| path == RECIPE_ACCESSOR).map(|(_, _, result)| result.clone()).expect("the plan view gives one recipe");
-    let mutated = with_plan_view_method(
-        &tree,
-        &format!("    /// Every recipe.\n    pub fn recipes(&self) -> Vec<{one}> {{\n        self.0.recipes()\n    }}\n"),
-        "recipes",
-    );
-    assert_listing_caught("recipe listing", &tree, &mutated, "PlanView::recipes", "collection of recipes");
-}
+/// Ways to let the backend decide a drop again. Each is written before the line
+/// `at` of the real IR sources.
+const CHANGES: &[Change] = &[
+    Change {
+        name: "a predicate",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// Whether `ty` is copied.\npub fn duplicable(ty: &Ty) -> bool { ty.is_unknown() }\n",
+        found: "predicate: plan::view defines duplicable",
+    },
+    Change {
+        name: "a predicate given as a function",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// Asks the table.\npub fn plain(table: &impl Table, ty: &Ty) -> bool { !table.needs_drop(ty) }\n",
+        found: "predicate: plan::view::plain calls needs_drop",
+    },
+    Change {
+        name: "a predicate under a new name",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl Ty {\n    /// Whether a value is only its bits.\n    pub fn plain(&self) -> bool { !matches!(self.kind, TyKind::Handle(_)) }\n}\n",
+        found: "question: Ty::plain answers a new question about a type",
+    },
+    Change {
+        name: "the same as a function, with an answer that is no bool",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// How a value is kept.\npub fn keeping(ty: &Ty) -> Keeping { Keeping::of(ty) }\n",
+        found: "question: plan::view::keeping answers a new question about a type",
+    },
+    Change {
+        name: "every recipe",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// Every recipe.\n    pub fn all(&self) -> Vec<RecipeView<'a>> { Vec::new() }\n}\n",
+        found: "recipes: PlanView::all returns a collection of recipes",
+    },
+    Change {
+        name: "every recipe identifier",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// Every identifier.\n    pub fn ids(&self) -> impl Iterator<Item = RecipeId> { 0..0 }\n}\n",
+        found: "recipes: PlanView::ids returns a collection of recipe identifiers",
+    },
+    Change {
+        name: "a recipe found by type",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// The layout of `ty`.\n    pub fn layout(&self, ty: &Ty) -> Option<RecipeId> { None }\n}\n",
+        found: "recipes: PlanView::layout finds a recipe by type",
+    },
+    Change {
+        name: "a record that holds recipes",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// A table.\npub struct Table<'a> { pub rows: BTreeMap<String, RecipeView<'a>> }\n",
+        found: "recipes: Table::rows holds a collection of recipes",
+    },
+    Change {
+        name: "the plan behind the view",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// The plan.\n    pub fn plan(&self) -> &'a ActionPlan { self.0 }\n}\n",
+        found: "handed on: PlanView::plan hands on ActionPlan",
+    },
+    Change {
+        name: "a method that changes a body plan",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl BodyPlan {\n    /// Drops the moves.\n    pub fn clear_moves(&mut self) {}\n}\n",
+        found: "changes: clear_moves",
+    },
+    Change {
+        name: "a function that changes a body plan",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// Drops the moves.\npub fn cleared(plan: &mut BodyPlan) {}\n",
+        found: "changes: cleared",
+    },
+    Change {
+        name: "a trait that finds a recipe",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> std::ops::Index<&Ty> for PlanView<'a> {\n    type Output = Recipe;\n    fn index(&self, ty: &Ty) -> &Recipe { todo!() }\n}\n",
+        found: "hidden: PlanView implements Index",
+    },
+    Change {
+        name: "a constructor of the identifier",
+        at: "impl RecipeId {",
+        adds: "impl RecipeId {\n    /// The first one.\n    pub const fn first() -> Self { Self(0) }\n}\n",
+        found: "keys: RecipeId::first is a public constructor of a lookup key",
+    },
+];
 
-/// A plan-view accessor that finds a type's recipe, under a name that says
-/// nothing about drops, recorded as an `ir` member with its count, passes
-/// the structural record check but the authority check rejects it as a
-/// type-indexed lookup.
+/// Each change is rejected with its own finding, and the real tree has none.
 #[test]
-fn a_type_indexed_recipe_lookup_passes_the_structural_check_but_not_the_authority_check() {
+fn every_way_to_decide_a_drop_through_the_ir_crate_is_rejected() {
     let tree = real_tree();
-    let mutated = with_plan_view_method(
-        &tree,
-        "    /// The layout of `ty`.\n    pub fn layout(&self, ty: &crate::types::Ty) -> Option<RecipeId> {\n        self.0.layout(ty)\n    }\n",
-        "layout",
-    );
-    assert_listing_caught("type-indexed lookup", &tree, &mutated, "PlanView::layout", "looks a recipe up by type");
-}
-
-/// The backend cannot build a key that selects a recipe or a helper: the
-/// types the facade's lookups take, the recipe identifier among them, have
-/// no public field and no public constructor. Identifiers are dense indices
-/// into the recipes, so one the backend could build would let it read every
-/// recipe up to the largest identifier it has seen and compare their types.
-#[test]
-fn no_lookup_key_can_be_built_by_the_backend() {
-    let tree = real_tree();
-    let index = index(&tree.front);
-    let found = constructible_keys(&tree, &index);
-    assert!(found.is_empty(), "lookup keys the backend can build:\n{}", found.join("\n"));
-    let keys: Vec<String> = lookup_keys(&tree, &index).into_iter().map(|(path, _, _)| path).collect();
-    assert!(keys.iter().any(|path| path == "backend::ir::RecipeId"), "the scan reads the recipe identifier as a lookup key: {keys:?}");
-    let recipe_id = facade_reexports(&tree.facade).get("backend::ir::RecipeId").cloned().expect("the facade re-exports RecipeId");
-    let def = reexported_def(&index, &recipe_id.0, &recipe_id.1).expect("RecipeId is defined");
-    assert_eq!(public_fields(def), Vec::<String>::new(), "the recipe identifier has no public field");
-}
-
-/// A helper key with public fields that a plan-view lookup takes, recorded
-/// as `ir` members with their count, passes the structural record check and
-/// adds no non-IR entry, but the authority check rejects each field; with
-/// the same fields private the check has nothing to say about them.
-#[test]
-fn a_public_helper_key_field_passes_the_structural_check_but_not_the_authority_check() {
-    let tree = real_tree();
-    let baseline = read(&compiler_dir().join("tests/fixtures/drop_boundary/non_ir_baseline.txt"));
-    let (closed, fields) = with_helper_key_lookup(&tree, false);
-    let (opened, _) = with_helper_key_lookup(&tree, true);
-    for (tag, mutated) in [("private fields", &closed), ("public fields", &opened)] {
-        let errors = structural_errors(mutated);
-        assert!(errors.is_empty(), "{tag}: the changed key passes the structural check:\n{}", errors.join("\n"));
-        assert_eq!(growth(mutated, &baseline), growth(&tree, &baseline), "{tag}: the change adds no non-IR entry");
+    assert_eq!(authority_violations(&tree), Vec::<String>::new());
+    for change in CHANGES {
+        let changed = with_ir_change(&tree, change.at, &format!("{}\n{}", change.adds, change.at));
+        let found = authority_violations(&changed);
+        assert!(found.iter().any(|line| line.starts_with(change.found)), "{}: rejected with `{}`: {found:?}", change.name, change.found);
     }
-    let field_finding = |line: &str, field: &str| line.starts_with("keys:") && line.contains(&format!("backend::ir::HelperKey::{field} is a public field"));
-    let quiet = authority_violations(&closed);
-    let caught = authority_violations(&opened);
-    for field in &fields {
-        assert!(!quiet.iter().any(|line| field_finding(line, field)), "private fields: {field} is not reported: {quiet:?}");
-        assert!(caught.iter().any(|line| field_finding(line, field)), "public fields: the authority check rejects {field}: {caught:?}");
-    }
+}
+
+/// The recipe identifier's index is private and the helper key cannot be
+/// written by another crate; without either the check rejects the tree.
+#[test]
+fn an_open_identifier_or_helper_key_is_rejected() {
+    let tree = real_tree();
+    let open = with_ir_change(&tree, "pub struct RecipeId(u32);", "pub struct RecipeId(pub u32);");
+    let found = authority_violations(&open);
+    assert!(found.iter().any(|line| line == "keys: RecipeId::0 is a public field of a lookup key"), "{found:?}");
+    let written = with_ir_change(&tree, "#[non_exhaustive]\npub struct HelperKey {", "pub struct HelperKey {");
+    let found = authority_violations(&written);
+    assert!(found.iter().any(|line| line.starts_with("keys: HelperKey is not a `non_exhaustive` record")), "{found:?}");
 }
 
 /// The tree with one more backend file.
@@ -1628,8 +1335,8 @@ fn assert_read_caught(tag: &str, file: &str, source: &str, name: &str, what: &st
 /// helpers, is rejected.
 #[test]
 fn a_backend_function_comparing_helper_keys_with_a_type_key_is_rejected() {
-    let source = "use clc_front::backend::ir::PlanView;
-use clc_front::backend::types::{type_key, Ty};
+    let source = "use clc_ir::plan::PlanView;
+use clc_ir::types::{type_key, Ty};
 
 /// Whether `ty` is released through a helper.
 pub(super) fn owns_value(plan: PlanView<'_>, ty: &Ty) -> bool {
@@ -1643,8 +1350,8 @@ pub(super) fn owns_value(plan: PlanView<'_>, ty: &Ty) -> bool {
 /// recipe's type with a type is rejected.
 #[test]
 fn a_backend_function_walking_box_recipes_by_type_is_rejected() {
-    let source = "use clc_front::backend::ir::PlanView;
-use clc_front::backend::types::Ty;
+    let source = "use clc_ir::plan::PlanView;
+use clc_ir::types::Ty;
 
 /// Whether a box of `ty` has a helper.
 pub(super) fn boxed_owner(plan: PlanView<'_>, ty: &Ty) -> bool {
@@ -1658,8 +1365,8 @@ pub(super) fn boxed_owner(plan: PlanView<'_>, ty: &Ty) -> bool {
 /// that hands on its answer is rejected as an unpinned receiver.
 #[test]
 fn a_backend_function_asking_through_a_pinned_reader_is_rejected() {
-    let source = "use clc_front::backend::ir::RecipeId;
-use clc_front::backend::types::Ty;
+    let source = "use clc_ir::plan::RecipeId;
+use clc_ir::types::Ty;
 
 impl<'a> super::Emitter<'a> {
     /// Whether `recipe` releases a value of `ty`.
@@ -1672,106 +1379,16 @@ impl<'a> super::Emitter<'a> {
 }
 
 // ---------------------------------------------------------------------------
-// The authority check on a small facade.
+// The key rules on a small crate.
 // ---------------------------------------------------------------------------
 
-/// A front end with one predicate, one wrapper that forwards it and one
-/// ordinary type question.
-const SMALL_FRONT: &str = "pub struct Ty;
-pub struct TypeTable;
-impl TypeTable {
-    pub fn duplicable(&self, ty: &Ty) -> bool { true }
-    pub fn is_plain(&self, ty: &Ty) -> bool { self.duplicable(ty) }
-    pub fn size_of(&self, ty: &Ty) -> usize { 0 }
-}
-";
-
-/// A facade over the small front end that asks only the size question.
-const SMALL_FACADE: &str = "pub struct Types<'a>(&'a crate::types::TypeTable);
-impl<'a> Types<'a> {
-    pub fn size_of(&self, ty: &types::Ty) -> usize {
-        self.0.size_of(ty)
-    }
-}
-pub mod types {
-    pub use crate::types::Ty;
-}
-";
-
-/// The small facade's record.
-const SMALL_RECORD: &str = "# count view ir 1
-# count method ir 1
-# count raw ir 1
-view ir backend::Types
-method ir backend::Types::size_of
-raw ir backend::types::Ty
-";
-
-fn small_tree(facade: &str, record: &str) -> Tree {
-    Tree {
-        facade: vec![facade.to_owned()],
-        record: record.to_owned(),
-        front: vec![("types".to_owned(), SMALL_FRONT.to_owned())],
-        backend: Vec::new(),
-    }
-}
-
-/// The small facade with `method` added to the `Types` view and recorded.
-fn small_with(method: &str, name: &str) -> Tree {
-    let facade = SMALL_FACADE.replacen("impl<'a> Types<'a> {", &format!("impl<'a> Types<'a> {{\n{method}"), 1);
-    small_tree(&facade, &with_entry(SMALL_RECORD, "method", IR, &format!("backend::Types::{name}")))
-}
-
-/// A facade that asks no drop question passes both checks, so the
-/// authority check is not red by construction.
-#[test]
-fn a_facade_without_drop_questions_passes_the_authority_check() {
-    let tree = small_tree(SMALL_FACADE, SMALL_RECORD);
-    assert_eq!(structural_errors(&tree), Vec::<String>::new());
-    assert_eq!(authority_violations(&tree), Vec::<String>::new());
-}
-
-/// The predicate by name, a negated forwarder under a new name, a forwarder
-/// through a front-end wrapper, and an entry tagged with the drop decisions
-/// are each rejected; every injection keeps the structural check.
-#[test]
-fn every_way_to_ask_the_drop_question_is_rejected() {
-    let cases = [
-        ("named", small_with("    pub fn duplicable(&self, ty: &types::Ty) -> bool { self.0.duplicable(ty) }\n", "duplicable"), "duplicable"),
-        ("negated", small_with("    pub fn owning(&self, ty: &types::Ty) -> bool { !self.0.duplicable(ty) }\n", "owning"), "owning"),
-        ("wrapped", small_with("    pub fn plain(&self, ty: &types::Ty) -> bool { self.0.is_plain(ty) }\n", "plain"), "is_plain"),
-        (
-            "tagged",
-            small_tree(
-                &SMALL_FACADE.replacen("impl<'a> Types<'a> {", "impl<'a> Types<'a> {\n    pub fn width(&self, ty: &types::Ty) -> usize { self.0.size_of(ty) }\n", 1),
-                &with_entry(SMALL_RECORD, "method", DROPS, "backend::Types::width"),
-            ),
-            "width",
-        ),
-    ];
-    for (tag, tree, name) in cases {
-        assert_eq!(structural_errors(&tree), Vec::<String>::new(), "{tag}: the injection keeps the structural check");
-        let found = authority_violations(&tree);
-        assert!(found.iter().any(|line| line.contains(name)), "{tag}: rejected, naming {name}: {found:?}");
-    }
-}
-
-/// A small tree whose facade looks a recipe up by the key `Key`, defined in
-/// the front end as `key`.
+/// A small IR crate whose view finds a recipe by the key `Key`, defined as
+/// `key`.
 fn small_key_tree(key: &str) -> Tree {
-    let facade = "pub struct Plans<'a>(&'a crate::keys::Store);
-impl<'a> Plans<'a> {
-    pub fn find(&self, key: &ir::Key) -> Option<&'a ir::Recipe> {
-        self.0.find(key)
-    }
-}
-pub mod ir {
-    pub use crate::keys::Key;
-    pub use crate::keys::Recipe;
-}
-";
-    let front = format!("pub struct Recipe;\npub struct Store;\n{key}\n");
-    Tree { facade: vec![facade.to_owned()], record: String::new(), front: vec![("keys".to_owned(), front)], backend: Vec::new() }
+    let source = format!(
+        "pub struct Recipe;\n{key}\npub struct Plans<'a>(&'a u8);\nimpl<'a> Plans<'a> {{\n    pub fn find(&self, key: &Key) -> Option<&'a Recipe> {{\n        None\n    }}\n}}\n"
+    );
+    Tree { ir: vec![("plan".to_owned(), source)], ..Tree::default() }
 }
 
 /// Every way to build a lookup key is rejected: a public field, an inherent
@@ -1781,8 +1398,8 @@ pub mod ir {
 #[test]
 fn every_way_to_build_a_lookup_key_is_rejected() {
     let cases = [
-        ("public field", "pub struct Key { pub n: u32 }", Some("backend::ir::Key::n is a public field")),
-        ("tuple field", "pub struct Key(pub u32);", Some("backend::ir::Key::0 is a public field")),
+        ("public field", "pub struct Key { pub n: u32 }", Some("Key::n is a public field")),
+        ("tuple field", "pub struct Key(pub u32);", Some("Key::0 is a public field")),
         ("constructor", "pub struct Key { n: u32 }\nimpl Key { pub fn new(n: u32) -> Self { Key { n } } }", Some("Key::new is a public constructor")),
         ("named result", "pub struct Key { n: u32 }\nimpl Key { pub fn of(n: u32) -> Key { Key { n } } }", Some("Key::of is a public constructor")),
         ("trait", "pub struct Key { n: u32 }\nimpl From<u32> for Key { fn from(n: u32) -> Self { Key { n } } }", Some("implements From")),
@@ -1796,30 +1413,12 @@ fn every_way_to_build_a_lookup_key_is_rejected() {
     ];
     for (tag, key, expected) in cases {
         let tree = small_key_tree(key);
-        let index = index(&tree.front);
-        let keys: Vec<String> = lookup_keys(&tree, &index).into_iter().map(|(path, _, _)| path).collect();
-        assert_eq!(keys, vec!["backend::ir::Key".to_owned()], "{tag}: the lookup's key is read");
+        let index = index(&tree.ir);
+        assert_eq!(lookup_keys(&index), [("plan".to_owned(), "Key".to_owned())], "{tag}: the lookup's key is read");
         let found = constructible_keys(&tree, &index);
         match expected {
             Some(what) => assert!(found.iter().any(|line| line.contains(what)), "{tag}: rejected with {what}: {found:?}"),
             None => assert_eq!(found, Vec::<String>::new(), "{tag}: an opaque key passes"),
         }
     }
-}
-
-/// Both consumer directions report on a small tree: a facade path the
-/// backend writes that no row covers, and a row the backend never uses.
-#[test]
-fn the_consumer_checks_report_in_both_directions() {
-    let mut tree = small_tree(SMALL_FACADE, SMALL_RECORD);
-    tree.backend = vec![(
-        "probe.rs".to_owned(),
-        "use clc_front::backend::types::Ty;\nfn f(t: &clc_front::backend::Types) -> usize {\n    t.size_of(&Ty)\n}\n".to_owned(),
-    )];
-    assert_eq!(uses_outside_the_record(&tree), Vec::<String>::new());
-    assert_eq!(rows_without_consumer(&tree), Vec::<String>::new());
-    tree.backend[0].1.push_str("fn g() -> usize {\n    let _ = clc_front::backend::types::Missing;\n    Ty::depth()\n}\n");
-    assert_eq!(uses_outside_the_record(&tree), vec!["probe.rs: backend::types::Missing".to_owned(), "probe.rs: backend::types::Ty::depth".to_owned()]);
-    tree.backend[0].1 = tree.backend[0].1.replace("t.size_of(&Ty)", "0");
-    assert_eq!(rows_without_consumer(&tree), vec!["method ir backend::Types::size_of".to_owned()]);
 }

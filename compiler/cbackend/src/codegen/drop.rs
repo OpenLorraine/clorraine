@@ -13,8 +13,9 @@
 //! The plan decides where a release runs and which types have helpers; this
 //! module only spells what it planned.
 
-use clc_front::backend::ir::{Deleter, HelperFamily, Place, RecipeId, RecipeKind, RecipeView};
-use clc_front::backend::types::{type_key, Ty, TyKind};
+use clc_ir::graph::Place;
+use clc_ir::plan::{Deleter, HelperFamily, RecipeId, RecipeKind, RecipeView};
+use clc_ir::types::{type_key, Ty, TyKind};
 
 use super::ctree::expr::{BinaryToken, CExpr};
 use super::ctree::ident::{CIdent, CTypeName, Helper};
@@ -63,7 +64,7 @@ impl<'a> Emitter<'a> {
     /// one, with the recipe that release names.
     pub(super) fn emit_planned_place_release(&mut self, place: &Place) {
         let ty = self.resolved_place_ty(place);
-        if let Some(recipe) = self.planned_release_recipe(|target| matches!(target, clc_front::backend::ir::Target::Place(released) if released == place), &ty) {
+        if let Some(recipe) = self.planned_release_recipe(|target| matches!(target, clc_ir::plan::Target::Place(released) if released == place), &ty) {
             self.emit_place_release(place, recipe);
         }
     }
@@ -71,10 +72,10 @@ impl<'a> Emitter<'a> {
     /// The recipe a planned release of the store or statement being written
     /// names for the storage `target` holding a value of `ty`: a site that
     /// releases several values names one recipe for each.
-    pub(super) fn planned_release_recipe(&self, target: impl Fn(&clc_front::backend::ir::Target) -> bool, ty: &Ty) -> Option<RecipeId> {
+    pub(super) fn planned_release_recipe(&self, target: impl Fn(&clc_ir::plan::Target) -> bool, ty: &Ty) -> Option<RecipeId> {
         let ops = self.store_ops.or_else(|| self.statement_plan())?;
         ops.iter().find_map(|op| match op {
-            clc_front::backend::ir::Operation::Release { target: released, recipe } if target(released) && self.releases_type(*recipe, ty) => Some(*recipe),
+            clc_ir::plan::Operation::Release { target: released, recipe } if target(released) && self.releases_type(*recipe, ty) => Some(*recipe),
             _ => None,
         })
     }
@@ -84,7 +85,7 @@ impl<'a> Emitter<'a> {
     /// array staged before its store, a release of the staging slot that no
     /// save of the same operations filled.
     pub(super) fn planned_array_release_recipe(&self, ty: &Ty) -> Option<RecipeId> {
-        use clc_front::backend::ir::{Operation, Target};
+        use clc_ir::plan::{Operation, Target};
         self.planned_release_recipe(|target| matches!(target, Target::Place(_) | Target::Pointee(_) | Target::Saved(_)), ty).or_else(|| {
             let ops = self.store_ops.or_else(|| self.statement_plan())?;
             ops.iter().find_map(|op| match op {
@@ -104,7 +105,7 @@ impl<'a> Emitter<'a> {
     pub(super) fn planned_save_recipe(&self, ty: &Ty) -> Option<RecipeId> {
         let ops = self.store_ops.or_else(|| self.statement_plan())?;
         ops.iter().find_map(|op| match op {
-            clc_front::backend::ir::Operation::ReleaseSaved { recipe, .. } if self.releases_type(*recipe, ty) => Some(*recipe),
+            clc_ir::plan::Operation::ReleaseSaved { recipe, .. } if self.releases_type(*recipe, ty) => Some(*recipe),
             _ => None,
         })
     }
@@ -112,12 +113,12 @@ impl<'a> Emitter<'a> {
     /// The recipe the planned release of the save of an owned conditional
     /// store names, found at the conditional's own site from its arm
     /// `then_value`.
-    pub(super) fn conditional_save_recipe(&self, then_value: &clc_front::backend::ir::Value, ty: &Ty) -> Option<RecipeId> {
+    pub(super) fn conditional_save_recipe(&self, then_value: &clc_ir::graph::Value, ty: &Ty) -> Option<RecipeId> {
         let plan = self.body_plan?;
         let mut site = self.sites.site(then_value)?.clone();
         site.path.pop()?;
         plan.part(&site).into_iter().chain(plan.operations(&site)).flatten().find_map(|op| match op {
-            clc_front::backend::ir::Operation::ReleaseSaved { recipe, .. } if self.releases_type(*recipe, ty) => Some(*recipe),
+            clc_ir::plan::Operation::ReleaseSaved { recipe, .. } if self.releases_type(*recipe, ty) => Some(*recipe),
             _ => None,
         })
     }
@@ -130,7 +131,7 @@ impl<'a> Emitter<'a> {
 
     /// The recipe `id` of the plan.
     pub(super) fn recipe(&self, id: RecipeId) -> RecipeView<'a> {
-        self.action.expect("a release spells a planned recipe").recipe(id)
+        self.program.plan.recipe(id)
     }
 
     /// Emits the release `id` of `target`.
@@ -225,12 +226,9 @@ impl<'a> Emitter<'a> {
     /// The struct and fixed-array types the plan releases through a helper,
     /// each with its type key and the recipe its helper body spells.
     pub(super) fn planned_drop_helpers(&self) -> (Vec<(String, RecipeId)>, Vec<(String, RecipeId)>) {
-        let Some(plan) = self.action else {
-            return (Vec::new(), Vec::new());
-        };
         let mut structs = Vec::new();
         let mut arrays = Vec::new();
-        for helper in plan.helpers() {
+        for helper in self.program.plan.helpers() {
             let entry = (helper.key().to_owned(), helper.recipe());
             match helper.family() {
                 HelperFamily::Struct => structs.push(entry),

@@ -5,7 +5,7 @@
 use super::seeds::{caught, clean, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
-use crate::ir::actions::{Operation, RecipeId, Target};
+use crate::ir::actions::{Operation, Target};
 use crate::ir::{Place, PlaceBase, Projection, Statement};
 use crate::types::Ty;
 
@@ -124,7 +124,7 @@ fn release_where_t_is_filled(text: &str) -> Invariant {
         let fill = sites(fixture.graph("t::f"), |statement| {
             matches!(statement, Statement::Assign { target, .. } if target.projections.is_empty() && target.base == PlaceBase::Local("t".to_owned()))
         });
-        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: RecipeId::new(at as u32) });
+        ops(fixture, plan, "t::f", &fill[0]).push(Operation::Release { target: Target::Place(string_local("s")), recipe: clc_ir::build::recipe_id(at as u32) });
     });
     caught(result, "t::f")
 }

@@ -2,10 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ast::ScalarType;
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::profile::Profile;
-use clc_front::backend::types::{scalar_bits, Ty, TyKind};
+use clc_ir::ops::ScalarType;
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::profile::Profile;
+use clc_ir::types::{scalar_bits, Ty, TyKind};
 
 use super::super::ctree::expr::{CExpr, ListForm};
 use super::super::ctree::ident::CIdent;

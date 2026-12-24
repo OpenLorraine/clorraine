@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ir::{self, Statement, Terminator, Value, ValueKind};
-use clc_front::backend::types::Ty;
+use clc_ir::{decls, graph};
+use clc_ir::graph::{Statement, Terminator, Value, ValueKind};
+use clc_ir::types::Ty;
 
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};
 use super::super::ctree::item::CItem;
@@ -26,7 +27,7 @@ impl<'a> Emitter<'a> {
             names.insert(name.to_owned());
         }
         for name in names {
-            let mut matches: Vec<&ir::FunctionDecl> = self
+            let mut matches: Vec<&decls::FunctionDecl> = self
                 .declarations
                 .functions
                 .values()
@@ -38,8 +39,8 @@ impl<'a> Emitter<'a> {
             // The function table is ordered by module name, so the second entry
             // is the later module; reporting on it is deterministic.
             let colliding = matches.remove(1);
-            self.reports.push(
-                clc_front::backend::diag::Diagnostic::error(
+            self.diagnostics.push(
+                clc_ir::diag::Diagnostic::error(
                     "E11101",
                     format!(
                         "duplicate declaration of '{name}' in module '{}'",
@@ -136,7 +137,7 @@ impl<'a> Emitter<'a> {
         // signature, so collect from every lowered body too. A generic body's
         // element type is still a parameter here and is skipped; it becomes
         // concrete only where the body is instantiated, below.
-        for function in self.ownership.functions() {
+        for function in self.program.functions {
             for local in &function.locals {
                 collect_slice_types(&local.ty, &mut found);
             }
@@ -163,7 +164,7 @@ impl<'a> Emitter<'a> {
                 collect_slice_types(&super::super::substitute_in(&param.ty, subst), &mut found);
             }
             collect_slice_types(&super::super::substitute_in(&decl.returns, subst), &mut found);
-            let graph = &self.ownership.functions()[body.function()];
+            let graph = &self.program.functions[body.function()];
             for local in &graph.locals {
                 collect_slice_types(&super::super::substitute_in(&local.ty, subst), &mut found);
             }
@@ -200,7 +201,7 @@ impl<'a> Emitter<'a> {
     /// and is empty for a plain one.
     pub(super) fn collect_body_slice_types(
         &self,
-        function: &ir::Function,
+        function: &graph::Function,
         subst: &BTreeMap<String, Ty>,
         found: &mut BTreeMap<String, Ty>,
     ) {
@@ -310,7 +311,7 @@ impl<'a> Emitter<'a> {
                 pointer,
                 length,
             } => {
-                if matches!(kind, ir::RawViewKind::Slice) {
+                if matches!(kind, graph::RawViewKind::Slice) {
                     collect_slice_types(&super::super::substitute_in(element, subst), found);
                 }
                 self.collect_value_slice_types(pointer, subst, found);

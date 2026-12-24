@@ -2,8 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ir::{self, BodyPlan, CaptureKind};
-use clc_front::backend::types::{substitute_instance, type_component, Ty};
+use clc_ir::decls;
+use clc_ir::plan::{BodyPlan, CaptureKind};
+use clc_ir::types::{substitute_instance, type_component, Ty};
 
 use super::super::ctree::expr::{CExpr, PrefixToken};
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};
@@ -167,8 +168,8 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             for instance in self
-                .ownership
-                .struct_instances()
+                .program
+                .struct_instances
                 .iter()
                 .filter(|instance| instance.name == decl.name)
             {
@@ -180,7 +181,7 @@ impl<'a> Emitter<'a> {
 
     /// Builds the definition of one struct: a non-generic declaration or one
     /// generic instance with its parameters substituted.
-    pub(super) fn struct_unit(&self, decl: &ir::StructDecl, args: &[Ty]) -> StructUnit {
+    pub(super) fn struct_unit(&self, decl: &decls::StructDecl, args: &[Ty]) -> StructUnit {
         let mut fields = Vec::with_capacity(decl.fields.len());
         let name = struct_name(&Ty::struct_with(decl.name.clone(), args.to_vec()));
         let mut deps = Vec::new();
@@ -200,7 +201,7 @@ impl<'a> Emitter<'a> {
     ///
     /// No member is written as a macro: each use is emitted as its folded
     /// value.
-    pub(in crate::codegen) fn emit_enum(&mut self, decl: &ir::EnumDecl) {
+    pub(in crate::codegen) fn emit_enum(&mut self, decl: &decls::EnumDecl) {
         let name = CIdent::type_tag(&CTypeName::nominal(&type_component(&decl.name)));
         let backing = value_type(&decl.typedef_backing, self.types);
         self.items([CItem::typedef(CDeclarator::named(backing, name)), CItem::blank()]);
@@ -263,7 +264,7 @@ impl<'a> Emitter<'a> {
     /// An `ffi` signature lowers through the ABI mapping, so a parameter mode
     /// never shapes it: the declared type alone fixes the C type. The
     /// parameters are unnamed because the prototype only declares the ABI.
-    pub(in crate::codegen) fn ffi_function_type(&self, decl: &ir::FfiDecl) -> CType {
+    pub(in crate::codegen) fn ffi_function_type(&self, decl: &decls::FfiDecl) -> CType {
         let params = decl.params.iter().map(|param| CDeclarator::unnamed(self.ffi_ctype(&param.ty))).collect();
         CType::function(self.ffi_ctype(&decl.returns), params)
     }

@@ -355,7 +355,7 @@ fn type_param(name: &str) -> Ty {
 /// argument type keys joined with `_`, the spelling a closure specialized for
 /// that enclosing instance carries.
 fn instance_key(args: &[Ty]) -> String {
-    let keys: Vec<String> = args.iter().map(clc::backend::types::type_key).collect();
+    let keys: Vec<String> = args.iter().map(clc::types::type_key).collect();
     keys.join("_")
 }
 

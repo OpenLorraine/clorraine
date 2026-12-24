@@ -24,9 +24,8 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{
-    self, BlockId, BranchShape, LoopKind, Statement, Terminator, Value,
-};
+use clc_ir::graph;
+use clc_ir::graph::{BlockId, BranchShape, LoopKind, Statement, Terminator, Value};
 
 use super::ctree::expr::{CExpr, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName};
@@ -96,7 +95,7 @@ impl<'a> Emitter<'a> {
     /// the second walk writes the body with those labels known.
     pub(super) fn emit_structured_body(
         &mut self,
-        function: &'a ir::Function,
+        function: &'a graph::Function,
         has_cleanup: bool,
     ) {
         self.prepare_regions(function);
@@ -111,7 +110,7 @@ impl<'a> Emitter<'a> {
     ///
     /// Only the labels an earlier walk recorded, the names it took and the
     /// loop table outlive a walk.
-    fn emit_walk(&mut self, function: &'a ir::Function, has_cleanup: bool) {
+    fn emit_walk(&mut self, function: &'a graph::Function, has_cleanup: bool) {
         self.emitted.clear();
         self.defer_copies.clear();
         self.active_defers.clear();
@@ -124,7 +123,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Records the reachable blocks and the entry of every structured loop.
-    fn prepare_regions(&mut self, function: &'a ir::Function) {
+    fn prepare_regions(&mut self, function: &'a graph::Function) {
         self.reachable = super::cleanup::reachable_blocks(function);
         self.loop_entry.clear();
         for block in &function.blocks {
@@ -146,7 +145,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// Emits the reachable body and then the cleanup ladder.
-    fn emit_regions(&mut self, function: &'a ir::Function, has_cleanup: bool) {
+    fn emit_regions(&mut self, function: &'a graph::Function, has_cleanup: bool) {
         let empty = BTreeSet::new();
         let ctx = FlowContext::default();
         self.emit_flow(function, function.entry, &empty, ctx);
@@ -175,7 +174,7 @@ impl<'a> Emitter<'a> {
     /// do not collide on function-scoped C labels).
     pub(super) fn emit_closure(
         &mut self,
-        function: &'a ir::Function,
+        function: &'a graph::Function,
         root: BlockId,
         end: BlockId,
         activation: u32,
@@ -208,7 +207,7 @@ impl<'a> Emitter<'a> {
     /// join of an `if`; `ctx` carries the enclosing loop and switch targets.
     fn emit_flow(
         &mut self,
-        function: &'a ir::Function,
+        function: &'a graph::Function,
         start: BlockId,
         stop: &BTreeSet<BlockId>,
         ctx: FlowContext,
@@ -279,9 +278,9 @@ impl<'a> Emitter<'a> {
                     current = *join;
                 }
                 Terminator::Return { value, releases } => {
-                    let site = clc_front::backend::ir::OperandSite {
+                    let site = clc_ir::concrete::OperandSite {
                         block: current,
-                        position: clc_front::backend::ir::Position::Terminator,
+                        position: clc_ir::concrete::Position::Terminator,
                         path: Vec::new(),
                     };
                     let outer = self.return_site.replace(site);
@@ -371,7 +370,7 @@ impl<'a> Emitter<'a> {
     /// Prints a branch with no structured form as a label-and-`goto` pair.
     fn emit_plain_branch(
         &mut self,
-        span: clc_front::backend::span::Span,
+        span: clc_ir::span::Span,
         condition: &Value,
         on_true: BlockId,
         on_false: BlockId,
@@ -386,8 +385,8 @@ impl<'a> Emitter<'a> {
     #[allow(clippy::too_many_arguments)]
     fn emit_conditional(
         &mut self,
-        function: &'a ir::Function,
-        span: clc_front::backend::span::Span,
+        function: &'a graph::Function,
+        span: clc_ir::span::Span,
         condition: &Value,
         on_true: BlockId,
         on_false: BlockId,
@@ -405,14 +404,14 @@ impl<'a> Emitter<'a> {
     }
 
     /// The statements of the flow from `start`, as a body of their own.
-    fn flow_body(&mut self, function: &'a ir::Function, start: BlockId, stop: &BTreeSet<BlockId>, ctx: FlowContext) -> Vec<CStmt> {
+    fn flow_body(&mut self, function: &'a graph::Function, start: BlockId, stop: &BTreeSet<BlockId>, ctx: FlowContext) -> Vec<CStmt> {
         self.nested(|emitter| emitter.emit_flow(function, start, stop, ctx))
     }
 
     /// Prints a structured loop and returns its exit block.
     fn emit_loop(
         &mut self,
-        function: &'a ir::Function,
+        function: &'a graph::Function,
         branch: BlockId,
         ctx: FlowContext,
     ) -> BlockId {
@@ -504,7 +503,7 @@ impl<'a> Emitter<'a> {
 
     /// Emits the test of a loop inside its body: the condition's own blocks
     /// and statements, then the `break` that ends the loop.
-    fn emit_loop_test(&mut self, function: &'a ir::Function, test: &LoopTest<'_>, indent: usize) {
+    fn emit_loop_test(&mut self, function: &'a graph::Function, test: &LoopTest<'_>, indent: usize) {
         if test.header != test.branch {
             self.emit_flow(function, test.header, &BTreeSet::from([test.branch]), test.inner);
         }
@@ -520,7 +519,7 @@ impl<'a> Emitter<'a> {
     /// loop is flag-first: the first iteration skips the test, and every later
     /// iteration reaches it at the top of the loop, where the fall-through and
     /// every `continue` land.
-    fn emit_flag_first_loop(&mut self, function: &'a ir::Function, test: &LoopTest<'_>, body: BlockId, stop: &BTreeSet<BlockId>) {
+    fn emit_flag_first_loop(&mut self, function: &'a graph::Function, test: &LoopTest<'_>, body: BlockId, stop: &BTreeSet<BlockId>) {
         let first = self.unique_local("__cl_first");
         self.block(4, |emitter| {
             let flag = CDeclarator::named(CType::name(CTypeName::builtin("i32")), first.clone());
@@ -537,7 +536,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// The assignments of a `for` step as one C comma expression.
-    fn for_step(&self, function: &'a ir::Function, step: BlockId) -> Option<CExpr> {
+    fn for_step(&self, function: &'a graph::Function, step: BlockId) -> Option<CExpr> {
         function.blocks[step]
             .statements
             .iter()
@@ -556,8 +555,8 @@ impl<'a> Emitter<'a> {
     /// Prints a C `switch` over the arm blocks, preserving IR fallthrough.
     fn emit_switch(
         &mut self,
-        function: &'a ir::Function,
-        span: clc_front::backend::span::Span,
+        function: &'a graph::Function,
+        span: clc_ir::span::Span,
         value: &Value,
         arms: &[(Value, BlockId)],
         default: BlockId,

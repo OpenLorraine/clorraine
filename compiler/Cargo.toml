@@ -30,6 +30,7 @@ path = "src/lsp_main.rs"
 [dependencies]
 clc-cbackend = { path = "cbackend" }
 clc-front = { path = "front" }
+clc-ir = { path = "ir" }
 
 # The backend's test support is compiled only for this crate's tests.
 [dev-dependencies]

@@ -1,0 +1,16 @@
+# The Clorraine compiler's IR: the lowered program the front end builds and
+# the C backend reads, with the types, source positions and diagnostics both
+# use. It depends on no other member.
+[package]
+name = "clc-ir"
+version = "1.5.0"
+edition = "2021"
+publish = false
+# The output exception is an additional permission; see LICENSE-EXCEPTION.md.
+license = "Apache-2.0"
+description = "The Clorraine compiler's intermediate representation"
+repository = "https://github.com/OpenLorraine/clorraine"
+
+[lib]
+name = "clc_ir"
+path = "src/lib.rs"

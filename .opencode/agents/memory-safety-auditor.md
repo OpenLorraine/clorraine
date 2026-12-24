@@ -20,8 +20,8 @@ throwaway `build/` tree that the probes already use.
 ## What you audit
 
 - The phase diff or fix diff you are given, plus the emitted C and runtime behavior it produces.
-- The ownership stage (`compiler/front/src/own/`), the typed IR (`compiler/front/src/ir/`),
-  the facade (`compiler/front/src/backend.rs`), the emitter (`compiler/cbackend/src/codegen/`),
+- The ownership stage (`compiler/front/src/own/`), the planner and verifier (`compiler/front/src/ir/`),
+  the typed IR and its plans (`compiler/ir/src/`), the emitter (`compiler/cbackend/src/codegen/`),
   and the runtime shims (`compiler/runtime/`).
 - Every changed release, drop, move-out, materialize, cleanup, or scope-exit shape.
 - The path matrix around a changed release: statement end, early `return`, `break`, `continue`,

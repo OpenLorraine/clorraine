@@ -268,7 +268,7 @@ fn deep_type_shapes() -> Vec<(&'static str, String, usize)> {
 /// The text of a compiler source file, in whichever workspace member holds it.
 fn source_text(relative: &str) -> String {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let path = ["src", "front/src", "cbackend/src"]
+    let path = ["src", "front/src", "cbackend/src", "ir/src"]
         .iter()
         .map(|member| manifest.join(member).join(relative))
         .find(|path| path.exists())
@@ -312,7 +312,7 @@ fn should_build_every_parser_through_the_bounded_constructor() {
     // carry the nesting bound. No code builds a parser by struct literal.
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for member in [manifest.join("src"), manifest.join("front").join("src"), manifest.join("cbackend").join("src")] {
+    for member in [manifest.join("src"), manifest.join("ir").join("src"), manifest.join("front").join("src"), manifest.join("cbackend").join("src")] {
         let mut found = Vec::new();
         rust_files(&member, &mut found);
         files.extend(found.into_iter().map(|file| (member.clone(), file)));

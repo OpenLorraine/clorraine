@@ -81,9 +81,9 @@ not calendar time.
 <!-- CODEOPS-PROJECT:START -->
 ## Project
 
-The Clorraine compiler: a std-only Rust workspace with three members (`clc`,
-`clc-front`, `clc-cbackend`), no external crates or build scripts, and three
-binaries. `clc` compiles `.clo`
+The Clorraine compiler: a std-only Rust workspace with four members (`clc`,
+`clc-ir`, `clc-front`, `clc-cbackend`), no external crates or build scripts, and
+three binaries. `clc` compiles `.clo`
 sources to one C99 translation unit; `clorraine` is the build/run driver;
 `clorraine-lsp` is the stdio language server. The binaries are built for Linux
 x86_64 and, from the same SDK image, for Windows 11 x64
@@ -200,8 +200,9 @@ path needs a different leg.
 | `spec/` | Frozen specification: chapters, grammar, diagnostics registry, and golden data (`spec/tests/{compile-fail,run,staged,corpus}`) |
 | `stdlib/` | Embedded standard library (`std.*.clo`), including `std.iff`, `std.math`, `std.amiga.video`, `std.amiga.ilbm`, `std.amiga.sprite`, `std.amiga.audio`, `std.amiga.input`, `std.amiga.timer`, `std.amiga.text`, `std.amiga.layers`, `std.amiga.exec`, `std.amiga.icon`, `std.amiga.workbench`, `std.amiga.expansion`, `std.amiga.picasso96`, and the other Amiga modules (`std.amiga.*`) |
 | `compiler/src/` | `clc`: three binaries, compiler driver, `clorraine` driver, docgen, LSP and re-exports for `clc::…` callers |
-| `compiler/front/src/` | `clc-front`: `analysis`, `lex`, `token`, `parse`, `ast`, `load`, `resolve`, `sema`, `types` (including `types/facts/`), `consts`, `own`, `ir`, `diag`, `profile`, `stdlib`, `borrow`, `ffi`, `span`, `init_graph`, `stack`, and the `backend` facade |
-| `compiler/cbackend/src/` | `clc-cbackend`: `codegen`, C name data, `abi` and runtime shim embedding. Access the front end only through `clc_front::backend`, including in tests. |
+| `compiler/ir/src/` | `clc-ir`, the lowered program both sides use: `graph`, `concrete`, `plan`, `decls` (with `Program`, the backend's input), `types`, `ops`, `span`, `diag`, `profile`, and `build`, the constructors only the front end uses |
+| `compiler/front/src/` | `clc-front`: `analysis`, `lex`, `token`, `parse`, `ast`, `load`, `resolve`, `sema`, `types` (the type table, `types/facts/`), `consts`, `own`, `ir` (instances, concrete preparation, the planner, the verifier), `stdlib`, `borrow`, `ffi`, `init_graph`, `stack`. It re-exports the `clc-ir` modules it uses |
+| `compiler/cbackend/src/` | `clc-cbackend`: `codegen`, C name data, `abi` and runtime shim embedding. It depends on `clc-ir` only and may not name `clc_ir::build` or what lists recipes or changes a plan, in tests either. |
 | `compiler/runtime/` | C runtime shims: `shim_host.c`, `shim_hosted_amiga.c` plus the 2.0+ `shim_hosted_amiga_20.c` and optional suffixes, `shim_freestanding.c`, and the vendored `picasso96.h` definitions |
 | `compiler/tests/` | Rust integration test drivers |
 | `benchmarks/` | Generated-C benchmark fixtures (not spec goldens) |
@@ -233,9 +234,11 @@ path needs a different leg.
   `<feature>_impl_test.rs` naming; list `compiler/tests/` for the current set.
   Some pin emitted C text; update a pin only for the intended emission change.
 - `#[cfg(test)] mod tests` in each member holds focused unit tests.
-- `compiler/tests/backend_boundary_spec_test.rs` checks the backend's imports,
-  manifests and the exact public surface in `compiler/front/src/backend/ALLOWLIST`.
-  The non-IR part may only shrink. Tests that need the full pipeline live in
+- `compiler/tests/backend_boundary_spec_test.rs` checks the manifests and what the
+  backend's sources name; `drop_boundary_spec_test.rs` checks that `clc-ir` offers
+  no way to decide a drop. A new question about a type, or a method that changes a
+  record, must be added to their lists on purpose
+  (`compiler/tests/backend_boundary/refused.rs`). Tests that need the full pipeline live in
   `compiler/tests/` and use `clc_cbackend::codegen::test_support` via a dev-dependency.
 - `tools/demo/test/*.spec.test.ts` and `*.impl.test.ts` follow the same split;
   `render.smoke.test.ts` is opt-in (`DEMO_E2E=1`, Chrome + ffmpeg).
@@ -350,7 +353,7 @@ path needs a different leg.
 - Phase-review dispatch follows the change surface:
   - ownership, drop, or emission changes: correctness reviewer + read-only
     memory-safety auditor (host AddressSanitizer probes);
-  - IR or facade changes in `compiler/front/src/`, codegen changes in
+  - IR changes in `compiler/ir/src/` or `compiler/front/src/ir/`, codegen changes in
     `compiler/cbackend/src/`, or symbol-name changes: those two + read-only
     emission-integrity auditor (base/head corpus emission diff, strict C build
     hunt);

@@ -755,7 +755,7 @@ func main(): i32 {
 
 /// The instance key of a single-argument instance.
 fn key_of(ty: &Ty) -> String {
-    clc::backend::types::type_key(ty)
+    clc::types::type_key(ty)
 }
 
 /// The `str` view type.

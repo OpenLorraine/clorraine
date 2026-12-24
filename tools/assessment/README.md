@@ -69,10 +69,10 @@ Assesses only what changed since the previous report.
 
 | Changed path | Workstreams |
 |--------------|-------------|
-| `compiler/front/src/lex`, `parse`, `ast`, `load`, `resolve`, `sema`, `types`, `consts`, `analysis.rs`, `diag*`, `compiler/src/driver.rs` | WS1 |
+| `compiler/front/src/lex`, `parse`, `ast`, `load`, `resolve`, `sema`, `types`, `consts`, `analysis.rs`, `compiler/ir/src/types*`, `diag*`, `compiler/src/driver.rs` | WS1 |
 | `compiler/front/src/own*`, `borrow.rs` | WS2 (and WS8 for its DEF history) |
-| `compiler/front/src/ir*`, `backend*`, `ffi.rs`, `init_graph.rs`, `compiler/cbackend/src/codegen*`, `abi.rs` | WS3, WS4 |
-| `compiler/front/src/profile.rs`, `stdlib.rs`, `compiler/cbackend/src/shim.rs` | WS1 (gating), WS6 (embedding) |
+| `compiler/ir/src/*`, `compiler/front/src/ir*`, `ffi.rs`, `init_graph.rs`, `compiler/cbackend/src/codegen*`, `abi.rs` | WS3, WS4 |
+| `compiler/ir/src/profile.rs`, `compiler/front/src/stdlib.rs`, `compiler/cbackend/src/shim.rs` | WS1 (gating), WS6 (embedding) |
 | `compiler/runtime/*` | WS5 (and WS6 for wrappers over the changed functions) |
 | `stdlib/*` | WS6 (and WS5 for `std.amiga.*` shims) |
 | `benchmarks/`, `tools/perf/`, release flags in `compiler/src/clorraine/toolchain.rs` | WS4, WS7 |

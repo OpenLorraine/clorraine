@@ -1,8 +1,9 @@
 //! Struct conditional and literal stores.
 
 
-use clc_front::backend::ir::{Operation, Place, Target, Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::graph::{Place, Value, ValueKind};
+use clc_ir::plan::{Operation, Target};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::expr::CExpr;
 use super::super::ctree::ident::CIdent;

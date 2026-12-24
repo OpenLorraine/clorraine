@@ -10,14 +10,7 @@ use crate::ir::concrete::Slots;
 use crate::ir::{CheckCode, CheckOperands};
 use crate::types::TypeTable;
 
-/// The concrete decision for one `check` statement site.
-#[derive(Clone, Debug)]
-pub struct PlannedCheck {
-    /// The runtime-fault class the shared statement checks.
-    pub code: CheckCode,
-    /// The pure fault condition, or `None` when the check is omitted.
-    pub condition: Option<crate::ir::Value>,
-}
+use super::PlannedCheck;
 
 /// Plans the concrete check decision for one shared `check` statement.
 pub(super) fn plan(

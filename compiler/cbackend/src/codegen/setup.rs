@@ -2,12 +2,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ir;
-use clc_front::backend::ir::{BodyPlan, ConcreteBody, ParameterForms, PlanView, SiteIndex};
-use clc_front::backend::profile::Profile;
-use clc_front::backend::span::Span;
-use clc_front::backend::{Lowered, Reports};
-use clc_front::backend::types::Ty;
+use clc_ir::{concrete, decls};
+use clc_ir::concrete::{ConcreteBody, SiteIndex};
+use clc_ir::decls::Program;
+use clc_ir::diag::Diagnostics;
+use clc_ir::profile::Profile;
+use clc_ir::span::Span;
+use clc_ir::types::Ty;
 
 use super::ctree::ident::{CIdent, Helper};
 use super::ctree::item::CItem;
@@ -29,40 +30,31 @@ impl<'a> Emitter<'a> {
     /// Collects the program facts the emitter reads repeatedly; the
     /// program's plan names the release helpers whose symbols the unit
     /// reserves.
-    pub(super) fn new(
-        program: Lowered<'a>,
-        concrete: &'a [ConcreteBody],
-        plans: &'a [BodyPlan],
-        action: Option<PlanView<'a>>,
-        forms: &'a ParameterForms,
-        profile: Profile,
-        reports: Reports<'a>,
-    ) -> Self {
+    pub(super) fn new(program: Program<'a>, profile: Profile, diagnostics: &'a mut Diagnostics) -> Self {
         let mut declared_bodies = BTreeMap::new();
         let mut instance_bodies = BTreeMap::new();
         let mut body_graphs = BTreeMap::new();
-        for (position, body) in concrete.iter().enumerate() {
-            let graph = &program.ownership().functions()[body.function()];
+        for (position, body) in program.bodies.iter().enumerate() {
+            let graph = &program.functions[body.function()];
             if graph.lambda_site.is_none() {
-                body_graphs.entry(ir::FunctionId { module: graph.module.clone(), name: graph.name.clone() }).or_insert(body.function());
+                body_graphs.entry(decls::FunctionId { module: graph.module.clone(), name: graph.name.clone() }).or_insert(body.function());
             }
             match body.origin() {
-                ir::Origin::Declared { module, name } => {
-                    declared_bodies.entry(ir::FunctionId { module: module.clone(), name: name.clone() }).or_insert(position);
+                concrete::Origin::Declared { module, name } => {
+                    declared_bodies.entry(decls::FunctionId { module: module.clone(), name: name.clone() }).or_insert(position);
                 }
-                ir::Origin::Instance { name, .. } => {
+                concrete::Origin::Instance { name, .. } => {
                     instance_bodies
                         .entry((name.clone(), body.key().unwrap_or_default().to_owned()))
                         .or_insert(position);
                 }
-                ir::Origin::Lifted { .. } => {}
+                concrete::Origin::Lifted { .. } => {}
             }
         }
         let mut emitter = Self {
-            declarations: program.declarations(),
-            types: Spelling { forms },
-            ownership: program.ownership(),
-            sources: program.sources(),
+            declarations: program.declarations,
+            types: Spelling { forms: program.plan.forms() },
+            program,
             profile,
             sink: Sink::new(print::MAX_NESTING),
             line_paths: BTreeMap::new(),
@@ -77,8 +69,8 @@ impl<'a> Emitter<'a> {
             instance_key: None,
             used_names: BTreeSet::new(),
             function: None,
-            concrete,
-            plans,
+            concrete: program.bodies,
+            plans: program.plan.bodies(),
             declared_bodies,
             body_graphs,
             instance_bodies,
@@ -87,7 +79,6 @@ impl<'a> Emitter<'a> {
             stmt_site: None,
             store_ops: None,
             return_site: None,
-            action,
             body: None,
             module_initializer: false,
             local_names: BTreeMap::new(),
@@ -114,7 +105,7 @@ impl<'a> Emitter<'a> {
             loop_entry: BTreeMap::new(),
             take_capture: Vec::new(),
             move_destination: None,
-            reports,
+            diagnostics,
             struct_unit_cache: std::cell::OnceCell::new(),
         };
         emitter.collect();
@@ -123,8 +114,8 @@ impl<'a> Emitter<'a> {
 
     /// Reports one warning through the shared diagnostic sink.
     pub(crate) fn warn(&mut self, code: &'static str, message: impl Into<String>, span: Span) {
-        self.reports
-            .push(clc_front::backend::diag::Diagnostic::warning(code, message, span));
+        self.diagnostics
+            .push(clc_ir::diag::Diagnostic::warning(code, message, span));
     }
 
     /// Builds the per-program symbol sets.
@@ -143,7 +134,7 @@ impl<'a> Emitter<'a> {
 
     /// The first declaration of every `ffi` function, by module and name, with
     /// whether the standard library makes it.
-    fn ffi_functions(&self) -> impl Iterator<Item = (&'a ir::FfiDecl, bool)> + 'a {
+    fn ffi_functions(&self) -> impl Iterator<Item = (&'a decls::FfiDecl, bool)> + 'a {
         let declarations = self.declarations;
         declarations.ffi_index.values().map(move |&at| {
             let decl = &declarations.ffi[at];
@@ -207,8 +198,8 @@ impl<'a> Emitter<'a> {
             }
         }
         for (decl, help) in conflicts {
-            self.reports.push(
-                clc_front::backend::diag::Diagnostic::error(
+            self.diagnostics.push(
+                clc_ir::diag::Diagnostic::error(
                     "E11101",
                     format!("duplicate declaration of '{}' in module '{}'", decl.id.name, decl.id.module),
                     decl.name_span,
@@ -220,7 +211,7 @@ impl<'a> Emitter<'a> {
 
     /// True when a GCC compile leg of the profile has a built-in function of
     /// the binding's name whose type differs from the binding's prototype.
-    pub(super) fn mismatches_builtin(&self, decl: &ir::FfiDecl) -> bool {
+    pub(super) fn mismatches_builtin(&self, decl: &decls::FfiDecl) -> bool {
         let spelled = |ty: &Ty| print::ty(&self.ffi_ctype(ty), &decl.id.name);
         let returns = spelled(&decl.returns);
         let params: Vec<String> = decl.params.iter().map(|param| spelled(&param.ty)).collect();
@@ -294,7 +285,7 @@ impl<'a> Emitter<'a> {
     /// declared name and its symbol key.
     pub(crate) fn instance_bodies(&self) -> impl Iterator<Item = (&'a ConcreteBody, &'a str, &'a str)> + 'a {
         self.concrete.iter().filter_map(|body| match body.origin() {
-            ir::Origin::Instance { name, .. } => Some((body, name.as_str(), body.key().unwrap_or_default())),
+            concrete::Origin::Instance { name, .. } => Some((body, name.as_str(), body.key().unwrap_or_default())),
             _ => None,
         })
     }

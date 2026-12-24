@@ -1,9 +1,10 @@
 //! Array assignment, fills, zero moves and the array target spelling.
 
 
-use clc_front::backend::ir::{self, Place, PlaceBase, Value, ValueKind};
-use clc_front::backend::ast::UnaryOp;
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::graph;
+use clc_ir::graph::{Place, PlaceBase, Value, ValueKind};
+use clc_ir::ops::UnaryOp;
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::render::element_type;
 use super::super::ctree::expr::{same_c, BinaryToken, CExpr, PostfixToken, PrefixToken};
@@ -22,8 +23,8 @@ impl<'a> Emitter<'a> {
         &mut self,
         target: &Place,
         ty: &Ty,
-        elements: &[ir::Value],
-        fill: &Option<Box<ir::Value>>,
+        elements: &[graph::Value],
+        fill: &Option<Box<graph::Value>>,
     ) {
         let compact = self.fill_target_compactable(target);
         let target_c = self.place(target);
@@ -96,7 +97,7 @@ impl<'a> Emitter<'a> {
         if place
             .projections
             .iter()
-            .any(|projection| matches!(projection, ir::Projection::Field(_)))
+            .any(|projection| matches!(projection, graph::Projection::Field(_)))
         {
             return false;
         }
@@ -137,7 +138,7 @@ impl<'a> Emitter<'a> {
         let mut ty = self.substitute(&self.place_base_type(&place.base));
         for projection in &place.projections {
             match projection {
-                ir::Projection::Field(field) => {
+                graph::Projection::Field(field) => {
                     if field == "len"
                         && matches!(
                             &ty.kind,
@@ -223,7 +224,7 @@ impl<'a> Emitter<'a> {
         let threshold = if constant.is_some()
             && matches!(
                 element.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::U8 | clc_front::backend::ast::ScalarType::I8)
+                TyKind::Scalar(clc_ir::ops::ScalarType::U8 | clc_ir::ops::ScalarType::I8)
             )
         {
             FILL_COMPACT_THRESHOLD
@@ -247,8 +248,8 @@ impl<'a> Emitter<'a> {
         &mut self,
         target: &ArrayTarget,
         ty: &Ty,
-        elements: &[ir::Value],
-        fill: &Option<Box<ir::Value>>,
+        elements: &[graph::Value],
+        fill: &Option<Box<graph::Value>>,
         compact: bool,
     ) {
         let outer = self.store_ops.take();
@@ -261,8 +262,8 @@ impl<'a> Emitter<'a> {
         &mut self,
         target: &ArrayTarget,
         ty: &Ty,
-        elements: &[ir::Value],
-        fill: &Option<Box<ir::Value>>,
+        elements: &[graph::Value],
+        fill: &Option<Box<graph::Value>>,
         compact: bool,
     ) {
         let TyKind::Array { element, extents } = &ty.kind else {
@@ -522,7 +523,7 @@ impl<'a> Emitter<'a> {
         if let Some(constant) = constant {
             if matches!(
                 element.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::U8 | clc_front::backend::ast::ScalarType::I8)
+                TyKind::Scalar(clc_ir::ops::ScalarType::U8 | clc_ir::ops::ScalarType::I8)
             ) {
                 let bytes = vec![target.element(prefix).address, CExpr::integer(constant), CExpr::integer(covered as i128)];
                 self.call_runtime(4, "memset", bytes);
@@ -569,7 +570,7 @@ impl<'a> Emitter<'a> {
     /// adjustment, so only the bare root counts.
     pub(in crate::codegen) fn is_array_param_place(&self, place: &Place) -> bool {
         place.projections.is_empty()
-            && matches!(place.base, ir::PlaceBase::Param(_))
+            && matches!(place.base, graph::PlaceBase::Param(_))
             && self.substitute(&place.ty).is_fixed_array()
     }
 

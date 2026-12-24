@@ -12,7 +12,8 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, BlockId, Place, Statement, Terminator};
+use clc_ir::{concrete, graph, plan};
+use clc_ir::graph::{BlockId, Place, Statement, Terminator};
 
 use super::control::FlowContext;
 use super::{CleanupFrame, Emitter};
@@ -24,7 +25,7 @@ mod returns;
 pub(crate) enum Action {
     /// Drop a place through its type's deleter, as the scope drop at the
     /// site planned it.
-    Drop(Place, ir::OperandSite),
+    Drop(Place, concrete::OperandSite),
     /// Run a deferred block's statements: the body's root block and one past
     /// its last block.
     Defer(BlockId, BlockId),
@@ -41,12 +42,12 @@ impl<'a> Emitter<'a> {
     /// `ScopeExit` markers a `return`, `break`, or `continue` emits. A scope
     /// that is never left early therefore gets no label, so the emitted C has
     /// no unused label.
-    pub(super) fn collect_cleanup(&mut self, function: &'a ir::Function) {
+    pub(super) fn collect_cleanup(&mut self, function: &'a graph::Function) {
         for block in &function.blocks {
             for (index, instr) in block.statements.iter().enumerate() {
                 match &instr.statement {
                     Statement::Drop { place, scope, order } => {
-                        let site = ir::OperandSite { block: block.id, position: ir::Position::Statement(index), path: Vec::new() };
+                        let site = concrete::OperandSite { block: block.id, position: concrete::Position::Statement(index), path: Vec::new() };
                         self.push_action(*scope, *order, Action::Drop(place.clone(), site));
                     }
                     Statement::Defer {
@@ -116,7 +117,7 @@ impl<'a> Emitter<'a> {
     }
 
     /// True when a scope's cleanup runs inline rather than from the ladder.
-    fn scope_is_inline(&self, function: &'a ir::Function, scope: usize) -> bool {
+    fn scope_is_inline(&self, function: &'a graph::Function, scope: usize) -> bool {
         function.scopes[scope].in_loop || !self.labels.contains_key(&scope)
     }
 
@@ -137,7 +138,7 @@ impl<'a> Emitter<'a> {
     /// value reads.
     pub(super) fn emit_block_body(
         &mut self,
-        function: &'a ir::Function,
+        function: &'a graph::Function,
         id: BlockId,
         jump_out: bool,
         ctx: FlowContext,
@@ -360,7 +361,7 @@ impl<'a> Emitter<'a> {
     ///
     /// A scope's close span covers its closing brace, so the closing line is
     /// the line of the span's last covered byte.
-    pub(super) fn emit_close_line(&mut self, span: clc_front::backend::span::Span) {
+    pub(super) fn emit_close_line(&mut self, span: clc_ir::span::Span) {
         let last = span.end.saturating_sub(1);
         if span.is_empty() && last == 0 {
             return;
@@ -454,7 +455,7 @@ impl<'a> Emitter<'a> {
             self.scope_actions.get(&scope).is_none_or(|actions| {
                 actions.iter().all(|(order, action)| {
                     !matches!(action, Action::Defer(..))
-                        || cleanup.steps.iter().any(|step| matches!(step, ir::CleanupStep::Defer { order: run, .. } if run == order))
+                        || cleanup.steps.iter().any(|step| matches!(step, plan::CleanupStep::Defer { order: run, .. } if run == order))
                 })
             })
         });
@@ -480,7 +481,7 @@ impl<'a> Emitter<'a> {
 /// inside the enclosing loop or switch. A scope whose deferred bodies carry
 /// one therefore runs its cleanup inline at each exit edge instead of from the
 /// function-level ladder, where the ambient context is unavailable.
-pub(super) fn defer_region_has_out_edge(function: &ir::Function, actions: &[(u32, Action)]) -> bool {
+pub(super) fn defer_region_has_out_edge(function: &graph::Function, actions: &[(u32, Action)]) -> bool {
     for action in actions.iter().map(|(_, action)| action) {
         let Action::Defer(root, end) = action else {
             continue;
@@ -497,12 +498,12 @@ pub(super) fn defer_region_has_out_edge(function: &ir::Function, actions: &[(u32
 }
 
 /// The block ids reachable from a function's entry through its terminators.
-pub(super) fn reachable_blocks(function: &ir::Function) -> BTreeSet<BlockId> {
+pub(super) fn reachable_blocks(function: &graph::Function) -> BTreeSet<BlockId> {
     closure_from(function, function.entry)
 }
 
 /// The block ids reachable from `root` through terminators.
-pub(super) fn closure_from(function: &ir::Function, root: BlockId) -> BTreeSet<BlockId> {
+pub(super) fn closure_from(function: &graph::Function, root: BlockId) -> BTreeSet<BlockId> {
     let mut seen: BTreeSet<BlockId> = BTreeSet::new();
     let mut stack = vec![root];
     while let Some(id) = stack.pop() {
@@ -533,7 +534,7 @@ fn successors(terminator: &Terminator) -> Vec<BlockId> {
 }
 
 /// The lexical depth of a scope, counted from the function body scope.
-fn scope_depth(function: &ir::Function, scope: usize) -> usize {
+fn scope_depth(function: &graph::Function, scope: usize) -> usize {
     let mut depth = 0;
     let mut current = scope;
     while let Some(parent) = function.scopes[current].parent {
@@ -545,10 +546,10 @@ fn scope_depth(function: &ir::Function, scope: usize) -> usize {
 
 /// The position in `actions` of the cleanup `step` names, when the list
 /// holds it.
-fn step_position(actions: &[(u32, Action)], step: &ir::CleanupStep) -> Option<usize> {
+fn step_position(actions: &[(u32, Action)], step: &plan::CleanupStep) -> Option<usize> {
     actions.iter().position(|(order, action)| match (step, action) {
-        (ir::CleanupStep::Drop(site), Action::Drop(_, known)) => site == known,
-        (ir::CleanupStep::Defer { order: run, .. }, Action::Defer(..)) => run == order,
+        (plan::CleanupStep::Drop(site), Action::Drop(_, known)) => site == known,
+        (plan::CleanupStep::Defer { order: run, .. }, Action::Defer(..)) => run == order,
         _ => false,
     })
 }

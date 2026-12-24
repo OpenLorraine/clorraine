@@ -3,7 +3,7 @@
 //! The shim sources live in `compiler/runtime/`; the emitter writes each one
 //! with a `#line` that names that path.
 
-use clc_front::backend::profile::Profile;
+use clc_ir::profile::Profile;
 
 /// The C runtime shim source of the host profile.
 const HOST_SHIM: &str = include_str!("../../runtime/shim_host.c");

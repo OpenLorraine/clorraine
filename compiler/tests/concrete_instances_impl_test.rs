@@ -388,7 +388,7 @@ fn should_size_the_frame_from_substituted_recorded_types() {
             "{:?}: one frame entry per parameter, local and temporary",
             body.origin()
         );
-        assert!(frame.iter().all(|ty| !clc::backend::types::contains_param(ty)));
+        assert!(frame.iter().all(|ty| !clc::types::contains_param(ty)));
     }
 }
 

@@ -95,7 +95,7 @@ mod tests;
 use std::fmt;
 
 use crate::ir::actions::{ActionPlan, BodyPlan};
-use crate::ir::concrete::{ConcreteBody, ConcreteProgram, Origin};
+use crate::ir::concrete::{self, ConcreteBody, ConcreteProgram, Origin};
 use crate::own::OwnershipOutput;
 use crate::types::TypeTable;
 
@@ -372,7 +372,7 @@ pub(super) fn verify_limited(
     let mut recipes = recipes::Coverage::new(plan.recipes(), types, &ownership.deleter_identities);
     for (body, body_plan) in program.bodies().iter().zip(plan.bodies()) {
         let graph = &ownership.functions[body.function()];
-        let slots = body.slots(&context, graph);
+        let slots = concrete::slots_of(body, &context, graph);
         flow::Checker::new(label(body), graph, body, body_plan, slots, types).with_limit(limit).run(&mut recipes)?;
     }
     Ok(())
@@ -409,13 +409,13 @@ fn verify_graph(
         graph,
         body,
         plan,
-        body.slots(context, graph),
+        concrete::slots_of(body, context, graph),
         context.types,
     )
     .with_sema(sema);
     checker.run(recipes)?;
-    moves::check_body(label, graph, plan, &body.slots(context, graph))?;
-    staged::check(label, graph, plan, &body.slots(context, graph), context.types)?;
+    moves::check_body(label, graph, plan, &concrete::slots_of(body, context, graph))?;
+    staged::check(label, graph, plan, &concrete::slots_of(body, context, graph), context.types)?;
     body_order::check(label, graph)?;
     if enforce_anf {
         anf::check(label, graph, plan)?;

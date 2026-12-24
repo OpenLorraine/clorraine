@@ -2,10 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ir::{self, BodyPlan, ParameterForm};
-use clc_front::backend::profile::Profile;
-use clc_front::backend::span::{FileId, Span};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::{decls, graph};
+use clc_ir::plan::{BodyPlan, ParameterForm};
+use clc_ir::profile::Profile;
+use clc_ir::span::{FileId, Span};
+use clc_ir::types::{Ty, TyKind};
 
 use super::Emitter;
 use super::ctree::expr::{CExpr, ListForm};
@@ -140,8 +141,8 @@ impl<'a> Emitter<'a> {
 
     /// True when the lifted site is emitted for the instance named `key`.
     pub(crate) fn has_lifted_specialization(&self, site: usize, key: &str) -> bool {
-        self.ownership
-            .lifted_specializations()
+        self.program
+            .lifted
             .iter()
             .any(|specialization| {
                 specialization.site == site && self.instance_typekey(&specialization.args) == key
@@ -182,7 +183,7 @@ impl<'a> Emitter<'a> {
     /// The source line of the byte at `offset` in `file`, for a `#line`
     /// directive.
     pub(super) fn source_line(&mut self, file: FileId, offset: usize) -> Line {
-        let sources = self.sources;
+        let sources = self.program.sources;
         let path = self.line_paths.entry(file).or_insert_with(|| sources.path(file).into());
         Line::new(std::rc::Rc::clone(path), sources.location(file, offset).line)
     }
@@ -214,12 +215,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// The mangled symbol of a module-level binding.
-    pub(crate) fn global_symbol(&self, id: &ir::GlobalId) -> CIdent {
+    pub(crate) fn global_symbol(&self, id: &graph::GlobalId) -> CIdent {
         self.user_symbol(&id.module, &id.name)
     }
 
     /// The mangled symbol of a user function.
-    pub(crate) fn function_symbol(&self, id: &ir::FunctionId) -> CIdent {
+    pub(crate) fn function_symbol(&self, id: &decls::FunctionId) -> CIdent {
         self.user_symbol(&id.module, &id.name)
     }
 
@@ -273,14 +274,14 @@ impl<'a> Emitter<'a> {
     }
 
     /// The storage and the signature of a non-generic function.
-    pub(super) fn function_signature(&self, decl: &ir::FunctionDecl) -> (Storage, CDeclarator) {
+    pub(super) fn function_signature(&self, decl: &decls::FunctionDecl) -> (Storage, CDeclarator) {
         let symbol = self.function_symbol(&decl.id);
         let forms = self.declared_plan(&decl.id).map(BodyPlan::parameter_forms);
         self.signature_with_symbol(decl, &BTreeMap::new(), forms, &symbol)
     }
 
     /// The plan of a declared function's prepared body.
-    pub(crate) fn declared_plan(&self, id: &ir::FunctionId) -> Option<&'a BodyPlan> {
+    pub(crate) fn declared_plan(&self, id: &decls::FunctionId) -> Option<&'a BodyPlan> {
         let position = *self.declared_bodies.get(id)?;
         self.plans.get(position)
     }
@@ -299,7 +300,7 @@ impl<'a> Emitter<'a> {
     /// program's form for each written parameter.
     pub(super) fn signature_with_symbol(
         &self,
-        decl: &ir::FunctionDecl,
+        decl: &decls::FunctionDecl,
         subst: &BTreeMap<String, Ty>,
         forms: Option<&[ParameterForm]>,
         symbol: &CIdent,
@@ -325,11 +326,11 @@ impl<'a> Emitter<'a> {
     /// is found by its declaration: its parameter list is the declaration's in
     /// order, and masking never changes the count. A declaration without an
     /// emitted body keeps its written names.
-    pub(super) fn param_c_names(&self, decl: &ir::FunctionDecl) -> Vec<CIdent> {
+    pub(super) fn param_c_names(&self, decl: &decls::FunctionDecl) -> Vec<CIdent> {
         let ir_function = self
             .body_graphs
             .get(&decl.id)
-            .map(|&at| &self.ownership.functions()[at]);
+            .map(|&at| &self.program.functions[at]);
         match ir_function {
             Some(function) => {
                 let names = function.params.iter().map(|param| param.name.as_str());
@@ -374,7 +375,7 @@ impl<'a> Emitter<'a> {
     ///
     /// The front end records every callee of every body, so a name without a
     /// record is a compiler defect and stops the emission.
-    pub(crate) fn callee(&self, name: &str) -> &'a ir::Callee {
+    pub(crate) fn callee(&self, name: &str) -> &'a decls::Callee {
         self.resolutions()
             .and_then(|names| names.callees.get(name))
             .unwrap_or_else(|| self.unresolved_name(name))
@@ -382,14 +383,14 @@ impl<'a> Emitter<'a> {
 
     /// What the dotted value name `name` stands for in the module being
     /// written, when no local shadows its first segment.
-    pub(crate) fn value_name(&self, name: &str) -> &'a ir::ValueName {
+    pub(crate) fn value_name(&self, name: &str) -> &'a decls::ValueName {
         self.resolutions()
             .and_then(|names| names.values.get(name))
             .unwrap_or_else(|| self.unresolved_name(name))
     }
 
     /// What the names of the module being written stand for.
-    fn resolutions(&self) -> Option<&'a ir::Resolutions> {
+    fn resolutions(&self) -> Option<&'a decls::Resolutions> {
         self.declarations.resolutions.get(&self.current_module)
     }
 
@@ -402,12 +403,12 @@ impl<'a> Emitter<'a> {
     }
 
     /// The declared function a called name stands for.
-    pub(crate) fn called_function(&self, name: &str) -> Option<&'a ir::FunctionDecl> {
+    pub(crate) fn called_function(&self, name: &str) -> Option<&'a decls::FunctionDecl> {
         self.declarations.functions.get(self.callee(name).function.as_ref()?)
     }
 
     /// The `ffi` function a called name stands for.
-    pub(crate) fn called_ffi(&self, name: &str) -> Option<&'a ir::FfiDecl> {
+    pub(crate) fn called_ffi(&self, name: &str) -> Option<&'a decls::FfiDecl> {
         self.declarations.ffi_function(self.callee(name).ffi.as_ref()?)
     }
 

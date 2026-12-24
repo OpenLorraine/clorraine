@@ -2,15 +2,15 @@
 
 use std::collections::BTreeMap;
 
-use clc_front::backend::ir::HookPlan;
-use clc_front::backend::profile::Profile;
-use clc_front::backend::types::Ty;
+use clc_ir::plan::HookPlan;
+use clc_ir::profile::Profile;
+use clc_ir::types::Ty;
 
 use super::ctree::ident::CIdent;
 
 /// Applies a substitution to a type.
 pub(super) fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {
-    clc_front::backend::types::substitute(ty, subst)
+    clc_ir::types::substitute(ty, subst)
 }
 
 /// The wrapper a call of `callee` goes through, when the name is one's symbol.

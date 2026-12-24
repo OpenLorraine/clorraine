@@ -4,8 +4,7 @@
 //! The checker and the ownership stage apply these rules to the types of an
 //! expression. No later stage does: the IR carries the types they settled on.
 
-use super::keys::view_element;
-use super::ty::{contains_param, is_integer_scalar, is_null_shaped, Ty, TyKind};
+use super::{contains_param, is_integer_scalar, is_null_shaped, view_element, Ty, TyKind};
 use crate::ops::ScalarType;
 
 /// The integer scalar a type denotes, when it is an integer scalar.

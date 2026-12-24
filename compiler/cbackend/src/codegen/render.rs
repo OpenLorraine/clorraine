@@ -4,8 +4,8 @@
 //! read no emitter state: indexed accesses, operator tokens, and the unsigned
 //! types signed arithmetic runs through.
 
-use clc_front::backend::ast::{BinaryOp, ScalarType};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::ops::{BinaryOp, ScalarType};
+use clc_ir::types::{Ty, TyKind};
 
 use super::ctree::expr::{BinaryToken, CExpr, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName};
@@ -49,11 +49,11 @@ pub(super) fn builtin_cast(name: &'static str, value: CExpr) -> CExpr {
 
 /// The element one indexing step binds.
 ///
-/// The shared rule lives in [`clc_front::backend::types::index_element`], so the emitter's
+/// The shared rule lives in [`clc_ir::types::index_element`], so the emitter's
 /// place and value resolvers, the walk's key derivation, and the audits all
 /// name the same element for a given base.
 pub(super) fn element_type(ty: &Ty) -> Ty {
-    clc_front::backend::types::index_element(ty)
+    clc_ir::types::index_element(ty)
 }
 
 /// The unsigned scalar of the same width as a signed scalar.

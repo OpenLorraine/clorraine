@@ -2,8 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, Place, Statement, Terminator, Value, ValueKind};
-use clc_front::backend::types::Ty;
+use clc_ir::{concrete, graph};
+use clc_ir::graph::{Place, Statement, Terminator, Value, ValueKind};
+use clc_ir::types::Ty;
 
 
 /// The declared locals the emitted C never reads as a value.
@@ -17,14 +18,14 @@ use clc_front::backend::types::Ty;
 /// dropped place at its statement or return: a maybe-owning type that
 /// substitutes to a duplicable one is not released, so the local stays unread.
 pub(in crate::codegen) fn unread_locals(
-    function: &ir::Function,
-    drop_reads: impl Fn(ir::OperandSite, &Place) -> bool,
+    function: &graph::Function,
+    drop_reads: impl Fn(concrete::OperandSite, &Place) -> bool,
     null_shape: impl Fn(&Ty) -> bool,
     null_capable: impl Fn(&Ty) -> bool,
     place_ty: impl Fn(&Place) -> Ty,
 ) -> BTreeSet<String> {
     let mut read: BTreeSet<String> = BTreeSet::new();
-    let site = |block: usize, position: ir::Position| ir::OperandSite { block, position, path: Vec::new() };
+    let site = |block: usize, position: concrete::Position| concrete::OperandSite { block, position, path: Vec::new() };
     for (block_id, block) in function.blocks.iter().enumerate() {
         for (index, instr) in block.statements.iter().enumerate() {
             match &instr.statement {
@@ -62,7 +63,7 @@ pub(in crate::codegen) fn unread_locals(
                 }
                 Statement::Discard { value } => note_value(value, &mut read, &null_shape),
                 Statement::Drop { place, .. } => {
-                    if drop_reads(site(block_id, ir::Position::Statement(index)), place) {
+                    if drop_reads(site(block_id, concrete::Position::Statement(index)), place) {
                         note_place(place, &mut read);
                     }
                 }
@@ -70,7 +71,7 @@ pub(in crate::codegen) fn unread_locals(
                 // that release, exactly as a scope drop reads it.
                 Statement::ReleaseTemp(release) => {
                     let place = release.place();
-                    if drop_reads(site(block_id, ir::Position::Statement(index)), &place) {
+                    if drop_reads(site(block_id, concrete::Position::Statement(index)), &place) {
                         note_place(&place, &mut read);
                     }
                 }
@@ -80,7 +81,7 @@ pub(in crate::codegen) fn unread_locals(
         if let Terminator::Return { releases, .. } = &block.terminator {
             for release in releases {
                 let place = release.place();
-                if drop_reads(site(block_id, ir::Position::Terminator), &place) {
+                if drop_reads(site(block_id, concrete::Position::Terminator), &place) {
                     note_place(&place, &mut read);
                 }
             }
@@ -112,7 +113,7 @@ pub(in crate::codegen) fn unread_locals(
 
 /// Records the local a place names, if any.
 pub(in crate::codegen) fn note_place(place: &Place, read: &mut BTreeSet<String>) {
-    if let ir::PlaceBase::Local(name) = &place.base {
+    if let graph::PlaceBase::Local(name) = &place.base {
         read.insert(name.clone());
     }
 }

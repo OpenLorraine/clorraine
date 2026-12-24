@@ -7,8 +7,8 @@
 //! that may change the destination while it is evaluated takes the save
 //! anew right before its bytes are copied in (#325).
 
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::types::Ty;
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::types::Ty;
 
 use super::ctree::expr::{same_c, same_object, CExpr};
 use super::ctree::stmt::CStmt;

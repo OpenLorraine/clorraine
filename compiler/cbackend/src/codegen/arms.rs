@@ -9,8 +9,9 @@
 //! save anew right before its store, as a whole call stored with a save
 //! does (#324, #325).
 
-use clc_front::backend::ir::{Operation, Value, ValueKind};
-use clc_front::backend::types::Ty;
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::plan::Operation;
+use clc_ir::types::Ty;
 
 use super::ctree::expr::{names_object, same_c, BinaryToken, CExpr};
 use super::function::ArrayTarget;

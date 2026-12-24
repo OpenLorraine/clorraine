@@ -1,16 +1,16 @@
 //! Implementation tests of emitter internals that need the front-end
 //! pipeline or hand-built IR.
 //!
-//! The C backend reads the front end only through its facade, so these tests
-//! live in the crate that joins both and reach the emitter through
+//! The C backend does not depend on the front end, so these tests live in the
+//! crate that joins both and reach the emitter through
 //! `clc::codegen::test_support`.
 
 use std::collections::HashMap;
 
 use clc::analysis::{analyze, Mode, SourceFile};
 use clc::ast::{self, ScalarType};
-use clc::backend::{Lowered, Reports};
 use clc::ir::actions::ActionPlan;
+use clc::ir::decls::Program;
 use clc::codegen::test_support;
 use clc::diag::Diagnostics;
 use clc::profile::Profile;
@@ -21,9 +21,9 @@ fn with_program<R: Send + 'static>(
     profile: Profile,
     path: &str,
     text: String,
-    check: impl FnOnce(Lowered<'_>, Reports<'_>) -> R + Send + 'static,
+    check: impl FnOnce(Program<'_>, &mut Diagnostics) -> R + Send + 'static,
 ) -> R {
-    with_plan(profile, path, text, false, move |program, _, reports| check(program, reports))
+    with_plan(profile, path, text, false, move |program, _, diagnostics| check(program, diagnostics))
 }
 
 /// Like [`with_program`], with the program's ordinary or forced plan.
@@ -32,7 +32,7 @@ fn with_plan<R: Send + 'static>(
     path: &str,
     text: String,
     forced: bool,
-    check: impl FnOnce(Lowered<'_>, &ActionPlan, Reports<'_>) -> R + Send + 'static,
+    check: impl FnOnce(Program<'_>, &ActionPlan, &mut Diagnostics) -> R + Send + 'static,
 ) -> R {
     let path = path.to_owned();
     clc::stack::run_on_compiler_stack(move || {
@@ -45,7 +45,7 @@ fn with_plan<R: Send + 'static>(
             .unwrap_or_else(|error| panic!("{path}: planning failed: {error:?}"));
         let mut diagnostics = Diagnostics::new(false, None);
         let declarations = clc::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
-        check(Lowered::new(ownership, &declarations, &analysis.sources), &plan, Reports::new(&mut diagnostics))
+        check(clc::ir::declarations::program(ownership, &declarations, &program, &plan, &analysis.sources), &plan, &mut diagnostics)
     })
 }
 
@@ -60,12 +60,12 @@ fn the_expression_form_is_absent_in_both_modes_where_the_inline_form_has_none() 
                   struct P { a: S0; h: H; }\n\
                   func main(): i32 { return 0; }\n";
     for forced in [false, true] {
-        let texts = with_plan(Profile::Host, "main.clo", source.to_owned(), forced, move |program, plan, reports| {
+        let texts = with_plan(Profile::Host, "main.clo", source.to_owned(), forced, move |program, plan, diagnostics| {
             // The test finds each type's recipe in the plan's own list; the
             // backend reads recipes only by the ids the plan names.
             let recipes = ["Node", "H", "P", "S0"]
                 .map(|name| plan.recipe_ids().find(|(_, recipe)| recipe.ty == Ty::struct_(name)).map(|(id, _)| id));
-            test_support::drop_expr_texts(program, plan.for_backend(), Profile::Host, reports, "x", &recipes)
+            test_support::drop_expr_texts(program, Profile::Host, diagnostics, "x", &recipes)
         });
         for (name, text) in ["Node", "H", "P"].iter().zip(&texts) {
             assert_eq!(*text, None, "{name}, forced {forced}");
@@ -81,8 +81,8 @@ fn a_struct_that_reaches_itself_through_a_growable_array_always_has_a_helper() {
     let source = "module m;\nimport { Array } from std.mem;\n\
                   struct Node { kids: Array<Node>; v: i32; }\n\
                   func main(): i32 { return 0; }\n";
-    let (structs, arrays) = with_plan(Profile::Host, "main.clo", source.to_owned(), false, |program, plan, reports| {
-        test_support::planned_drop_helpers(program, plan.for_backend(), Profile::Host, reports)
+    let (structs, arrays) = with_plan(Profile::Host, "main.clo", source.to_owned(), false, |program, _, diagnostics| {
+        test_support::planned_drop_helpers(program, Profile::Host, diagnostics)
     });
     assert_eq!(structs, ["Node"]);
     assert!(arrays.is_empty());
@@ -99,8 +99,8 @@ fn every_struct_of_the_emission_set_follows_the_structs_it_holds() {
     for (name, file) in list.lines().filter_map(|line| line.split_once(' ')) {
         let profile = Profile::parse(name).unwrap_or_else(|| panic!("unknown profile {name}"));
         let text = std::fs::read_to_string(root.join(file)).unwrap_or_else(|err| panic!("{file}: {err}"));
-        let order = with_program(profile, file, text, move |program, reports| {
-            test_support::ordered_struct_units(program, profile, reports)
+        let order = with_program(profile, file, text, move |program, diagnostics| {
+            test_support::ordered_struct_units(program, profile, diagnostics)
         });
         // In the order the unit emits them, every struct comes after each
         // other struct it depends on.
@@ -132,7 +132,7 @@ fn view_and_handle_types_use_their_emitted_names() {
 #[test]
 fn a_type_parameter_uses_the_p_prefixed_spelling() {
     let param = Ty { kind: TyKind::Param("T".to_owned()), nullable: false };
-    assert_eq!(clc::backend::types::type_key(&param), "p1_T");
+    assert_eq!(clc::types::type_key(&param), "p1_T");
     assert_eq!(test_support::c_type(&param), "Clp1_T");
 }
 
@@ -149,7 +149,7 @@ fn arrays_and_pointers_get_a_declarator_suffix() {
 
 #[test]
 fn instantiated_struct_keys_compose_over_nested_arguments() {
-    let type_key = clc::backend::types::type_key;
+    let type_key = clc::types::type_key;
     let pair_i32 = Ty::struct_with("Pair", vec![Ty::i32_ty()]);
     assert_eq!(type_key(&pair_i32), "Pair__i32");
     assert_eq!(test_support::c_type(&pair_i32), "ClPair__i32");
@@ -164,7 +164,7 @@ fn instantiated_struct_keys_compose_over_nested_arguments() {
 
 #[test]
 fn slice_keys_share_the_row_element() {
-    let type_key = clc::backend::types::type_key;
+    let type_key = clc::types::type_key;
     let flat = Ty::array(Ty::i32_ty(), vec![None, Some(3)]);
     let nested = Ty::array(Ty::array(Ty::i32_ty(), vec![Some(3)]), vec![None]);
     assert_eq!(type_key(&flat), "slice_arr3_i32");

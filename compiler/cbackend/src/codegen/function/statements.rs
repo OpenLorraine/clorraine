@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, Operation, Target, Statement, Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::graph;
+use clc_ir::graph::{Statement, Value, ValueKind};
+use clc_ir::plan::{Operation, Target};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::stmt::CStmt;
 use super::super::ctree::expr::{same_object, BinaryToken, CExpr};
@@ -15,7 +17,7 @@ impl<'a> Emitter<'a> {
     // -- statements -----------------------------------------------------------
 
     /// Emits one IR statement that has a run-time effect.
-    pub(in crate::codegen) fn emit_statement(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
+    pub(in crate::codegen) fn emit_statement(&mut self, span: clc_ir::span::Span, statement: &Statement) {
         let site = self.sites.statement(statement).cloned();
         let outer = std::mem::replace(&mut self.stmt_site, site);
         let ops = self.statement_plan();
@@ -29,13 +31,13 @@ impl<'a> Emitter<'a> {
 
     /// The recipe of the planned release of the statement-local destination
     /// of the discard being written, when the plan releases it.
-    pub(in crate::codegen) fn discard_release_recipe(&self) -> Option<clc_front::backend::ir::RecipeId> {
+    pub(in crate::codegen) fn discard_release_recipe(&self) -> Option<clc_ir::plan::RecipeId> {
         self.statement_plan()
-            .and_then(|ops| super::super::plan::released_recipe(ops, |target| matches!(target, clc_front::backend::ir::Target::Pointee(_))))
+            .and_then(|ops| super::super::plan::released_recipe(ops, |target| matches!(target, clc_ir::plan::Target::Pointee(_))))
     }
 
     /// Emits one IR statement whose site is already the current one.
-    pub(in crate::codegen) fn emit_other_statement_at(&mut self, span: clc_front::backend::span::Span, statement: &Statement) {
+    pub(in crate::codegen) fn emit_other_statement_at(&mut self, span: clc_ir::span::Span, statement: &Statement) {
         match statement {
             Statement::Adopt { target, value } => {
                 self.emit_statement_line(span);
@@ -109,7 +111,7 @@ impl<'a> Emitter<'a> {
                         let runtime_indexed = target.projections.iter().any(|projection| {
                             matches!(
                                 projection,
-                                ir::Projection::ElementTemp(_) | ir::Projection::Element(None)
+                                graph::Projection::ElementTemp(_) | graph::Projection::Element(None)
                             )
                         });
                         let local_taken: BTreeSet<String> =
@@ -190,9 +192,9 @@ impl<'a> Emitter<'a> {
                 let recorded_target = &target.ty;
                 let resolved_target = self.resolved_place_ty(target);
                 let recorded_known = !recorded_target.is_unknown()
-                    && !clc_front::backend::types::contains_param(recorded_target);
+                    && !clc_ir::types::contains_param(recorded_target);
                 if !recorded_known
-                    && clc_front::backend::types::is_view_like(&resolved_target)
+                    && clc_ir::types::is_view_like(&resolved_target)
                     && !resolved_target.is_fixed_array()
                 {
                     let target_c = self.place(target);
@@ -222,7 +224,7 @@ impl<'a> Emitter<'a> {
                 let owned = self.planned_only(self.statement_plan().map(super::super::plan::clears));
                 let runtime_source = owned
                     && source.projections.iter().any(|projection| {
-                        matches!(projection, ir::Projection::ElementTemp(_))
+                        matches!(projection, graph::Projection::ElementTemp(_))
                     });
                 // An identical owning source and target is a self-copy: the
                 // move would release the value and then zero the place that
@@ -311,7 +313,7 @@ impl<'a> Emitter<'a> {
                 // through its hidden out-parameter, and a conditional per
                 // arm, because a `?:` cannot pass the hidden out-parameter a
                 // fixed-array call arm needs.
-                if self.discard_form() == Some(clc_front::backend::ir::DiscardForm::FixedArrayDestination) {
+                if self.discard_form() == Some(clc_ir::plan::DiscardForm::FixedArrayDestination) {
                     // A plain fixed-array call returns through a hidden
                     // trailing destination, so a discarded call needs a
                     // statement-local destination too. The `(void)` read keeps

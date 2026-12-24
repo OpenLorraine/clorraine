@@ -1678,7 +1678,7 @@ fn plan_paths(tag: &str) -> Planned {
 
 /// The instance key of a single-argument instance.
 fn key_of(ty: &Ty) -> String {
-    clc::backend::types::type_key(ty)
+    clc::types::type_key(ty)
 }
 
 /// A taken parameter replaced from another taken parameter releases the old

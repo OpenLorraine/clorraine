@@ -1,6 +1,7 @@
 //! Function-body dispatch, the entry stub and lifted emissions.
 
-use clc_front::backend::ir::{self, ConcreteBody, Origin};
+use clc_ir::{decls, graph};
+use clc_ir::concrete::{ConcreteBody, Origin};
 
 use super::super::ctree::expr::CExpr;
 use super::super::ctree::ident::{CIdent, CTypeName, Helper};
@@ -25,10 +26,10 @@ impl<'a> Emitter<'a> {
     }
 
     /// The declaration a prepared body comes from; none for a lifted lambda.
-    pub(in crate::codegen) fn origin_function(&self, origin: &Origin) -> Option<&'a ir::FunctionDecl> {
+    pub(in crate::codegen) fn origin_function(&self, origin: &Origin) -> Option<&'a decls::FunctionDecl> {
         match origin {
             Origin::Declared { module, name } | Origin::Instance { module, name, .. } => {
-                let id = ir::FunctionId { module: module.clone(), name: name.clone() };
+                let id = decls::FunctionId { module: module.clone(), name: name.clone() };
                 self.declarations.functions.get(&id)
             }
             Origin::Lifted { .. } => None,
@@ -110,7 +111,7 @@ impl<'a> Emitter<'a> {
                     .closure(*site)
                     .is_some_and(|closure| !closure.captures.is_empty());
                 Some(LiftedEmission {
-                    function: &self.ownership.functions()[body.function()],
+                    function: &self.program.functions[body.function()],
                     body,
                     site: *site,
                     capturing,
@@ -124,7 +125,7 @@ impl<'a> Emitter<'a> {
 /// site and whether it captures.
 pub(in crate::codegen) struct LiftedEmission<'a> {
     /// The lifted function to write.
-    pub(in crate::codegen) function: &'a ir::Function,
+    pub(in crate::codegen) function: &'a graph::Function,
     /// The prepared body: the enclosing instance's key and substitution for
     /// a specialization (none for a shared emission) and the concrete types.
     pub(in crate::codegen) body: &'a ConcreteBody,

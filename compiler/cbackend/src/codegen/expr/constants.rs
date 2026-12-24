@@ -1,8 +1,8 @@
 //! Constant evaluation for fills, placeholders, and literal zero values.
 
-use clc_front::backend::ast::BinaryOp;
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::ops::BinaryOp;
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::types::scalar_of;
 
@@ -20,9 +20,9 @@ pub(in crate::codegen) fn guard_constant_shape(value: &Value) -> bool {
         ValueKind::Unary { op, operand } => {
             matches!(
                 op,
-                clc_front::backend::ast::UnaryOp::Neg
-                    | clc_front::backend::ast::UnaryOp::BitNot
-                    | clc_front::backend::ast::UnaryOp::Not
+                clc_ir::ops::UnaryOp::Neg
+                    | clc_ir::ops::UnaryOp::BitNot
+                    | clc_ir::ops::UnaryOp::Not
             ) && guard_constant_shape(operand)
         }
         ValueKind::Binary { left, right, .. } => {
@@ -61,7 +61,7 @@ pub(in crate::codegen) fn constant_fill_integer(value: &Value) -> Option<i128> {
             ValueKind::Int(_) | ValueKind::Char(_) | ValueKind::Bool(_) => true,
             ValueKind::Cast { value, .. } => fill_constant_shape(value),
             ValueKind::Unary { op, operand } => {
-                matches!(op, clc_front::backend::ast::UnaryOp::Neg | clc_front::backend::ast::UnaryOp::BitNot)
+                matches!(op, clc_ir::ops::UnaryOp::Neg | clc_ir::ops::UnaryOp::BitNot)
                     && fill_constant_shape(operand)
             }
             _ => false,
@@ -89,7 +89,7 @@ pub(in crate::codegen) fn constant_zero_value(value: &Value) -> bool {
         ValueKind::Cast { value: inner, .. } => {
             if matches!(
                 inner.ty.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
             ) {
                 if let Some(zero) = float_cast_zero(value, inner) {
                     return zero;
@@ -109,7 +109,7 @@ pub(in crate::codegen) fn contains_dead_float_cast(value: &Value) -> bool {
         ValueKind::Cast { value: inner, .. } => {
             if matches!(
                 inner.ty.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
             ) {
                 if let Some(number) = float_constant(inner) {
                     if float_cast_is_out_of_range(&value.ty, number) {
@@ -170,14 +170,14 @@ pub(in crate::codegen) fn float_cast_is_out_of_range(ty: &Ty, number: f64) -> bo
     let TyKind::Scalar(scalar) = ty.kind else {
         return false;
     };
-    if !clc_front::backend::types::is_integer_scalar(scalar) {
+    if !clc_ir::types::is_integer_scalar(scalar) {
         return false;
     }
     if !number.is_finite() {
         return true;
     }
-    let bits = clc_front::backend::types::scalar_bits(scalar);
-    let (low, high) = if clc_front::backend::types::is_signed_scalar(scalar) {
+    let bits = clc_ir::types::scalar_bits(scalar);
+    let (low, high) = if clc_ir::types::is_signed_scalar(scalar) {
         (
             -(1i128 << (bits - 1)) as f64,
             ((1i128 << (bits - 1)) - 1) as f64,
@@ -194,18 +194,18 @@ pub(in crate::codegen) fn float_cast_is_out_of_range(ty: &Ty, number: f64) -> bo
 /// float check runs first, so the E11210 placeholder is dead and the reported
 /// fault stays E11212.
 pub(in crate::codegen) fn float_cast_zero(value: &Value, inner: &Value) -> Option<bool> {
-    let clc_front::backend::types::TyKind::Scalar(scalar) = value.ty.kind else {
+    let clc_ir::types::TyKind::Scalar(scalar) = value.ty.kind else {
         return None;
     };
-    if !clc_front::backend::types::is_integer_scalar(scalar) {
+    if !clc_ir::types::is_integer_scalar(scalar) {
         return None;
     }
     let number = float_constant(inner)?;
     if !number.is_finite() {
         return Some(true);
     }
-    let bits = clc_front::backend::types::scalar_bits(scalar);
-    let (low, high) = if clc_front::backend::types::is_signed_scalar(scalar) {
+    let bits = clc_ir::types::scalar_bits(scalar);
+    let (low, high) = if clc_ir::types::is_signed_scalar(scalar) {
         (
             -(1i128 << (bits - 1)) as f64,
             ((1i128 << (bits - 1)) - 1) as f64,
@@ -246,7 +246,7 @@ pub(in crate::codegen) fn float_constant(value: &Value) -> Option<f64> {
         }
     }
     if let TyKind::Scalar(scalar) = value.ty.kind {
-        if !clc_front::backend::types::is_float_scalar(scalar) {
+        if !clc_ir::types::is_float_scalar(scalar) {
             return Some(constant_integer(value)? as f64);
         }
     }
@@ -254,19 +254,19 @@ pub(in crate::codegen) fn float_constant(value: &Value) -> Option<f64> {
         ValueKind::Float(number) => Some(*number),
         ValueKind::Int(number) => Some(*number as f64),
         ValueKind::Unary {
-            op: clc_front::backend::ast::UnaryOp::Neg,
+            op: clc_ir::ops::UnaryOp::Neg,
             operand,
         } => Some(-float_constant(operand)?),
         ValueKind::Cast { value: inner, .. } => {
             if let TyKind::Scalar(scalar) = &value.ty.kind {
-                if clc_front::backend::types::is_integer_scalar(*scalar) {
+                if clc_ir::types::is_integer_scalar(*scalar) {
                     return Some(constant_integer(value)? as f64);
                 }
             }
             let number = float_constant(inner)?;
             match &value.ty.kind {
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32) => Some(number as f32 as f64),
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F64) => Some(number),
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32) => Some(number as f32 as f64),
+                TyKind::Scalar(clc_ir::ops::ScalarType::F64) => Some(number),
                 _ => None,
             }
         }
@@ -281,8 +281,8 @@ pub(in crate::codegen) fn float_constant(value: &Value) -> Option<f64> {
                 _ => return None,
             };
             match &value.ty.kind {
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32) => Some(result as f32 as f64),
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F64) => Some(result),
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32) => Some(result as f32 as f64),
+                TyKind::Scalar(clc_ir::ops::ScalarType::F64) => Some(result),
                 _ => Some(result),
             }
         }
@@ -300,7 +300,7 @@ pub(in crate::codegen) fn float_constant(value: &Value) -> Option<f64> {
 pub(in crate::codegen) fn constant_integer(value: &Value) -> Option<i128> {
     if matches!(
         value.ty.kind,
-        TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+        TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
     ) {
         return None;
     }
@@ -318,9 +318,9 @@ pub(in crate::codegen) fn constant_integer(value: &Value) -> Option<i128> {
         ValueKind::Unary { op, operand } => {
             let number = constant_integer(operand)?;
             let result = match op {
-                clc_front::backend::ast::UnaryOp::Neg => number.checked_neg()?,
-                clc_front::backend::ast::UnaryOp::BitNot => !number,
-                clc_front::backend::ast::UnaryOp::Not => i128::from(number == 0),
+                clc_ir::ops::UnaryOp::Neg => number.checked_neg()?,
+                clc_ir::ops::UnaryOp::BitNot => !number,
+                clc_ir::ops::UnaryOp::Not => i128::from(number == 0),
                 _ => return None,
             };
             // The unary result is evaluated at its own C type: `-u8(1)` is
@@ -336,32 +336,32 @@ pub(in crate::codegen) fn constant_integer(value: &Value) -> Option<i128> {
         }
         ValueKind::Cast { value: inner, .. } => {
             let target = &value.ty;
-            let clc_front::backend::types::TyKind::Scalar(scalar) = target.kind else {
+            let clc_ir::types::TyKind::Scalar(scalar) = target.kind else {
                 return None;
             };
-            if matches!(scalar, clc_front::backend::ast::ScalarType::Bool) {
+            if matches!(scalar, clc_ir::ops::ScalarType::Bool) {
                 if matches!(
                     inner.ty.kind,
-                    TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+                    TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
                 ) {
                     return Some(i128::from(float_constant(inner)? != 0.0));
                 }
                 return Some(i128::from(constant_integer(inner)? != 0));
             }
-            if !clc_front::backend::types::is_integer_scalar(scalar) {
+            if !clc_ir::types::is_integer_scalar(scalar) {
                 return None;
             }
             if matches!(
                 inner.ty.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
             ) {
                 // A float-to-integer cast truncates at the destination type.
                 let number = float_constant(inner)?;
                 if !number.is_finite() {
                     return None;
                 }
-                let bits = clc_front::backend::types::scalar_bits(scalar);
-                let (low, high) = if clc_front::backend::types::is_signed_scalar(scalar) {
+                let bits = clc_ir::types::scalar_bits(scalar);
+                let (low, high) = if clc_ir::types::is_signed_scalar(scalar) {
                     (
                         -(1i128 << (bits - 1)) as f64,
                         ((1i128 << (bits - 1)) - 1) as f64,
@@ -414,11 +414,11 @@ pub(in crate::codegen) fn constant_integer(value: &Value) -> Option<i128> {
         ValueKind::Binary { op, left, right } => {
             let left_float = matches!(
                 left.ty.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
             );
             let right_float = matches!(
                 right.ty.kind,
-                TyKind::Scalar(clc_front::backend::ast::ScalarType::F32 | clc_front::backend::ast::ScalarType::F64)
+                TyKind::Scalar(clc_ir::ops::ScalarType::F32 | clc_ir::ops::ScalarType::F64)
             );
             if (left_float || right_float)
                 && matches!(
@@ -467,14 +467,14 @@ pub(in crate::codegen) fn constant_integer(value: &Value) -> Option<i128> {
                 BinaryOp::BitXor => left_value ^ right_value,
                 BinaryOp::Shl => {
                     let bits = scalar_of(&left.ty)
-                        .map(clc_front::backend::types::scalar_bits)
+                        .map(clc_ir::types::scalar_bits)
                         .unwrap_or(32);
                     let shift = (right_value as u32) & (bits - 1);
                     left_value.wrapping_shl(shift)
                 }
                 BinaryOp::Shr => {
                     let bits = scalar_of(&left.ty)
-                        .map(clc_front::backend::types::scalar_bits)
+                        .map(clc_ir::types::scalar_bits)
                         .unwrap_or(32);
                     let shift = (right_value as u32) & (bits - 1);
                     left_value.wrapping_shr(shift)
@@ -499,13 +499,13 @@ pub(in crate::codegen) fn cast_integer(number: i128, ty: &Ty) -> i128 {
     let TyKind::Scalar(scalar) = &ty.kind else {
         return number;
     };
-    let bits = clc_front::backend::types::scalar_bits(*scalar);
+    let bits = clc_ir::types::scalar_bits(*scalar);
     if bits == 0 || bits >= 128 {
         return number;
     }
     let mask = (1i128 << bits) - 1;
     let mut wrapped = number & mask;
-    if clc_front::backend::types::is_signed_scalar(*scalar) && (wrapped & (1i128 << (bits - 1))) != 0 {
+    if clc_ir::types::is_signed_scalar(*scalar) && (wrapped & (1i128 << (bits - 1))) != 0 {
         wrapped -= 1i128 << bits;
     }
     wrapped

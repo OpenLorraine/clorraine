@@ -1,8 +1,8 @@
 //! Zero-fill shape predicates shared by array fills.
 
 
-use clc_front::backend::ir::{Value, ValueKind};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::graph::{Value, ValueKind};
+use clc_ir::types::{Ty, TyKind};
 
 use super::FILL_LOOP_THRESHOLD;
 
@@ -40,15 +40,15 @@ pub(super) fn zero_fill_element(element: &Ty) -> bool {
     matches!(
         element.kind,
         TyKind::Scalar(
-            clc_front::backend::ast::ScalarType::I8
-                | clc_front::backend::ast::ScalarType::I16
-                | clc_front::backend::ast::ScalarType::I32
-                | clc_front::backend::ast::ScalarType::U8
-                | clc_front::backend::ast::ScalarType::U16
-                | clc_front::backend::ast::ScalarType::U32
-                | clc_front::backend::ast::ScalarType::Usize
-                | clc_front::backend::ast::ScalarType::Isize
-                | clc_front::backend::ast::ScalarType::Bool
+            clc_ir::ops::ScalarType::I8
+                | clc_ir::ops::ScalarType::I16
+                | clc_ir::ops::ScalarType::I32
+                | clc_ir::ops::ScalarType::U8
+                | clc_ir::ops::ScalarType::U16
+                | clc_ir::ops::ScalarType::U32
+                | clc_ir::ops::ScalarType::Usize
+                | clc_ir::ops::ScalarType::Isize
+                | clc_ir::ops::ScalarType::Bool
         )
     )
 }
@@ -94,8 +94,8 @@ pub(super) fn nested_zero_fill(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clc_front::backend::ast::{ScalarType, UnaryOp};
-    use clc_front::backend::ir::Value;
+    use clc_ir::ops::{ScalarType, UnaryOp};
+    use clc_ir::graph::Value;
 
     /// An `i32` literal value.
     fn int(value: i128) -> Value {

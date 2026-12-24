@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use clc_front::backend::ir::{self, BodyPlan, ConcreteBody, ParameterForm};
-use clc_front::backend::types::{Ty, TyKind};
+use clc_ir::{concrete, decls, graph};
+use clc_ir::concrete::ConcreteBody;
+use clc_ir::plan::{BodyPlan, ParameterForm};
+use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::expr::{CExpr, PrefixToken};
 use super::super::ctree::ident::CIdent;
@@ -23,8 +25,8 @@ impl<'a> Emitter<'a> {
     /// The body carries the lowered graph, the instance's substitution and
     /// symbol key (none for a non-generic function) and the concrete types of
     /// its parameters, return, locals and temporaries.
-    pub(in crate::codegen) fn emit_function(&mut self, decl: &'a ir::FunctionDecl, body: &'a ConcreteBody, plan: &'a BodyPlan) {
-        let function = &self.ownership.functions()[body.function()];
+    pub(in crate::codegen) fn emit_function(&mut self, decl: &'a decls::FunctionDecl, body: &'a ConcreteBody, plan: &'a BodyPlan) {
+        let function = &self.program.functions[body.function()];
         let has_cleanup = self.open_prepared_body(function, body, plan, &decl.id.module);
         for (param, form) in function.params.iter().zip(plan.parameter_forms()) {
             if *form == ParameterForm::ByPointer {
@@ -58,7 +60,7 @@ impl<'a> Emitter<'a> {
     /// return types are the instance's concrete types and its C name carries
     /// the instance key.
     pub(in crate::codegen) fn emit_lifted_function(&mut self, body: &'a ConcreteBody, plan: &'a BodyPlan) {
-        let function = &self.ownership.functions()[body.function()];
+        let function = &self.program.functions[body.function()];
         let Some(site) = function.lambda_site else {
             return;
         };
@@ -93,7 +95,7 @@ impl<'a> Emitter<'a> {
     /// The shared emission has neither a substitution nor an instance key; a
     /// specialized one installs both, so every type and closure name resolves
     /// to the instance.
-    fn open_prepared_body(&mut self, function: &'a ir::Function, body: &'a ConcreteBody, plan: &'a BodyPlan, module: &str) -> bool {
+    fn open_prepared_body(&mut self, function: &'a graph::Function, body: &'a ConcreteBody, plan: &'a BodyPlan, module: &str) -> bool {
         self.open_body(function);
         self.subst = body.substitution().clone();
         self.instance_key = body.key().map(str::to_owned);
@@ -127,7 +129,7 @@ impl<'a> Emitter<'a> {
 
     /// Opens the body of `function`: forgets what belonged to the body written
     /// before and reserves the names the emitter generates.
-    pub(in crate::codegen) fn open_body(&mut self, function: &'a ir::Function) {
+    pub(in crate::codegen) fn open_body(&mut self, function: &'a graph::Function) {
         self.used_names.clear();
         self.seed_generated_names(function.temps.len());
         self.local_names.clear();
@@ -152,7 +154,7 @@ impl<'a> Emitter<'a> {
         self.copy_region = None;
         self.loop_entry.clear();
         self.function = Some(function);
-        self.sites = ir::SiteIndex::of(function);
+        self.sites = concrete::SiteIndex::of(function);
     }
 
     /// True when a scope of the open body owns a cleanup.
@@ -168,7 +170,7 @@ impl<'a> Emitter<'a> {
     /// escaped. A name listed twice (a speculative pass can record one binding
     /// again) is named once. The parameters are named before this runs, so a
     /// local never takes a parameter's spelling.
-    pub(in crate::codegen) fn name_locals(&mut self, function: &ir::Function) {
+    pub(in crate::codegen) fn name_locals(&mut self, function: &graph::Function) {
         let mut declared: BTreeSet<String> = BTreeSet::new();
         for local in &function.locals {
             if !declared.insert(local.name.clone()) {
@@ -201,7 +203,7 @@ impl<'a> Emitter<'a> {
         capturing: bool,
         symbol: &CIdent,
     ) -> CDeclarator {
-        let function = &self.ownership.functions()[body.function()];
+        let function = &self.program.functions[body.function()];
         let param_names = self.unique_param_names(
             function.temps.len(),
             function.params.iter().map(|param| param.name.as_str()),
@@ -222,7 +224,7 @@ impl<'a> Emitter<'a> {
     /// created it for a value the instance resolves. The prepared body then
     /// names the temporary's own type, resolved from the value that fills it,
     /// so every use agrees with the instance's shape.
-    pub(in crate::codegen) fn temp_type(&self, id: ir::TempId, recorded: &Ty) -> Ty {
+    pub(in crate::codegen) fn temp_type(&self, id: graph::TempId, recorded: &Ty) -> Ty {
         let substituted = self.substitute(recorded);
         if !substituted.is_unknown() {
             return substituted;
@@ -234,13 +236,13 @@ impl<'a> Emitter<'a> {
     }
 
     /// Writes the hoisted local declarations, the temporaries, and the result.
-    pub(in crate::codegen) fn emit_local_declarations(&mut self, function: &'a ir::Function, body: &'a ConcreteBody) {
+    pub(in crate::codegen) fn emit_local_declarations(&mut self, function: &'a graph::Function, body: &'a ConcreteBody) {
         let unread = unread_locals(
             function,
             |site, place| {
                 self.planned_only(self.planned(&site).map(|ops| super::super::plan::releases(ops, |target| releases_place(target, place))))
             },
-            |ty| clc_front::backend::types::is_null_shaped(&self.substitute(ty)),
+            |ty| clc_ir::types::is_null_shaped(&self.substitute(ty)),
             |ty| self.carries_null_value(ty),
             |place| self.resolved_place_ty(place),
         );
@@ -316,7 +318,7 @@ impl<'a> Emitter<'a> {
     /// Reports W10004 when the summed frame of the function is too large.
     ///
     /// The prepared body sums its parameters, locals and temporaries.
-    pub(in crate::codegen) fn check_stack_frame(&mut self, function: &'a ir::Function, body: &ConcreteBody, span: clc_front::backend::span::Span) {
+    pub(in crate::codegen) fn check_stack_frame(&mut self, function: &'a graph::Function, body: &ConcreteBody, span: clc_ir::span::Span) {
         let limit = self.profile.stack_frame_limit();
         let total = body.frame_bytes();
         if total > limit {

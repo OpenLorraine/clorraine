@@ -5,7 +5,7 @@
 use super::seeds::{caught, clean, ops, sites};
 use super::tests::seeded;
 use super::Invariant;
-use crate::ir::actions::{Operation, RecipeId, Target};
+use crate::ir::actions::{Operation, Target};
 use crate::ir::concrete::OperandSite;
 use crate::ir::{Place, PlaceBase, Statement, ValueKind};
 use crate::types::Ty;
@@ -85,7 +85,7 @@ fn an_adopted_literal_whose_moved_field_source_is_released_is_reported() {
         let planned = ops(fixture, plan, "t::three", &site);
         let at = planned.iter().position(|op| matches!(op, Operation::Clear { target: Target::Temp(_) })).expect("the emptying");
         let Operation::Clear { target } = planned[at].clone() else { unreachable!() };
-        planned[at] = Operation::Release { target, recipe: RecipeId::new(recipe as u32) };
+        planned[at] = Operation::Release { target, recipe: clc_ir::build::recipe_id(recipe as u32) };
     });
     assert_eq!(caught(result, "t::three"), Invariant::MissingSourceEmptying);
 }
@@ -128,7 +128,7 @@ fn an_adopted_temporary_released_before_its_consumer_stores_it_is_reported() {
                 _ => None,
             })
             .expect("the adopted temporary");
-        ops(fixture, plan, "t::f", &site).push(Operation::Release { target: temp, recipe: RecipeId::new(recipe as u32) });
+        ops(fixture, plan, "t::f", &site).push(Operation::Release { target: temp, recipe: clc_ir::build::recipe_id(recipe as u32) });
     });
     assert_eq!(caught(result, "t::f"), Invariant::DoubleRelease);
 }

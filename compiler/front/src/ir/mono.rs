@@ -8,78 +8,8 @@
 use std::collections::HashSet;
 
 use crate::span::Span;
-use crate::types::{PlacePathStep, Ty, TyKind};
-
-/// One concrete instantiation of a generic function.
-///
-/// A generic body is checked once; every call that instantiates it produces an
-/// instance, and codegen emits one copy per distinct instance.
-///
-/// The type arguments are checked types rather than rendered spellings so
-/// codegen can substitute them into the body's parameter and local types. A
-/// function-typed argument such as `func(i32): i32` is a signature that a
-/// string spelling alone cannot rebuild.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Instance {
-    /// The generic function's name.
-    pub function: String,
-    /// The concrete type arguments, in declaration order.
-    pub args: Vec<Ty>,
-}
-
-impl Instance {
-    /// The key that identifies this instance uniquely.
-    ///
-    /// Two calls with the same function and the same type arguments share one
-    /// emitted copy, so the key is the deduplication identity codegen uses.
-    pub fn dedupe_key(&self) -> String {
-        let rendered: Vec<String> = self.args.iter().map(dedupe_arg).collect();
-        format!("{}<{}>", self.function, rendered.join(", "))
-    }
-}
-
-/// Renders a type argument so a closure site is part of the key.
-///
-/// A closure type's rendered signature alone does not identify its site, so two
-/// lambdas with the same signature would share a key. The site id is included
-/// here so distinct closures stay distinct, and a closure specialized for an
-/// enclosing instance carries that instance's key too, so two enclosing
-/// specializations of one site stay distinct as well.
-fn dedupe_arg(ty: &Ty) -> String {
-    match &ty.kind {
-        TyKind::Closure(closure) => crate::types::closure_key(closure),
-        _ => ty.display(),
-    }
-}
-
-/// One concrete instantiation of a generic struct.
-///
-/// A generic struct's fields are laid out per distinct argument list, so each
-/// instantiation has its own emitted C struct. The instance records the struct
-/// name and its concrete type arguments so codegen can emit and deduplicate it.
-///
-/// The arguments are kept as checked types rather than rendered spellings
-/// because the emitter substitutes them into the declaration's field types; a
-/// nested argument such as `Pair<i32>` is a structured type that a string
-/// spelling alone cannot reproduce.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct StructInstance {
-    /// The struct's name as declared.
-    pub name: String,
-    /// The concrete type arguments, in declaration order.
-    pub args: Vec<Ty>,
-}
-
-impl StructInstance {
-    /// The key that identifies this instance uniquely.
-    ///
-    /// Two uses with the same struct and the same type arguments share one
-    /// emitted type, so the key is the deduplication identity codegen uses.
-    pub fn dedupe_key(&self) -> String {
-        let rendered: Vec<String> = self.args.iter().map(Ty::display).collect();
-        format!("{}<{}>", self.name, rendered.join(", "))
-    }
-}
+use crate::types::{PlacePathStep, Ty};
+use clc_ir::decls::{Instance, LiftedSpecialization, StructInstance};
 
 /// A copy a generic body must perform at each instantiation.
 ///
@@ -640,20 +570,6 @@ pub struct OpaqueFrame {
     pub subject: String,
     /// The source range where the binding's scope closes.
     pub scope_end: Span,
-}
-
-/// One emitted specialization of a lifted lambda.
-///
-/// A lifted function inside a generic declaration is emitted once per enclosing
-/// instance. The site names the lifted function and the type arguments are the
-/// enclosing instance's arguments, so the emitter can install the same
-/// substitution it installs for the declared instance.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LiftedSpecialization {
-    /// The lambda site the lifted function was created from.
-    pub site: usize,
-    /// The enclosing instance's concrete type arguments.
-    pub args: Vec<Ty>,
 }
 
 /// The instantiation set and copy obligations of a generic program.

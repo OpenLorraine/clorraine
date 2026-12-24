@@ -12,11 +12,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clc_front::backend::ir;
-use clc_front::backend::ir::{BodyPlan, ConcreteBody, ConcreteProgram, PlanView, SiteIndex};
-use clc_front::backend::profile::Profile;
-use clc_front::backend::{Lowered, Ownership, Reports, Sources};
-use clc_front::backend::types::Ty;
+use clc_ir::{decls, graph};
+use clc_ir::concrete::{ConcreteBody, SiteIndex};
+use clc_ir::decls::Program;
+use clc_ir::diag::Diagnostics;
+use clc_ir::plan::BodyPlan;
+use clc_ir::profile::Profile;
+use clc_ir::types::Ty;
 
 use cleanup::Action;
 use ctree::expr::CExpr;
@@ -67,19 +69,17 @@ pub(super) struct CleanupFrame {
 /// The translation-unit emitter.
 pub(super) struct Emitter<'a> {
     /// The program's declarations and what its names stand for.
-    declarations: &'a ir::Declarations,
+    declarations: &'a decls::Declarations,
     /// What a C type spelling reads: the program's planned parameter forms.
     types: Spelling<'a>,
-    /// The generic instantiations and lowered bodies the ownership stage built.
-    ownership: Ownership<'a>,
-    /// The source map, for `#line` paths and line numbers.
-    sources: Sources<'a>,
+    /// The program the unit is written from.
+    program: Program<'a>,
     /// The selected profile.
     profile: Profile,
     /// The C written so far.
     sink: Sink,
     /// The logical path of each source file a `#line` directive named.
-    line_paths: BTreeMap<clc_front::backend::span::FileId, std::rc::Rc<str>>,
+    line_paths: BTreeMap<clc_ir::span::FileId, std::rc::Rc<str>>,
     /// C identifiers the profile runtime and generated helpers already use.
     ///
     /// A user declaration normally emits `cl_<module>_<name>`. When that
@@ -127,7 +127,7 @@ pub(super) struct Emitter<'a> {
     /// Unique C names already handed out in the function being emitted.
     pub(super) used_names: BTreeSet<String>,
     /// The IR body currently being emitted, when a function is open.
-    pub(super) function: Option<&'a ir::Function>,
+    pub(super) function: Option<&'a graph::Function>,
     /// Every body the unit writes, in emission order, as the front end
     /// prepared it: its origin, symbol key, substitution and slot types.
     concrete: &'a [ConcreteBody],
@@ -136,13 +136,13 @@ pub(super) struct Emitter<'a> {
     plans: &'a [BodyPlan],
     /// The position of each declared function's prepared body, by module and
     /// name.
-    declared_bodies: BTreeMap<ir::FunctionId, usize>,
+    declared_bodies: BTreeMap<decls::FunctionId, usize>,
     /// The position of each generic instance's prepared body, by declared
     /// name and symbol key.
     instance_bodies: BTreeMap<(String, String), usize>,
     /// The lowered graph of each declared or generic function the prepared
     /// program writes, by module and name: the first prepared body wins.
-    body_graphs: BTreeMap<ir::FunctionId, usize>,
+    body_graphs: BTreeMap<decls::FunctionId, usize>,
     /// The plan of the prepared body last opened: its parameter forms and
     /// hidden result.
     pub(super) body_plan: Option<&'a BodyPlan>,
@@ -151,15 +151,13 @@ pub(super) struct Emitter<'a> {
     pub(super) sites: SiteIndex,
     /// The site of the statement or terminator being written, whose planned
     /// operations decide its ownership work.
-    pub(super) stmt_site: Option<clc_front::backend::ir::OperandSite>,
+    pub(super) stmt_site: Option<clc_ir::concrete::OperandSite>,
     /// The planned operations of the store being written: the statement's,
     /// or a fill's while its value is stored. A nested field, element or arm
     /// store has its own and clears this one.
-    pub(super) store_ops: Option<&'a [clc_front::backend::ir::Operation]>,
+    pub(super) store_ops: Option<&'a [clc_ir::plan::Operation]>,
     /// The site of the return being written.
-    pub(super) return_site: Option<clc_front::backend::ir::OperandSite>,
-    /// The program's plan: its initializers and module releases.
-    pub(super) action: Option<PlanView<'a>>,
+    pub(super) return_site: Option<clc_ir::concrete::OperandSite>,
     /// The prepared body last opened, whose slot types the body's
     /// declarations and temporaries use.
     pub(super) body: Option<&'a ConcreteBody>,
@@ -216,9 +214,9 @@ pub(super) struct Emitter<'a> {
     /// The open function's return type.
     pub(super) return_ty: Ty,
     /// Blocks reachable from the open function's entry.
-    pub(super) reachable: BTreeSet<ir::BlockId>,
+    pub(super) reachable: BTreeSet<graph::BlockId>,
     /// Blocks already emitted during the current structured pass.
-    pub(super) emitted: BTreeSet<ir::BlockId>,
+    pub(super) emitted: BTreeSet<graph::BlockId>,
     /// Blocks that need a label because a `goto` reaches them, keyed by the
     /// label namespace that needs it.
     ///
@@ -227,7 +225,7 @@ pub(super) struct Emitter<'a> {
     /// already in place. The namespace is the active deferred copy (zero for
     /// the main-body walk): a label needed inside a copy must not make the main
     /// walk print its own unused label, and vice versa.
-    pub(super) pending_labels: BTreeSet<(ir::BlockId, u32)>,
+    pub(super) pending_labels: BTreeSet<(graph::BlockId, u32)>,
     /// How many copies of each deferred block this function has emitted.
     ///
     /// A scope's cleanup activation emits its own copy of the scope's deferred
@@ -235,13 +233,13 @@ pub(super) struct Emitter<'a> {
     /// function. The count gives each copy its own C label namespace: the
     /// first copy keeps the plain `__cl_b<N>` spelling and later copies suffix
     /// their labels, because C labels are function-scoped.
-    pub(super) defer_copies: BTreeMap<ir::BlockId, u32>,
+    pub(super) defer_copies: BTreeMap<graph::BlockId, u32>,
     /// The deferred roots whose copies are currently being emitted.
     ///
     /// A copy's own return cleanup can re-enter the running scope, so a nested
     /// activation of a root already emitting would recurse forever; it is a
     /// no-op. Activations of other roots emit normally.
-    pub(super) active_defers: Vec<ir::BlockId>,
+    pub(super) active_defers: Vec<graph::BlockId>,
     /// The cleanup activations currently emitting, innermost last.
     ///
     /// A return or edge inside a deferred copy re-enters the running scope's
@@ -259,11 +257,11 @@ pub(super) struct Emitter<'a> {
     /// A copy's own labels are namespaced, but a `goto` that leaves the range
     /// targets a block the main walk owns and prints, so that target keeps the
     /// main walk's plain label spelling.
-    pub(super) copy_region: Option<(ir::BlockId, ir::BlockId)>,
+    pub(super) copy_region: Option<(graph::BlockId, graph::BlockId)>,
     /// Entry block of each structured loop, mapped to the branch that describes
     /// it. The entry is the branch block for a `while`/`for` and the body block
     /// for a `do ... while`, whose test lives after the body.
-    pub(super) loop_entry: BTreeMap<ir::BlockId, ir::BlockId>,
+    pub(super) loop_entry: BTreeMap<graph::BlockId, graph::BlockId>,
     /// The live conditional stores whose saved destination may be consumed
     /// through a raw pointer.
     ///
@@ -278,7 +276,7 @@ pub(super) struct Emitter<'a> {
     /// so only for this destination.
     pub(super) move_destination: Option<CExpr>,
     /// The diagnostic sink, for the large-stack-frame warning.
-    reports: Reports<'a>,
+    diagnostics: &'a mut Diagnostics,
     /// The struct definitions this unit emits, in definition order, built
     /// once on first use.
     struct_unit_cache: std::cell::OnceCell<Vec<program::StructUnit>>,
@@ -310,50 +308,39 @@ pub(super) struct TakeCapture {
 /// The emitter reports the large-stack-frame warning as it emits each function
 /// body, so the driver renders it together with the front-end diagnostics.
 ///
-/// `concrete` lists the bodies to write, in emission order, each with its
-/// symbol key, its substitution and the concrete types of its slots; `plan`
-/// holds each body's plan (its parameter forms among them) and the passing
-/// form of every other formal the program spells. C that nests deeper than
-/// `nesting` levels stops the compiler with an internal error; the driver
-/// passes [`ctree::print::MAX_NESTING`].
-pub fn emit(
-    program: Lowered<'_>,
-    concrete: &ConcreteProgram,
-    plan: PlanView<'_>,
-    profile: Profile,
-    reports: Reports<'_>,
-    nesting: u32,
-) -> String {
-    let mut emitter = Emitter::new(program, concrete.bodies(), plan.bodies(), Some(plan), plan.forms(), profile, reports);
+/// C that nests deeper than `nesting` levels stops the compiler with an
+/// internal error; the driver passes [`ctree::print::MAX_NESTING`].
+pub fn emit(program: Program<'_>, profile: Profile, diagnostics: &mut Diagnostics, nesting: u32) -> String {
+    let mut emitter = Emitter::new(program, profile, diagnostics);
     emitter.sink = ctree::sink::Sink::new(nesting);
     emitter.run()
 }
 
 impl<'a> Emitter<'a> {
     /// The planned synchronous FFI hook wrappers, in lowering order.
-    pub(super) fn hooks(&self) -> &'a [ir::HookPlan] {
-        self.action.map(|plan| plan.hooks()).unwrap_or(&[])
+    pub(super) fn hooks(&self) -> &'a [clc_ir::plan::HookPlan] {
+        self.program.plan.hooks()
     }
 
     /// The planned capturing closure site `site`, when the program has one.
-    pub(super) fn closure(&self, site: usize) -> Option<&'a ir::ClosurePlan> {
-        self.action.and_then(|plan| plan.closure(site))
+    pub(super) fn closure(&self, site: usize) -> Option<&'a clc_ir::plan::ClosurePlan> {
+        self.program.plan.closure(site)
     }
 
     /// The planned invocation form of the call `value`.
-    pub(super) fn call_form(&self, value: &ir::Value) -> Option<&'a ir::CallForm> {
+    pub(super) fn call_form(&self, value: &graph::Value) -> Option<&'a clc_ir::plan::CallForm> {
         let site = self.sites.site(value)?;
         self.body_plan?.call_form(site)
     }
 
     /// The planned lambda and signature of the closure value `value`.
-    pub(super) fn closure_form(&self, value: &ir::Value) -> Option<&'a ir::ClosureForm> {
+    pub(super) fn closure_form(&self, value: &graph::Value) -> Option<&'a clc_ir::plan::ClosureForm> {
         let site = self.sites.site(value)?;
         self.body_plan?.closure_form(site)
     }
 
     /// The planned invocation form of the call statement being written.
-    pub(super) fn statement_call_form(&self) -> Option<&'a ir::CallForm> {
+    pub(super) fn statement_call_form(&self) -> Option<&'a clc_ir::plan::CallForm> {
         self.body_plan?.call_form(self.stmt_site.as_ref()?)
     }
 

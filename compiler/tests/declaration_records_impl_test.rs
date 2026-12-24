@@ -6,7 +6,6 @@
 //! small program of a few modules and reads the records it gets.
 
 use clc::analysis::{analyze, Mode, SourceFile};
-use clc::backend::{Lowered, Reports};
 use clc::diag::Diagnostics;
 use clc::ir::decls::{Callee, Declarations, FfiId, FunctionId, ValueName};
 use clc::ir::GlobalId;
@@ -30,14 +29,8 @@ fn emitted(modules: &[(&str, &str)], change: impl FnOnce(&mut Declarations) + Se
         let mut declarations = clc::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
         change(&mut declarations);
         let mut diagnostics = Diagnostics::new(false, None);
-        let c = clc::codegen::emit(
-            Lowered::new(ownership, &declarations, &analysis.sources),
-            &program,
-            plan.for_backend(),
-            Profile::Host,
-            Reports::new(&mut diagnostics),
-            clc::codegen::ctree::print::MAX_NESTING,
-        );
+        let input = clc::ir::declarations::program(ownership, &declarations, &program, &plan, &analysis.sources);
+        let c = clc::codegen::emit(input, Profile::Host, &mut diagnostics, clc::codegen::ctree::print::MAX_NESTING);
         (declarations, c)
     })
 }

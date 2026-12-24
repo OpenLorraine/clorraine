@@ -1182,13 +1182,8 @@ fn inventories(files: Vec<std::path::PathBuf>, forced: bool) -> Option<(Vec<(Str
             .collect();
         let mut diagnostics = clc::diag::Diagnostics::new(false, None);
         let declarations = clc::ir::declarations::collect(loaded, sema, ownership, &program, &plan);
-        let lowered = clc::backend::Lowered::new(ownership, &declarations, &analysis.sources);
-        let (structs, arrays) = clc::codegen::test_support::planned_drop_helpers(
-            lowered,
-            plan.for_backend(),
-            Profile::Host,
-            clc::backend::Reports::new(&mut diagnostics),
-        );
+        let input = clc::ir::declarations::program(ownership, &declarations, &program, &plan, &analysis.sources);
+        let (structs, arrays) = clc::codegen::test_support::planned_drop_helpers(input, Profile::Host, &mut diagnostics);
         let printer = structs
             .into_iter()
             .map(|key| ("Struct".to_owned(), key))

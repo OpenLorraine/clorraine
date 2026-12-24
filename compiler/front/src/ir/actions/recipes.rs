@@ -17,12 +17,13 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-
+use super::{Deleter, HelperFamily, HelperKey, Recipe, RecipeId, RecipeKind};
 use crate::borrow::is_view;
 use crate::ir::Function;
 use crate::own::program::DeleterRef;
 use crate::types::graph::Graph;
 use crate::types::{self, Ty, TyKind, TypeTable};
+use clc_ir::build::{helper_key, recipe_id};
 
 /// The most leaves an inline drop of a struct or fixed array releases before
 /// the type is released through a helper.
@@ -31,117 +32,6 @@ pub const HELPER_LEAVES: u64 = 64;
 /// The most nested fields an inline drop of a struct follows before the
 /// struct is released through a helper.
 pub const HELPER_DEPTH: usize = 32;
-
-/// The index of one recipe in a [`RecipeTable`]. Only the planner makes
-/// one, so an id always names a recipe some operation, record or helper of
-/// the plan names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RecipeId(u32);
-
-impl RecipeId {
-    /// The id of the recipe at `index` of the plan's recipe list.
-    pub(crate) fn new(index: u32) -> Self {
-        Self(index)
-    }
-
-    /// The position of the recipe in the plan's recipe list.
-    pub fn index(&self) -> u32 {
-        self.0
-    }
-}
-
-/// The function that releases a handle.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Deleter {
-    /// A runtime release the C runtime provides (`FreeString`).
-    Builtin(String),
-    /// A Clorraine function, named by its declaring module.
-    Native {
-        /// The declaring module.
-        module: String,
-        /// The simple declaration name.
-        name: String,
-    },
-    /// An `ffi` function, named by its C symbol.
-    Ffi {
-        /// The C symbol.
-        name: String,
-    },
-}
-
-/// What one release does.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RecipeKind {
-    /// Release a handle through its deleter and empty it.
-    Handle {
-        /// The deleter.
-        deleter: Deleter,
-    },
-    /// Release a box's pointee through the box helper, then free the block.
-    Box {
-        /// The boxed element's recipe, or `None` when the element needs no
-        /// release.
-        element: Option<RecipeId>,
-    },
-    /// Release each owned field of a struct, in declaration order.
-    Struct {
-        /// The struct type.
-        ty: Ty,
-        /// The fields with work, with their recipes.
-        fields: Vec<(String, RecipeId)>,
-    },
-    /// Release every element of a fixed array, one extent per level.
-    FixedArray {
-        /// The array type.
-        ty: Ty,
-        /// The extents, outermost first.
-        extents: Vec<usize>,
-        /// The element's recipe.
-        element: RecipeId,
-    },
-    /// Release a growable array's elements, then its buffer, and reset its
-    /// count.
-    Growable {
-        /// The array type.
-        ty: Ty,
-        /// The element's recipe, or `None` when the elements need no release.
-        element: Option<RecipeId>,
-        /// The recipe of the buffer field (`data`) that holds the elements.
-        buffer: RecipeId,
-    },
-}
-
-/// The family of a generated release helper.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum HelperFamily {
-    /// A struct helper, called with the struct's address.
-    Struct,
-    /// A fixed-array helper, called with the array.
-    Array,
-}
-
-/// A generated release helper: its family and its type key.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct HelperKey {
-    /// The family.
-    pub family: HelperFamily,
-    /// The type key the helper is named with.
-    pub key: String,
-}
-
-/// How a value of one concrete type is released.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Recipe {
-    /// The concrete type.
-    pub ty: Ty,
-    /// The work.
-    pub kind: RecipeKind,
-    /// The helper when the type is released through a generated helper.
-    pub helper: Option<HelperKey>,
-    /// True when the inline release has a C expression form; a growable array
-    /// whose elements need a release has none.
-    pub expression: bool,
-}
 
 /// Every recipe a program's plan names, with its helper inventory.
 ///
@@ -224,7 +114,7 @@ impl Builder<'_> {
                     TyKind::Array { .. } => HelperFamily::Array,
                     _ => HelperFamily::Struct,
                 };
-                let entry = HelperKey { family, key };
+                let entry = helper_key(family, key);
                 match family {
                     HelperFamily::Array => arrays.push(entry),
                     HelperFamily::Struct => structs.push(entry),
@@ -283,15 +173,14 @@ impl Builder<'_> {
         if let Some(id) = table.index.get(ty) {
             return Entered::Done(Some(*id));
         }
-        let id = RecipeId(table.recipes.len() as u32);
+        let id = recipe_id(table.recipes.len() as u32);
         let (helper, no_expression) = table.plan.get(ty).copied().unwrap_or((false, false));
         table.index.insert(ty.clone(), id);
         table.recipes.push(Recipe {
             ty: ty.clone(),
             kind: RecipeKind::Growable { ty: ty.clone(), element: None, buffer: id },
-            helper: helper.then(|| HelperKey {
-                family: if ty.is_fixed_array() { HelperFamily::Array } else { HelperFamily::Struct },
-                key: types::type_key(ty),
+            helper: helper.then(|| {
+                helper_key(if ty.is_fixed_array() { HelperFamily::Array } else { HelperFamily::Struct }, types::type_key(ty))
             }),
             expression: !no_expression,
         });
@@ -374,12 +263,12 @@ impl Builder<'_> {
         let expression = match &kind {
             RecipeKind::Growable { element: Some(_), .. } => false,
             RecipeKind::Struct { fields, .. } => {
-                fields.iter().all(|(_, field)| table.recipes[field.0 as usize].expression)
+                fields.iter().all(|(_, field)| table.recipes[field.index() as usize].expression)
             }
-            RecipeKind::FixedArray { element, .. } => table.recipes[element.0 as usize].expression,
+            RecipeKind::FixedArray { element, .. } => table.recipes[element.index() as usize].expression,
             _ => true,
         };
-        let entry = &mut table.recipes[id.0 as usize];
+        let entry = &mut table.recipes[id.index() as usize];
         entry.kind = kind;
         if !helper {
             entry.expression = expression && !no_expression;

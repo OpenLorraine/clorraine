@@ -1,14 +1,15 @@
 //! Wrappers over emitter internals for the `clc` crate's tests.
 //!
-//! Tests that drive the front-end pipeline, or build inputs the facade does
-//! not expose (hand-built IR), live in the `clc` crate. They
-//! reach the emitter only through these functions, which take facade views
-//! and return plain data, so no emitter type or method crosses the crate.
+//! Tests that drive the front-end pipeline, or build the IR by hand, live in
+//! the `clc` crate. They reach the emitter only through these functions, which
+//! take the emitter's input and return plain data, so no emitter type or method
+//! crosses the crate.
 
-use clc_front::backend::ir::{ParameterForms, PlanView, RecipeId, RecipeKind};
-use clc_front::backend::profile::Profile;
-use clc_front::backend::types::Ty;
-use clc_front::backend::{Lowered, Reports};
+use clc_ir::decls::Program;
+use clc_ir::diag::Diagnostics;
+use clc_ir::plan::{ParameterForms, RecipeId, RecipeKind};
+use clc_ir::profile::Profile;
+use clc_ir::types::Ty;
 
 use super::ctree::expr::CExpr;
 use super::ctree::ident::CIdent;
@@ -39,44 +40,36 @@ static NO_FORMS: ParameterForms = ParameterForms::new();
 /// The spelling context outside a planned program.
 const UNPLANNED: super::types::Spelling<'static> = super::types::Spelling { forms: &NO_FORMS };
 
-/// The expression form of the release `recipe` of `plan` for a value held
-/// in `place`, for each queried recipe; `None` where the recipe has none or
-/// no recipe is given.
+/// The expression form of the planned release `recipe` for a value held in
+/// `place`, for each queried recipe; `None` where the recipe has none or no
+/// recipe is given.
 pub fn drop_expr_texts(
-    program: Lowered<'_>,
-    plan: PlanView<'_>,
+    program: Program<'_>,
     profile: Profile,
-    reports: Reports<'_>,
+    diagnostics: &mut Diagnostics,
     place: &str,
     recipes: &[Option<RecipeId>],
 ) -> Vec<Option<String>> {
-    let emitter = planned(program, plan, profile, reports);
+    let emitter = Emitter::new(program, profile, diagnostics);
     let target = CExpr::name(CIdent::generated(place, |_| false));
     recipes.iter().map(|recipe| emitter.release_expr(&target, (*recipe)?).map(|release| print::expr(&release, place))).collect()
 }
 
-/// The keys of the struct and fixed-array release helpers `plan` names.
-pub fn planned_drop_helpers(program: Lowered<'_>, plan: PlanView<'_>, profile: Profile, reports: Reports<'_>) -> (Vec<String>, Vec<String>) {
-    let emitter = planned(program, plan, profile, reports);
+/// The keys of the struct and fixed-array release helpers the plan names.
+pub fn planned_drop_helpers(program: Program<'_>, profile: Profile, diagnostics: &mut Diagnostics) -> (Vec<String>, Vec<String>) {
+    let emitter = Emitter::new(program, profile, diagnostics);
     let (structs, arrays) = emitter.planned_drop_helpers();
     (structs.into_iter().map(|(key, _)| key).collect(), arrays.into_iter().map(|(key, _)| key).collect())
 }
 
 /// The struct definitions the unit emits, in the order it emits them, each
 /// with the structs it must follow.
-pub fn ordered_struct_units(program: Lowered<'_>, profile: Profile, reports: Reports<'_>) -> Vec<(String, Vec<String>)> {
-    let emitter = Emitter::new(program, &[], &[], None, &NO_FORMS, profile, reports);
+pub fn ordered_struct_units(program: Program<'_>, profile: Profile, diagnostics: &mut Diagnostics) -> Vec<(String, Vec<String>)> {
+    let emitter = Emitter::new(program, profile, diagnostics);
     super::program::struct_units::order_struct_units(emitter.unordered_struct_units())
         .into_iter()
         .map(|unit| (unit.name.as_str().to_owned(), unit.deps.iter().map(|dep| dep.as_str().to_owned()).collect()))
         .collect()
-}
-
-/// An emitter that spells the releases of `plan`.
-///
-/// The emitter writes no body, so it is given none.
-fn planned<'a>(program: Lowered<'a>, plan: PlanView<'a>, profile: Profile, reports: Reports<'a>) -> Emitter<'a> {
-    Emitter::new(program, &[], &[], Some(plan), &NO_FORMS, profile, reports)
 }
 
 impl Emitter<'_> {
