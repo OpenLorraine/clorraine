@@ -46,6 +46,21 @@ The table leaves out #372, which alone makes 1 of 10 functions wrong. #372 came 
 | #377 | `init_graph.rs` (`note_read`) | reads inside any lambda order nothing |
 | #341 | `own/call.rs` (`slice`) | a part of a call as the source is settled after the bounds |
 
+## The complete suite on the prototypes
+
+6,472 tests pass and 60 fail: 38 implementation tests, 4 unit tests of the verifier, 18 specification tests. The implementation tests are sorted in the phase that moves them; each must only pin C text.
+
+| Specification tests | Reason | Where it is settled |
+|---|---|---|
+| 7 on arrays | AR-07 | 5.1.2 |
+| 1 on arrays, found here | AR-33 | 5.1.2 |
+| 3 of `drop_boundary` | AR-13 | 5.2.2 |
+| 5 on discarded struct conditionals and guarded literals | the assertion finds what is left of #312: a field of an arm runs before the branch | 2.2.4 before 2.2.5 |
+| 1 of `typed_c_source` | the prototype builds a name with `format!` in the backend | 5.2.3 |
+| 1 on a view array in a loop | **a use after free that the prototype of the order rule adds**: the owner behind a view that a loop alias keeps is released in the loop | 3.2.2, ST-29 |
+
+`should_record_the_boxed_elements_of_a_long_ring_in_linear_time` passed its limit of 10 s CPU. The cause is open: load, or the caller analysis that AR-08 drops. Checked in 5.3.2.
+
 ## File-size verdicts
 
 | Path | Lines | Verdict | Reason |

@@ -28,7 +28,7 @@
 
 | Family | Phase | Shapes |
 |---|---|---|
-| `values` | 1 | expressions, literals, assignments, `if`, `switch` with fall-through, the three loops with `break`, `continue` and `return`, `defer`, view returns |
+| `values` | 1 | expressions, literals, assignments, `if`, `switch` with fall-through, the three loops with `break`, `continue` and `return`, `defer`, view returns, views kept in variables and arrays over loop rounds |
 | `pointers` | 4 | `*p = …`, `p.f = …`, `a = *p`, `return *p`, `[borrow s]` captures |
 | `arrays` | 5 | arrays of `i32` and `u8`, rows, slices of them, all modes, forwarding, function values |
 | `division` | 6 | `/` and `%` over all widths and signs, constants, traps |

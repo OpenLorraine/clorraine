@@ -107,7 +107,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 07 §Order, views, roots · AR-05
 
-- [ ] 3.1.1 [spec-author] Write ST-20 to ST-28 (gh:420, gh:331, gh:341, gh:372, gh:422, gh:423) — `compiler/tests/operand_order_spec_test.rs`
+- [ ] 3.1.1 [spec-author] Write ST-20 to ST-29 (gh:420, gh:331, gh:341, gh:372, gh:422, gh:423) — `compiler/tests/operand_order_spec_test.rs`
 - [ ] 3.1.2 Run them and record the red result — `05-findings.md`
 
 ### Step 3.2: Implementation
@@ -120,7 +120,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 - [ ] 3.2.4 The same for the source of `slice` (gh:341) — `own/call.rs`
 - [ ] 3.2.5 Pin an array read before a later change; read a volatile fill once — `own/lower/value.rs`, `own/lower/pins.rs`
 - [ ] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`
-- [ ] 3.2.7 Run ST-20 to ST-28 green — `05-findings.md`
+- [ ] 3.2.7 Run ST-20 to ST-29 green — `05-findings.md`
 
 ### Step 3.3: Hardening
 
@@ -179,7 +179,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 **Reference**: 07 §Arrays, §Specification tests that change · AR-07 to AR-09, AR-13
 
 - [ ] 5.1.1 [spec-author] Write ST-40 to ST-48 (gh:123) — `compiler/tests/array_copies_spec_test.rs`
-- [ ] 5.1.2 [spec-author] Correct the seven tests the owner named — the files in 07
+- [ ] 5.1.2 [spec-author] Correct the tests the owner named (AR-07, AR-33) — the files in 07
 - [ ] 5.1.3 Run them and record the red result — `05-findings.md`
 
 ### Step 5.2: Implementation

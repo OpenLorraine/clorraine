@@ -1,6 +1,6 @@
 # Ambiguity Register: Wrong values and memory errors (T-15.1)
 
-> **Status**: ✅ GATE PASSED (2026-12-25)
+> **Status**: ✅ GATE PASSED (2026-12-25); AR-33 is a named deferral
 > **Mode**: auto-design (technical decisions delegated by the owner on 2026-12-24), strict scope
 > **CodeOps Artifact Schema**: 1
 
@@ -37,6 +37,7 @@
 | AR-29 | Technical | One rule for the order of literals, or targeted fixes | The one rule: in an eager position each operand with an effect settles before the next is lowered. It deletes four lists of shapes and brought 411 wrong results in 8,000 functions to 0; every miss came from a shape no list named | AI | ✅ Resolved |
 | AR-30 | Technical | Use of the prototypes | A reference, on the local branch `wrong-values-prototype`. Each task writes its tests first and takes only what they need. The caller analysis in it is not used (AR-08) | AI | ✅ Resolved |
 | AR-31 | Architecture | Files over the size signal that the plan touches | Kept whole here: each gets a few lines in a function it already has. New code goes into new files | AI | ✅ Resolved |
+| AR-33 | Testing (spec tests) | An eighth specification test expects the callee to write the caller's array: `should_context_type_a_literal_at_a_generic_concrete_parameter` in `checker_conformance_spec_test.rs` | Named deferral: the owner decides before task 5.1.2. Proposed: corrected like the seven of AR-07; what it is about, the type of a literal, stays checked | Owner | ⏸ Deferred |
 | AR-32 | Testing | Verify commands | Per task the named suites and `make fuzz-model`; per phase `make gate BASE=<phase start>`; at the end `make bench-compare`, `make asan`, `make verify` | AI, from `AGENTS.md` | ✅ Resolved |
 
 ## Coverage Map

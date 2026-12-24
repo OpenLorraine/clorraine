@@ -47,6 +47,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | ST-26 | `slice(mkS().a, lo(), hi())` with a fixed array `a` | `mkS`, `lo`, `hi` | R3; #341 |
 | ST-27 | `func first(a: String[2]): str { return a[0]; }`, also `a[i]`, `a[1][0]`, a conditional, a loop, `borrow a` | the caller's element is unchanged; no leak | R4; #372 |
 | ST-28 | `c ? P { s: own(), n: 3 }.n : re(borrow p).n`; `i32(len((f \|\| g) ? same(ns(1)) : same(ns(2))))` | 3 each, no leak | R5; #422, #423 |
+| ST-29 | `for (borrow row in outer) { row = [mk().v]; }` with `outer: str[1][1]` read after the loop | `aa`; no use after free | R5; spec 03 |
 
 ### Stores and captures
 
@@ -94,7 +95,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 |---|---|
 | `tools/fuzz/tests/test_model.py` | ST-01 to ST-04 |
 | `compiler/tests/skipped_operands_spec_test.rs` | ST-10 to ST-17 |
-| `compiler/tests/operand_order_spec_test.rs` | ST-20 to ST-28 |
+| `compiler/tests/operand_order_spec_test.rs` | ST-20 to ST-29 |
 | `compiler/tests/pointer_stores_spec_test.rs` | ST-30 to ST-36 |
 | `compiler/front/src/ir/verify/seeds_*.rs` | ST-37 |
 | `compiler/tests/array_copies_spec_test.rs` | ST-40 to ST-48 |
@@ -111,9 +112,10 @@ Specification cases run on the host with the strict flags and with the sanitizer
 - `generated_c_optimization_spec_test`: `should_fill_an_adjusted_parameter_and_a_return_slot`
 - `constant_array_residuals_spec_test`: `should_run_an_adjusted_array_parameter_table`
 - `nested_fill_compaction_spec_test`: `should_zero_an_array_parameter`
+- `checker_conformance_spec_test`: `should_context_type_a_literal_at_a_generic_concrete_parameter` (AR-33, waits for the owner)
 - `cleanup_shapes_runtime_spec_test`: the two entries of `KNOWN_DEVIATIONS`
 - `drop_boundary_spec_test`: lines of `offered.txt` and `refused.rs`
-- `should_fail_the_c_build_when_an_enum_member_is_missing_from_the_emitted_enum`: expects `E11101`
+- `should_fail_the_c_build_when_an_enum_member_is_missing_from_the_emitted_enum` (an implementation test) and the fixture `same_named_enums`: expect `E11101`
 
 Any other specification test that fails stops for a ruling.
 
