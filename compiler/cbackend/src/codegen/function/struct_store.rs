@@ -380,10 +380,11 @@ impl<'a> Emitter<'a> {
                     continue;
                 }
             }
-            // A null has no type of its own, and a view is a struct in C, so a
-            // view field is stored by its declared type.
+            // A null has no type of its own, so a conditional of nulls is stored
+            // by the field's declared type, and so is a view, which is a struct
+            // in C.
             let declared = self.field_type(ty, name);
-            let stored_ty = if is_struct_view(&declared) { &declared } else { &field_ty };
+            let stored_ty = if is_struct_view(&declared) || self.chooses_only_null(field) || self.carries_null_shape(field) { &declared } else { &field_ty };
             let stored = self.store_value(field, stored_ty);
             self.assign(4, field_c, stored);
             if owned {

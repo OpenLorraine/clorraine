@@ -93,12 +93,14 @@ impl Emitter<'_> {
                         && (matches!(arg.kind, ValueKind::Null)
                             || (self.is_null_shaped(arg) && self.carries_null_value(expected)))
                 });
-                let passed = match null_parameter {
+                let nulls = expected.filter(|_| !crosses_ffi).and_then(|expected| self.null_conditional(arg, expected));
+                let passed = match (nulls, null_parameter) {
+                    (Some(nulls), _) => nulls,
                     // A computed value still runs before the parameter takes
                     // its own empty value; the null literal itself has nothing
                     // to run; and a conditional takes the parameter's own null
                     // value in each arm.
-                    Some(expected) => {
+                    (None, Some(expected)) => {
                         if matches!(arg.kind, ValueKind::Null) || self.carries_null_shape(arg) {
                             self.null_value(expected)
                         } else if matches!(arg.kind, ValueKind::Conditional { .. }) {
@@ -107,7 +109,7 @@ impl Emitter<'_> {
                             CExpr::group(CExpr::comma(self.value(arg), self.null_value(expected)))
                         }
                     }
-                    None => self.argument(arg, expected),
+                    (None, None) => self.argument(arg, expected),
                 };
                 let passed = match expected {
                     Some(expected) if crosses_ffi => self.ffi_argument(arg, expected, passed),

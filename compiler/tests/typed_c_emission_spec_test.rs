@@ -611,7 +611,6 @@ func main(): i32 { return make<E>() + make<i32>() + make<S>() + make<i32[3]>(); 
 /// An inferred conditional with two null arms builds where the profile spells
 /// null as `0`.
 #[test]
-#[ignore = "needs a null arm typed by its destination"]
 fn should_build_a_conditional_of_two_nulls_on_hosted_amiga() {
     let case = Case::new(
         "null-conditional",
@@ -633,7 +632,6 @@ func main(): i32 {
 /// declares: a returned `String?` and `Box<i32>?`, an argument, and a struct
 /// field whether the literal lists its fields in order or not.
 #[test]
-#[ignore = "needs a null arm typed by its destination"]
 fn should_type_two_null_arms_by_the_declared_pointer_they_reach() {
     let case = Case::new(
         "null-conditional-destinations",
@@ -714,6 +712,29 @@ func main(): i32 {
         assert!(main.contains(line), "no `{line}` in:\n{main}");
     }
     case.runs_on_hosted_amiga("");
+}
+
+/// The conditional of two nulls is a `File`'s `0` too when a temporary holds it:
+/// a later field with a call in an arm makes the literal evaluate its fields
+/// one by one.
+#[test]
+fn should_store_a_null_a_temporary_holds_in_an_integer_handle_field() {
+    Case::new(
+        "integer-handle-temporary",
+        r#"module m;
+import { println } from std.io;
+import { File } from std.io;
+import { String, stringOf } from std.text;
+struct H { a: i32; f: File?; s: String?; }
+func text(): String { println("text"); return stringOf("t"); }
+func made(c: bool): i32 {
+    let h: H = H { a: 1, f: c ? null : null, s: c ? null : text() };
+    return h.f == null && h.s == null ? h.a : 0;
+}
+func main(): i32 { println($"{made(true)} {made(false)}"); return 0; }
+"#,
+    )
+    .runs("text\n1 0\n");
 }
 
 /// A trigraph in a program string or a template literal prints as written:

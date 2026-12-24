@@ -3,10 +3,12 @@
 use clc_ir::decls;
 use clc_ir::ops::{BinaryOp, ScalarType, UnaryOp};
 use clc_ir::graph::{Value, ValueKind};
+use clc_ir::profile::Profile;
 use clc_ir::types::{is_signed_scalar, scalar_bits, Ty, TyKind};
 
 use super::super::ctree::expr::{BinaryToken, CExpr, PostfixToken, PrefixToken};
-use super::super::ctree::ident::CIdent;
+use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::ty::CType;
 use super::super::render::{binary_token, builtin_cast, byte_pointer, unsigned_type, view_pointer, widen_text_view};
 use super::super::types::{is_struct_view, scalar_of, value_type, zero_view_helper};
 use super::super::Emitter;
@@ -176,6 +178,48 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// True for a conditional with no arm but nulls, nested ones included.
+    pub(in crate::codegen) fn chooses_only_null(&self, value: &Value) -> bool {
+        let null = |arm: &Value| matches!(arm.kind, ValueKind::Null) || self.carries_null_shape(arm) || self.chooses_only_null(arm);
+        matches!(&value.kind, ValueKind::Conditional { then_value, else_value, .. } if null(then_value) && null(else_value))
+    }
+
+    /// A conditional of nulls for a destination declared as `ty`, where the
+    /// profile's null is the integer `0`.
+    ///
+    /// Such a conditional has the type `int` in C, which no pointer takes, so its
+    /// arms are null pointers. `None` where the plain arms are right: a
+    /// destination that is an integer or a view in C, and a conditional with
+    /// another arm, which gives the `0` beside it its type.
+    pub(in crate::codegen) fn null_conditional(&self, value: &Value, ty: &Ty) -> Option<CExpr> {
+        let ty = self.substitute(ty);
+        (self.null_is_integer() && self.is_c_pointer(&ty) && self.chooses_only_null(value)).then(|| self.null_pointer_arm(value, &ty))
+    }
+
+    /// One arm of [`Self::null_conditional`], or all of it.
+    fn null_pointer_arm(&self, value: &Value, ty: &Ty) -> CExpr {
+        match &value.kind {
+            ValueKind::Conditional { condition, then_value, else_value } => CExpr::group(CExpr::conditional(
+                self.conditional_value(condition),
+                self.null_pointer_arm(then_value, ty),
+                self.null_pointer_arm(else_value, ty),
+            )),
+            _ if matches!(ty.kind, TyKind::CString | TyKind::Raw(_)) => self.null_value(ty),
+            _ => CExpr::cast(CType::pointer(CType::name(CTypeName::builtin("void"))), CExpr::integer(0)),
+        }
+    }
+
+    /// True when a value of type `ty` is a pointer in C. The hosted Amiga ABI has
+    /// one handle type that is an integer, `BPTR`. A local inferred from null has
+    /// no type of its own and is declared `void *`.
+    fn is_c_pointer(&self, ty: &Ty) -> bool {
+        match &ty.kind {
+            TyKind::Handle(name) => crate::abi::contract_handle(name) != Some("BPTR") || self.profile == Profile::Freestanding,
+            TyKind::Raw(_) | TyKind::CString | TyKind::Box(_) | TyKind::Func(_) => true,
+            _ => clc_ir::types::is_null_shaped(ty),
+        }
+    }
+
     /// One conditional arm, giving a null arm the result's empty value.
     ///
     /// A null arm is typed by the conditional's result, so a struct-typed view
@@ -192,6 +236,11 @@ impl<'a> Emitter<'a> {
         // result's own empty value exactly as the null literal does.
         if matches!(value.kind, ValueKind::Null) || self.carries_null_shape(value) {
             return self.null_value(result);
+        }
+        // Where the result has no type, the context decides what the nulls are:
+        // a comparison with an integer handle takes them as they are.
+        if let Some(nulls) = self.null_conditional(value, result).filter(|_| !clc_ir::types::is_null_shaped(&self.substitute(result))) {
+            return nulls;
         }
         if let ValueKind::Conditional {
             condition,

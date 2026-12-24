@@ -88,6 +88,9 @@ impl<'a> Emitter<'a> {
         if matches!(value.kind, ValueKind::Null) {
             return self.null_value(ty);
         }
+        if let Some(nulls) = self.null_conditional(value, ty) {
+            return nulls;
+        }
         // A conditional at a null-capable destination renders per arm: each
         // arm keeps its own nullness (an owned arm widens to the view, a null
         // arm carries the destination's empty value). A conditional whose
