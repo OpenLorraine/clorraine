@@ -292,9 +292,18 @@ Examples include:
 - A view of a temporary is accepted and reads freed memory when it leaves
   through an expression lambda, some conditionals, an element of an array of
   views, a call through a function value, a generic parameter, `slice`, a box, or
-  a second local in a loop; use an owned `String` (issue #370). An owned temporary behind `&&` in a loop
-  condition (issue #371), and an array of owned values lent straight from one
-  call to the next (issue #372), leak.
+  a second local in a loop; use an owned `String` (issue #370).
+- In a `for` loop, the right side of `&&` or `||` in the condition is never
+  evaluated when it hands a new owned value from one call to the next
+  (`i > 0 && len(same(own(1))) > 0`); use a `while` loop (issue #371).
+- An operand that `&&`, `||` or `? :` skips runs anyway when it reads a part of
+  a call's result (`c ? 1 : i32(len(mkP().s))`); use an `if` (issue #421).
+- A function that returns a view of an element of a fixed array it borrows
+  (`return a[0];` as a `str`) empties that element for the caller (issue #372).
+- A field of a literal that takes a part of a call's result is evaluated after
+  later fields with an effect; bind it to a local first (issue #420).
+- A field read off a struct literal in a conditional whose other arm is a call
+  leaks the literal's other owned fields (issue #422).
 - In a generic body an argument can be evaluated although `&&` or a conditional
   skips its call (issue #391).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue
