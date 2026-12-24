@@ -1,91 +1,20 @@
 //! Closure, box, handle, enum, struct, prototype and global declarations.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use clc_ir::decls;
-use clc_ir::plan::{BodyPlan, CaptureKind};
+use clc_ir::plan::BodyPlan;
 use clc_ir::types::{substitute_instance, type_component, Ty};
 
-use super::super::ctree::expr::{CExpr, PrefixToken};
-use super::super::ctree::ident::{CIdent, CTypeName, Helper};
-use super::super::ctree::item::{CItem, CMember, Storage};
-use super::super::ctree::stmt::CStmt;
+use super::super::ctree::ident::{CIdent, CTypeName};
+use super::super::ctree::item::{CItem, Storage};
 use super::super::ctree::ty::{CDeclarator, CType};
-use super::super::render::runtime_call;
-use super::super::types::{declared_type, environment_parameter, function_type, scalar_of, struct_name, value_type};
+use super::super::types::{declared_type, scalar_of, struct_name, value_type};
 use super::super::Emitter;
 
 use super::struct_units::{StructUnit, collect_value_deps, order_struct_units};
 
 impl<'a> Emitter<'a> {
-    /// Writes the environment and two-word callable structs of every capturing
-    /// lambda.
-    ///
-    /// The environment holds one field per recorded capture: the copied value
-    /// for a `Copy` capture, or a pointer to the captured place for a borrow.
-    /// The callable pairs the lifted function pointer with an environment
-    /// pointer. A lambda in a generic body gets one pair per enclosing
-    /// instance, named with the instance key, so the environment a creation
-    /// site builds matches the specialized function it passes to. Both are
-    /// emitted before the prototypes, because a closure-typed parameter
-    /// appears there.
-    pub(in crate::codegen) fn emit_closure_declarations(&mut self) {
-        // One environment and callable struct per capturing site, or per
-        // specialization when the site's enclosing instance changes the
-        // capture or parameter types.
-        let mut units: Vec<(usize, Option<(BTreeMap<String, Ty>, String)>)> = Vec::new();
-        for emission in self.lifted_emissions() {
-            if !emission.capturing {
-                continue;
-            }
-            let key = emission.body.key().map(str::to_owned);
-            units.push((emission.site, key.map(|key| (emission.body.substitution().clone(), key))));
-        }
-        for (site, instance) in units {
-            let Some(info) = self.closure(site) else {
-                continue;
-            };
-            let subst = instance
-                .as_ref()
-                .map(|(subst, _)| subst.clone())
-                .unwrap_or_default();
-            let key = instance.as_ref().map(|(_, key)| key.as_str());
-            let environment = CIdent::environment(site, key);
-            let closure_name = CTypeName::closure(site, key);
-            let captures = info
-                .captures
-                .iter()
-                .map(|capture| {
-                    let captured = super::super::substitute_in(&capture.ty, &subst);
-                    let ty = match capture.mode {
-                        CaptureKind::Copy => captured,
-                        CaptureKind::ReadOnlyBorrow | CaptureKind::WriteBorrow => Ty::raw(captured),
-                    };
-                    CMember::new(CDeclarator::named(declared_type(&ty, self.types), CIdent::member(&capture.name)), false)
-                })
-                .collect();
-            // The field's declarator shares the lifted function's signature
-            // builder, so the environment prefix, a by-value fixed-array
-            // return's hidden destination, and a nested func-typed return all
-            // spell the same way on both sides.
-            let params = info
-                .params
-                .iter()
-                .map(|ty| CDeclarator::unnamed(declared_type(&super::super::substitute_in(ty, &subst), self.types)));
-            let params = std::iter::once(environment_parameter(site, key)).chain(params).collect();
-            let returns = super::super::substitute_in(&info.returns, &subst);
-            let pointer = CType::attached_pointer(function_type(&returns, params, self.types));
-            let function = CMember::new(CDeclarator::named(pointer, CIdent::runtime("fn")), false);
-            let pointer = CType::attached_pointer(CType::name(CTypeName::tagged(&environment)));
-            let captured = CMember::new(CDeclarator::named(pointer, CIdent::runtime("env")), false);
-            self.items([
-                CItem::structure(environment, captures),
-                CItem::typedef_structure(CIdent::type_tag(&closure_name), vec![function, captured]),
-                CItem::blank(),
-            ]);
-        }
-    }
-
     /// Writes an opaque typedef for each user handle with no contract type.
     pub(in crate::codegen) fn emit_handle_typedefs(&mut self) {
         let mut names = self
@@ -114,40 +43,6 @@ impl<'a> Emitter<'a> {
         for decl in self.declarations.enums.values() {
             self.emit_enum(decl);
         }
-    }
-
-    /// Writes the forward typedef of every emitted struct.
-    ///
-    /// A non-generic struct is emitted once under its bare name; a generic
-    /// struct is emitted once per instantiation the program uses. The forward
-    /// typedef declares the tag alone, so a pointer field can name a struct
-    /// whose definition follows, and the slice typedefs can name struct
-    /// elements whose definitions follow.
-    pub(in crate::codegen) fn emit_struct_forward_typedefs(&mut self) {
-        let forward: Vec<CItem> =
-            self.struct_units().iter().map(|unit| CItem::forward_typedef(CIdent::type_tag(&unit.name))).collect();
-        if !forward.is_empty() {
-            self.items(forward);
-            self.item(&CItem::blank());
-        }
-    }
-
-    /// Writes one definition per emitted struct, dependencies first.
-    ///
-    /// A definition is ordered after every struct it embeds by value, and
-    /// after the enum typedefs and slice typedefs it names.
-    pub(in crate::codegen) fn emit_struct_definitions(&mut self) {
-        let definitions: Vec<CItem> = self
-            .struct_units()
-            .iter()
-            .flat_map(|unit| {
-                let members = unit.fields.iter().map(|(name, ty, volatile)| {
-                    CMember::new(CDeclarator::named(declared_type(ty, self.types), CIdent::member(name)), *volatile)
-                });
-                [CItem::structure(CIdent::type_tag(&unit.name), members.collect()), zero_struct(&unit.name), CItem::blank()]
-            })
-            .collect();
-        self.items(definitions);
     }
 
     /// One [`StructUnit`] per emitted struct definition, in an order where a
@@ -291,25 +186,4 @@ impl<'a> Emitter<'a> {
         }
         self.item(&CItem::blank());
     }
-}
-
-/// The helper that returns the empty value of a struct.
-///
-/// The empty value is a zeroed temporary returned through a helper, exactly
-/// like the view helpers: the C99-subset contract forbids the compound literal
-/// an empty return would otherwise spell. The temporary is cleared with the
-/// shim's `cl_zero` (a `memset`) rather than a `{0}` initializer, which the C
-/// compiler would expand through every nested member: on a deep chain of
-/// structs that expansion makes the build time grow with the cube of the depth.
-fn zero_struct(name: &CTypeName) -> CItem {
-    let helper = CIdent::helper(Helper::ZeroStruct(name.as_str()));
-    let signature = CDeclarator::named(CType::function(CType::name(name.clone()), Vec::new()), helper);
-    let value = || CExpr::name(CIdent::runtime("value"));
-    let address = CExpr::prefix(PrefixToken::AddressOf, value());
-    let body = vec![
-        CStmt::declaration(4, CDeclarator::named(CType::name(name.clone()), CIdent::runtime("value")), None),
-        CStmt::expression(4, runtime_call("cl_zero", vec![address])),
-        CStmt::ret(4, Some(value())),
-    ];
-    CItem::function(Storage::StaticInline, signature, body)
 }

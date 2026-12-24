@@ -7,9 +7,9 @@
 //! verbatim because it can hold a whole shim file.
 
 use super::expr::CExpr;
-use super::ident::CIdent;
+use super::ident::{CIdent, CTypeName};
 use super::stmt::{CStmt, LineNode};
-use super::ty::CDeclarator;
+use super::ty::{CDeclarator, Need};
 
 /// The storage class prefix of a file-scope declaration or function.
 ///
@@ -64,6 +64,18 @@ impl CMember {
     /// The member's declarator.
     pub(super) fn declarator(&self) -> &CDeclarator {
         &self.declarator
+    }
+
+    /// Calls `visit` for every type name the member spells, with how much of the
+    /// named type its struct needs.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// member.needs(&mut |name, need| println!("{} {need:?}", name.as_str()));
+    /// ```
+    pub fn needs(&self, visit: &mut impl FnMut(&CTypeName, Need)) {
+        self.declarator.ctype().needs(visit);
     }
 
     /// Whether the member is qualified `volatile`.

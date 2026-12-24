@@ -28,6 +28,7 @@ mod init_functions;
 mod init_helpers;
 mod prelude;
 pub(in crate::codegen) mod struct_units;
+mod type_declarations;
 mod typedefs;
 
 pub(in crate::codegen) use struct_units::StructUnit;

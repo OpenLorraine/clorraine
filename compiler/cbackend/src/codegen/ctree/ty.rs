@@ -215,6 +215,48 @@ impl CType {
     pub(super) fn kind(&self) -> &TypeKind {
         &self.kind
     }
+
+    /// Calls `visit` for every type name in the declaration of an object of this
+    /// type, with how much of the named type the declaration needs.
+    ///
+    /// C needs the type of an object complete, and the element of an array
+    /// wherever the array is spelled: behind a pointer and in a parameter list
+    /// too. What a pointer points at, and a parameter or result of a function
+    /// type, needs only its name.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// let row = CType::array(CType::name(CTypeName::nominal("P")), vec![2]);
+    /// CType::pointer(row).needs(&mut |name, need| assert_eq!((name.as_str(), need), ("ClP", Need::Complete)));
+    /// ```
+    pub fn needs(&self, visit: &mut impl FnMut(&CTypeName, Need)) {
+        self.visit_needs(Need::Complete, visit);
+    }
+
+    /// [`Self::needs`] for a type at a position that needs `here` of it.
+    fn visit_needs(&self, here: Need, visit: &mut impl FnMut(&CTypeName, Need)) {
+        match &*self.kind {
+            TypeKind::Name(name) => visit(name, here),
+            TypeKind::Pointer { target, .. } => target.visit_needs(Need::Name, visit),
+            TypeKind::Array { element, .. } | TypeKind::OpenArray { element } => element.visit_needs(Need::Complete, visit),
+            TypeKind::Function { returns, params } => {
+                returns.visit_needs(Need::Name, visit);
+                for param in params {
+                    param.ctype.visit_needs(Need::Name, visit);
+                }
+            }
+        }
+    }
+}
+
+/// How much of a named type a declaration needs before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// Its name: a typedef, also of a type that is defined later.
+    Name,
+    /// Its definition.
+    Complete,
 }
 
 /// A C type around an optional name.
@@ -488,6 +530,30 @@ mod tests {
         assert_eq!(named(CType::attached_pointer(library())), "struct Library * *x");
         assert_eq!(named(CType::attached_pointer(library().attached())), "struct Library **x");
         assert_eq!(named(i32_ty().attached()), "i32 x");
+    }
+
+    #[test]
+    fn should_need_an_array_element_complete_wherever_the_array_stands() {
+        let p = || CType::name(CTypeName::nominal("P"));
+        let row = || CType::array(p(), vec![2]);
+        let takes = |param: CType| CType::pointer(CType::function(i32_ty(), vec![CDeclarator::unnamed(param)]));
+        let need = |ty: CType| {
+            let mut found = Vec::new();
+            ty.needs(&mut |name, need| {
+                if name.as_str() == "ClP" {
+                    found.push(need);
+                }
+            });
+            found
+        };
+        for complete in [p(), row(), CType::pointer(row()), takes(row()), takes(CType::pointer(row())), CType::array(row(), vec![3])] {
+            assert_eq!(need(complete.clone()), [Need::Complete], "{}", unnamed(complete));
+        }
+        for named in [CType::pointer(p()), takes(p()), takes(CType::pointer(p())), CType::pointer(CType::function(p(), Vec::new()))] {
+            assert_eq!(need(named.clone()), [Need::Name], "{}", unnamed(named));
+        }
+        assert_eq!(need(CType::array(takes(p()), vec![2])), [Need::Name]);
+        assert_eq!(need(i32_ty()), []);
     }
 
     #[test]

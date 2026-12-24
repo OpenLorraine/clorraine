@@ -335,7 +335,6 @@ fn should_build_the_deepest_complement_chain_the_parser_accepts() {
 /// A slice of fixed-array rows that appears only in a function-pointer field
 /// is declared before the struct that names it.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_declare_a_row_slice_before_the_struct_whose_function_field_names_it() {
     Case::new(
         "row-slice-field",
@@ -347,7 +346,6 @@ fn should_declare_a_row_slice_before_the_struct_whose_function_field_names_it() 
 /// A struct whose function-pointer field takes rows of the struct itself: the
 /// row slice needs the struct complete, and the struct needs the slice's name.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_declare_a_row_slice_of_a_struct_that_names_the_slice() {
     let case = Case::new(
         "row-slice-cycle",
@@ -360,7 +358,6 @@ fn should_declare_a_row_slice_of_a_struct_that_names_the_slice() {
 /// The same cycle through two structs: `B` holds `A` by value, and `A` names
 /// rows of `B`.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_declare_a_row_slice_cycle_through_two_structs() {
     let case = Case::new(
         "row-slice-long-cycle",
@@ -372,7 +369,6 @@ fn should_declare_a_row_slice_cycle_through_two_structs() {
 
 /// A slice of slices is declared after the slice it holds.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_declare_a_slice_before_the_slice_that_holds_it() {
     Case::new(
         "slice-of-slices",
@@ -395,7 +391,6 @@ func main(): i32 {
 /// A slice of function pointers is declared after the slice its functions
 /// take, with no struct in the program.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_declare_a_slice_before_the_function_pointer_slice_that_takes_it() {
     Case::new(
         "function-slice",
@@ -407,7 +402,6 @@ fn should_declare_a_slice_before_the_function_pointer_slice_that_takes_it() {
 /// C needs the element of a fixed array complete even inside a function
 /// pointer's parameter, so the element struct is defined first.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_define_a_struct_before_the_function_field_that_takes_an_array_of_it() {
     Case::new(
         "array-parameter-field",
@@ -419,7 +413,6 @@ fn should_define_a_struct_before_the_function_field_that_takes_an_array_of_it() 
 /// A pointer to a fixed array needs its element complete as well, so the
 /// element struct is defined before a field that points to rows of it.
 #[test]
-#[ignore = "needs type declarations in dependency order"]
 fn should_define_a_struct_before_the_field_that_points_to_an_array_of_it() {
     Case::new(
         "row-pointer-field",

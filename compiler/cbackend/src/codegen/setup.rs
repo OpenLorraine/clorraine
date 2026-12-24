@@ -372,11 +372,7 @@ impl<'a> Emitter<'a> {
         self.item(&CItem::runtime(crate::shim::shim(self.profile)));
         self.emit_typedefs();
         self.emit_enum_typedefs();
-        self.emit_struct_forward_typedefs();
-        self.emit_slice_typedefs();
-        self.emit_struct_definitions();
-        self.emit_row_slice_typedefs();
-        self.emit_closure_declarations();
+        self.emit_type_declarations();
         self.emit_prototypes();
         self.emit_box_helpers();
         self.emit_globals();

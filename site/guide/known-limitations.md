@@ -148,8 +148,6 @@ Examples include:
 - In the SDK image, `vc +aos68k …` can report `No config file!` at random;
   name the configuration instead: `vc +/opt/amiga/bin/aos68k …`
   (issue #103).
-- A row slice used only inside a function-pointer field is declared after
-  the struct, so the C does not build (issue #198).
 - A local inferred from a member read on a type-parameter value
   (`let d = c.v;`) is emitted as `i32` at every instance: a float member is
   silently truncated and a struct member fails the C build. Reads `d.v` are
@@ -293,10 +291,9 @@ Examples include:
   (issue #350); the C does not build.
 - A struct literal through an import alias (`import { N as M }`, then
   `M { … }`) names an undeclared C type (issue #352).
-- A fixed array of structs in the parameter of a function-pointer field
-  (`f: func(B[2]): u8;`), or behind a `raw T` field where `T` is such an
-  array, can fail the C build; pass a slice or a pointer to one struct
-  (issue #353).
+- A struct with a function-pointer field that takes a fixed array of the
+  struct itself (`struct S { x: u8; f: func(S[2]): u8; }`) fails the C build;
+  pass a slice or a pointer (issue #353).
 - A lambda called in a module-level initializer reads a later binding of its
   own module as zero; declare that binding first (issue #377).
 - A view of a temporary is accepted and reads freed memory when it leaves

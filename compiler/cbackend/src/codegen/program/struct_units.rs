@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use clc_ir::types::graph::Graph;
 use clc_ir::types::{Ty, TyKind};
 
 use super::super::ctree::ident::{CIdent, CTypeName};
@@ -47,23 +48,12 @@ pub(super) fn collect_value_deps(ty: &Ty, deps: &mut Vec<CTypeName>) {
     }
 }
 
-/// Orders struct definitions so a by-value dependency precedes its user.
-///
-/// The order is the one a repeated scan gives: each pass defines, in input
-/// order, every unit whose dependencies are all defined, counting those
-/// defined earlier in the same pass. A unit's pass is therefore one more
-/// than the latest pass among the dependencies that follow it in the input,
-/// and the same as the latest among those that precede it:
-/// `pass(u) = max(1, max over d of pass(d) + [d follows u])`. The passes are
-/// computed in one traversal of the dependency graph in dependency order and
-/// the units sorted by `(pass, input index)`, so the cost is linear in the
-/// units and their dependencies. A unit that depends on itself through other
-/// units (a cycle the checker rejects, so a valid program has none), or on
-/// such a unit, never becomes ready; those keep their input order at the
-/// end, as the repeated scan left them.
+/// Orders struct definitions so a by-value dependency precedes its user, in the
+/// order of [`dependency_order`]. A cycle of by-value structs is rejected by the
+/// checker, so a valid program has none.
 pub(in crate::codegen) fn order_struct_units(units: Vec<StructUnit>) -> Vec<StructUnit> {
     let index: HashMap<&str, usize> = units.iter().enumerate().map(|(at, unit)| (unit.name.as_str(), at)).collect();
-    let mut graph = clc_ir::types::graph::Graph::new(units.len());
+    let mut graph = Graph::new(units.len());
     for (at, unit) in units.iter().enumerate() {
         for dep in &unit.deps {
             if let Some(&target) = index.get(dep.as_str()) {
@@ -73,9 +63,28 @@ pub(in crate::codegen) fn order_struct_units(units: Vec<StructUnit>) -> Vec<Stru
             }
         }
     }
-    // Components come out with every component a unit depends on before
-    // it, so each unit's dependencies have their passes when it is reached.
-    let mut pass: Vec<Option<usize>> = vec![None; units.len()];
+    let order = dependency_order(&graph);
+    let mut slots: Vec<Option<StructUnit>> = units.into_iter().map(Some).collect();
+    order.into_iter().filter_map(|at| slots[at].take()).collect()
+}
+
+/// The order of a graph's nodes in which each node follows those it has an edge
+/// to, and which keeps the input order where no edge asks for another.
+///
+/// The order is the one a repeated scan gives: each pass takes, in input order,
+/// every node whose dependencies are all taken, counting those taken earlier in
+/// the same pass. A node's pass is therefore one more than the latest pass among
+/// the dependencies that follow it in the input, and the same as the latest
+/// among those that precede it: `pass(u) = max(1, max over d of pass(d) + [d
+/// follows u])`. The passes are computed in one traversal of the graph in
+/// dependency order and the nodes sorted by `(pass, input index)`, so the cost is
+/// linear in the nodes and their edges. A node on a cycle, or one that depends on
+/// such a node, never becomes ready; those keep their input order at the end, as
+/// the repeated scan left them.
+pub(super) fn dependency_order(graph: &Graph) -> Vec<usize> {
+    // Components come out with every component a node depends on before
+    // it, so each node's dependencies have their passes when it is reached.
+    let mut pass: Vec<Option<usize>> = vec![None; graph.len()];
     for component in graph.components() {
         if graph.is_cyclic(&component) {
             continue;
@@ -99,9 +108,7 @@ pub(in crate::codegen) fn order_struct_units(units: Vec<StructUnit>) -> Vec<Stru
         }
     }
     ready.sort_unstable();
-    let order: Vec<usize> = ready.into_iter().map(|(_, at)| at).chain(never).collect();
-    let mut slots: Vec<Option<StructUnit>> = units.into_iter().map(Some).collect();
-    order.into_iter().filter_map(|at| slots[at].take()).collect()
+    ready.into_iter().map(|(_, at)| at).chain(never).collect()
 }
 
 #[cfg(test)]

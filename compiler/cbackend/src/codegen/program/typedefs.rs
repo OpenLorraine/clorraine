@@ -1,4 +1,4 @@
-//! Top-level collisions, slice typedefs and slice type collection.
+//! Top-level collisions and slice type collection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -6,12 +6,8 @@ use clc_ir::{decls, graph};
 use clc_ir::graph::{Statement, Terminator, Value, ValueKind};
 use clc_ir::types::Ty;
 
-use super::super::ctree::ident::{CIdent, CTypeName, Helper};
-use super::super::ctree::item::CItem;
-use super::super::ctree::ty::CDeclarator;
-use super::super::types::{collect_slice_types, declared_type, innermost_is_struct, type_key};
+use super::super::types::{collect_slice_types, innermost_is_struct, type_key};
 use super::super::Emitter;
-use super::prelude::{view_typedef, zero_view};
 
 impl<'a> Emitter<'a> {
     /// Reports a same-named generic function declared in more than one module.
@@ -51,52 +47,6 @@ impl<'a> Emitter<'a> {
                 .with_help("rename one declaration; generic instances share one symbol"),
             );
         }
-    }
-
-    /// Writes one `ClSlice_<key>` typedef per slice element type used.
-    ///
-    /// The element pointer is mutable so a store through a writable view
-    /// compiles. A read-only view is protected by the ownership checks, not by
-    /// C `const`, because the same typedef is shared by both lend kinds. The
-    /// pointer carries the row extents for a multi-extent element
-    /// (`T (*ptr)[M]`), so an indexed access yields a whole row.
-    pub(in crate::codegen) fn emit_slice_typedefs(&mut self) {
-        let keys = self.slice_element_types();
-        let early: Vec<(String, Ty)> = keys
-            .into_iter()
-            .filter(|(_, element)| !self.slice_row_needs_definition(element))
-            .collect();
-        self.emit_slice_typedef_group(&early);
-    }
-
-    /// Writes the slice typedefs whose row element needs a complete struct.
-    ///
-    /// A row-element slice spells `ClP (*ptr)[2]`, an array of the element, so
-    /// the element type must be complete when the typedef is written. These
-    /// typedefs are emitted after the struct definitions; the pointer-element
-    /// ones only point at their element and keep their place before them.
-    pub(in crate::codegen) fn emit_row_slice_typedefs(&mut self) {
-        let keys = self.slice_element_types();
-        let late: Vec<(String, Ty)> = keys
-            .into_iter()
-            .filter(|(_, element)| self.slice_row_needs_definition(element))
-            .collect();
-        self.emit_slice_typedef_group(&late);
-    }
-
-    /// Writes one slice-typedef group: the typedefs, then their zero helpers.
-    pub(super) fn emit_slice_typedef_group(&mut self, keys: &[(String, Ty)]) {
-        if keys.is_empty() {
-            return;
-        }
-        for (key, element) in keys {
-            let pointer = CDeclarator::named(declared_type(&Ty::raw(element.clone()), self.types), CIdent::runtime("ptr"));
-            self.item(&view_typedef(CIdent::type_tag(&CTypeName::slice(key)), pointer));
-        }
-        for (key, _) in keys {
-            self.item(&zero_view(CIdent::helper(Helper::ZeroSlice(key)), CTypeName::slice(key)));
-        }
-        self.item(&CItem::blank());
     }
 
     /// True when a slice's row-element pointer needs the struct definition.

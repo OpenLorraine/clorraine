@@ -106,9 +106,14 @@ fn typedef(ctype: CType, name: &'static str) -> CItem {
 }
 
 /// The struct of a view: the pointer to its first element and its length.
-pub(super) fn view_typedef(name: CIdent, pointer: CDeclarator) -> CItem {
+fn view_typedef(name: CIdent, pointer: CDeclarator) -> CItem {
+    CItem::inline_typedef_structure(name, view_members(pointer))
+}
+
+/// The members of a view: `pointer` and the length.
+pub(super) fn view_members(pointer: CDeclarator) -> Vec<CMember> {
     let length = CDeclarator::named(builtin("usize"), CIdent::runtime("len"));
-    CItem::inline_typedef_structure(name, vec![CMember::new(pointer, false), CMember::new(length, false)])
+    vec![CMember::new(pointer, false), CMember::new(length, false)]
 }
 
 /// The helper that returns the empty value of a view.
