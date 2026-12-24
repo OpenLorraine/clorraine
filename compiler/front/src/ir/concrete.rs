@@ -23,7 +23,7 @@ use std::fmt;
 
 use crate::ast::Item;
 use crate::ir::{Function, Statement, ValueKind};
-use crate::load::Loaded;
+use crate::load::{DeclKind, Loaded};
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
 use crate::types::{self, Ty, TypeTable};
@@ -276,21 +276,17 @@ fn call_type_args(
 /// Such a name reaches no function of the program, whatever other modules
 /// declare.
 pub(crate) fn names_ffi(loaded: &Loaded, current: &str, name: &str) -> bool {
-    let declared = |module: &str, simple: &str| {
-        let Some(module) = loaded.module(module) else { return (false, false) };
-        let function = module.items.iter().any(|item| matches!(item, Item::Func(decl) if decl.name == simple));
-        let ffi = module.items.iter().any(|item| matches!(item, Item::Ffi(block) if block.decls.iter().any(|decl| decl.name == simple)));
-        (function, ffi)
-    };
+    let kind = |module: &str, simple: &str| loaded.module(module)?.decl(simple).map(|decl| decl.kind);
     if let Some((module, simple)) = name.rsplit_once('.') {
-        return declared(module, simple) == (false, true);
+        return kind(module, simple) == Some(DeclKind::Ffi);
     }
-    match declared(current, name) {
-        (false, false) => loaded
+    match kind(current, name) {
+        Some(DeclKind::Func) => false,
+        Some(DeclKind::Ffi) => true,
+        _ => loaded
             .module(current)
             .and_then(|module| module.import(name))
-            .is_some_and(|binding| declared(&binding.module, &binding.original) == (false, true)),
-        (function, _) => !function,
+            .is_some_and(|binding| kind(&binding.module, &binding.original) == Some(DeclKind::Ffi)),
     }
 }
 
