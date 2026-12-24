@@ -4,6 +4,24 @@
 
 ### Changed
 
+- The C backend builds a typed tree of the C it writes, and one printer turns
+  the tree into text. Names, precedence, casts, literals and `#line` rules each
+  have one place. The backend is a crate that depends on the new crate `clc-ir`
+  only: it gets the lowered program with every type, call target and release
+  already decided, and has no type table to ask (#45).
+- A name in a call reaches, in this order, what its own module declares, what an
+  import binds, the only function of that name elsewhere in the program, and the
+  only `ffi` function. A module's own `ffi` function came last before, so a
+  user function named `Write` or `abs` could take a library's call, in the worst
+  case without a message (#238).
+- Every declaration of a type follows the types it needs. Slices of slices, row
+  slices that only a function field names, and arrays of a later struct in a
+  parameter list build now (#125, #198); types that need each other complete
+  still do not (#353).
+- A statement that shares a source line with a closing brace is attributed to
+  that line again (#344).
+- C nested deeper than 65,536 levels stops the compiler with an internal error
+  that names the function, and no C file is written.
 - The IR and C backend no longer carry deferred `Materialize` value fills,
   `Closure`/`ClosureCall`/`Text`/`TemplateBuild` value carriers, or the backend
   guard traversal: conditional, short-circuit and store-target checks lower to
@@ -23,6 +41,49 @@
   planned move facts instead of value-shape heuristics.
 
 ### Fixed
+
+Programs that ran with a wrong value or freed memory twice:
+
+- A null `static str?` field in a struct literal shifted the fields after it in
+  release builds (#380).
+- `c.m`, a call through an import alias, and a qualified or aliased enum member
+  read a local of the same name that was not in scope (#358, #363, #364).
+- `sizeof` of a fixed array of row pointers measured one pointer (#356).
+- A field read straight from a struct literal, in a conditional arm or in a
+  generic body, released the literal's values twice (#390).
+- In a generic body, the release of a growable array whose element is a large
+  fixed array read the buffer with the wrong element type and crashed (#401).
+- `volatile` on a pointer (`list: volatile raw u8`) qualified what the pointer
+  points at, so a C compiler could drop a store to the register (#405).
+- A module that an initializer names only in a qualified call is initialized
+  first (#365).
+
+Programs that were accepted and failed the C build:
+
+- Conditionals of two nulls on the Amiga profiles (#332); literals with a field
+  left out whose zero needs inner braces, up to a limit (#179); `T {}` in a
+  generic body (#181); generic structs that only a constant names (#178);
+  strings with `??` (#346).
+- Modules whose paths differ only in `.` and `_` (#362); a program with a
+  function named like a compiler helper of hooks or boxes, or one imported as
+  `main` (#349); `ffi` declarations that name a type with `_` or `Q` (#406) or
+  an enum through an import alias (#409).
+- Growable arrays of owned values stored into an element chosen at run time
+  (#398); discarded generic calls that return a fixed array (#400); arrays of
+  pointers to rows (#354); a callable field of a binding named like its module
+  (#361); generic library functions called through an import alias (#360); a
+  `String` passed to a `str` parameter of a closure that captures (#357).
+
+Programs that get a clear answer now:
+
+- Two modules that bind one C function with different types are `E11101` (#407),
+  and a generic `main` is `E11104` (#410). Both failed the C build.
+- A private function is no longer reached by its full path when a type has the
+  path's first name (#378).
+- A `defer` that reads a local is accepted when another local has its name
+  (#366).
+
+Other fixes:
 
 - A template placeholder inside a loop condition now keeps its bounds and
   division checks, so an out-of-range index or zero divisor reports E11211 or

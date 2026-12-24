@@ -362,6 +362,12 @@ Together 533 jobs change; 47 without the `#line` directives, all of the six fixt
 - **#398 to #400, #406 to #410** came from the reviews of phases 5 to 7 and were held for this phase (AR-29). #411 stays open: the emitter would need the prototypes of library modules a program does not load.
 - **#401 and #405 on the owner's decision (AR-58).** #401: the release of a growable array of fixed arrays read the buffer through a pointer to the innermost element. #405: `volatile` stood in front of a pointer's declaration, where C applies it to the target. m68k GCC with `-O2` kept one of two stores to a field and none to a module binding, vbcc one of two to the binding; both keep all of them now.
 
+### Checkpoint (8.3.2)
+
+- **Tests:** every suite of the workspace on `44c0250e`: 223 suites, 6,513 tests, none failed.
+- **`make bench` and `make bench-compare`** against the G4 baseline `8e3204e1`: passed. Net instructions, GCC `.text` and linked vbcc text are the same to the byte for all eight programs; the C text grows by 58 to 89 bytes, the `#line` directives of S8. The host times of this run are higher and say nothing: three reviews ran beside it.
+- **Cases that stay** have issues of their own: #413 (from #178), #414 (from #179), #415 (from #181), and the cycle half of #353.
+
 ### Rewritten pins (8.3.1)
 
 | Test | Why |
