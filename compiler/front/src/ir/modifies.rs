@@ -68,9 +68,10 @@ pub fn stored_place(pointer: &Value) -> Option<Place> {
 /// through a func value, through a func-typed local or parameter of
 /// `function`, or through a module-level func-typed global no function in
 /// scope shadows, takes them from that function type, and a named call from
-/// the declaration the emitter resolves the name to (the module-qualified
-/// function, the caller's own, an imported one, else the only function of
-/// that name).
+/// the declaration the name resolves to (the module-qualified function, the
+/// caller's own, an imported one, else the only function of that name). An
+/// `ffi` function in scope has none: its prototype ignores modes and takes its
+/// arguments by value.
 pub(crate) fn call_modes(
     types: &crate::types::TypeTable,
     loaded: Option<&crate::load::Loaded>,
@@ -104,6 +105,9 @@ pub(crate) fn call_modes(
                 };
             }
             let module = function.module.as_str();
+            if loaded.is_some_and(|loaded| super::concrete::names_ffi(loaded, module, callee)) {
+                return None;
+            }
             // A module-level func-typed global, unless the caller's module
             // declares or imports a function of that name: spelled with its
             // module, declared by the caller's module, or the only one.

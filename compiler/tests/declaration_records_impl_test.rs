@@ -202,17 +202,21 @@ fn should_search_a_called_name_in_its_module_then_its_imports_then_everywhere() 
 }
 
 #[test]
-fn should_take_a_function_declared_elsewhere_only_when_it_is_the_only_one() {
+fn should_stop_at_the_ffi_function_a_module_declares_or_imports() {
     let library = ("lib.clo", "module lib;\nffi c { func ping(n: i32): i32; }\nexport func call(): i32 { return ping(1); }\n");
     let main = ("m.clo", "module m;\nimport { call } from lib;\nfunc ping(n: i32): i32 { return n; }\n\
                           func main(): i32 { return call() - ping(1); }\n");
-    let one = records(&[library, main]);
-    let called = callee(&one, "lib", "ping");
-    assert_eq!(called.ffi, Some(ffi("lib", "ping")), "the module's own ffi function");
-    assert_eq!(called.function, Some(function("m", "ping")), "the only function of that name");
-    let two = records(&[library, main, ("o.clo", "module o;\nfunc ping(n: i32): i32 { return n + 1; }\n")]);
-    assert_eq!(callee(&two, "lib", "ping").function, None, "two functions of that name answer for none");
-    assert_eq!(callee(&two, "m", "ping").function, Some(function("m", "ping")));
+    let other = ("o.clo", "module o;\nfunc ping(n: i32): i32 { return n + 1; }\n");
+    // A function of that name elsewhere is no answer, whether it is the only
+    // one or not.
+    for modules in [vec![library, main], vec![library, main, other]] {
+        let records = records(&modules);
+        let called = callee(&records, "lib", "ping");
+        assert_eq!(called.ffi, Some(ffi("lib", "ping")), "the module's own ffi function");
+        assert_eq!((&called.function, &called.global), (&None, &None), "and nothing beside it");
+        let own = callee(&records, "m", "ping");
+        assert_eq!((&own.function, &own.ffi), (&Some(function("m", "ping")), &None), "the module's own function");
+    }
 }
 
 #[test]

@@ -120,6 +120,8 @@ pub struct Drain {
 pub struct CallOrigin {
     /// The callee as the lowering names it.
     pub callee: String,
+    /// True when the callee is an `ffi` function, whose prototype ignores modes.
+    pub ffi: bool,
     /// The declared parameter mode of each written argument, receiver first
     /// for a dot call.
     pub modes: Vec<Mode>,

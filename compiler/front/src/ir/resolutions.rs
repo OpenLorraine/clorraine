@@ -2,9 +2,9 @@
 //!
 //! The lowered graphs name callees and dotted values as the program wrote
 //! them. This walk visits every such name once per module and records every
-//! declaration it may stand for, so the C backend never searches modules or
-//! imports. The search order is part of the emitted C: a name that two
-//! declarations could answer must keep the answer it has.
+//! declaration it stands for, so the C backend never searches modules or
+//! imports. The search order is the checker's: a call reaches the declaration
+//! its arguments were checked against.
 
 use std::collections::BTreeMap;
 
@@ -44,6 +44,14 @@ pub(super) fn collect(
         }
     }
     declarations.resolutions = resolved;
+}
+
+/// The kinds of declaration a called name can reach.
+enum Declaration {
+    /// A function the program defines.
+    Function(FunctionId),
+    /// A function an `ffi` block declares.
+    Ffi(FfiId),
 }
 
 /// The program's declarations indexed for the name searches.
@@ -122,88 +130,80 @@ impl<'a> Names<'a> {
     /// Records what a called name may stand for in `module`.
     fn callee(&self, module: &str, name: &str, table: &mut Resolutions) {
         if !table.callees.contains_key(name) {
-            let resolved = Callee {
-                global: self.func_global(module, name),
-                function: self.function(module, name),
-                ffi: self.ffi(module, name),
+            let resolved = match (self.func_global(module, name), self.declaration(module, name)) {
+                (Some(global), _) => Callee { global: Some(global), ..Callee::default() },
+                (None, Some(Declaration::Function(id))) => Callee { function: Some(id), ..Callee::default() },
+                (None, Some(Declaration::Ffi(id))) => Callee { ffi: Some(id), ..Callee::default() },
+                (None, None) => Callee::default(),
             };
             table.callees.insert(name.to_owned(), resolved);
         }
     }
 
-    /// The function a name stands for in `module`.
+    /// The function a name stands for in `module`; `None` when it stands for an
+    /// `ffi` function or for nothing.
+    pub(super) fn function(&self, module: &str, name: &str) -> Option<FunctionId> {
+        match self.declaration(module, name)? {
+            Declaration::Function(id) => Some(id),
+            Declaration::Ffi(_) => None,
+        }
+    }
+
+    /// The declaration a name stands for in `module`, searched as the checker
+    /// searches it.
     ///
     /// A module-qualified name names its declaration exactly, with or without
-    /// an import, and a qualified name that reaches no function is a function
-    /// value, an intrinsic or a helper. Otherwise the module's own function
-    /// wins, then the one an import binds, under its original name; only then
-    /// is a unique function of that name elsewhere taken, and an ambiguous
-    /// name stands for none.
-    pub(super) fn function(&self, module: &str, name: &str) -> Option<FunctionId> {
-        let declared = |module: &str, name: &str| {
-            let id = FunctionId { module: module.to_owned(), name: name.to_owned() };
-            self.declarations.functions.contains_key(&id).then_some(id)
-        };
+    /// an import, and a qualified name that reaches none is a function value, an
+    /// intrinsic or a helper. Otherwise the module's own declaration wins, then
+    /// the one an import binds, under its original name: a function before an
+    /// `ffi` function in both. Only then is a unique function of that name
+    /// elsewhere taken, and after it a unique `ffi` function; an ambiguous name
+    /// stands for none.
+    fn declaration(&self, module: &str, name: &str) -> Option<Declaration> {
         if let Some((module, simple)) = name.rsplit_once('.') {
-            return declared(module, simple);
+            return self.declared(module, simple);
         }
-        declared(module, name)
-            .or_else(|| {
-                let binding = self.loaded.module(module)?.import(name)?;
-                declared(&binding.module, &binding.original)
-            })
-            .or_else(|| match self.functions.get(name)?.as_slice() {
-                [only] => Some((*only).clone()),
-                _ => None,
-            })
+        let unique = |ids: Option<&Vec<&FunctionId>>| match ids?.as_slice() {
+            [only] => Some(Declaration::Function((*only).clone())),
+            _ => None,
+        };
+        let unique_ffi = |ids: Option<&Vec<&FfiId>>| match ids?.as_slice() {
+            [only] => Some(Declaration::Ffi((*only).clone())),
+            _ => None,
+        };
+        self.in_scope(module, name).or_else(|| unique(self.functions.get(name))).or_else(|| unique_ffi(self.ffi.get(name)))
     }
 
-    /// The `ffi` function a name stands for in `module`, searched like
-    /// [`Self::function`].
-    fn ffi(&self, module: &str, name: &str) -> Option<FfiId> {
-        let declared = |module: &str, name: &str| {
-            let id = FfiId { module: module.to_owned(), name: name.to_owned() };
-            self.declarations.ffi_index.contains_key(&id).then_some(id)
-        };
-        if let Some((module, simple)) = name.rsplit_once('.') {
-            return declared(module, simple);
+    /// The declaration `module` holds under a simple name.
+    fn declared(&self, module: &str, name: &str) -> Option<Declaration> {
+        let id = FunctionId { module: module.to_owned(), name: name.to_owned() };
+        if self.declarations.functions.contains_key(&id) {
+            return Some(Declaration::Function(id));
         }
-        declared(module, name)
-            .or_else(|| {
-                let binding = self.loaded.module(module)?.import(name)?;
-                declared(&binding.module, &binding.original)
-            })
-            .or_else(|| match self.ffi.get(name)?.as_slice() {
-                [only] => Some((*only).clone()),
-                _ => None,
-            })
+        let id = FfiId { module: module.to_owned(), name: name.to_owned() };
+        self.declarations.ffi_index.contains_key(&id).then_some(Declaration::Ffi(id))
     }
 
-    /// True when `module` declares a function of this name or an import binds
-    /// the name to one, or when the name stands for an `ffi` function.
-    ///
-    /// A function of the same name elsewhere is not in scope, so it does not
-    /// displace a module-level binding.
-    fn function_in_scope(&self, module: &str, name: &str) -> bool {
-        let declares = |module: &str, name: &str| {
-            self.declarations.functions.contains_key(&FunctionId { module: module.to_owned(), name: name.to_owned() })
-        };
-        declares(module, name)
-            || self.ffi(module, name).is_some()
-            || self
-                .loaded
-                .module(module)
-                .and_then(|module| module.import(name))
-                .is_some_and(|binding| declares(&binding.module, &binding.original))
+    /// The declaration of a simple name that `module` declares or imports.
+    fn in_scope(&self, module: &str, name: &str) -> Option<Declaration> {
+        self.declared(module, name).or_else(|| {
+            let binding = self.loaded.module(module)?.import(name)?;
+            self.declared(&binding.module, &binding.original)
+        })
     }
 
     /// The module-level binding of a function type a called name stands for.
     ///
-    /// A function in scope is the callee instead. A qualified name names the
-    /// binding exactly; a simple one prefers the calling module, and is taken
-    /// from another only when a single module declares such a binding.
+    /// A function or `ffi` function in scope is the callee instead; one that is
+    /// only declared elsewhere does not displace the binding. A qualified name
+    /// names the binding exactly; a simple one prefers the calling module, and is
+    /// taken from another only when a single module declares such a binding.
     fn func_global(&self, module: &str, name: &str) -> Option<GlobalId> {
-        if self.function_in_scope(module, name) {
+        let declared = match name.rsplit_once('.') {
+            Some((module, simple)) => self.declared(module, simple),
+            None => self.in_scope(module, name),
+        };
+        if declared.is_some() {
             return None;
         }
         let callable = |id: &GlobalId| self.declarations.globals.get(id).is_some_and(|decl| matches!(decl.ty.kind, TyKind::Func(_)));

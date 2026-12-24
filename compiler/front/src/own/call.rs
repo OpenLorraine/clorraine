@@ -913,6 +913,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .collect();
             let call = ir::origins::CallOrigin {
                 callee: name.clone(),
+                ffi: matches!(self.resolved_callee(&name), Some(Callee::Ffi(_))),
                 modes: declared.clone(),
                 lowered: lowered.clone(),
                 operands,

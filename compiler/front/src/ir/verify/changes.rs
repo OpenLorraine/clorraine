@@ -130,10 +130,13 @@ impl Checker<'_> {
         if !binding && !declared {
             return self.global_modes(callee);
         }
+        // The caller's module may declare or import an `ffi` function of a name
+        // that another module gives to one of its functions.
         crate::ir::origins::of(self.graph)
             .calls
             .iter()
             .find(|call| call.callee == callee && call.modes.len() == count)
+            .filter(|call| binding || !call.ffi)
             .map(|call| call.modes.clone())
             .unwrap_or_default()
     }

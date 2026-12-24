@@ -270,12 +270,37 @@ fn call_type_args(
     crate::sema::call::infer_type_args(&declared, &param_types, &arg_types).unwrap_or(resolved)
 }
 
+/// True when a call's callee names an `ffi` function that the caller's module
+/// `current` declares or imports, or that a qualified name spells.
+///
+/// Such a name reaches no function of the program, whatever other modules
+/// declare.
+pub(crate) fn names_ffi(loaded: &Loaded, current: &str, name: &str) -> bool {
+    let declared = |module: &str, simple: &str| {
+        let Some(module) = loaded.module(module) else { return (false, false) };
+        let function = module.items.iter().any(|item| matches!(item, Item::Func(decl) if decl.name == simple));
+        let ffi = module.items.iter().any(|item| matches!(item, Item::Ffi(block) if block.decls.iter().any(|decl| decl.name == simple)));
+        (function, ffi)
+    };
+    if let Some((module, simple)) = name.rsplit_once('.') {
+        return declared(module, simple) == (false, true);
+    }
+    match declared(current, name) {
+        (false, false) => loaded
+            .module(current)
+            .and_then(|module| module.import(name))
+            .is_some_and(|binding| declared(&binding.module, &binding.original) == (false, true)),
+        (function, _) => !function,
+    }
+}
+
 /// The declared function a call's callee names, seen from `current`.
 ///
 /// A qualified name resolves in its module only. A simple name resolves in
 /// the caller's module first, then through the caller's import of that name,
 /// and only then to a unique declaration elsewhere; an ambiguous name
-/// resolves to nothing. Within a module the first declaration of a name wins.
+/// resolves to nothing, and so does one that is an `ffi` function in scope.
+/// Within a module the first declaration of a name wins.
 pub(crate) fn resolve_callee<'l>(
     loaded: &'l Loaded,
     current: &str,
@@ -290,6 +315,9 @@ pub(crate) fn resolve_callee<'l>(
     };
     if let Some((module, simple)) = name.rsplit_once('.') {
         return find(module, simple);
+    }
+    if names_ffi(loaded, current, name) {
+        return None;
     }
     if let Some(found) = find(current, name) {
         return Some(found);

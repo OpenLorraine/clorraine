@@ -503,7 +503,6 @@ fn should_end_when_a_constant_instance_grows_without_end() {
 /// The standard library's own call to its C function `Write` is not captured
 /// by a user function of that name.
 #[test]
-#[ignore = "needs a call's own module searched before any other"]
 fn should_keep_the_library_call_when_a_user_function_has_its_name() {
     Case::new(
         "library-name",
@@ -517,6 +516,24 @@ func main(): i32 {
 "#,
     )
     .runs("v: 2\n");
+}
+
+/// Each module's call reaches its own C function, also when another module gives
+/// that name to a function or a function value of the same type, where the wrong
+/// one would build.
+#[test]
+fn should_call_the_c_function_that_the_calling_module_declares() {
+    const LIB: (&str, &str) = ("lib.clo", "module lib;\nffi c { func abs(n: i32): i32; }\nexport func via(n: i32): i32 { return abs(n); }\n");
+    const MAIN: &str = "func main(): i32 { println($\"{abs(-5)} {via(-5)}\"); return 0; }\n";
+    let app = |own: &str| format!("module app;\nimport {{ println }} from std.io;\nimport {{ via }} from lib;\n{own}\n{MAIN}");
+    let function = app("func abs(n: i32): i32 { return n + 100; }");
+    let value = app("func more(n: i32): i32 { return n + 100; }\nlet abs: func(i32): i32 = more;");
+    for (tag, own) in [("own-function", function), ("own-value", value)] {
+        Case::of_modules(tag, &[("app.clo", &own), LIB]).runs_on_the_host("95 5\n");
+    }
+    let other = ("other.clo", "module other;\nexport func abs(n: i32): i32 { return n + 100; }\n");
+    let app = "module app;\nimport { println } from std.io;\nimport { abs as mine } from other;\nffi c { func abs(n: i32): i32; }\nfunc main(): i32 { println($\"{mine(-5)} {abs(-5)}\"); return 0; }\n";
+    Case::of_modules("own-ffi", &[("app.clo", app), other]).runs_on_the_host("95 5\n");
 }
 
 /// The entry stub calls the program's checked `main`, not a function that the

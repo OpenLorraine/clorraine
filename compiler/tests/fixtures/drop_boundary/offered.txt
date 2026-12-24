@@ -256,7 +256,7 @@ graph::origins enum DrainKind + Clone, Copy, Debug, Eq, PartialEq
 graph::origins enum Lifetime + Clone, Copy, Debug, Eq, PartialEq
 graph::origins enum Owner + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 graph::origins enum Role + Clone, Copy, Debug, Eq, PartialEq
-graph::origins struct CallOrigin { callee: String, modes: Vec<Mode>, lowered: Vec<Mode>, operands: Vec<Option<Place>>, at: ProgramPoint } + Clone, Debug, PartialEq
+graph::origins struct CallOrigin { callee: String, ffi: bool, modes: Vec<Mode>, lowered: Vec<Mode>, operands: Vec<Option<Place>>, at: ProgramPoint } + Clone, Debug, PartialEq
 graph::origins struct DeferRun { scope: ScopeId, order: u32, at: ProgramPoint } + Clone, Debug, PartialEq
 graph::origins struct Drain { kind: DrainKind, floor: usize, releases: Vec<Release>, at: ProgramPoint } + Clone, Debug
 graph::origins struct LifetimeChange { owner: Owner, lifetime: Lifetime, at: ProgramPoint } + Clone, Debug, PartialEq

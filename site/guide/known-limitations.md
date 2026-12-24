@@ -245,9 +245,6 @@ Examples include:
 - vbcc builds: `-O2` folds `z / z` to `1`, so `0.0 / 0.0` prints `1`
   (issue #278), and `readFile` at the end of a file writes `255` into the
   buffer's first byte (issue #279).
-- A function named like a standard-library `ffi` call (`func Write(...)` beside
-  `std.io`) captures the library's own call, and the C build fails; rename it
-  (issue #238).
 - An `ffi` binding to a name the target's headers define as a macro of
   either kind, or its C compiler reserves, reports `E11101`: on the Amiga
   profiles the exec, graphics, and intuition calls (`AvailMem`, `Wait`) and
