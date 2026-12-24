@@ -277,6 +277,32 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 
   The forecast of phase 4, that phases 5 and 6 would win its 3.7 % back, was wrong. The examples and benchmarks take the same time as before (within 1.3 ms); the cost sits in generated programs with thousands of structs or statements (a ring of 5,000 structs: +71 ms, about 14 µs per struct), where each declaration is a tree before it is text. AR-26 sets no limit.
 - **Gate (6.3.2)** at `2b0678d1`, with the fix of #378: every workspace suite (220 suites, 6,522 tests, no failure) and the emission comparison (2,331 identical).
+- **Correctness review:** no critical or major finding, three minor. RV-601: the function pointer an `ffi` function returns has a valid prototype since AR-44 but cannot be stored on the Amiga profiles; no version builds it, documented and filed as #404. RV-602: the source rule missed text joined without a format string; it now finds `concat`, `join`, `to_string`, `String::from`, `push` and `repeat`, and names the six functions that build keys (`f35d6689`). RV-603: an exemption in the same rule had no use and is gone. Two older defects filed: #402, #403.
+- **Memory review:** no finding in the phase. One older defect in safe code, also in v1.4.0 and v1.5.0: #401, documented, for the owner to place.
+
+## Phase 7: `clc-ir` and the end of the facade
+
+- **Red (7.1.4):** the rewritten suites were run on the sources of `f35d6689` before the crate existed. `backend_boundary_spec_test`: 11 of 21 fail, each because the crate, its manifest line or the absence of the facade is missing; the 10 that pass test the scanner and the 39 probes. `drop_boundary_spec_test`: 6 of 13 fail for the same reason.
+- **Every check of the old drop suite and where it went (7.1.2):**
+
+| Old check, over the facade and its record | New check, over `clc-ir` |
+|---|---|
+| no record entry is tagged with the drop decisions | gone with the record; the crate depends on nothing, so it cannot reach the type table that decides |
+| no facade item is a drop-deciding predicate | no function or field of the crate has such a name (six names, two of them new) |
+| no facade item forwards one | no function of the crate calls one, or a front-end function that forwards one |
+| the non-IR part of the record only shrinks | the 25 questions about a type the crate answers are pinned; a new one fails under any name and with any result type |
+| no item lists recipes or finds one by type | the same rule over every public function, field and payload outside `build` |
+| no lookup key can be built by the backend | the same rule; `HelperKey` is also `non_exhaustive` |
+| only pinned functions read keys and recipe types | unchanged |
+| only spelled C keeps a key from being handed on | unchanged |
+| every row has a consumer, every use is a row | gone with the record; the compiler checks what a crate offers |
+| 12 mutation controls | 15 changes to the real sources and 3 backend programs, each rejected with its own finding |
+| (new) | a method that changes a record is one the backend may not name (36), the three refused types are handed on by nothing, and no trait or macro opens another way |
+
+- **The input record:** `Program` also carries the struct instances, the boxed types and the lifted lambdas, which the sketch in [03-01](03-01-ir-records.md) §5 left out. `emit` keeps the nesting bound of phase 6 as its last argument. With a full program always at hand, the emitter's plan is no longer optional.
+- **One commit for 7.1.1 to 7.2.6:** the tests do not build without the crate, and the crate does not build with the facade's tests, so the steps share `f4b21cca`. Each step was built on its own on the way: leaf modules, graph, concrete bodies, plans, declarations.
+- **Emission (7.2.4):** 2,331 of 2,331 identical. Unit tests: 734 before and after.
+- **The baseline of phase 7** is `f35d6689`. The last full run of phase 6 and the gate of phase 7 are one run on the tree of phase 7, which holds both (see the gate below).
 
 ## Owner rulings of 2026-12-23
 
