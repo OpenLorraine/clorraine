@@ -528,6 +528,7 @@ fn check_entry_point(loaded: &Loaded, diagnostics: &mut Diagnostics) {
         .collect();
     let valid = mains.len() == 1
         && mains[0].params.is_empty()
+        && mains[0].type_params.is_empty()
         && matches!(&mains[0].returns.kind, TypeKind::Scalar(ScalarType::I32))
         && !mains[0].returns.nullable;
     if valid {
@@ -706,6 +707,9 @@ mod tests {
         let (_, parameterized) =
             compile(&["module app;\nfunc main(argc: i32): i32 { return argc; }\n"]);
         assert_eq!(errors(&parameterized), ["E11104"]);
+
+        let (_, generic) = compile(&["module app;\nfunc main<T>(): i32 { return 0; }\n"]);
+        assert_eq!(errors(&generic), ["E11104"]);
 
         let (_, two_mains) = compile(&[
             "module a;\nfunc main(): i32 { return 0; }\n",

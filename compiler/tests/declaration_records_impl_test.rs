@@ -88,7 +88,7 @@ fn should_order_each_record_the_way_its_reader_writes_it() {
 }
 
 #[test]
-fn should_fold_a_constant_extent_in_a_signature_but_not_in_an_ffi_type() {
+fn should_resolve_an_ffi_type_like_the_type_of_any_other_declaration() {
     let records = records(&[(
         "m.clo",
         "module m;\nconst N: usize = 3;\nffi lib { func take_row(borrow row: i32[N]): void; }\n\
@@ -102,7 +102,7 @@ fn should_fold_a_constant_extent_in_a_signature_but_not_in_an_ffi_type() {
     assert_eq!(extents(&records.functions[&function("m", "sum")].params[0].ty), [Some(3)]);
     assert_eq!(extents(&records.globals[&GlobalId::new("m", "table")].ty), [Some(3)]);
     let written = &records.ffi_function(&ffi("m", "take_row")).expect("declared").params[0].ty;
-    assert_ne!(*written, records.functions[&function("m", "sum")].params[0].ty, "an ffi type is read as written");
+    assert_eq!(extents(written), [Some(3)]);
 }
 
 #[test]

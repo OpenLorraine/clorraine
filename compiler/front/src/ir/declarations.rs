@@ -129,11 +129,11 @@ pub fn collect(
                                 .params
                                 .iter()
                                 .map(|param| FfiParameter {
-                                    ty: resolve_ty(&param.ty, &[], &sema.table),
+                                    ty: folded(&param.ty, &[]),
                                     mode: param.mode,
                                 })
                                 .collect(),
-                            returns: resolve_ty(&signature.returns, &[], &sema.table),
+                            returns: folded(&signature.returns, &[]),
                             name_span: signature.name_span,
                         });
                     }

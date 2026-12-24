@@ -409,6 +409,11 @@ impl<'a> Emitter<'a> {
                 let bits = |operand| CExpr::cast(unsigned_type(scalar), operand);
                 self.cast_back(&ty, CExpr::binary(token, bits(left_c), bits(right_c)))
             }
+            // GCC takes the quotient of two bare `sizeof`s for a wrong count of
+            // an array's elements. A cast of the first says it is meant.
+            BinaryOp::Div if [left, right].iter().all(|side| matches!(side.kind, ValueKind::SizeOf(_))) => {
+                CExpr::group(CExpr::binary(token, CExpr::cast(value_type(&ty, self.types), left_c), right_c))
+            }
             _ => CExpr::group(CExpr::binary(token, left_c, right_c)),
         }
     }

@@ -1198,6 +1198,28 @@ fn should_release_the_old_value_unless_an_arm_took_it() {
     );
 }
 
+/// A quotient of two sizes builds under the strict warnings, which take one of
+/// an array and another type for a mistake.
+#[test]
+fn should_divide_one_size_by_another() {
+    Case::new(
+        "size-quotient",
+        r#"module m;
+import { println } from std.io;
+struct R { a: u32; b: u32; }
+func count<T>(borrow x: T): usize { return sizeof(T) / sizeof(u8) + sizeof(T) / sizeof(T); }
+func main(): i32 {
+    let n: usize = sizeof(R[4]) / sizeof(u32);
+    let words: usize = sizeof(raw u8) / sizeof(raw i32);
+    let a: i32[3] = [1, 2, 3];
+    println($"{n} {words} {sizeof(R[4]) / sizeof(R)} {count<i32[3]>(a)}");
+    return 0;
+}
+"#,
+    )
+    .runs("8 1 4 13\n");
+}
+
 // ---------------------------------------------------------------------------
 // Values a statement discards
 // ---------------------------------------------------------------------------
@@ -1518,6 +1540,21 @@ static int twice(int value) { return 2 * value; }
 int (*pick(int which))(int);
 int (*pick(int which))(int) { return which == 1 ? twice : 0; }
 ";
+
+/// An enum crosses the boundary as its backing type, also under the name an
+/// import gives it, as a parameter and as a result.
+#[test]
+fn should_pass_an_enum_named_by_an_import_alias_as_its_backing_type() {
+    Case::of_modules(
+        "ffi-aliased-enum",
+        &[
+            ("main.clo", "module m;\nimport { println } from std.io;\nimport { Color as Tint } from colors;\nffi lib { func mix(a: Tint, b: Tint): Tint; }\nfunc main(): i32 { println($\"{i32(mix(Tint.red, Tint.green))}\"); return 0; }\n"),
+            ("colors.clo", "module colors;\nexport enum Color: u8 { red = 1, green = 2, blue = 3, }\n"),
+        ],
+    )
+    .linking("mix.c", "#include <stdint.h>\nuint8_t mix(uint8_t a, uint8_t b) { return (uint8_t)(a + b); }\n")
+    .runs("3\n");
+}
 
 /// A handle or struct keeps the name of its own type in an `ffi` prototype
 /// when that name has a `_` or a `Q`, which the C type name escapes.
