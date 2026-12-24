@@ -34,8 +34,8 @@ Snapshot: the 30 open rows with Batch G4 on the delivery board on 2026-12-22 (th
 | #106, #113 | already build and run correctly (G3) | ST-26, ST-27 as controls |
 | #190 | the original case builds in 0.3 s | ST-28; the deep `{0}` local is filed separately for B2 |
 | #125, #198 | reproduce | declaration order, ST-09–ST-12 |
-| #178 | reproduces | declaration collection, ST-14, ST-38; the instances that grow without end get their own issue in 8.2.2 |
-| #179, #181 | reproduce | zero and literal spelling, ST-20, ST-21; the literals over the S3 limit get their own issue in 8.2.3 |
+| #178 | reproduces | declaration collection, ST-14, ST-38; the instances that grow without end are #413 |
+| #179, #181 | reproduce | zero and literal spelling, ST-20, ST-21; the literals over the S3 limit are #414, an array passed as an argument is #415 |
 | #238 | reproduces | resolutions, ST-15 |
 | #332 | reproduces on hosted-amiga | typed null, ST-22 |
 
