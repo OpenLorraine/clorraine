@@ -407,6 +407,9 @@ fn resolve_call<'e>(
             return Some(target(CallKind::Indirect, found, Receiver::None));
         }
     }
+    let method = crate::own::methods::initializer_method_path(loaded, sema, module, callee);
+    let method = method.as_deref().and_then(|path| path.rsplit_once('.'));
+    let method = method.and_then(|(target, name)| declared_in(sema, loaded.module(target)?, name, type_args));
     let named = match &callee.kind {
         ExprKind::Name(name) => declared(loaded, sema, module, name, type_args).map(|found| (found, Receiver::None)),
         ExprKind::Qualified(path) if path.segments.len() >= 2 => {
@@ -418,11 +421,11 @@ fn resolve_call<'e>(
                     .map(|found| (found, Receiver::None)),
                 // A path whose module prefix ends early, or that starts at a
                 // binding, is a dot call on that binding.
-                _ => declared(loaded, sema, module, last, type_args).map(|found| (found, Receiver::Path)),
+                _ => method.or_else(|| declared(loaded, sema, module, last, type_args)).map(|found| (found, Receiver::Path)),
             }
         }
         ExprKind::Member { base, name } => {
-            declared(loaded, sema, module, name, type_args).map(|found| (found, Receiver::Expr(base.as_ref())))
+            method.or_else(|| declared(loaded, sema, module, name, type_args)).map(|found| (found, Receiver::Expr(base.as_ref())))
         }
         _ => None,
     };

@@ -66,10 +66,7 @@ fn receiver(loaded: &Loaded, sema: &SemaOutput, module: &Module, callee: &Expr) 
             if crate::init_graph::module_path_len(loaded, module, &name.segments) == Some(segments.len()) {
                 return None;
             }
-            let path = crate::ast::QualifiedName { segments: segments.to_vec(), span: Span::default() };
-            let global = crate::init_graph::resolve_global(loaded, module, &path)?;
-            let declared = sema.table.global(&global.module, &global.name).cloned().unwrap_or_else(Ty::unknown);
-            Some(global.fields.iter().fold(declared, |ty, field| sema.table.instance_field(&ty, field).unwrap_or_else(Ty::unknown)))
+            crate::own::methods::initializer_path_type(loaded, &sema.table, module, segments)
         }
         _ => None,
     }
@@ -87,10 +84,7 @@ fn call_args(loaded: &Loaded, sema: &SemaOutput, module: &Module, callee: &Expr,
     };
     let name = match (&receiver, &callee.kind) {
         (None, ExprKind::Qualified(path)) if path.segments.len() >= 2 => path.segments.join("."),
-        (Some(receiver), _) => {
-            let method = simple.unwrap_or_default();
-            crate::own::methods::method_path(loaded, &sema.table, module, receiver, &method).unwrap_or(method)
-        }
+        _ if receiver.is_some() => crate::own::methods::initializer_method_path(loaded, sema, module, callee).or(simple).unwrap_or_default(),
         _ => simple.unwrap_or_default(),
     };
     let Some((_, decl)) = crate::ir::concrete::resolve_callee(loaded, &module.name, &name) else {

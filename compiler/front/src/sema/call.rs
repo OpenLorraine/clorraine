@@ -319,7 +319,9 @@ impl Checker<'_, '_> {
                 }
                 let last = name.segments.len() - 1;
                 dotted_reports = Some(self.diagnostics.items().len());
-                let module_binding = self.module_path_binding(&name.segments[..last]);
+                // A local or a parameter shadows a module of its name.
+                let shadowed = self.is_local(&name.segments[0]);
+                let module_binding = (!shadowed).then(|| self.module_path_binding(&name.segments[..last])).flatten();
                 let recorded = self.opaque_projections.len();
                 let receiver = self.qualified_receiver_type(name);
                 opaque_receiver = receiver.is_unknown() && self.opaque_projections.len() > recorded;

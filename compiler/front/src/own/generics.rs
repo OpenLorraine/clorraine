@@ -31,14 +31,13 @@ use crate::types::{
 
 use super::program::{Callee, ProgramInfo};
 
-/// The module a walked call stands in, and the bindings its dot receivers can
-/// start at.
+/// Where a walked call stands.
 struct CallScope<'a> {
     /// The module whose imports the call's name is read with.
     module: &'a crate::load::Module,
-    /// The module-level bindings by the name they have here; empty for a
-    /// function body, whose own scopes this walk does not carry.
-    bindings: BTreeMap<String, Ty>,
+    /// True in a module initializer, where only module-level names are in scope.
+    /// This walk does not carry the locals and parameters of a function body.
+    initializer: bool,
 }
 
 /// Collects the instantiation set and copy obligations of the program.
@@ -55,16 +54,16 @@ pub fn collect(
     let mut mono = Monomorphization::default();
     // A function body's dot receiver heads resolve through the body's own
     // scopes — its locals and parameters — which this walk does not carry. The
-    // body's per-instance IR walk keys those shapes, so the empty map here
-    // keeps this walk from mistaking a shadowed name for a module binding.
+    // body's per-instance IR walk keys those shapes, and this walk does not
+    // mistake a shadowed name for a module binding.
     for module in loaded.modules.values() {
-        let body_scope = CallScope { module, bindings: BTreeMap::new() };
+        let body_scope = CallScope { module, initializer: false };
         // A module initializer's receiver heads resolve like reads in the
         // module scope: the module's own bindings keep their declared names,
         // and an import binding resolves to the target module's binding under
         // its local name (an alias included) unless the module binds that name
         // itself.
-        let visible = CallScope { module, bindings: visible_bindings(program, module) };
+        let visible = CallScope { module, initializer: true };
         for item in &module.items {
             match item {
                 Item::Func(decl) => walk_block(&decl.body, &body_scope, program, sema, &mut mono),
@@ -500,10 +499,10 @@ fn walk_expr(
         }
         ExprKind::Lambda { body, .. } => {
             // A lambda body is a function scope of its own: its parameters and
-            // locals shadow the enclosing names, so the module-scope map does
+            // locals shadow the enclosing names, so the module's scope does
             // not apply inside it, in either body form. Its lifted form is
             // keyed by the IR walk.
-            let body_scope = CallScope { module: visible.module, bindings: BTreeMap::new() };
+            let body_scope = CallScope { module: visible.module, initializer: false };
             match body {
                 crate::ast::LambdaBody::Expr(inner) => {
                     walk_expr(inner, &body_scope, program, sema, mono)
@@ -585,11 +584,11 @@ fn record_call(
     sema: &SemaOutput,
     mono: &mut Monomorphization,
 ) {
-    let method = match (dot_receiver(callee, visible, sema), callee_simple_name(callee)) {
-        (DotReceiver::Argument(receiver), Some(method)) => {
-            super::methods::method_path(program.loaded, &sema.table, visible.module, &receiver, &method)
+    let method = match &callee.kind {
+        ExprKind::Qualified(name) if !visible.initializer => {
+            super::methods::module_method_path(program.loaded, &sema.table, visible.module, &name.segments)
         }
-        _ => None,
+        _ => super::methods::initializer_method_path(program.loaded, sema, visible.module, callee),
     };
     let Some(name) = method.or_else(|| callee_call_name(callee, visible.module, program)) else {
         return;
@@ -603,7 +602,7 @@ fn record_call(
         return;
     };
     let instance_args: Vec<Ty> = if type_args.is_empty() {
-        match infer_call_type_args(decl, callee, args, visible, sema) {
+        match infer_call_type_args(decl, callee, args, visible, program.loaded, sema) {
             Some(inferred) => inferred,
             None => return,
         }
@@ -663,32 +662,6 @@ fn record_call(
     }
 }
 
-/// The value bindings a module initializer's receiver heads resolve in.
-///
-/// A module's own bindings keep their declared names, and an import binding
-/// resolves to the target module's binding under its local name — the alias
-/// when one is written. A name the module binds itself wins over an import
-/// that repeats it, so the map agrees with the name resolution a read uses.
-fn visible_bindings(program: &ProgramInfo, module: &crate::load::Module) -> BTreeMap<String, Ty> {
-    let mut visible: BTreeMap<String, Ty> = BTreeMap::new();
-    for (id, info) in &program.globals {
-        if id.module == module.name {
-            visible.insert(id.name.clone(), info.ty.clone());
-        }
-    }
-    for binding in &module.imports {
-        // A read of a name the module binds itself never reaches the import.
-        if visible.contains_key(&binding.local) {
-            continue;
-        }
-        let id = crate::ir::GlobalId::new(binding.module.clone(), binding.original.clone());
-        if let Some(info) = program.globals.get(&id) {
-            visible.insert(binding.local.clone(), info.ty.clone());
-        }
-    }
-    visible
-}
-
 /// The receiver a dot callee contributes to its call's argument list.
 ///
 /// The body's call lowering puts the dot receiver at argument position zero,
@@ -714,6 +687,7 @@ enum DotReceiver {
 fn dot_receiver(
     callee: &Expr,
     visible: &CallScope<'_>,
+    loaded: &Loaded,
     sema: &SemaOutput,
 ) -> DotReceiver {
     let (receiver, member) = match &callee.kind {
@@ -728,28 +702,24 @@ fn dot_receiver(
             (ty, name.clone())
         }
         ExprKind::Qualified(name) if name.segments.len() >= 2 => {
-            let (head, rest) = name.segments.split_first().expect("checked segment count");
-            // The receiver head resolves like a read in the walk's scope map:
-            // an initializer walk carries the module scope (the module's own
-            // bindings first and an import binding — an alias included — after
-            // them), and a body walk carries none, because a body's locals and
-            // parameters are scopes this walk does not walk. A head the map
-            // does not carry — a local, a parameter, or a module path — stays
-            // underived; the body's per-instance IR walk keys such a shape.
-            let Some(mut ty) = visible.bindings.get(head).cloned() else {
+            // An initializer reads the head in the module's scope. The head may be
+            // a local or a parameter of a body, whose per-instance IR walk keys
+            // the call.
+            if !visible.initializer {
                 return DotReceiver::Unknown;
-            };
-            for segment in &rest[..rest.len() - 1] {
-                let Some(next) = sema.table.instance_field(&ty, segment) else {
-                    return DotReceiver::Unknown;
-                };
-                ty = next;
             }
-            (ty, rest.last().expect("checked segment count").clone())
+            let (member, receiver) = name.segments.split_last().expect("checked segment count");
+            if crate::init_graph::module_path_len(loaded, visible.module, &name.segments) == Some(receiver.len()) {
+                return DotReceiver::None;
+            }
+            match super::methods::initializer_path_type(loaded, &sema.table, visible.module, receiver) {
+                Some(ty) => (ty, member.clone()),
+                None => return DotReceiver::Unknown,
+            }
         }
         _ => return DotReceiver::None,
     };
-    if sema.table.instance_field(&receiver, &member).is_some() {
+    if super::methods::field_type(&sema.table, &receiver, &member).is_some() {
         return DotReceiver::Field;
     }
     DotReceiver::Argument(receiver)
@@ -769,6 +739,7 @@ fn infer_call_type_args(
     callee: &Expr,
     args: &[Arg],
     visible: &CallScope<'_>,
+    loaded: &Loaded,
     sema: &SemaOutput,
 ) -> Option<Vec<Ty>> {
     let declared: Vec<String> = decl.type_params.iter().map(|p| p.name.clone()).collect();
@@ -778,7 +749,7 @@ fn infer_call_type_args(
         .map(|param| resolve_ty(&param.ty, &declared, &sema.table))
         .collect();
     let mut arg_types: Vec<Ty> = Vec::new();
-    match dot_receiver(callee, visible, sema) {
+    match dot_receiver(callee, visible, loaded, sema) {
         DotReceiver::Argument(ty) => arg_types.push(ty),
         DotReceiver::Unknown | DotReceiver::Field => return None,
         DotReceiver::None => {}

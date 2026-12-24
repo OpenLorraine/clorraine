@@ -637,15 +637,18 @@ fn declared_ffi<'a>(module: &'a Module, name: &str) -> Option<&'a FuncSignature>
 
 /// Resolves the declared parameters of an initializer callee.
 fn initializer_params<'a>(
+    callee: &Expr,
     call: &InitializerCall<'_>,
     module: &'a Module,
     loaded: &'a Loaded,
     program: &ProgramInfo<'a>,
+    sema: &SemaOutput,
 ) -> Option<&'a [Param]> {
-    let name = if call.module_path.is_some() {
-        call.written.as_str()
-    } else {
-        call.simple.as_str()
+    let method = super::methods::initializer_method_path(loaded, sema, module, callee);
+    let name = match &method {
+        Some(path) => path.as_str(),
+        None if call.module_path.is_some() => call.written.as_str(),
+        None => call.simple.as_str(),
     };
     let decl = initializer_decl(name, module, loaded, program)?;
     Some(decl.params())
@@ -732,7 +735,7 @@ fn check_initializer_call<'a>(
             return;
         }
     }
-    let Some(params) = initializer_params(&call, module, loaded, program) else {
+    let Some(params) = initializer_params(callee, &call, module, loaded, program, sema) else {
         return;
     };
     match &call.receiver {

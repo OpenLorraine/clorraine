@@ -152,8 +152,9 @@ Examples include:
   (issue #199).
 - A valid dot call on a member path of a type-parameter value
   (`c.v.f()`) is not judged per instance: a callable field, a generic
-  function, or a receiver of the wrong type emits C that may not build; a
-  missing member or a non-callable field is reported (issue #203).
+  function, a receiver of the wrong type, or a name that several modules
+  export for their own types emits C that may not build; a missing member or a
+  non-callable field is reported (issue #203).
 - By design, at a float instance a literal beside a type-parameter value
   takes the instance type, so `x < 1` and `x + 1` with `x: T` are accepted
   where the concrete `f < 1` reports `E10200`; write `1.0` (issue #225).

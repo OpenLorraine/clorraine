@@ -444,8 +444,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Qualified(name) if name.segments.len() >= 2 => {
                 if self.is_dot_call(callee) {
                     let method = name.segments.last()?;
-                    self.receiver_path_type(&name.segments)
-                        .and_then(|receiver| self.method_path(&receiver, method))
+                    let shadowed = self.lookup(name.segments.first()?).is_some();
+                    let by_module = (!shadowed)
+                        .then(|| super::methods::module_method_path(self.loaded, &self.sema.table, self.module, &name.segments))
+                        .flatten();
+                    by_module
+                        .or_else(|| self.receiver_path_type(&name.segments).and_then(|receiver| self.method_path(&receiver, method)))
                         .or_else(|| Some(method.clone()))
                 } else {
                     Some(name.segments.join("."))

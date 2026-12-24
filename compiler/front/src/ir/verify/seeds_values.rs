@@ -2,7 +2,7 @@
 //! recipes, and the walk's step bound.
 
 use super::seeds::{caught, clean, named, ops, sites, statement_at, LOOP, ONE};
-use super::tests::{reported, seeded};
+use super::tests::{reported, seeded, seeded_files};
 use super::Invariant;
 use crate::ir::actions::{Deleter, Operation, RecipeKind, SlotKind, Target};
 use crate::ir::concrete::{OperandSite, Position};
@@ -258,6 +258,42 @@ fn initializer_slots_follow_the_call_modes_not_their_recorded_kind() {
         init.releases_mut().clear();
     });
     assert_eq!(caught(lent, "t::lent"), Invariant::MissingDrop);
+}
+
+/// A dot call on another module's binding is checked by the modes of that
+/// module's function, not by those of a function of the caller with its name.
+#[test]
+fn an_initializer_dot_call_follows_the_modes_of_the_function_it_reaches() {
+    let files = [
+        (
+            "t.clo",
+            "module t;\nimport { String, stringOf } from std.text;\nfunc look(n: i32, take s: String): i32 { return n; }\nfunc eat(n: i32, s: String): i32 { return n; }\n\
+             let lent: i32 = lib.count.look(stringOf(\"abc\"));\nlet taken: i32 = lib.count.eat(stringOf(\"abc\"));\nfunc main(): i32 { return lent - taken; }\n",
+        ),
+        (
+            "lib.clo",
+            "module lib;\nimport { String } from std.text;\nexport let count: i32 = 3;\n\
+             export func look(take n: i32, s: String): i32 { return n + i32(len(s)); }\nexport func eat(take n: i32, take s: String): i32 { return n + i32(len(s)); }\n",
+        ),
+    ];
+    assert_eq!(seeded_files(&files, |_| {}, |_, _| {}), Ok(()));
+    let lost = seeded_files(&files, |_| {}, |_, plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "lent").expect("lent");
+        let slot = init.slots_mut().iter_mut().find(|slot| slot.kind == SlotKind::Owned).expect("the lent string");
+        slot.kind = SlotKind::Adopted;
+        init.releases_mut().clear();
+    });
+    assert_eq!(caught(lost, "t::lent"), Invariant::MissingDrop);
+    let twice = seeded_files(&files, |_| {}, |_, plan| {
+        let init = plan.initializers_mut().iter_mut().find(|init| init.global == "taken").expect("taken");
+        let slot = init.slots_mut().iter_mut().find(|slot| slot.kind == SlotKind::Adopted).expect("the taken string");
+        slot.kind = SlotKind::Owned;
+        let id = slot.id.clone();
+        let recipe = Some(clc_ir::build::recipe_id(0));
+        slot.recipe = recipe;
+        init.releases_mut().push(id);
+    });
+    assert_eq!(caught(twice, "t::taken"), Invariant::DoubleRelease);
 }
 
 const VIEW_INIT: &str = r#"module t;

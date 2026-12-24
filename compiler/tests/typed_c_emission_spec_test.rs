@@ -683,6 +683,116 @@ fn should_call_the_function_of_the_receivers_module_at_an_instance() {
     Case::of_modules("instance-method-ffi", &[("app.clo", &app("ffi c { func size(const v: P): i32; }\n")), geo])
         .linking("size.c", "#include <stdint.h>\nstruct p { int32_t x; };\nint32_t size(struct p v) { return v.x + 1000; }\n")
         .runs("3\n");
+    // Only the function of the type's own module is reached by the type: not one
+    // that another module exports for it, and not one for another type.
+    let second = ("aaa.clo", "module aaa;\nimport { P } from geo;\nexport func size(p: P): i32 { return p.x + 1000; }\n");
+    Case::of_modules("instance-method-second", &[("app.clo", &plain), geo, second]).runs("3\n");
+    let third = ("aaa.clo", "module aaa;\nexport struct Q { y: i32; }\nexport func size(q: Q): i32 { return q.y; }\n");
+    // With two of those nothing here can choose: the C names a function that no
+    // module has, so no wrong one runs.
+    let undecided = Case::of_modules("instance-method-undecided", &[("app.clo", &plain), geo, third]).emit("host", "undecided.c");
+    assert!(undecided.contains("$cl_undecided__size("), "{undecided}");
+}
+
+/// A dot call whose receiver is written with its module reaches that module's
+/// function, in a body and in an initializer: not a C function or a function of
+/// the caller, and not one of the type's module.
+#[test]
+fn should_call_the_function_of_the_module_a_receiver_is_written_with() {
+    let geo = "module geo;\nimport { String, stringOf } from std.text;\nexport struct P { x: i32; }\nexport struct H { s: String; n: i32; }\n\
+        export func mk(x: i32): P { return P { x: x }; }\nexport func held(n: i32): H { return H { s: stringOf(\"held\"), n: n }; }\n\
+        export func size(take p: P): i32 { return p.x; }\n";
+    let lib = "module lib;\nimport { P, H, mk } from geo;\nexport let count: i32 = 3;\nexport let first: P = mk(3);\n\
+        export func twice(take n: i32): i32 { return n * 2; }\nexport func size(take p: P): i32 { return p.x + 1000; }\n\
+        export func join(take n: i32, take h: H): i32 { return n * 100 + h.n; }\nexport func look(take n: i32, h: H): i32 { return n * 100 + h.n; }\n";
+    let app = |own: &str| {
+        format!(
+            "module app;\nimport {{ println }} from std.io;\nimport {{ held }} from geo;\n{own}let early: i32 = lib.count.twice();\n\
+            let sized: i32 = lib.first.size();\nlet joined: i32 = lib.count.join(held(4));\nlet looked: i32 = lib.count.look(held(8));\n\
+            func main(): i32 {{ println($\"{{early}} {{sized}} {{joined}} {{looked}} {{lib.count.twice()}} {{lib.first.size()}} {{lib.count.join(held(5))}}\"); return 0; }}\n"
+        )
+    };
+    let expected = "6 1003 304 308 6 1003 305\n";
+    let c_functions = app("ffi c { func twice(n: i32): i32; func join(n: i32): i32; func look(n: i32): i32; }\n");
+    Case::of_modules("written-module-ffi", &[("app.clo", &c_functions), ("lib.clo", lib), ("geo.clo", geo)])
+        .linking("own.c", "#include <stdint.h>\nint32_t twice(int32_t n) { return n + 7000; }\nint32_t join(int32_t n) { return n + 7000; }\nint32_t look(int32_t n) { return n + 7000; }\n")
+        .runs(expected);
+    let functions = app("import { H } from geo;\nfunc twice(n: i32): i32 { return n + 500; }\nfunc join(n: i32, h: H): i32 { return n + h.n; }\nfunc look(n: i32, take h: H): i32 { return n + h.n; }\n");
+    Case::of_modules("written-module-own", &[("app.clo", &functions), ("lib.clo", lib), ("geo.clo", geo)]).runs(expected);
+    // The receiver may be reached through a raw pointer, or be a view's member.
+    let lib = "module lib;\nexport struct N { x: i32; }\nlet store: N = N { x: 4 };\nexport let node: raw N = unsafe raw N(&store);\n\
+        export const TITLE: str = \"title\";\nexport func twice(take n: i32): i32 { return n * 2; }\nexport func size(take n: usize): i32 { return 90; }\n";
+    let app = "module app;\nimport { println } from std.io;\nfunc twice(take n: i32): i32 { return n + 500; }\nfunc size(take n: usize): i32 { return 500; }\n\
+        let early: i32 = unsafe lib.node.x.twice();\nlet sized: i32 = lib.TITLE.len.size();\n\
+        func main(): i32 { let late: i32 = 0; unsafe { late = lib.node.x.twice(); } println($\"{early} {sized} {late} {lib.TITLE.len.size()}\"); return 0; }\n";
+    Case::of_modules("written-module-members", &[("app.clo", app), ("lib.clo", lib)]).runs("8 90 8 90\n");
+}
+
+/// A parameter or a local shadows a module of its name, also as the head of a dot
+/// call's receiver.
+#[test]
+fn should_read_a_shadowed_module_name_as_the_local() {
+    let lib = "module lib;\nexport let count: i32 = 3;\nexport func twice(take n: i32): i32 { return n * 2; }\n";
+    let app = "module app;\nimport { println } from std.io;\nstruct L { count: i32; }\nfunc twice(take n: i32, k: i32): i32 { return n + k; }\n\
+        func parameter(lib: L): i32 { return lib.count.twice(500); }\n\
+        func local(): i32 { let lib: L = L { count: 9 }; return lib.count.twice(1); }\n\
+        func global(): i32 { return lib.count.twice(); }\n\
+        func main(): i32 { println($\"{parameter(L { count: 7 })} {local()} {global()}\"); return 0; }\n";
+    Case::of_modules("shadowed-module", &[("app.clo", app), ("lib.clo", lib)]).runs("507 10 6\n");
+    let app = "module app;\nstruct L { count: i32; }\nfunc parameter(lib: L): i32 { return lib.count.twice(); }\nfunc main(): i32 { return parameter(L { count: 7 }); }\n";
+    let output = Case::of_modules("shadowed-module-reported", &[("app.clo", app), ("lib.clo", lib)]).clc(&["--profile", "host", "-o", "shadow.c"]);
+    assert!(text(&output.stderr).contains("E10212: 'twice' is not a member of 'i32'"), "{}", text(&output.stderr));
+}
+
+/// A generic function called by its module's full name, or on a receiver written
+/// with it, has its instance also when only an initializer calls it.
+#[test]
+fn should_emit_the_instance_an_initializer_calls_by_a_full_name() {
+    Case::new(
+        "initializer-full-name",
+        r#"module app;
+import { println } from std.io;
+import { Array, arrayNew } from std.mem;
+struct S { n: u8; }
+let n: i32 = 7;
+let s: S = S { n: 8 };
+func id<T>(take x: T): T { return x; }
+func pick<T>(take x: T, take y: T): T { return y; }
+func plain<T>(take x: T): T { return x; }
+let a: i32 = app.n.id();
+let b: u8 = app.s.n.id();
+let c: i32 = app.n.pick(5);
+let d: i32 = app.plain(n);
+func nums(): Array<i32> { let a = arrayNew<i32>(); a.push(6); return a; }
+let e: i32 = std.mem.get(nums(), 0)[0];
+func main(): i32 { println($"{a} {b} {c} {d} {e}"); return 0; }
+"#,
+    )
+    .runs("7 8 5 7 6\n");
+    // A binding has the name of a module, and its field that of a function there.
+    let app = "module app;\nimport { println } from std.io;\nstruct S { b: i32; }\nlet a: S = S { b: 7 };\n\
+        func id<T>(take x: T): T { return x; }\nlet c: i32 = a.b.id();\nfunc main(): i32 { println($\"{c}\"); return 0; }\n";
+    let module = "module a;\nexport func b(): i32 { return 1; }\n";
+    Case::of_modules("initializer-binding-as-module", &[("app.clo", app), ("a.clo", module)]).runs("7\n");
+}
+
+/// An array call in a module initializer is the library's beside a C function of
+/// its name.
+#[test]
+fn should_call_the_array_operation_in_an_initializer_beside_a_c_function() {
+    Case::new(
+        "initializer-array-ffi",
+        r#"module app;
+import { println } from std.io;
+import { Array, arrayNew } from std.mem;
+ffi c { func get(n: i32): i32; }
+func nums(): Array<i32> { let a = arrayNew<i32>(); a.push(4); a.push(5); return a; }
+let n: i32 = nums().get(1)[0];
+func main(): i32 { println($"{n}"); return 0; }
+"#,
+    )
+    .linking("get.c", "#include <stdint.h>\nint32_t get(int32_t n) { return n; }\n")
+    .runs("5\n");
 }
 
 /// A message names the function of a dot call as it is written, also where the
@@ -697,6 +807,11 @@ fn should_name_the_function_of_a_dot_call_as_written() {
     let shown = text(&output.stderr);
     assert!(shown.contains("call-site marker does not match the declaration of 'add'"), "{shown}");
     assert!(shown.contains("value 'name()' may be null here"), "{shown}");
+    let app = "module app;\nimport { mk } from geo;\nlet n: i32 = mk(1).add(take mk(2));\nfunc main(): i32 { return n; }\n";
+    let geo = "module geo;\nexport struct P { x: i32; }\nexport func mk(x: i32): P { return P { x: x }; }\nexport func add(p: P, borrow q: P): i32 { return p.x + q.x; }\n";
+    let output = Case::of_modules("shown-initializer-name", &[("app.clo", app), ("geo.clo", geo), ("zz.clo", other)]).clc(&["--profile", "host", "-o", "shown.c"]);
+    let shown = text(&output.stderr);
+    assert!(shown.contains("call-site marker does not match the declaration of 'add'"), "{shown}");
 }
 
 /// An operation of a growable array is the library's, also where an import gives
@@ -1910,6 +2025,15 @@ error E11101: duplicate declaration of 'triple' in module 'b'
     let flags = Case::of_modules("bound-flags", &modules("module b;\nffi c { func triple(n: bool): i32; }\nexport func fb(): i32 { return triple(true); }\n"));
     assert_eq!(flags.clc(&["--profile", "host", "-o", "flags.c"]).status.code(), Some(0));
     assert_eq!(flags.clc(&["--profile", "hosted-amiga", "-o", "flags.c"]).status.code(), Some(1));
+    // A file handle is a pointer on the host and a `long` on the Amiga.
+    let files = |other: &str| {
+        let a = "module a;\nimport { File } from std.io;\nffi c { func look(const f: File): i32; }\nexport func fa(f: File): i32 { return look(f); }\n";
+        let b = format!("module b;\nffi c {{ func look(f: {other}): i32; }}\nexport func fb(f: {other}): i32 {{ unsafe {{ return look(f); }} }}\n");
+        let case = Case::of_modules("bound-files", &[("main.clo", "module m;\nfunc main(): i32 { return 0; }\n"), ("a.clo", a), ("b.clo", &b)]);
+        ["host", "hosted-amiga"].map(|profile| case.clc(&["--profile", profile, "-o", "files.c"]).status.code())
+    };
+    assert_eq!(files("raw u8"), [Some(0), Some(1)]);
+    assert_eq!(files("i32"), [Some(1), Some(0)]);
     // An opaque handle, another module's handle and an untyped pointer are one
     // type in C.
     let main = "module m;\nimport { fa } from a;\nimport { fb } from b;\nimport { fc } from c;\nfunc main(): i32 { return fa() + fb() + fc(); }\n";

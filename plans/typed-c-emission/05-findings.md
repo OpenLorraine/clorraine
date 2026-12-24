@@ -457,6 +457,18 @@ The commits that fixed the review findings of phase 8 (`918d9017`, `32cc523b`) a
 | RV-827 (minor, new) messages showed the full path of a dot call when another module has the name | they show the name as written |
 | RV-828 (minor, new) no test for the scalars that share a type | `bool` against `i32`: accepted on the host, `E11101` on the Amiga |
 
+The commit with those fixes (`65890885`) was reviewed twice more, before `make verify` went on: each round found the same rule asked in yet another place, so the places ask one module now and three copies of the lookup are gone.
+
+| Finding | Fix |
+|---|---|
+| RV-829 (major, new in `65890885`, in no release) with two modules that export a name, a dot call on a member of a type parameter's value ran the one whose module name sorts first | only the function that takes a struct of its own module is reached by the type; when none or several do, the C names a function nothing declares and its build fails, as in v1.5.0 |
+| RV-830 (major, older; beside an own `ffi` function new since v1.5.0, in no release) a dot call on a receiver written with its module (`lib.count.twice()`) ran the caller's function of the name, or the one of the type's module | it names the function of the written module, as the checker does; also through a raw pointer and on a view's `len` and `ptr` |
+| RV-831 (major, older) module initializers looked such a call up by its bare name in three more places: the modes of its arguments, the checks for a global that is lent, and type arguments | they ask the one rule; without it a lent owner lost its release, which the verifier stopped |
+| RV-832 (minor, older) the checker took a parameter or a local with the name of a module for that module, as the head of a dot call's receiver | the local shadows the module |
+| RV-833 (minor, older) a generic function that only an initializer calls by its module's full name had no instance, so the C did not build | the initializer walk types such a path; this fixes the second case of #375 as well |
+| RV-834 (minor) `E10039` in an initializer showed the full path; no test for an array call in an initializer beside an `ffi` function, nor for the file handle's C type | fixed, with a test for each |
+| RV-835 (minor, new, never committed) the shared lookup lost a binding with the name of a module whose function has the name of the field | the binding is read where the path spells a function |
+
 ## Owner rulings of 2026-12-23
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.

@@ -196,7 +196,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         let params: Vec<(crate::ast::Mode, Ty)> =
                             rest.iter().map(|mode| (*mode, Ty::unknown())).collect();
                         let name = self
-                            .callee_name(callee)
+                            .shown_callee(callee)
                             .unwrap_or_else(|| "the callee".to_owned());
                         self.check_marker_matches(&name, args, &params);
                     }

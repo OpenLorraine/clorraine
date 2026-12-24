@@ -19,6 +19,10 @@
   function value of the same name in an unrelated module could take the call
   without a message; an unrelated function or an import of that name got the
   program rejected or failed the C build (#369, #376).
+- A dot call on another module's binding (`lib.count.twice()`) reaches the
+  function of that module. A function of the caller with that name took the call
+  without a message. A parameter or a local with the name of a module shadows it
+  there too, so a call that only the module could answer reports `E10212` now.
 - Every declaration of a type follows the types it needs. Slices of slices, row
   slices that only a function field names, and arrays of a later struct in a
   parameter list build now (#125, #198); types that need each other complete
@@ -68,7 +72,8 @@ Programs that ran with a wrong value or freed memory twice:
 Programs that were accepted and failed the C build:
 
 - Conditionals of two nulls on the Amiga profiles (#332); nulls passed to a
-  lambda with captures (#375); literals with a field
+  lambda with captures, and generic functions that only a module initializer
+  calls, by their full name (#375); literals with a field
   left out whose zero needs inner braces, up to a limit (#179); `T {}` in a
   generic body (#181); generic structs that only a constant names (#178);
   strings with `??` (#346).
