@@ -193,7 +193,7 @@ pub(super) fn value_type(ty: &Ty, table: Spelling<'_>) -> CType {
 ///
 /// A pointer to a row keeps the row's extents: `T (*)[M]` points at a whole
 /// `T[M]`, while `T *` points at one `T`.
-fn pointee_type(target: &Ty, table: Spelling<'_>) -> CType {
+pub(super) fn pointee_type(target: &Ty, table: Spelling<'_>) -> CType {
     if target.is_fixed_array() {
         declared_type(target, table)
     } else {

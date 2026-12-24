@@ -22,7 +22,7 @@ use super::ctree::ident::{CIdent, CTypeName, Helper};
 use super::ctree::stmt::CStmt;
 use super::ctree::ty::{CDeclarator, CType};
 use super::render::{address_of, runtime_call};
-use super::types::value_type;
+use super::types::pointee_type;
 use super::Emitter;
 
 impl<'a> Emitter<'a> {
@@ -202,7 +202,7 @@ impl<'a> Emitter<'a> {
     /// not shadowed.
     fn emit_growable_array_release(&mut self, target: &CExpr, element: RecipeId, buffer: RecipeId) {
         let field = |name| CExpr::member(target.clone().suffixable(), CIdent::runtime(name));
-        let elements_ty = CType::attached_pointer(value_type(self.recipe(element).ty(), self.types));
+        let elements_ty = CType::attached_pointer(pointee_type(self.recipe(element).ty(), self.types));
         let elements = self.unique_local("__cl_elems");
         let index = self.unique_local("__cl_i");
         let body = self.nested(|emitter| {

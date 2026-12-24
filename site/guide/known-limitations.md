@@ -296,9 +296,6 @@ Examples include:
 - `volatile` on a pointer (`list: volatile raw u8`) does not protect the pointer
   itself, so writes to such a register can be dropped (issue #405). Declare the
   register `volatile usize` and cast.
-- In a generic body, a growable array whose element is a fixed array of more than
-  64 owned values crashes when it is released (issue #401). Put the fixed array
-  in a struct.
 - In a generic body an argument can be evaluated although `&&` or a conditional
   skips its call (issue #391).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue

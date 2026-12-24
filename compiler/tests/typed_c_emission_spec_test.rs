@@ -1140,6 +1140,42 @@ func main(): i32 { run(true); run(false); println($"{tok_released()}"); return 0
     Case::new("growable-element-store", &program).linking("tokens.c", TOKENS_C).runs("3 1 0\n4 2 8\n14\n");
 }
 
+/// A growable array in a generic body whose element is a fixed array releases
+/// every value of every element, whatever the element's size: large ones go
+/// through a helper that takes the whole array.
+#[test]
+fn should_release_a_growable_array_of_fixed_arrays_once() {
+    let tokens = TOKENS.replacen("import ", "import { arrayNew, push } from std.mem;\nimport ", 1);
+    let program = format!(
+        "{tokens}{}",
+        r#"
+func keep<T>(take v: T, take w: T, take x: T): usize {
+    let a = arrayNew<T>();
+    a.push(v);
+    a.push(w);
+    a.push(x);
+    return a.count;
+}
+func two(n: i32): Tok[2] { return [tok_new(n), tok_new(n + 1)]; }
+func row(n: i32): Tok[13] {
+    return [tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n), tok_new(n)];
+}
+func big(n: i32): Tok[5][13] { return [row(n), row(n), row(n), row(n), row(n)]; }
+func main(): i32 {
+    let small: usize = keep<Tok[2]>(two(1), two(3), two(5));
+    println($"{small} {tok_released()}");
+    let rows: usize = keep<Tok[2][2]>([two(1), two(3)], [two(1), two(3)], [two(1), two(3)]);
+    println($"{rows} {tok_released()}");
+    let large: usize = keep<Tok[5][13]>(big(1), big(2), big(3));
+    println($"{large} {tok_released()}");
+    println($"{keep<i32[3]>([1, 2, 3], [4, 5, 6], [7, 8, 9])}");
+    return 0;
+}
+"#
+    );
+    Case::new("growable-of-arrays", &program).linking("tokens.c", TOKENS_C).runs("3 6\n3 18\n3 213\n3\n");
+}
+
 /// Two pointers may name one object, in the text or only at run time. The value
 /// then stays; through different objects it moves.
 #[test]
