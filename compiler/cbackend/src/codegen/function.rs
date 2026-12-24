@@ -283,7 +283,7 @@ Statement::StorePointer { pointer, value } => {
         let array_result = match result {
             Some(place) => self.substitute(&place.ty).is_fixed_array(),
             None => self
-                .callee_result_type(callee, receiver)
+                .callee_result_type(callee, type_args, receiver)
                 .is_some_and(|ty| ty.is_fixed_array()),
         };
         if array_result {
@@ -291,7 +291,7 @@ Statement::StorePointer { pointer, value } => {
                 let destination = Some(self.place(place));
                 let call = self.call(call_form, callee, type_args, args, receiver, destination);
                 self.statement(CStmt::expression(4, call));
-            } else if let Some(ty) = self.callee_result_type(callee, receiver) {
+            } else if let Some(ty) = self.callee_result_type(callee, type_args, receiver) {
                 let dest = self.unique_local("__cl_discard");
                 let discarded = CExpr::named(&dest);
                 self.block(4, |emitter| {

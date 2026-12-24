@@ -54,18 +54,20 @@ impl<'a> Emitter<'a> {
         )
     }
 
-    /// The declared return type of a known user function, with the active
-    /// generic substitution applied.
+    /// The return type of a known user function, at the instance `type_args`
+    /// names. The arguments are concrete, and the open body may have a type
+    /// parameter of the same name, so its substitution is not applied.
     ///
     /// `None` for an unknown callee or an intrinsic, whose result type the
     /// emitter does not need to name here. The call-site renderer uses this to
     /// learn whether a result is a by-value fixed array, which C lowers through
     /// a hidden destination argument.
-    pub(in crate::codegen) fn callee_return_type(&self, callee: &str) -> Option<Ty> {
-        self.called_function(callee).map(|decl| self.substitute(&decl.returns))
+    pub(in crate::codegen) fn callee_return_type(&self, callee: &str, type_args: &[Ty]) -> Option<Ty> {
+        let decl = self.called_function(callee)?;
+        Some(substitute_instance(&decl.returns, &decl.type_params, type_args))
     }
 
-    /// The declared return type of a call whose callee is a value.
+    /// The return type of a call.
     ///
     /// A func-typed local or parameter wins over a same-named module function,
     /// because a binding shadows a module name; the local's signature then
@@ -77,6 +79,7 @@ impl<'a> Emitter<'a> {
     pub(in crate::codegen) fn callee_result_type(
         &self,
         callee: &str,
+        type_args: &[Ty],
         receiver: Option<&graph::Value>,
     ) -> Option<Ty> {
         if let Some(ty) = self.callee_func_type(callee, receiver) {
@@ -89,7 +92,7 @@ impl<'a> Emitter<'a> {
                 return Some((*closure.returns).clone());
             }
         }
-        self.callee_return_type(callee)
+        self.callee_return_type(callee, type_args)
     }
 
     /// The function type of a call whose callee is a func value.

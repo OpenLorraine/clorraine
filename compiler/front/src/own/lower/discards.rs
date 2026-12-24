@@ -807,6 +807,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             self.emit(Statement::Discard { value: settled });
                         }
                     }
+                    // A lambda is a value, not a call: with nothing to run in
+                    // its captures there is nothing to evaluate.
+                    ValueKind::Call { ref callee, .. } if callee.starts_with("$cl_closure__") => {
+                        if !is_pure_value(&settled) {
+                            self.emit(Statement::Discard { value: settled });
+                        }
+                    }
                     ValueKind::Call {
                         callee,
                         type_args,

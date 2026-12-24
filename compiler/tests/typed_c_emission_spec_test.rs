@@ -1111,6 +1111,35 @@ fn should_move_an_array_into_a_row_chosen_at_run_time() {
     );
 }
 
+/// An element chosen at run time takes another growable array: the old one's
+/// elements and buffer are released, and the new one moves in.
+#[test]
+fn should_move_a_growable_array_into_an_element_chosen_at_run_time() {
+    let tokens = TOKENS.replacen("import ", "import { Array, arrayNew, push } from std.mem;\nimport ", 1);
+    let program = format!(
+        "{tokens}{}",
+        r#"
+func fill(first: i32, count: i32): Array<Tok> {
+    let a = arrayNew<Tok>();
+    for (let i: i32 = 0; i < count; i += 1) { a.push(tok_new(first + i)); }
+    return a;
+}
+func run(own: bool): void {
+    let xs: Array<Tok>[2] = [fill(1, 3), fill(4, 1)];
+    let i: i32 = at(1);
+    if (!own) {
+        let fresh: Array<Tok> = fill(5, 2);
+        xs[i] = fresh;
+        xs[i - 1] = fill(7, 4);
+    }
+    println($"{xs[0].count} {xs[1].count} {tok_released()}");
+}
+func main(): i32 { run(true); run(false); println($"{tok_released()}"); return 0; }
+"#
+    );
+    Case::new("growable-element-store", &program).linking("tokens.c", TOKENS_C).runs("3 1 0\n4 2 8\n14\n");
+}
+
 /// Two pointers may name one object, in the text or only at run time. The value
 /// then stays; through different objects it moves.
 #[test]
@@ -1167,6 +1196,71 @@ fn should_release_the_old_value_unless_an_arm_took_it() {
 }"#,
         "1 2 0\n3 2 4\n6\n",
     );
+}
+
+// ---------------------------------------------------------------------------
+// Values a statement discards
+// ---------------------------------------------------------------------------
+
+/// A generic call as a statement whose result is a fixed array only at its
+/// instance has a destination of its own, and the elements that own something
+/// are released there, once. The type parameter of the calling body may have
+/// the name of the called one's.
+#[test]
+fn should_discard_a_generic_call_whose_result_is_an_array_at_the_instance() {
+    stores(
+        "generic-array-discard",
+        r#"func id<T>(take x: T): T { return x; }
+func two<T>(a: T, b: T): T[2] { return [a, b]; }
+func pair<T>(take a: T, take b: T): T[2] { return [a, b]; }
+func grid<T>(a: T): T[2][3] { return [[a, a, a], [a, a, a]]; }
+func both<T>(take v: T, w: i32[4]): void { id<i32[4]>(w); id<T>(v); }
+func run(own: bool): void {
+    let p: i32[4] = [1, 2, 3, 4];
+    if (own) {
+        pair<Elem>(elem(1), elem(2));
+        id<Elem[2]>([elem(3), elem(4)]);
+        both<Elem>(elem(5), p);
+        both<Elem[2]>([elem(6), elem(7)], p);
+    } else {
+        id<i32[4]>(p);
+        id(p);
+        two<i32>(1, 2);
+        two(3, 4);
+        grid<bool>(true);
+        both<i32[4]>(p, p);
+    }
+    println($"{p[0]} {tok_released()}");
+}"#,
+        "1 7\n1 7\n7\n",
+    );
+}
+
+/// A lambda in a discarded conditional is a value with nothing to run: the
+/// calls beside it still run, and only on the chosen path.
+#[test]
+fn should_discard_a_conditional_with_a_lambda_in_an_arm() {
+    Case::new(
+        "lambda-arm-discard",
+        r#"module m;
+import { println } from std.io;
+func g(n: i32): func(i32): i32 { println($"g{n}"); return (z: i32) => z * 2; }
+func f(c: bool, d: bool, e: bool): i32 {
+    let p: func(i32): i32 = g(1);
+    let q: func(i32): i32 = g(2);
+    c ? (d ? p : (e ? (z: i32) => z + 1 : g(3))) : q;
+    c ? (z: i32) => z + 7 : q;
+    return p(3) + q(4);
+}
+func main(): i32 {
+    println($"{f(true, false, true)}");
+    println($"{f(true, false, false)}");
+    println($"{f(false, false, false)}");
+    return 0;
+}
+"#,
+    )
+    .runs("g1\ng2\n14\ng1\ng2\ng3\n14\ng1\ng2\n14\n");
 }
 
 // ---------------------------------------------------------------------------

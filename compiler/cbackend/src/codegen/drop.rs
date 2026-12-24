@@ -201,7 +201,7 @@ impl<'a> Emitter<'a> {
     /// buffer. The loop locals are unique, so a user local of the same name is
     /// not shadowed.
     fn emit_growable_array_release(&mut self, target: &CExpr, element: RecipeId, buffer: RecipeId) {
-        let field = |name| CExpr::member(target.clone(), CIdent::runtime(name));
+        let field = |name| CExpr::member(target.clone().suffixable(), CIdent::runtime(name));
         let elements_ty = CType::attached_pointer(value_type(self.recipe(element).ty(), self.types));
         let elements = self.unique_local("__cl_elems");
         let index = self.unique_local("__cl_i");
