@@ -231,6 +231,12 @@ pub struct Declarations {
     /// The element types of the slices each module's initializers spell, by
     /// module.
     pub initializer_slices: BTreeMap<String, Vec<Ty>>,
+    /// The struct instances only module initializers name, whose definitions
+    /// their C needs.
+    pub initializer_structs: Vec<StructInstance>,
+    /// The struct instances those definitions and the initializers name without
+    /// needing them complete.
+    pub initializer_struct_names: Vec<StructInstance>,
     /// The function the C entry point calls, when the program has one.
     pub entry: Option<EntryDecl>,
     /// What the names of each module's bodies stand for, by module.

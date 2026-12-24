@@ -66,6 +66,7 @@ impl<'a> Emitter<'a> {
                 .program
                 .struct_instances
                 .iter()
+                .chain(&self.declarations.initializer_structs)
                 .filter(|instance| instance.name == decl.name)
             {
                 units.push(self.struct_unit(decl, &instance.args));

@@ -434,7 +434,6 @@ func main(): i32 {
 
 /// A generic instance named only by a constant is declared.
 #[test]
-#[ignore = "needs the structs that only a constant or an initializer names"]
 fn should_declare_a_generic_instance_that_only_a_constant_names() {
     Case::new(
         "constant-instance",
@@ -450,7 +449,6 @@ func main(): i32 { println($"{N}"); return 0; }
 
 /// A generic instance named only by a module initializer is declared.
 #[test]
-#[ignore = "needs the structs that only a constant or an initializer names"]
 fn should_declare_a_generic_instance_that_only_an_initializer_names() {
     Case::new(
         "initializer-instance",
@@ -468,7 +466,6 @@ func main(): i32 { println($"{n}"); return 0; }
 /// complete: a by-value field, a pointer to a type that grows without end
 /// (which needs no definition), and the element of a row slice.
 #[test]
-#[ignore = "needs the structs that only a constant or an initializer names"]
 fn should_declare_what_a_constant_instance_needs_complete() {
     for (tag, program) in [
         (

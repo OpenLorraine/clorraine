@@ -13,7 +13,7 @@ use super::decls::{
     Declarations, EntryDecl, EnumDecl, FfiDecl, FfiId, FfiParameter, FieldDecl, FunctionDecl, FunctionId, GlobalDecl,
     ModuleDecl, ParameterDecl, Program, StructDecl,
 };
-use super::resolutions;
+use super::{initializer_structs, resolutions};
 use super::GlobalId;
 use crate::ast::{self, Expr, ExprKind, IntrinsicArg, Item, TemplatePiece};
 use crate::consts::ConstFolder;
@@ -147,6 +147,7 @@ pub fn collect(
     }
     declarations.handles = handles.into_iter().collect();
     declarations.init_order = crate::init_graph::module_order(loaded);
+    initializer_structs::collect(&mut declarations, ownership);
     resolutions::collect(&mut declarations, loaded, ownership, concrete, plan);
     declarations.entry = entry(&declarations, loaded, ownership, concrete);
     declarations

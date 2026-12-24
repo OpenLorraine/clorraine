@@ -19,7 +19,7 @@ use super::super::ctree::item::{CItem, CMember, Storage};
 use super::super::ctree::stmt::CStmt;
 use super::super::ctree::ty::{CDeclarator, CType, Need};
 use super::super::render::runtime_call;
-use super::super::types::{declared_type, environment_parameter, function_type};
+use super::super::types::{declared_type, environment_parameter, function_type, struct_name};
 use super::super::{substitute_in, Emitter};
 use super::prelude::{view_members, zero_view};
 use super::struct_units::dependency_order;
@@ -114,7 +114,11 @@ impl Emitter<'_> {
 
         let structs = declarations.iter().filter(|declaration| matches!(declaration.form, Form::Struct));
         let slices = declarations.iter().zip(&split).filter(|(_, split)| **split).map(|(declaration, _)| declaration);
-        let forward: Vec<CItem> = structs.chain(slices).map(|declaration| CItem::forward_typedef(CIdent::type_tag(&declaration.name))).collect();
+        // An instance that is only named is never defined.
+        let named = self.declarations.initializer_struct_names.iter();
+        let named = named.map(|instance| struct_name(&Ty::struct_with(instance.name.clone(), instance.args.clone())));
+        let names = structs.map(|declaration| declaration.name.clone()).chain(named).chain(slices.map(|declaration| declaration.name.clone()));
+        let forward: Vec<CItem> = names.map(|name| CItem::forward_typedef(CIdent::type_tag(&name))).collect();
         if !forward.is_empty() {
             self.items(forward);
             self.item(&CItem::blank());

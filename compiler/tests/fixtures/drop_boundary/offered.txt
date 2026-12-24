@@ -59,7 +59,7 @@ decls ValueName::Global { id: GlobalId, fields: Vec<String> }
 decls ValueName::Unresolved
 decls enum ValueName + Clone, Debug, Eq, PartialEq
 decls struct Callee { global: Option<GlobalId>, function: Option<FunctionId>, ffi: Option<FfiId> } + Clone, Debug, Default, Eq, PartialEq
-decls struct Declarations { modules: Vec<ModuleDecl>, functions: BTreeMap<FunctionId, FunctionDecl>, structs: BTreeMap<String, StructDecl>, enums: BTreeMap<String, EnumDecl>, globals: BTreeMap<GlobalId, GlobalDecl>, ffi: Vec<FfiDecl>, ffi_index: BTreeMap<FfiId, usize>, handles: Vec<String>, init_order: Vec<String>, initializer_slices: BTreeMap<String, Vec<Ty>>, entry: Option<EntryDecl>, resolutions: BTreeMap<String, Resolutions> } + Clone, Debug, Default
+decls struct Declarations { modules: Vec<ModuleDecl>, functions: BTreeMap<FunctionId, FunctionDecl>, structs: BTreeMap<String, StructDecl>, enums: BTreeMap<String, EnumDecl>, globals: BTreeMap<GlobalId, GlobalDecl>, ffi: Vec<FfiDecl>, ffi_index: BTreeMap<FfiId, usize>, handles: Vec<String>, init_order: Vec<String>, initializer_slices: BTreeMap<String, Vec<Ty>>, initializer_structs: Vec<StructInstance>, initializer_struct_names: Vec<StructInstance>, entry: Option<EntryDecl>, resolutions: BTreeMap<String, Resolutions> } + Clone, Debug, Default
 decls struct EntryDecl { function: FunctionId, span: Span } + Clone, Debug
 decls struct EnumDecl { name: String, typedef_backing: Ty, abi_backing: Option<Ty>, members: Vec<(String, i128)> } + Clone, Debug
 decls struct FfiDecl { id: FfiId, params: Vec<FfiParameter>, returns: Ty, name_span: Span } + Clone, Debug

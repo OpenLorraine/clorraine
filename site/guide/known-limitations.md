@@ -138,8 +138,6 @@ Examples include:
   definitions alone build in close to linear time.
 - Releasing a very deep `Box` list or `Array` tree uses C stack in proportion
   to its depth; raise the Amiga task stack for long ones.
-- A module-level `const` that measures a generic instance emits C that does
-  not build (issue #178); measure it in an extent or a function body.
 - `S {}` for a struct whose first field is a nested array or struct fails the
   strict C build (issue #179); `T {}` with an enum `T` emits an undeclared
   type (issue #181).
