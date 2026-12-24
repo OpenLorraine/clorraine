@@ -55,6 +55,25 @@ const OTHER_TEXT: &[(&str, &str)] = &[
     ("codegen/setup.rs", "collect_reserved_symbols"),
 ];
 
+/// The functions that join or grow text which is no C either: the key of a
+/// generic instance, the dotted name of a value, the names the runtime's text
+/// defines, and the line end between two runtime files.
+const KEY_TEXT: &[(&str, &str)] = &[
+    ("codegen/calls.rs", "callee_parameter_forms"),
+    ("codegen/expr/calls.rs", "call"),
+    ("codegen/helpers.rs", "instance_typekey"),
+    ("codegen/expr/operators.rs", "path"),
+    ("codegen/types.rs", "runtime_symbols"),
+    ("codegen/ctree/sink.rs", "end_line"),
+];
+
+/// The ways to build text from a format string.
+const FORMATS: &[&str] = &["format!", "write!", "writeln!", "push_str"];
+
+/// The other ways to build text from parts.
+const JOINS: &[&str] =
+    &[".concat()", ".join(", ".to_string()", "String::from(", ".push('", ".push(ch)", ".repeat(", "collect::<String>"];
+
 /// The one file that puts the runtime's own text into the unit.
 const RUNTIME_TEXT: &str = "codegen/setup.rs";
 
@@ -76,9 +95,11 @@ fn misplaced_text(path: &str, text: &str) -> Vec<String> {
     let code = text.lines().take_while(|line| line.trim() != "#[cfg(test)]");
     for (index, line) in code.enumerate().filter(|(_, line)| !line.trim_start().starts_with("//")) {
         function = defined_function(line).unwrap_or(function);
-        let builds_text = ["format!", "write!", "writeln!", "push_str"].iter().find(|form| line.contains(*form));
-        let may_build = PRINTER.iter().any(|part| path.starts_with(part)) || OTHER_TEXT.contains(&(path, function));
-        if let Some(form) = builds_text.filter(|_| !may_build) {
+        let used = |forms: &[&'static str]| forms.iter().copied().find(|form| line.contains(form));
+        let may_format = PRINTER.iter().any(|part| path.starts_with(part)) || OTHER_TEXT.contains(&(path, function));
+        let may_join = may_format || KEY_TEXT.contains(&(path, function));
+        let formatted = used(FORMATS).filter(|_| !may_format);
+        if let Some(form) = formatted.or_else(|| used(JOINS).filter(|_| !may_join)) {
             found.push(format!("{path}:{}: {form} in {function}", index + 1));
         }
         if line.contains("CItem::runtime(") && path != RUNTIME_TEXT {
@@ -104,6 +125,11 @@ fn should_name_text_built_outside_the_printer() {
         ]
     );
     assert_eq!(misplaced_text("codegen/setup.rs", source).len(), 3, "`check_stack_frame` belongs to another file");
+    for joined in ["[\"(\", x, \")\"].concat()", "parts.join(\", \")", "x.to_string()", "String::from(\"x\")", "line.push(';')", "chars.collect::<String>()"] {
+        let source = format!("fn emit() {{\n    let name = CIdent::ffi(&{joined});\n}}\nfn end_line() {{\n    self.out.push('n');\n}}\n");
+        assert_eq!(misplaced_text("codegen/ctree/sink.rs", &source).len(), 1, "{joined}");
+        assert_eq!(misplaced_text("codegen/control.rs", &source).len(), 2, "{joined}: `end_line` belongs to the sink");
+    }
     assert_eq!(misplaced_text("codegen/ctree/print/stmt.rs", source), ["codegen/ctree/print/stmt.rs:5: runtime text in emit"]);
 }
 
@@ -114,8 +140,7 @@ fn should_build_c_text_in_the_printer_only() {
     let mut found = Vec::new();
     for (path, text) in backend_files() {
         let name = path.strip_prefix(&root).expect("a file below the backend").to_string_lossy().replace('\\', "/");
-        let of_the_tree = name == "codegen/ctree/item.rs";
-        if !name.ends_with("tests.rs") && !of_the_tree {
+        if !name.ends_with("tests.rs") {
             found.extend(misplaced_text(&name, &text));
         }
     }
