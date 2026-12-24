@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-24 12:58
-> **Progress**: 96/99 tasks (97%)
+> **Last Updated**: 2026-12-24 16:31
+> **Progress**: 99/99 tasks (100%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -411,15 +411,15 @@ Paths starting with `codegen/` are under `compiler/cbackend/src/`.
 
 - [x] 9.1.1 Run `make bench`, `make bench-compare` (ST-36), `make bench-compile`, `make asan`; report compiler cost on #340 — `05-findings.md` ✅ (completed: 2026-12-24 12:58)
 - [x] 9.1.2 Record ASM-WS3-008 on #50; close or re-batch every issue in 01 with its test or reason; add the correctness batch before B2 — `plans/00-roadmap.md`, `plans/v1.5.0-release/00-index.md` ✅ (completed: 2026-12-24 12:30)
-- [ ] 9.1.3 Re-check both known-limitations pages, `CHANGELOG.md`, RD-04 and the requirements index — `docs/`, `site/`, `requirements/`
+- [x] 9.1.3 Re-check both known-limitations pages, `CHANGELOG.md`, RD-04 and the requirements index — `docs/`, `site/`, `requirements/` ✅ (completed: 2026-12-24 16:31)
 
 ### Step 9.2: Final verification
 
 **Reference**: 07
 **Objective**: Close
 
-- [ ] 9.2.1 Run `make verify` and record the acceptance matrix; close #45 and phase 4 of #147 — `05-findings.md`
-- [ ] 9.2.2 Whole-plan review; reconcile findings; mark the plan complete — `99-execution-plan.md`, `plans/00-roadmap.md`
+- [x] 9.2.1 Run `make verify` and record the acceptance matrix; close #45 and phase 4 of #147 — `05-findings.md` ✅ (completed: 2026-12-24 16:31)
+- [x] 9.2.2 Whole-plan review; reconcile findings; mark the plan complete — `99-execution-plan.md`, `plans/00-roadmap.md` ✅ (completed: 2026-12-24 16:31)
 
 **Emission**: as phase 8
 **Verify (gate)**: `make verify`

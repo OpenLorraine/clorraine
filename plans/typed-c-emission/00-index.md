@@ -1,7 +1,7 @@
 # Typed C emission and `clc-ir` (G4, RD-04) Implementation Plan
 
 > **Feature**: The C backend reads only the IR and prints through one typed C tree; the IR becomes the crate `clc-ir`
-> **Status**: Planning Complete, preflighted ([report](00-preflight-report.md))
+> **Status**: Complete (2026-12-24, 99/99 tasks; acceptance matrix in [05-findings.md](05-findings.md)); preflighted ([report](00-preflight-report.md))
 > **Created**: 2026-12-22
 > **Implements**: RD-04
 > **Tracking issue**: gh:147

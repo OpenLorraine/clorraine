@@ -145,9 +145,9 @@ ST-13, ST-33 and ST-36 are command runs recorded in `05-findings.md`. Cases for 
 - None.
 
 ## Verification Checklist
-- [ ] All ST cases have concrete inputs and outputs and a source
-- [ ] Specification tests written before implementation, red result recorded
-- [ ] All specification tests pass after implementation, unchanged
-- [ ] Implementation tests cover edge cases and internals
-- [ ] No regressions; no spec test changed beyond AR-03
-- [ ] Escaping and boundary cases (ST-03, ST-04, ST-23, ST-29, ST-30) pass
+- [x] All ST cases have concrete inputs and outputs and a source
+- [x] Specification tests written before implementation, red result recorded
+- [x] All specification tests pass after implementation, unchanged but for the rulings in the last but one row; two cases stay ignored for #114 and #148
+- [x] Implementation tests cover edge cases and internals
+- [x] No regressions; no spec test changed beyond AR-03 and the owner's later rulings (AR-51, AR-55, AR-56)
+- [x] Escaping and boundary cases (ST-03, ST-04, ST-23, ST-29, ST-30) pass

@@ -488,6 +488,35 @@ The review of the whole plan at `e25184c8` read the code against RD-04 and the s
 | RV-908 (minor) `AGENTS.md` still held the rule for work before the gate | changed with the close-out |
 | RV-909 (minor) two rows of the findings table had run into one | restored |
 
+### Acceptance matrix
+
+Every leg of `make verify` and `make asan` passed on `5a1b20af`, which has the plan's last change of code, on 2026-12-24. `make verify` did not pass in one go:
+
+- The run of 14:36 passed every leg up to `sdk-a500-text` and stopped at `sdk-a500-assets`: 22 seconds after the start the emulator's window on the desktop could not be captured any more, and the gate compared the boot screen until its time was up (#419).
+- The legs from `sdk-a500-assets` on, and `make asan`, ran one by one from 15:39 on a private display. `corpus-fs-uae` failed there before its program started, because the shell that started the legs named an old X cookie; it passed with the right one at 16:31.
+
+| Leg | Result |
+|---|---|
+| `make check` | passed |
+| `bench-shape`, `ubsan`, `drop-helpers` | passed; with `make check` 7,803 tests, none failed; `ubsan` 27 suites |
+| A500 / Kickstart 1.3: smoke, boing, sprites, paddle, text, assets, gui, exec, fault cleanup, diskfont | passed |
+| A600: services, addons, Kickstart 3.1 addons | passed |
+| A1200: Workbench, Kickstart 3.0 addons, addons, RTG; A4000 RTG | passed |
+| `differential`, `corpus-fs-uae`, `run-fault-amiga` | passed; 16 faults on `hosted-amiga`, 15 on `hosted-amiga-13` |
+| `make asan` | passed; 58 suites, 2,553 tests |
+| Comparison with the C of `e5cb7a9b` | 1,798 of 2,331 jobs identical; 533 differ, 47 of them outside `#line`, all in six fixtures |
+
+| RD-04 criterion | Evidence |
+|---|---|
+| 1 crates | the four manifests, `forbid(unsafe_code)`, `backend_boundary_spec_test.rs` |
+| 2 C text only in the printer | `typed_c_source_spec_test.rs`; the six other uses of `format!` are listed in 03-03 §4 |
+| 3 identical until the switch | the comparisons of phases 1 to 7; "Changes and their differences" for phase 8 |
+| 4 printer tests | `typed_c_tree_spec_test.rs`, the unit tests of `ctree/print`, ST-05b, ST-23, ST-25 |
+| 5 #198 | ST-09 on the host and on m68k GCC |
+| 6 benchmarks, `make verify` | 9.1.1 and the table above |
+| 7 issues | #45 closed; ASM-WS3-008 on #50; the triage of 9.1.2 |
+| 8 security | the escaping tests of criterion 4; `Cargo.lock` gains `clc-ir` only, no external crate |
+
 ## Owner rulings of 2026-12-23
 
 - **#378 (AR-55):** `path_reaches` has no exception any more. Six shapes the old compiler accepted are rejected (`E10212`, or `E10219` behind a struct), and the exported calls still run. #387 filed: a function value by its full path beside such an enum fails the C build, on the baseline too.

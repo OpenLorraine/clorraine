@@ -1,7 +1,7 @@
 # RD-04: Typed C printer and the `ir` crate (G4)
 
 > **Document**: RD-04-typed-c-printer.md
-> **Status**: Ready for plan (revised after preflight iterations 1–3; AR-19a and AR-19b resolved 2026-12-22)
+> **Status**: Complete — plan `plans/typed-c-emission` (99/99 tasks; `make verify` and `make asan` passed at `5a1b20af`, 2026-12-24; the evidence per criterion is in its `05-findings.md`)
 > **Created**: 2026-12-12
 > **Project**: Clorraine — IR as the backend contract (#147)
 > **Depends On**: RD-03
@@ -20,17 +20,17 @@ The backend builds C from strings (764 `format!` uses in `codegen` at 2026-12-12
 ## Functional Requirements
 
 ### Must Have
-- [ ] A typed C tree (declarations, statements, expressions, types) with one printer; the backend builds C only through it; identifiers and mangled names are built by one typed constructor module; C text outside the printer is limited to the runtime shims and the C name data. (L)
-- [ ] The printer escapes identifiers and string literals (including the trigraph rule and `#line` path escaping the emitter applies today), keeps grouping as explicit nodes it never removes, emits `#line` from IR spans, and enforces the 65,536-level nesting bound (AR-19b), failing as an internal compiler error beyond it. (M)
-- [ ] **Declaration order**: declarations, including slice and function-pointer typedefs, are emitted in dependency order, so a row slice used only inside a function-pointer field builds (#198). (M)
-- [ ] Emitted C stays byte-identical to the G4 baseline at every step until a final switch step; the switch's C changes are listed and pinned; spec-test C fragments are preserved, and any spec-test change needs the owner's ruling per case (AR-16). (L)
-- [ ] The facade's front-end part is empty (AR-09); the IR and what the backend needs move to `clc-ir` (AR-19a); `clc-cbackend` depends only on `clc-ir`. (L)
-- [ ] #45 is closed with its vbcc `else if` finding (ASM-WS3-008) moved to #50; #198 is fixed; #50 can build on the printer. (S)
-- [ ] The 1% bench guard holds on m68k GCC and vbcc (AR-17) and the vamos instruction count. (M)
-- [ ] **Batch triage** (like AR-06): the G4 plan snapshots the G4-batch issues at its baseline (including those the release index defers as "replaced by the typed printer": #148, #221, #223, #218, #125, #151, #179, #181, #190, #178, #236, #245, and the "after G4" follow-ups #199, #203, #217, the #269 residual, #293, #295) and closes each with a test or re-batches it with a reason. (M)
+- [x] A typed C tree (declarations, statements, expressions, types) with one printer; the backend builds C only through it; identifiers and mangled names are built by one typed constructor module; C text outside the printer is limited to the runtime shims and the C name data. (L)
+- [x] The printer escapes identifiers and string literals (including the trigraph rule and `#line` path escaping the emitter applies today), keeps grouping as explicit nodes it never removes, emits `#line` from IR spans, and enforces the 65,536-level nesting bound (AR-19b), failing as an internal compiler error beyond it. (M)
+- [x] **Declaration order**: declarations, including slice and function-pointer typedefs, are emitted in dependency order, so a row slice used only inside a function-pointer field builds (#198). (M)
+- [x] Emitted C stays byte-identical to the G4 baseline at every step until a final switch step; the switch's C changes are listed and pinned; spec-test C fragments are preserved, and any spec-test change needs the owner's ruling per case (AR-16). (L)
+- [x] The facade's front-end part is empty (AR-09); the IR and what the backend needs move to `clc-ir` (AR-19a); `clc-cbackend` depends only on `clc-ir`. (L)
+- [x] #45 is closed with its vbcc `else if` finding (ASM-WS3-008) moved to #50; #198 is fixed; #50 can build on the printer. (S)
+- [x] The 1% bench guard holds on m68k GCC and vbcc (AR-17) and the vamos instruction count. (M)
+- [x] **Batch triage** (like AR-06): the G4 plan snapshots the G4-batch issues at its baseline (including those the release index defers as "replaced by the typed printer": #148, #221, #223, #218, #125, #151, #179, #181, #190, #178, #236, #245, and the "after G4" follow-ups #199, #203, #217, the #269 residual, #293, #295) and closes each with a test or re-batches it with a reason. (M)
 
 ### Should Have
-- [ ] Each backend module is converted in its own step, each step byte-identical, so a regression is bisectable.
+- [x] Each backend module is converted in its own step, each step byte-identical, so a regression is bisectable.
 
 ### Won't Have (Out of Scope)
 - A second backend or the IR interpreter (AR-03, #302).
@@ -79,11 +79,11 @@ The backend builds C from strings (764 `format!` uses in `codegen` at 2026-12-12
 
 ## Acceptance Criteria
 
-1. [ ] `compiler/cbackend/Cargo.toml` depends only on `clc-ir`; the facade module no longer exists; `clc-ir` depends on no other workspace member; `forbid(unsafe_code)` in its root.
-2. [ ] In `clc-cbackend`, `format!`, `write!` and `push_str` produce C only inside the printer and the identifier-constructor module; every other use (diagnostic messages, file names) is listed in the plan; down from 764 `format!` uses in `codegen`.
-3. [ ] Before the switch step, the emission-diff tool (base = the G4 baseline) reports 0 differences at every step; after it, every difference is in the plan's list.
-4. [ ] Printer unit tests: an identifier that is a C keyword is escaped; `a - (b - c)` and an explicitly grouped `(a)` keep their parentheses; a string with `"`, `\`, a newline, `??=` and a byte ≥ 0x80 is escaped as today; a `#line` path with a backslash is escaped; a tree deeper than the 65,536-level bound fails as a fixed-text internal compiler error (exit 101, no C written); `#line` maps to the IR span.
-5. [ ] #198's program (a row slice used only in a function-pointer field) builds under `-Werror` on host and m68k GCC.
-6. [ ] `make bench-compare` passes the 1% guard (m68k GCC and vbcc text size, vamos instructions); the plan closes with `make verify`.
-7. [ ] #45 is closed with evidence and ASM-WS3-008 is recorded on #50; every snapshotted G4-batch issue is closed with a test or re-batched with a reason.
-8. [ ] Security requirements verified: escaping tests pass; no new dependency.
+1. [x] `compiler/cbackend/Cargo.toml` depends only on `clc-ir`; the facade module no longer exists; `clc-ir` depends on no other workspace member; `forbid(unsafe_code)` in its root.
+2. [x] In `clc-cbackend`, `format!`, `write!` and `push_str` produce C only inside the printer and the identifier-constructor module; every other use (diagnostic messages, file names) is listed in the plan; down from 764 `format!` uses in `codegen`.
+3. [x] Before the switch step, the emission-diff tool (base = the G4 baseline) reports 0 differences at every step; after it, every difference is in the plan's list.
+4. [x] Printer unit tests: an identifier that is a C keyword is escaped; `a - (b - c)` and an explicitly grouped `(a)` keep their parentheses; a string with `"`, `\`, a newline, `??=` and a byte ≥ 0x80 is escaped as today; a `#line` path with a backslash is escaped; a tree deeper than the 65,536-level bound fails as a fixed-text internal compiler error (exit 101, no C written); `#line` maps to the IR span.
+5. [x] #198's program (a row slice used only in a function-pointer field) builds under `-Werror` on host and m68k GCC.
+6. [x] `make bench-compare` passes the 1% guard (m68k GCC and vbcc text size, vamos instructions); the plan closes with `make verify`.
+7. [x] #45 is closed with evidence and ASM-WS3-008 is recorded on #50; every snapshotted G4-batch issue is closed with a test or re-batched with a reason.
+8. [x] Security requirements verified: escaping tests pass; no new dependency.

@@ -327,11 +327,9 @@ path needs a different leg.
   tree; `codeops/` holds the specialist check state and the specialist briefs.
 - Branch: `develop` is the integration branch (`origin`:
   `git@github.com:OpenLorraine/clorraine.git`); `main` carries released history.
-- Release ladder: v1.5.0 ships B1 + G0; #147 is the IR gate (G1–G4). Pre-gate
-  work does not change `codegen/` C shapes, `own/` move/drop/lowering, or `ir/`.
-  G0 adds diagnostics and path checks; correcting a false rejection can reach
-  the existing emitter. The scope and cross-version record are in
-  `plans/v1.5.0-release/00-index.md`.
+- Release ladder: v1.5.0 shipped B1 + G0; the IR gate (#147, G1–G4) is complete
+  on `develop`. The correctness batch (T-15) comes next, then B2. The scope and
+  cross-version record are in `plans/v1.5.0-release/00-index.md`.
 - Specialist coverage: **up to date (2026-12-03)** — 107 plan folders recorded in
   `codeops/specialist-check.json`.
 - Do not run the CodeOps installer from inside this repository: it replaces the

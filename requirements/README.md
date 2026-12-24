@@ -1,7 +1,7 @@
 # Clorraine compiler — Requirements Documents
 
 > **Project**: Clorraine — the IR as the C backend's only contract (#147, gate batches G1–G4)
-> **Status**: Complete — [preflight passed with notes](00-preflight-report.md); all 23 ambiguity rows are resolved (AR-14 for RD-02, AR-04 for RD-03, and AR-19a/AR-19b for RD-04 ruled 2026-12-22). RD-01..RD-03 are complete; RD-04 is ready for its plan.
+> **Status**: Complete — [preflight passed with notes](00-preflight-report.md); all 23 ambiguity rows are resolved (AR-14 for RD-02, AR-04 for RD-03, and AR-19a/AR-19b for RD-04 ruled 2026-12-22). RD-01..RD-04 are complete.
 > **Created**: 2026-12-12
 > **Architecture**: std-only Rust workspace (`clc`, `clc-ir`, `clc-front`, `clc-cbackend`), emitting one C99 translation unit per program for four profiles
 > **CodeOps Artifact Schema**: 1
