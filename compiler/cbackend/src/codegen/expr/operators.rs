@@ -40,6 +40,10 @@ impl<'a> Emitter<'a> {
         let Some((first, rest)) = segments.split_first() else {
             return CExpr::integer(0);
         };
+        // The lowering names a hook's trampoline by its number.
+        if let Some(hook) = first.strip_prefix("$cl_hooktramp__").and_then(|id| id.parse().ok()) {
+            return CExpr::name(CIdent::hook_trampoline(hook));
+        }
         // A local in scope never gets here as a dotted name: the lowering has
         // turned it into a place. A local of that name elsewhere in the
         // function is not in scope, so it must not shadow the declaration.
@@ -62,9 +66,8 @@ impl<'a> Emitter<'a> {
             // Either the first segment is the binding, or the leading ones are
             // its module; the read names the one mangled symbol.
             decls::ValueName::Global { id, fields } => members(CExpr::name(self.global_symbol(id)), fields),
-            // Nothing declares the name, so it is written as it stands: a
-            // hook's generated trampoline, or a spelling the C build then
-            // rejects.
+            // Nothing declares the name, so it is written as it stands and the C
+            // build rejects it.
             decls::ValueName::Unresolved => members(CExpr::name(CIdent::generated(first, |_| false)), rest),
         }
     }

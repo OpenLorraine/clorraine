@@ -39,10 +39,7 @@ impl<'a> Emitter<'a> {
     /// Writes the `int main(void)` stub that runs inits then the user `main`.
     pub(in crate::codegen) fn emit_entry_stub(&mut self) {
         let entry = self.declarations.entry.as_ref();
-        // The call is always spelled `main`. A function that only an import
-        // names `main` then reaches a symbol nothing declares, so the C build
-        // fails instead of the program running that function (issue #349).
-        let main = entry.map(|entry| self.user_symbol(&entry.function.module, "main"));
+        let main = entry.map(|entry| self.function_symbol(&entry.function));
         // A module-private function is emitted `static`, so a helper no caller
         // reaches would fail `-Wunused-function`. Referencing each private
         // function once from the entry stub keeps the definition used without

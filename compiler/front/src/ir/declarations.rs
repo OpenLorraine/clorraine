@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use super::actions::ActionPlan;
-use super::concrete::{ConcreteProgram, Origin};
+use super::concrete::ConcreteProgram;
 use super::decls::{
     Declarations, EntryDecl, EnumDecl, FfiDecl, FfiId, FfiParameter, FieldDecl, FunctionDecl, FunctionId, GlobalDecl,
     ModuleDecl, ParameterDecl, Program, StructDecl,
@@ -149,7 +149,7 @@ pub fn collect(
     declarations.init_order = crate::init_graph::module_order(loaded);
     initializer_structs::collect(&mut declarations, ownership);
     resolutions::collect(&mut declarations, loaded, ownership, concrete, plan);
-    declarations.entry = entry(&declarations, loaded, ownership, concrete);
+    declarations.entry = entry(&declarations);
     declarations
 }
 
@@ -196,20 +196,12 @@ fn enum_member_values(loaded: &Loaded, sema: &SemaOutput, module: &Module, decl:
         .collect()
 }
 
-/// The function the C entry point calls: the one the name `main` stands for in
-/// the module of the last body the backend writes.
-fn entry(declarations: &Declarations, loaded: &Loaded, ownership: &OwnershipOutput, concrete: &ConcreteProgram) -> Option<EntryDecl> {
-    let written = concrete.bodies().iter().rev().find_map(|body| match body.origin() {
-        Origin::Declared { module, .. } | Origin::Instance { module, .. } => Some(module.clone()),
-        Origin::Lifted { .. } => Some(ownership.functions[body.function()].module.clone()),
-    });
-    // Without any body, the last initializer written is the last one opened.
-    let module = written
-        .or_else(|| declarations.init_order.iter().rev().find(|name| ownership.initializer_functions.contains_key(*name)).cloned())
-        .unwrap_or_default();
-    let function = resolutions::Names::new(declarations, loaded).function(&module, "main")?;
-    let span = declarations.functions.get(&function)?.span;
-    Some(EntryDecl { function, span })
+/// The function the C entry point calls: the program's `main`, which the loader
+/// has checked to be the only one.
+fn entry(declarations: &Declarations) -> Option<EntryDecl> {
+    let mut mains = declarations.functions.values().filter(|function| function.id.name == "main");
+    let main = mains.next().filter(|_| mains.next().is_none())?;
+    Some(EntryDecl { function: main.id.clone(), span: main.span })
 }
 
 /// Records the element of every slice view `ty` spells, in walk order.

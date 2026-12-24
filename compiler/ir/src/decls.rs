@@ -157,11 +157,10 @@ pub struct EntryDecl {
     pub span: Span,
 }
 
-/// What a called name may stand for in one module, in the order a call asks.
+/// What a called name stands for in one module: at most one of the three.
 ///
-/// More than one answer can be present: the caller's own locals, the call's
-/// form and its type arguments decide which one a call takes. A name with no
-/// answer is a compiler helper or a value the function declares.
+/// The caller's own locals and the call's planned form are asked before it. A
+/// name with no answer is one the compiler generated, or one the C build rejects.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Callee {
     /// The module-level binding of a function type.

@@ -6,19 +6,16 @@ use clc_ir::plan::HookPlan;
 use clc_ir::profile::Profile;
 use clc_ir::types::Ty;
 
-use super::ctree::ident::CIdent;
 
 /// Applies a substitution to a type.
 pub(super) fn substitute_in(ty: &Ty, subst: &BTreeMap<String, Ty>) -> Ty {
     clc_ir::types::substitute(ty, subst)
 }
 
-/// The wrapper a call of `callee` goes through, when the name is one's symbol.
+/// The wrapper a call of `callee` goes through, when the lowering named one.
 pub(super) fn called_hook<'a>(hooks: &'a [HookPlan], callee: &str) -> Option<&'a HookPlan> {
-    if !callee.starts_with("cl_hookwrap_") {
-        return None;
-    }
-    hooks.iter().find(|wrapper| CIdent::hook_wrapper(wrapper.id).as_str() == callee)
+    let id = callee.strip_prefix("$cl_hookwrap__")?.parse().ok()?;
+    hooks.iter().find(|wrapper| wrapper.id == id)
 }
 
 /// True when `name`, or `name` with one or more trailing `_<digits>` groups

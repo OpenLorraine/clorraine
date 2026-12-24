@@ -4090,7 +4090,7 @@ func main(): i32 { return demo() - 2; }
         let wrapper = &ownership.hook_wrappers[0];
         assert_eq!(plan.hooks().len(), 1, "the plan carries the hook wrapper");
         let hook = &plan.hooks()[0];
-        assert_eq!(format!("cl_hookwrap_{}", hook.id), wrapper.name);
+        assert_eq!(format!("$cl_hookwrap__{}", hook.id), wrapper.name);
         assert_eq!(hook.callee, wrapper.callee);
         assert_eq!(hook.params, wrapper.params);
         assert_eq!(hook.modes, wrapper.modes);

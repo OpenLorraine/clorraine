@@ -613,12 +613,6 @@ impl BodyPlan {
         self.box_allocs.get(site)
     }
 
-    /// The element type of every box allocation of the body.
-    #[doc(hidden)]
-    pub fn box_elements(&self) -> impl Iterator<Item = &Ty> {
-        self.box_allocs.values()
-    }
-
     /// The condition of every check the body keeps.
     #[doc(hidden)]
     pub fn check_conditions(&self) -> impl Iterator<Item = &crate::graph::Value> {

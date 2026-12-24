@@ -790,7 +790,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 arg_types.push(callback_ty.clone());
                 values.push(Value::new(
                     callback_ty,
-                    ValueKind::Path(vec![format!("cl_hooktramp_{}", callback.closure.id)]),
+                    ValueKind::Path(vec![format!("$cl_hooktramp__{}", callback.closure.id)]),
                 ));
                 continue;
             }
@@ -977,12 +977,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// per capturing callback. The language-level call keeps the original
     /// modes, so a `take` argument still moves once; the environment extras
     /// sit beyond the mode list and own nothing. The wrapper record is pushed
-    /// for the emitter, and the call is renamed to the wrapper symbol.
+    /// for the emitter, and the call names the wrapper by its number, under a
+    /// name no program can write.
     pub(super) fn wrap_hook_call(&mut self, mut call: LoweredCall) -> LoweredCall {
         let Some(hook) = call.hook.take() else {
             return call;
         };
-        let wrapper_name = format!("cl_hookwrap_{}", hook.callbacks[0].closure.id);
+        let wrapper_name = format!("$cl_hookwrap__{}", hook.callbacks[0].closure.id);
         for callback in &hook.callbacks {
             // The environment value carries the deferred fill when the hook
             // sits in a conditionally evaluated operand, so settlement fills

@@ -381,7 +381,6 @@ plan ArmEntry::RestoreWhenSameAddress
 plan ArmEntry::Transfer
 plan BodyPlan::fn arm(&self, site: &OperandSite) -> Option<&ArmPlan>
 plan BodyPlan::fn box_element(&self, site: &OperandSite) -> Option<&Ty>
-plan BodyPlan::fn box_elements(&self) -> impl Iterator<Item = &Ty>
 plan BodyPlan::fn call_form(&self, site: &OperandSite) -> Option<&CallForm>
 plan BodyPlan::fn check(&self, site: &OperandSite) -> Option<&PlannedCheck>
 plan BodyPlan::fn check_conditions(&self) -> impl Iterator<Item = &crate::graph::Value>

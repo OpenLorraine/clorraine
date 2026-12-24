@@ -278,9 +278,8 @@ Examples include:
 - A user function named like a runtime helper can receive the compiler's own
   call: a `cl_assert_fail()` without parameters silently disables `assert`.
   Do not start a function name with `cl_` (issue #348).
-- A function imported as `main` can be taken for the program's entry point
-  (issue #349), and `1e400` is accepted although it does not fit an `f64`
-  (issue #350); the C does not build.
+- `1e400` is accepted although it does not fit an `f64`, and the C does not
+  build (issue #350).
 - A struct literal through an import alias (`import { N as M }`, then
   `M { … }`) names an undeclared C type (issue #352).
 - A struct with a function-pointer field that takes a fixed array of the

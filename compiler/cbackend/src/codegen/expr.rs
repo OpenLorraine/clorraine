@@ -230,11 +230,12 @@ impl<'a> Emitter<'a> {
                     };
                     return self.text_form_value(inner, &form);
                 }
-                let box_callee = self
-                    .body_plan
-                    .and_then(|plan| self.sites.site(value).and_then(|site| plan.box_element(site)))
-                    .map(|element| CIdent::helper(Helper::BoxAlloc(&type_key(element))));
-                let callee = box_callee.as_ref().map_or(callee.as_str(), CIdent::as_str);
+                // The allocation of a box is a helper of its own, not a name the
+                // program's functions could answer to.
+                if let Some(element) = self.body_plan.and_then(|plan| plan.box_element(self.sites.site(value)?)) {
+                    let arguments = args.iter().map(|arg| self.value(arg)).collect();
+                    return CExpr::call(CExpr::name(CIdent::helper(Helper::BoxAlloc(&type_key(element)))), arguments);
+                }
                 self.call(
                     self.call_form(value),
                     callee,

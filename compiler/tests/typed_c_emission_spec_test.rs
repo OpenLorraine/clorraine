@@ -539,7 +539,6 @@ fn should_call_the_c_function_that_the_calling_module_declares() {
 /// The entry stub calls the program's checked `main`, not a function that the
 /// last module imports under that name.
 #[test]
-#[ignore = "needs the entry stub to call the checked main"]
 fn should_enter_the_checked_main_when_another_module_imports_a_function_as_main() {
     Case::of_modules(
         "entry-alias",
@@ -555,7 +554,6 @@ fn should_enter_the_checked_main_when_another_module_imports_a_function_as_main(
 /// A user function named like the generated allocation helper of a box does
 /// not capture the allocation.
 #[test]
-#[ignore = "needs the box allocation outside the name lookup"]
 fn should_keep_the_box_allocation_when_a_user_function_has_its_name() {
     Case::new(
         "box-allocation-name",
