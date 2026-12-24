@@ -1714,7 +1714,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.apply_narrowing(owner, projections, *non_null);
         }
         match &decl.else_branch {
-            Some(ElseBranch::If(nested)) => self.check_if(nested),
+            Some(ElseBranch::If(nested)) => {
+                // Its branch belongs to its own line, not to the last statement
+                // of the arm before it.
+                self.current_span = nested.span;
+                self.check_if(nested);
+            }
             Some(ElseBranch::Block(block)) => self.check_block(block),
             None => {}
         }

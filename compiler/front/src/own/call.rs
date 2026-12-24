@@ -1128,7 +1128,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// caller's module or by its imports is the callee, while a function of
     /// the same simple name elsewhere is not in scope. An `ffi` declaration
     /// is a function for this purpose, matching the checker.
-    pub(super) fn function_in_scope(&self, name: &str) -> bool {
+    fn function_in_scope(&self, name: &str) -> bool {
         let is_function = |decl: &crate::load::Decl| {
             matches!(
                 decl.kind,

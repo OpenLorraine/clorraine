@@ -464,25 +464,39 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// the receiver's type exports.
     ///
     /// The checker asks in this order: a field, the array's operations, a
-    /// function in scope, the type's module. `None` when the call reaches
-    /// something else, or when neither another module-level declaration nor an
-    /// import alias has the name, so that the name alone is enough.
+    /// function in scope, the type's module; an `ffi` function is never the one
+    /// a dot call reaches. `None` when the call reaches something else, or when
+    /// neither another module-level declaration nor an import alias has the
+    /// name, so that the name alone is enough.
     fn method_path(&self, receiver: &Ty, method: &str) -> Option<String> {
         let TyKind::Struct(name, _) = &receiver.kind else { return None };
         let renamed = self.module.import(method).is_some_and(|binding| binding.original != method);
-        let ambiguous = renamed || self.sema.table.name_is_shared(method);
+        let foreign = self.program.ffi_functions.keys().any(|(_, name)| name == method);
+        let ambiguous = renamed || foreign || self.sema.table.name_is_shared(method);
         if !ambiguous || self.sema.table.instance_field(receiver, method).is_some() {
             return None;
         }
         let module = if name == "Array" && self.sema.table.function("std.mem", method).is_some() {
             "std.mem"
-        } else if self.function_in_scope(method) {
+        } else if self.receives_in_scope(method) {
             return None;
         } else {
             self.loaded.struct_module(name).filter(|module| self.loaded.module_exports(module, method))?
         };
         let declared = module != self.module.name && self.sema.table.function(module, method).is_some();
         declared.then(|| format!("{module}.{method}"))
+    }
+
+    /// True when a function that the caller's module declares, or one of its
+    /// imports binds, can take the receiver of a dot call: it has a body and a
+    /// parameter.
+    fn receives_in_scope(&self, name: &str) -> bool {
+        let table = &self.sema.table;
+        let signature = table.function(&self.module.name, name).or_else(|| {
+            let binding = self.module.import(name).filter(|binding| !binding.poisoned)?;
+            table.function(&binding.module, &binding.original)
+        });
+        signature.is_some_and(|signature| !signature.params.is_empty())
     }
 
     /// The simple name of a compiler intrinsic reached through a module path.

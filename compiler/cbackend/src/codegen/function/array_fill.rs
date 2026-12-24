@@ -149,10 +149,9 @@ impl<'a> Emitter<'a> {
                         ty = Ty::usize_ty();
                         continue;
                     }
-                    // A volatile field is emitted as a C `volatile` member.
-                    // A `volatile raw T` field spells `volatile T *`, so a
-                    // member behind it is volatile too; the conservative
-                    // walk matches the emitted C.
+                    // A volatile field is emitted as a C `volatile` member. What
+                    // a volatile pointer points at is ordinary storage, but the
+                    // walk stops here: storing it leaf by leaf is right too.
                     if self.struct_field_volatile(&ty, field) {
                         return true;
                     }
@@ -189,9 +188,9 @@ impl<'a> Emitter<'a> {
     /// The pointer form of a run-time element target carries the element
     /// expression, not a `Place`, so the nested fill derives volatility from
     /// the value tree: a volatile global place, a declared volatile field, or
-    /// any element or member of one. A plain raw dereference does not add the
-    /// qualifier. A `volatile raw T` field is different: the emitter spells it
-    /// `volatile T *`, so the field predicate already marks the pointee.
+    /// any element or member of one. A raw dereference does not add the
+    /// qualifier, not even that of a `volatile raw T`: there the pointer is the
+    /// register, and what it points at is ordinary storage.
     pub(in crate::codegen) fn value_storage_volatile(&self, value: &Value) -> bool {
         match &value.kind {
             ValueKind::Place(place) => self.fill_target_volatile(place),

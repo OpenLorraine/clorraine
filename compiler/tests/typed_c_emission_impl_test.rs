@@ -559,10 +559,10 @@ const PINS: &[Pin] = &[
         &["    b = cl_box_alloc__i32();\n"],
     ),
     (
-        "a statement on the line of a closing brace names that line again",
+        "a statement that goes back to the line before a closing one names it again",
         "host",
-        &["module m;\nlet n: i32 = 0;\nfunc f(): void { if (n > 0) { n -= 1;\n    } n += 2; }\nfunc main(): i32 { f(); return 0; }\n"],
-        &["    }\n#line 4 \"0.clo\"\n    cl_m_n = "],
+        &["module m;\nlet n: i32 = 0;\nfunc f(): void { n += 2;\n}\nfunc main(): i32 { f(); return 0; }\n"],
+        &["#line 3 \"0.clo\"\n    cl_m_n = ", "#line 4 \"0.clo\"\n#line 3 \"0.clo\"\n    return;\n"],
     ),
     (
         "a module whose path spells another's has names of its own",

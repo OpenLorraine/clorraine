@@ -25,7 +25,7 @@ pub(super) fn collect(declarations: &mut Declarations, ownership: &OwnershipOutp
             found.add(declarations, &known, ty);
         }
     }
-    found.named.retain(|instance| !found.defined.contains(instance));
+    found.named.retain(|instance| !found.in_defined.contains(instance));
     declarations.initializer_structs = found.defined;
     declarations.initializer_struct_names = found.named;
 }
@@ -47,6 +47,11 @@ fn spelled_types(function: &Function) -> Vec<&Ty> {
 struct Found {
     defined: Vec<StructInstance>,
     named: Vec<StructInstance>,
+    /// The instances of each list, for the question whether one is in it.
+    in_defined: HashSet<StructInstance>,
+    in_named: HashSet<StructInstance>,
+    /// The types already walked, with or without a result.
+    walked: HashSet<Ty>,
 }
 
 impl Found {
@@ -56,28 +61,36 @@ impl Found {
     /// end in accepted source (a field that takes a fixed array of a larger
     /// instance). A walk that passes an instantiation bound adds nothing.
     fn add(&mut self, declarations: &Declarations, known: &HashSet<&StructInstance>, ty: &Ty) {
+        if !self.walked.insert(ty.clone()) {
+            return;
+        }
         let (defined, named) = (self.defined.len(), self.named.len());
         let mut open = Vec::new();
         needs(ty, true, &mut open);
         while let Some((instance, complete)) = open.pop() {
             let Some(decl) = declarations.structs.get(&instance.name) else { continue };
-            if known.contains(&instance) || self.defined.contains(&instance) {
+            if known.contains(&instance) || self.in_defined.contains(&instance) {
                 continue;
             }
             if !complete {
-                if !self.named.contains(&instance) {
+                if self.in_named.insert(instance.clone()) {
                     self.named.push(instance);
                 }
                 continue;
             }
             if self.defined.len() - defined >= MAX_INSTANCES || instance_over_cap(&instance.args).is_some() {
-                self.defined.truncate(defined);
-                self.named.truncate(named);
+                for instance in self.defined.drain(defined..) {
+                    self.in_defined.remove(&instance);
+                }
+                for instance in self.named.drain(named..) {
+                    self.in_named.remove(&instance);
+                }
                 return;
             }
             for field in &decl.fields {
                 needs(&substitute_instance(&field.ty, &decl.type_params, &instance.args), true, &mut open);
             }
+            self.in_defined.insert(instance.clone());
             self.defined.push(instance);
         }
     }

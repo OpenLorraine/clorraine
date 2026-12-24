@@ -24,7 +24,7 @@
   parameter list build now (#125, #198); types that need each other complete
   still do not (#353).
 - A statement that shares a source line with a closing brace is attributed to
-  that line again (#344).
+  that line again (#344), and the branch of an `else if` has its own line.
 - C nested deeper than 65,536 levels stops the compiler with an internal error
   that names the function, and no C file is written.
 - The IR and C backend no longer carry deferred `Materialize` value fills,
@@ -59,7 +59,9 @@ Programs that ran with a wrong value or freed memory twice:
 - In a generic body, the release of a growable array whose element is a large
   fixed array read the buffer with the wrong element type and crashed (#401).
 - `volatile` on a pointer (`list: volatile raw u8`) qualified what the pointer
-  points at, so a C compiler could drop a store to the register (#405).
+  points at, so a C compiler could drop a store to the register (#405). A whole
+  array of `volatile` pointers can no longer be copied in one assignment, as an
+  array of other `volatile` values never could; copy its elements.
 - A module that an initializer names only in a qualified call is initialized
   first (#365).
 

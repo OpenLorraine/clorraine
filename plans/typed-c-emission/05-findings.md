@@ -410,6 +410,20 @@ New: one pin for each change in `typed_c_emission_impl_test.rs`, `should_write_t
 | RV-815 (minor, older) a forced drop helper does not take a `volatile` field | not fixed: the variable is a test switch, and a large struct that gets a helper without it builds |
 | RV-816 (minor, older) a user function named `boxPtr` in an earlier module | known as #310 |
 
+**Emission review:** no critical finding, three major, five minor. The C of every program that built before is the same or differs by a listed change.
+
+| Finding | Fix |
+|---|---|
+| RV-817 (major, new) a dot call reached the caller's own `ffi` function of the method's name (1007 instead of 7) | the rule of RV-805, which asks what the checker asks: an `ffi` function is never what a dot call reaches |
+| RV-818 (major) `E11101` of #407, and `ffi` functions as values | the same as RV-802, RV-807 and RV-803 |
+| RV-819 (minor, new) a whole array of `volatile` pointers can no longer be copied | not fixed: every other `volatile` array has this limit (#150), and before #405 the copy built because the pointers were not volatile; the row and the changelog say so |
+| RV-820 (minor, older) the branch of an `else if` had the line of the last statement of the arm before it; S8 made it visible again | the lowering takes the line of the inner `if` |
+| RV-821 (minor, new) the search for the structs of initializers was slow for a type with many permuted instances: 22.6 s for 20 constants in a debug build | sets in place of lists, and a type is walked once: 1.6 s |
+| RV-822 (minor, older) nulls of closures, and `T {}` in an arm | the same as RV-806 and RV-814 |
+| RV-823 (minor, new) one pin passed without its change, and casts and locals of initializers had no test | the pin is rewritten, two tests are new |
+
+Every test of the phase was run against the compiler of phase 7: each fails there but the one of RV-801, whose defect came with S6. Two older things seen on the way: an `ffi` function used as a value does not build on the Amiga profiles (filed), and two modules that export one method name failed on dot calls, which RV-805 fixes.
+
 The proof for RV-812 to RV-814 is a matrix of 399 generated programs (57 positions, seven types), plain and with forced helpers, under both sanitizers with a count of handles made and released: 778 of 798 runs are clean and 20 are programs the language rejects. Before the fixes 584 were clean. #417 (an unused null local) was found on the way.
 
 ## Owner rulings of 2026-12-23

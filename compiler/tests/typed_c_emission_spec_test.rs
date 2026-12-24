@@ -462,6 +462,25 @@ func main(): i32 { println($"{n}"); return 0; }
     .runs("1\n");
 }
 
+/// So is one that an initializer only casts to a pointer to, or builds and takes
+/// apart again.
+#[test]
+fn should_declare_a_generic_instance_that_an_initializer_casts_to_or_builds() {
+    Case::new(
+        "initializer-cast",
+        r#"module m;
+struct W<T> { v: T; n: i32; }
+struct V<T> { v: T; }
+struct U<T> { v: T; n: i32; }
+let p: raw u8 = unsafe raw u8(raw W<u8>(null));
+let q: bool = unsafe (raw V<u16>(null) == null);
+let n: i32 = U<u16> { v: 1, n: 2 }.n;
+func main(): i32 { return p == null && q ? n - 2 : 1; }
+"#,
+    )
+    .runs("");
+}
+
 /// An instance that only a constant names brings the instances it needs
 /// complete: a by-value field, a pointer to a type that grows without end
 /// (which needs no definition), and the element of a row slice.
@@ -585,29 +604,36 @@ fn should_plan_a_call_of_a_c_function_by_its_own_declaration() {
 }
 
 /// A dot call reaches the function its checker found: one that the module of the
-/// receiver's type exports, whatever a third module gives its name, with its own
-/// parameter modes.
+/// receiver's type exports, with its own parameter modes, whatever a third module
+/// gives its name and also where the caller has a C function of that name.
 #[test]
 fn should_call_the_function_of_the_receivers_module() {
     let app = r#"module app;
 import { println } from std.io;
 import { P, W, H, mk, held } from geo;
+import { U } from zother;
+ffi c { func size(const v: P): i32; func tick(): i32; }
 let first: i32 = mk(7).norm();
 func inner<T>(x: T, p: P): i32 { return p.norm(); }
 func main(): i32 {
     let p: P = mk(3);
     let w: W = W { p: p };
     let h: H = held(1);
+    let u: U = U { y: 9 };
     let f: func(i32): i32 = (n: i32) => mk(n).norm();
     println($"{p.norm()} {mk(4).norm()} {w.p.norm()} {inner<i32>(1, p)} {f(6)} {first} {p.addTo(2)} {h.bump() + h.bump()}");
+    println($"{p.size()} {size(p)} {u.size()} {p.tick()}");
     return 0;
 }
 "#;
     let geo = "module geo;\nimport { String, stringOf } from std.text;\nexport struct P { x: i32; }\nexport struct W { p: P; }\nexport struct H { s: String; n: i32; }\nexport func held(n: i32): H { return H { s: stringOf(\"h\"), n: n }; }\nexport func norm(p: P): i32 { return p.x; }\n\
-        export func addTo(p: P, n: i32): i32 { return p.x + n; }\nexport func bump(borrow h: H): i32 { h.n += 1; return h.n; }\nexport func mk(x: i32): P { return P { x: x }; }\n";
+        export func addTo(p: P, n: i32): i32 { return p.x + n; }\nexport func bump(borrow h: H): i32 { h.n += 1; return h.n; }\nexport func mk(x: i32): P { return P { x: x }; }\nexport func size(p: P): i32 { return p.x; }\nexport func tick(p: P): i32 { return p.x + 1; }\n";
     let other = "module zother;\nimport { P } from geo;\nimport { String } from std.text;\nfunc big(p: P): i32 { return p.x + 1000; }\nlet norm: func(P): i32 = big;\n\
-        func addTo(take n: P, m: i32): i32 { return m; }\nfunc bump(take s: String): i32 { return 1; }\n";
-    Case::of_modules("receiver-module", &[("app.clo", app), ("geo.clo", geo), ("zother.clo", other)]).runs("3 4 3 3 6 7 5 5\n");
+        func addTo(take n: P, m: i32): i32 { return m; }\nfunc bump(take s: String): i32 { return 1; }\n\
+        export struct U { y: i32; }\nexport func size(u: U): i32 { return u.y; }\n";
+    Case::of_modules("receiver-module", &[("app.clo", app), ("geo.clo", geo), ("zother.clo", other)])
+        .linking("size.c", "#include <stdint.h>\nstruct p { int32_t x; };\nint32_t size(struct p v) { return v.x + 1000; }\nint32_t tick(void) { return 5; }\n")
+        .runs("3 4 3 3 6 7 5 5\n3 1003 9 4\n");
 }
 
 /// An operation of a growable array is the library's, also where an import gives
@@ -928,7 +954,7 @@ func main(): i32 {{
     }
     Case::new(
         "null-box",
-        "module m;\nfunc g(x: Box<i32>?): i32 { return x == null ? 0 : 1; }\nfunc main(): i32 { let h: func(Box<i32>?): i32 = g; let c: bool = h(null) == 0; return h(c ? null : null); }\n",
+        "module m;\nfunc g(x: Box<i32>?): i32 { return x == null ? 0 : 1; }\nfunc main(): i32 { let h: func(Box<i32>?): i32 = g; let c: bool = h(null) == 0; return h(c ? null : null) + g(c ? null : null); }\n",
     )
     .runs("");
 }
@@ -1608,6 +1634,17 @@ func main(): i32 {
     assert_eq!(lines, [4, 5, 4], "the directives of the body:\n{}", body.join("\n"));
     let last = body.iter().rposition(|line| directive(line).is_some()).expect("a directive");
     assert_eq!(body.get(last + 1).map(|line| line.trim()), Some("return;"), "after the last directive:\n{}", body.join("\n"));
+}
+
+/// The branch of an `else if` belongs to its own line, not to the last statement
+/// of the arm before it.
+#[test]
+fn should_name_the_line_of_an_else_if() {
+    let program = "module m;\nlet n: i32 = 0;\nfunc f(k: i32): void {\n    if (k > 9) {\n        n = 1;\n    }\n    else if (k > 5) {\n        n = 2;\n    }\n}\nfunc main(): i32 { f(6); return n - 2; }\n";
+    let case = Case::new("else-if-line", program);
+    let c = case.emit("host", "text.c");
+    assert!(c.contains("#line 7 \"main.clo\"\n    if ((k > 5)) {\n"), "{c}");
+    case.runs("");
 }
 
 /// A statement on the line of a closing brace has its own directive after the
