@@ -55,6 +55,13 @@ Each is one step with its own commit and its own emission diff against the previ
 
 One change comes earlier, with task 6.2.2 (AR-44): an `ffi` function that returns a function pointer prints the valid prototype `LONG (*pick(void))(LONG)`, and so does one that takes a function pointer whose own type returns one: `void visit(LONG (*(*)(LONG (*)(LONG)))(LONG))`. Their programs never built. Pointers to rows and functions inside other types (#354, #356) were fixed before the conversion.
 
+Two more came with the issues and findings the phase took along; each has its own commit, its comparison and its row in `05-findings.md`:
+
+| Change | Closes | Allowed differences |
+|---|---|---|
+| The types of `ffi` prototypes: escaped names, and an enum that an import renames | #406, #407, #409 | programs whose C did not build |
+| The branch of an `else if` takes the line of the inner `if` | RV-820 | `#line` lines only |
+
 A difference outside its row is a defect of the step.
 
 S8 clears the memory and does not store the closing line: generated cleanup follows a close line, so in `} foo();` the call still needs its own directive.

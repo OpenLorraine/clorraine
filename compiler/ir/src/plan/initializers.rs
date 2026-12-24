@@ -5,7 +5,7 @@
 //! within that expression. The plan says what happens to each slot, which
 //! operands are evaluated ahead of later ones, and which positions are emptied.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use super::{InitMove, RecipeId};
 use crate::ops::Mode;
@@ -192,7 +192,6 @@ pub struct InitializerPlan {
     /// function rather than right after its own store.
     pub keeps_owners: bool,
     pub(crate) occurrences: BTreeMap<usize, Occurrence>,
-    pub(crate) numbers: HashMap<usize, u32>,
     pub(crate) numbered: BTreeMap<u32, usize>,
     pub(crate) slots: Vec<InitSlot>,
     pub(crate) registered: Vec<SlotId>,
@@ -210,13 +209,6 @@ pub struct InitializerPlan {
 }
 
 impl InitializerPlan {
-    /// The source pre-order number, the `occurrence` of its slot ids, of the
-    /// initializer expression at the address `expression` (the identity the
-    /// checker keys its expression records by).
-    pub fn occurrence_number(&self, expression: usize) -> Option<u32> {
-        self.numbers.get(&expression).copied()
-    }
-
     /// The move fact recorded for an initializer occurrence or owner slot,
     /// when the initializer lowering emitted a move for it.
     pub fn move_at(&self, occurrence: u32, slot: Option<&SlotId>) -> Option<&InitMove> {

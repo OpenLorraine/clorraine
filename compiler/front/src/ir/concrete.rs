@@ -517,7 +517,6 @@ impl Context<'_> {
             ret,
             locals,
             temps,
-            frame_temps,
             frame_bytes,
             operands,
             calls,

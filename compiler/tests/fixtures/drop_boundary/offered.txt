@@ -10,7 +10,6 @@
 concrete ConcreteBody::fn bindings(&self) -> &BTreeMap<String, Ty>
 concrete ConcreteBody::fn call_type_args(&self, site: &OperandSite) -> Option<&[Ty]>
 concrete ConcreteBody::fn frame_bytes(&self) -> usize
-concrete ConcreteBody::fn frame_types(&self) -> Vec<&Ty>
 concrete ConcreteBody::fn function(&self) -> usize
 concrete ConcreteBody::fn key(&self) -> Option<&str>
 concrete ConcreteBody::fn local_types(&self) -> &[Ty]
@@ -393,7 +392,6 @@ plan BodyPlan::fn conditional_sites(&self) -> Vec<&OperandSite>
 plan BodyPlan::fn conditionals_mut(&mut self) -> &mut BTreeMap<OperandSite, ConditionalPlan>
 plan BodyPlan::fn discard_form(&self, site: &OperandSite) -> Option<DiscardForm>
 plan BodyPlan::fn discards_mut(&mut self) -> &mut BTreeMap<OperandSite, DiscardForm>
-plan BodyPlan::fn drop_registration<'s>(&'s self, site: &'s OperandSite) -> &'s OperandSite
 plan BodyPlan::fn empty_part(&mut self, site: &OperandSite)
 plan BodyPlan::fn field_range_sites(&self) -> impl Iterator<Item = (&OperandSite, &[FieldRange])>
 plan BodyPlan::fn field_ranges(&self, site: &OperandSite) -> &[FieldRange]
@@ -555,7 +553,6 @@ plan::initializers InitializerPlan::fn kept(&self) -> &[InitClear]
 plan::initializers InitializerPlan::fn move_at(&self, occurrence: u32, slot: Option<&SlotId>) -> Option<&InitMove>
 plan::initializers InitializerPlan::fn moves(&self) -> std::collections::btree_map::Values<'_, (u32, Option<SlotId>), InitMove>
 plan::initializers InitializerPlan::fn moves_mut(&mut self) -> &mut BTreeMap<(u32, Option<SlotId>), InitMove>
-plan::initializers InitializerPlan::fn occurrence_number(&self, expression: usize) -> Option<u32>
 plan::initializers InitializerPlan::fn occurrences(&self) -> std::collections::btree_map::Values<'_, usize, Occurrence>
 plan::initializers InitializerPlan::fn pins(&self) -> &[InitPin]
 plan::initializers InitializerPlan::fn records_mut(&mut self) -> Records<'_>
@@ -596,7 +593,6 @@ plan::moves DiscardForm::Value
 plan::moves MovePlan::fn conditional_form(&self) -> Option<ConditionalForm>
 plan::moves MovePlan::fn has_storage_root(&self, site: &OperandSite) -> bool
 plan::moves MovePlan::fn is_projected_place(&self) -> bool
-plan::moves MovePlan::fn is_saved(&self) -> bool
 plan::moves MovePlan::fn moves_pointee(&self, site: &OperandSite) -> bool
 plan::moves MoveSource::Place(Place)
 plan::moves MoveSource::Pointee(OperandSite)

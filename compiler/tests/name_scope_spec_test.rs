@@ -146,6 +146,21 @@ func main(): i32 {
     exits(&[("main.clo", app), ("lib.clo", "module lib;\nexport enum Color: u8 { Red = 3, Green = 7 }\n")], 4);
 }
 
+/// Two enums of one name keep their own values when they are written with
+/// their modules.
+#[test]
+#[ignore = "two enums of one name are one type (issue #148)"]
+fn should_keep_the_values_of_two_enums_of_one_name_apart() {
+    exits(
+        &[
+            ("main.clo", "module app;\nfunc main(): i32 { return i32(one.Level.Low) * 10 + i32(two.Level.Low); }\n"),
+            ("one.clo", "module one;\nexport enum Level: u8 { Low = 2, High = 3 }\n"),
+            ("two.clo", "module two;\nexport enum Level: u8 { Low = 5, High = 6 }\n"),
+        ],
+        25,
+    );
+}
+
 /// A module that an initializer names only in a qualified call or value is
 /// initialized first, and so are the modules its own initializers name.
 #[test]

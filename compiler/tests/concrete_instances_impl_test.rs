@@ -379,16 +379,18 @@ fn should_substitute_the_type_arguments_of_each_call_per_instance() {
 #[test]
 fn should_size_the_frame_from_substituted_recorded_types() {
     let prepared = prepare("frame", GENERIC);
-    for body in prepared.program.bodies() {
+    // Every value of the program's own functions takes four bytes, a type
+    // parameter's too once it is substituted; one left open would count nothing.
+    let own = |body: &&concrete::ConcreteBody| match body.origin() {
+        concrete::Origin::Declared { module, .. } | concrete::Origin::Instance { module, .. } => module == "impl.generic",
+        concrete::Origin::Lifted { .. } => false,
+    };
+    let bodies: Vec<_> = prepared.program.bodies().iter().filter(own).collect();
+    assert_eq!(bodies.len(), 5, "main and two instances each of wrap and pass");
+    for body in bodies {
         let graph = &prepared.functions[body.function()];
-        let frame: Vec<&Ty> = body.frame_types();
-        assert_eq!(
-            frame.len(),
-            graph.params.len() + graph.locals.len() + graph.temps.len(),
-            "{:?}: one frame entry per parameter, local and temporary",
-            body.origin()
-        );
-        assert!(frame.iter().all(|ty| !clc::types::contains_param(ty)));
+        let values = graph.params.len() + graph.locals.len() + graph.temps.len();
+        assert_eq!(body.frame_bytes(), 4 * values, "{:?}", body.origin());
     }
 }
 

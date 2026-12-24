@@ -26,8 +26,6 @@ pub struct BodyParts {
     pub locals: Vec<Ty>,
     /// The temporary types, by temporary id, refined from their fills.
     pub temps: Vec<Ty>,
-    /// The temporary types before they are refined, which size the frame.
-    pub frame_temps: Vec<Ty>,
     /// The bytes of the stack frame.
     pub frame_bytes: usize,
     /// The types of operands whose recorded type stays opaque.
@@ -38,8 +36,8 @@ pub struct BodyParts {
 
 /// The concrete body with the given parts.
 pub fn concrete_body(parts: BodyParts) -> ConcreteBody {
-    let BodyParts { origin, function, key, bindings, substitution, params, ret, locals, temps, frame_temps, frame_bytes, operands, calls } = parts;
-    ConcreteBody { origin, function, key, bindings, substitution, params, ret, locals, temps, frame_temps, frame_bytes, operands, calls }
+    let BodyParts { origin, function, key, bindings, substitution, params, ret, locals, temps, frame_bytes, operands, calls } = parts;
+    ConcreteBody { origin, function, key, bindings, substitution, params, ret, locals, temps, frame_bytes, operands, calls }
 }
 
 /// The program whose emitted bodies are `bodies`, in emission order.

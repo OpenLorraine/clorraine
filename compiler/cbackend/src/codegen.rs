@@ -1,14 +1,15 @@
 //! C code generation: the emitter for the single C99 translation unit.
 //!
 //! The emitter consumes the declaration records, the lowered bodies with their
-//! concrete types, and the ownership plan, and writes one C translation unit: a profile shim, the declaration surface, the generated
-//! module initializers, the function bodies, and the `int main(void)` entry
-//! stub. Every emission decision is deterministic: the same source, profile,
-//! and flags produce byte-identical C.
+//! concrete types, and the ownership plan, and writes one C translation unit: a
+//! profile shim, the declaration surface, the generated module initializers, the
+//! function bodies, and the `int main(void)` entry stub. Every emission decision
+//! is deterministic: the same source, profile, and flags produce byte-identical C.
 //!
-//! The module is a thin driver over focused submodules: [`types`] owns the C
-//! type surface and naming, [`expr`] owns expressions and runtime checks, and
-//! [`function`] owns statements, the cleanup ladder, and function bodies.
+//! The module is a thin driver over focused submodules: [`ctree`] owns the tree
+//! of the C, its names and the printer, [`types`] the C types of a value,
+//! [`expr`] expressions and runtime checks, and [`function`] statements, the
+//! cleanup ladder, and function bodies.
 
 use std::collections::{BTreeMap, BTreeSet};
 

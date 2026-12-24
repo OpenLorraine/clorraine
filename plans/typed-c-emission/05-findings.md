@@ -10,7 +10,8 @@ Review rulings, red records, baselines and issue dispositions recorded during ex
 | Finding | Phase | Severity | Area | Ruling |
 |---|---|---|---|---|
 | RV-101 | 1 | MAJOR | ST-24, own/lower/sequence.rs | fixed (withdrawn, AR-46) |
-| RV-102 | 1 | MINOR | RV-103 | 1 | MINOR | known-limitations #353 | fixed |
+| RV-102 | 1 | MINOR | ST-24 | fixed |
+| RV-103 | 1 | MINOR | known-limitations #353 | fixed |
 | RV-104 | 1 | MINOR | known-limitations #351 | fixed |
 | RV-105 | 1 | MINOR | fixture markers | fixed |
 | RV-106 | 1 | MINOR | fixture rejection status | fixed |
@@ -351,6 +352,8 @@ Each step is one commit and was compared with the step before it. "Jobs" counts 
 | #408, #409, #410 | `608b8c69` | 9 | `ffi_aliased_enum.clo`, which did not build | – |
 | #401 | `13365d1a` | 0 | none | – |
 | #405 | `57df7d1d` | 0 | none has a volatile pointer | – |
+| review fixes RV-801 to RV-823 | `918d9017`, `32cc523b` | no job that S8 had not changed; the branch of an `else if` has its own `#line` (RV-820) | – | – |
+| call lookup, dot calls (phase 9) | `036eeffd`, `65890885`, `e25184c8` | 0 | none | – |
 
 Together 533 jobs change; 47 without the `#line` directives, all of the six fixtures above. Every one is in the table of [03-04](03-04-crate-split-and-switch.md) §4 or belongs to an issue in it.
 
@@ -468,6 +471,22 @@ The commit with those fixes (`65890885`) was reviewed twice more, before `make v
 | RV-833 (minor, older) a generic function that only an initializer calls by its module's full name had no instance, so the C did not build | the initializer walk types such a path; this fixes the second case of #375 as well |
 | RV-834 (minor) `E10039` in an initializer showed the full path; no test for an array call in an initializer beside an `ffi` function, nor for the file handle's C type | fixed, with a test for each |
 | RV-835 (minor, new, never committed) the shared lookup lost a binding with the name of a module whose function has the name of the field | the binding is read where the path spells a function |
+
+### Whole-plan review
+
+The review of the whole plan at `e25184c8` read the code against RD-04 and the success criteria: every criterion is met by the code. Its findings:
+
+| Finding | Fix |
+|---|---|
+| RV-901 (critical by the rule of AR-03) the ignored case `should_update_the_value_a_box_holds` (ST-24) was removed under AR-46, which is not an owner's ruling | the case is back and stays ignored until #114 types a dereferenced box; a search through the history of the suites found one more, `should_keep_the_values_of_two_enums_of_one_name_apart` (#148), also back and ignored. All other removed cases are in the two suites of AR-03 |
+| RV-902 (major) the last `make asan` ran before the commits of phase 9, which change the lowering | run again on the final commit; see the acceptance matrix |
+| RV-903 (minor) the list of the switch's changes missed two rows | added here and in 03-04 §4 |
+| RV-904 (minor) the changelog missed #389, #367 and the new rejections of escaping views, and named #398, which no release had | corrected |
+| RV-905 (minor) the row of #340 had old figures | replaced by those of phase 9 |
+| RV-906 (minor) four functions of `clc-ir` had no caller, or only a test | removed with the three fields that only they read |
+| RV-907 (minor) three module comments described an older split | corrected |
+| RV-908 (minor) `AGENTS.md` still held the rule for work before the gate | changed with the close-out |
+| RV-909 (minor) two rows of the findings table had run into one | restored |
 
 ## Owner rulings of 2026-12-23
 

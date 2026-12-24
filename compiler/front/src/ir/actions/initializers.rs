@@ -115,7 +115,6 @@ pub(super) fn plan(
                 .unwrap_or_default();
             initializers.push(build::initializer_plan(build::InitializerPlanParts {
                 numbered: numbers.iter().map(|(expression, number)| (*number, *expression)).collect(),
-                numbers,
                 module: module.name.clone(),
                 global: name,
                 retains,

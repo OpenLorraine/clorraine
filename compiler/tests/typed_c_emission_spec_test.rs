@@ -1156,6 +1156,28 @@ func main(): i32 {
     .runs("a??=b\nx??/7\n");
 }
 
+/// An update through a dereferenced box yields the boxed value and stores the
+/// new one, and the box still releases its storage once.
+#[test]
+#[ignore = "a dereferenced box is not typed as its element (issue #114)"]
+fn should_update_the_value_a_box_holds() {
+    Case::new(
+        "box-update",
+        r#"module m;
+import { println } from std.io;
+import { boxNew } from std.mem;
+func main(): i32 {
+    let b: Box<i32> = boxNew<i32>(41);
+    let u: i32 = unsafe (*b)++;
+    let v: i32 = unsafe *b;
+    println($"{u} {v}");
+    return 0;
+}
+"#,
+    )
+    .runs("41 42\n");
+}
+
 /// A `static str?` field is a pointer and a length in C, so its null is a whole
 /// struct: in every place a literal can stand, the fields after a null text
 /// keep their values.

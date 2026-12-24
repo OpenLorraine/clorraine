@@ -181,12 +181,6 @@ impl MovePlan {
         self.source.is_projected_place()
     }
 
-    /// True when the strategy preserves the old value in a save or staging
-    /// slot.
-    pub fn is_saved(&self) -> bool {
-        matches!(self.strategy, MoveStrategy::Saved { .. })
-    }
-
     /// The conditional store form, when this value is a conditional move.
     pub fn conditional_form(&self) -> Option<ConditionalForm> {
         match self.strategy {

@@ -1,6 +1,6 @@
 //! The constructors of plans, recipes and passing forms.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::concrete::OperandSite;
 use crate::graph::BlockId;
@@ -70,8 +70,6 @@ pub struct BodyPlanParts {
     pub conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     /// The registrations of scope drops.
     pub drops: BTreeSet<OperandSite>,
-    /// The registration each scope drop runs.
-    pub registrations: BTreeMap<OperandSite, OperandSite>,
     /// The blocks no path reaches.
     pub unreached: BTreeSet<BlockId>,
     /// The cleanup of each scope exit.
@@ -90,8 +88,8 @@ pub struct BodyPlanParts {
 
 /// The [`BodyPlan`] with the given parts; the lowering sets its forms afterwards.
 pub fn body_plan(parts: BodyPlanParts) -> BodyPlan {
-    let BodyPlanParts { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, registrations, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions } = parts;
-    BodyPlan { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, registrations, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions, len_forms: BTreeMap::new(), slice_forms: BTreeMap::new(), text_forms: BTreeMap::new(), template_forms: BTreeMap::new(), template_owned: BTreeSet::new(), panic_forms: BTreeMap::new(), box_allocs: BTreeMap::new(), call_forms: BTreeMap::new(), closure_forms: BTreeMap::new() }
+    let BodyPlanParts { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions } = parts;
+    BodyPlan { sites, moves, discards, stable_storage, names_storage, stable_alias_sources, reads_target, self_reads_target, reads_base, checks, results, conditionals, drops, unreached, cleanups, parameters, hidden_result, field_ranges, parts, part_regions, len_forms: BTreeMap::new(), slice_forms: BTreeMap::new(), text_forms: BTreeMap::new(), template_forms: BTreeMap::new(), template_owned: BTreeSet::new(), panic_forms: BTreeMap::new(), box_allocs: BTreeMap::new(), call_forms: BTreeMap::new(), closure_forms: BTreeMap::new() }
 }
 
 /// Everything the planner decides about one [`InitializerPlan`].
@@ -107,8 +105,6 @@ pub struct InitializerPlanParts {
     pub keeps_owners: bool,
     /// The record of each expression, by its address.
     pub occurrences: BTreeMap<usize, Occurrence>,
-    /// Each expression's number in source pre-order.
-    pub numbers: HashMap<usize, u32>,
     /// The expression each number names.
     pub numbered: BTreeMap<u32, usize>,
     /// The owner-bearing slots.
@@ -141,8 +137,8 @@ pub struct InitializerPlanParts {
 
 /// The [`InitializerPlan`] with the given parts.
 pub fn initializer_plan(parts: InitializerPlanParts) -> InitializerPlan {
-    let InitializerPlanParts { module, global, retains, keeps_owners, occurrences, numbers, numbered, slots, registered, releases, calls, clears, saves, kept, pins, unpinned, bound, emptyings, type_args, moves } = parts;
-    InitializerPlan { module, global, retains, keeps_owners, occurrences, numbers, numbered, slots, registered, releases, calls, clears, saves, kept, pins, unpinned, bound, emptyings, type_args, moves }
+    let InitializerPlanParts { module, global, retains, keeps_owners, occurrences, numbered, slots, registered, releases, calls, clears, saves, kept, pins, unpinned, bound, emptyings, type_args, moves } = parts;
+    InitializerPlan { module, global, retains, keeps_owners, occurrences, numbered, slots, registered, releases, calls, clears, saves, kept, pins, unpinned, bound, emptyings, type_args, moves }
 }
 
 /// Everything the planner decides about one [`ActionPlan`].

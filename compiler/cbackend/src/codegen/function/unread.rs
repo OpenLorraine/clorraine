@@ -1,4 +1,4 @@
-//! Unread-local analysis and stack-frame byte totals.
+//! The locals, temporaries and parameters that the written C never reads.
 
 use std::collections::BTreeSet;
 

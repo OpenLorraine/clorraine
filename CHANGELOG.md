@@ -5,8 +5,8 @@
 ### Changed
 
 - The C backend builds a typed tree of the C it writes, and one printer turns
-  the tree into text. Names, precedence, casts, literals and `#line` rules each
-  have one place. The backend is a crate that depends on the new crate `clc-ir`
+  the tree into text. Names, casts, literals and `#line` rules each have one
+  place. The backend is a crate that depends on the new crate `clc-ir`
   only: it gets the lowered program with every type, call target and release
   already decided, and has no type table to ask (#45).
 - A name in a call reaches, in this order, what its own module declares, what an
@@ -62,12 +62,16 @@ Programs that ran with a wrong value or freed memory twice:
   generic body, released the literal's values twice (#390).
 - In a generic body, the release of a growable array whose element is a large
   fixed array read the buffer with the wrong element type and crashed (#401).
+- An array stored through a condition whose arm builds it in place
+  (`a = c ? [x, y] : a;` with owned elements) released the old elements twice
+  (#389).
 - `volatile` on a pointer (`list: volatile raw u8`) qualified what the pointer
   points at, so a C compiler could drop a store to the register (#405). A whole
   array of `volatile` pointers can no longer be copied in one assignment, as an
   array of other `volatile` values never could; copy its elements.
 - A module that an initializer names only in a qualified call is initialized
-  first (#365).
+  first (#365), also when a lambda in the initializer names it (#367). Two
+  modules that name each other in this way are a cycle, `E11100`.
 
 Programs that were accepted and failed the C build:
 
@@ -81,8 +85,7 @@ Programs that were accepted and failed the C build:
   function named like a compiler helper of hooks or boxes, or one imported as
   `main` (#349); `ffi` declarations that name a type with `_` or `Q` (#406) or
   an enum through an import alias (#409).
-- Growable arrays of owned values stored into an element chosen at run time
-  (#398); discarded generic calls that return a fixed array (#400); arrays of
+- Discarded generic calls that return a fixed array (#400); arrays of
   pointers to rows (#354); a callable field of a binding named like its module
   (#361); generic library functions called through an import alias (#360); a
   `String` passed to a `str` parameter of a closure that captures (#357).
@@ -92,6 +95,9 @@ Programs that get a clear answer now:
 - Two modules that bind one C function with types that differ in C are `E11101`
   (#407),
   and a generic `main` is `E11104` (#410). Both failed the C build.
+- A view of a temporary that leaves its statement through a local, a struct or
+  a call is `E10030`; it read freed memory. The check does not look into a called
+  function, so a returned struct that could hold the view is rejected as well.
 - A private function is no longer reached by its full path when a type has the
   path's first name (#378).
 - A `defer` that reads a local is accepted when another local has its name

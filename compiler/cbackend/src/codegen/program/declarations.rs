@@ -1,4 +1,5 @@
-//! Closure, box, handle, enum, struct, prototype and global declarations.
+//! The typedefs of handles and enums, the units of structs, and the
+//! declarations of functions, `ffi` functions and globals.
 
 use std::collections::BTreeSet;
 

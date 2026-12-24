@@ -57,7 +57,6 @@ pub struct ConcreteBody {
     pub(crate) ret: Ty,
     pub(crate) locals: Vec<Ty>,
     pub(crate) temps: Vec<Ty>,
-    pub(crate) frame_temps: Vec<Ty>,
     pub(crate) frame_bytes: usize,
     pub(crate) operands: BTreeMap<OperandSite, Ty>,
     pub(crate) calls: BTreeMap<OperandSite, Vec<Ty>>,
@@ -117,18 +116,14 @@ impl ConcreteBody {
         &self.temps
     }
 
-    /// The types the body's stack frame is sized from: parameters, locals and
+    /// The bytes the body's stack frame needs for its parameters, locals and
     /// temporaries after substitution, before a temporary is refined from its
-    /// fill. An opaque temporary contributes nothing, so the frame-size
-    /// warning is decided by the same sizes on every instance.
-    pub fn frame_types(&self) -> Vec<&Ty> {
-        self.params.iter().chain(&self.locals).chain(&self.frame_temps).collect()
-    }
-
-    /// The bytes the body's stack frame needs for its [`Self::frame_types`].
+    /// fill.
     ///
     /// A type whose size is unknown is left out rather than guessed, so it
-    /// cannot hide the size of the others.
+    /// cannot hide the size of the others: an opaque temporary contributes
+    /// nothing, and the frame-size warning is decided by the same sizes on every
+    /// instance.
     pub fn frame_bytes(&self) -> usize {
         self.frame_bytes
     }

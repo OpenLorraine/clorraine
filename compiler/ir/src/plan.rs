@@ -279,7 +279,6 @@ pub struct BodyPlan {
     pub(crate) results: BTreeMap<OperandSite, ResultContinuation>,
     pub(crate) conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     pub(crate) drops: std::collections::BTreeSet<OperandSite>,
-    pub(crate) registrations: BTreeMap<OperandSite, OperandSite>,
     pub(crate) unreached: std::collections::BTreeSet<crate::graph::BlockId>,
     pub(crate) cleanups: Vec<ExitCleanup>,
     pub(crate) parameters: Vec<ParameterForm>,
@@ -494,13 +493,6 @@ impl BodyPlan {
     /// order.
     pub fn conditional_sites(&self) -> Vec<&OperandSite> {
         self.conditionals.keys().collect()
-    }
-
-    /// The first registration of the scope drop at `site`: the lowering
-    /// repeats a drop's statement at each exit, and every copy names the same
-    /// scope and registration order.
-    pub fn drop_registration<'s>(&'s self, site: &'s OperandSite) -> &'s OperandSite {
-        self.registrations.get(site).unwrap_or(site)
     }
 
     /// True when no path from the entry reaches `block`, nor the entry of the

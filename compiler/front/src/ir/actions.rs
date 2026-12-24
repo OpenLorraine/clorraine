@@ -117,7 +117,6 @@ pub fn plan(
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
-            registrations: BTreeMap::new(),
             address_taken: concrete::address_taken_roots(graph),
             clear_temps: true,
             deferred_error: None,
@@ -173,7 +172,6 @@ pub fn plan(
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
-            registrations: BTreeMap::new(),
             address_taken: concrete::address_taken_roots(graph),
             clear_temps: true,
             deferred_error: None,
@@ -456,7 +454,6 @@ struct Planner<'p, 'a, 'b> {
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
-    registrations: BTreeMap<OperandSite, OperandSite>,
     /// The roots whose address the body takes.
     address_taken: Vec<crate::ir::PlaceBase>,
     /// True while every temporary source of a move is emptied, whether or
@@ -489,7 +486,6 @@ impl Planner<'_, '_, '_> {
     fn plan(mut self) -> Result<BodyPlan, PlanningError> {
         let graph = self.graph;
         let defers = exits::DeferRanges::of(graph);
-        let mut first_drops: BTreeMap<(usize, u32), OperandSite> = BTreeMap::new();
         for (block_id, block) in graph.blocks.iter().enumerate() {
             for (index, instr) in block.statements.iter().enumerate() {
                 let site = OperandSite {
@@ -498,10 +494,8 @@ impl Planner<'_, '_, '_> {
                     path: Vec::new(),
                 };
                 let ops = match &instr.statement {
-                    Statement::Drop { place, scope, order } => {
+                    Statement::Drop { place, .. } => {
                         self.drops.insert(site.clone());
-                        let first = first_drops.entry((*scope, *order)).or_insert_with(|| site.clone()).clone();
-                        self.registrations.insert(site.clone(), first);
                         Some(self.plan_drop(&site, place)?)
                     }
                     Statement::ReleaseTemp(release) => Some(self.plan_release(&site, release)?),
@@ -567,7 +561,6 @@ impl Planner<'_, '_, '_> {
             results: self.results,
             conditionals: self.conditionals,
             drops: self.drops,
-            registrations: self.registrations,
             unreached: unreached_blocks(graph),
             cleanups,
             parameters,
