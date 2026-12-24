@@ -293,8 +293,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Binding a fresh root is only needed to release its un-moved fields. A
     /// root whose only owning field is the projected member releases nothing
     /// once that member moves, so it keeps its inline copy and the call result
-    /// stays a single rendered expression. A nested conditional recurses into
-    /// its own arms.
+    /// stays a single rendered expression. A struct literal that owns anything
+    /// is always bound: building it moves its fields in, and an inline copy
+    /// would leave them in the variables they came from. A nested conditional
+    /// recurses into its own arms.
     pub(in crate::own) fn conditional_projection_root_owns_residual(&self, value: &Value) -> bool {
         match &value.kind {
             ValueKind::Conditional {
@@ -311,8 +313,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// True when the base under a member projection owns a field other than
-    /// the selected one.
+    /// True when the base under a member projection is a struct literal that
+    /// owns, or owns a field other than the selected one.
+    ///
+    /// A type that mentions a generic parameter counts as one that owns: the
+    /// release of an instance that does not is a no-op.
     pub(super) fn member_root_owns_residual(&self, base: &Value, selected: &str) -> bool {
         match &base.kind {
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
@@ -320,8 +325,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             _ => {
                 let root_ty = &base.ty;
-                if self.sema.table.duplicable(root_ty) {
+                let owns = |ty: &Ty| !self.sema.table.duplicable(ty) || self.maybe_owns(ty);
+                if !owns(root_ty) {
                     return false;
+                }
+                if matches!(base.kind, ValueKind::StructLit { .. }) {
+                    return true;
                 }
                 let TyKind::Struct(struct_name, args) = &root_ty.kind else {
                     return false;
@@ -335,10 +344,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .struct_type_params(struct_name)
                     .unwrap_or(&[]);
                 fields.iter().any(|(field_name, field_ty)| {
-                    field_name != selected
-                        && !self.sema.table.duplicable(&crate::types::substitute_instance(
-                            field_ty, params, args,
-                        ))
+                    field_name != selected && owns(&crate::types::substitute_instance(field_ty, params, args))
                 })
             }
         }

@@ -422,11 +422,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // so the deferred materialization fills a temporary with it where
             // the operand is evaluated — the taken path only — and the
             // statement's release frees the fields the consumer does not
-            // move. A literal that owns nothing stays inline.
+            // move. Fields that are temporaries already do not make it a plain
+            // value: the literal owns them. A literal that owns nothing stays
+            // inline.
             ValueKind::StructLit { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    self.materialize_guard_operand(value)
+                    self.materialize_guard_literal(value)
                 } else {
                     value
                 }

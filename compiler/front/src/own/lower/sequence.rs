@@ -1033,7 +1033,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// True when the struct instance `ty` owns a field other than `selected`.
+    /// True when the struct instance `ty` owns, or may own at an instance, a
+    /// field other than `selected`.
     fn type_has_other_owning_field(&self, ty: &Ty, selected: &str) -> bool {
         let TyKind::Struct(struct_name, args) = &ty.kind else {
             return false;
@@ -1047,10 +1048,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .struct_type_params(struct_name)
             .unwrap_or(&[]);
         fields.iter().any(|(field_name, field_ty)| {
-            field_name != selected
-                && !self.sema.table.duplicable(&crate::types::substitute_instance(
-                    field_ty, params, args,
-                ))
+            let field_ty = crate::types::substitute_instance(field_ty, params, args);
+            field_name != selected && (!self.sema.table.duplicable(&field_ty) || self.maybe_owns(&field_ty))
         })
     }
 

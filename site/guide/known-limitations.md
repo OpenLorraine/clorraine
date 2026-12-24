@@ -305,9 +305,6 @@ Examples include:
   a second local in a loop; use an owned `String` (issue #370). An owned temporary behind `&&` in a loop
   condition (issue #371), and an array of owned values lent straight from one
   call to the next (issue #372), leak.
-- In a generic body, safe code that reads an owned field straight from a struct
-  literal frees it twice or leaks another (issue #390). Bind the literal to a
-  local first.
 - In a generic body, a growable array whose element is a fixed array of more than
   64 owned values crashes when it is released (issue #401). Put the fixed array
   in a struct.

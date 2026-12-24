@@ -981,6 +981,54 @@ func run(own: bool): void {
     );
 }
 
+/// Functions that take one owned value out of a struct literal and drop the
+/// rest: in a chosen arm, returned, passed on, out of a nested literal, behind
+/// `&&`, and into an element chosen at run time.
+const LITERAL_FIELDS: &str = r#"struct Both<A> { x: A; y: A; }
+struct Only<A> { x: A; }
+struct Deep<A> { part: Both<A>; k: i32; }
+func eat<T>(take v: T): bool { return true; }
+func same<T>(take v: T): T { return v; }
+func chosen<T>(take a: T, take b: T, take c: T, own: bool): T { let v: T = own ? Both<T> { x: a, y: b }.x : c; return v; }
+func returned<T>(take a: T, take b: T, take c: T, own: bool): T { return own ? Both<T> { x: a, y: b }.y : c; }
+func passed<T>(take a: T, take b: T, take c: T, own: bool): T { return same<T>(own ? Only<T> { x: a }.x : c); }
+func nested<T>(take a: T, take b: T, take c: T, own: bool): T { let v: T = own ? Deep<T> { part: Both<T> { x: a, y: b }, k: 1 }.part.y : c; return v; }
+func behind<T>(take a: T, take b: T, take c: T, own: bool): T { if (own && eat<T>(Both<T> { x: a, y: b }.x)) { return c; } return c; }
+func slot<T>(take a: T, take b: T, take c: T, take d: T): T[2] { let r: T[2] = [c, d]; let i: i32 = at(1); r[i] = Both<T> { x: a, y: b }.y; return r; }
+func run(own: bool): void {
+    let a: Elem = chosen<Elem>(elem(1), elem(2), elem(3), own);
+    println($"{a.n} {tok_released()}");
+    let b: Elem = returned<Elem>(elem(1), elem(2), elem(3), own);
+    println($"{b.n} {tok_released()}");
+    let c: Elem = passed<Elem>(elem(1), elem(2), elem(3), own);
+    println($"{c.n} {tok_released()}");
+    let d: Elem = nested<Elem>(elem(1), elem(2), elem(3), own);
+    println($"{d.n} {tok_released()}");
+    let e: Elem = behind<Elem>(elem(1), elem(2), elem(3), own);
+    println($"{e.n} {tok_released()}");
+    let r: Elem[2] = slot<Elem>(elem(1), elem(2), elem(3), elem(4));
+    println($"{r[0].n} {r[1].n} {tok_released()}");
+}"#;
+
+/// What [`LITERAL_FIELDS`] prints: every value is released once, those a
+/// function drops when it returns and the others at the end of `run`.
+const LITERAL_FIELDS_OUTPUT: &str = "1 2\n2 4\n1 6\n2 8\n3 10\n3 2 12\n3 21\n3 23\n3 25\n3 27\n3 29\n3 2 31\n38\n";
+
+/// A struct literal owns what is moved into it. A field read straight from it
+/// moves that field on, and the literal releases the others, once each: for a
+/// type parameter and for a written type alike.
+#[test]
+fn should_move_one_field_out_of_a_struct_literal_and_release_the_others_once() {
+    stores("literal-fields-generic", LITERAL_FIELDS, LITERAL_FIELDS_OUTPUT);
+    let concrete = LITERAL_FIELDS
+        .replace("<T>(", "(")
+        .replace("<Elem>(", "(")
+        .replace("<T>", "<Elem>")
+        .replace(": T", ": Elem");
+    assert!(!concrete.contains("<T>") && concrete.contains("func slot(take a: Elem"), "the program names its type:\n{concrete}");
+    stores("literal-fields-concrete", &concrete, LITERAL_FIELDS_OUTPUT);
+}
+
 /// An array assigned to itself needs no copy, and C compilers reject one; an
 /// array assigned to another is copied.
 #[test]
