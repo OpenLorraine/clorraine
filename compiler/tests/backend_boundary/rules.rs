@@ -13,6 +13,10 @@ use super::refused::{REFUSED_METHODS, REFUSED_TYPES};
 /// The modules of the IR crate the backend may name: every one but `build`.
 pub(crate) const IR_MODULES: [&str; 9] = ["concrete", "decls", "diag", "graph", "ops", "plan", "profile", "span", "types"];
 
+/// The types whose key or type the drop suite pins the readers of, by these
+/// names.
+const READ_TYPES: [&str; 3] = ["HelperRef", "RecipeKind", "RecipeView"];
+
 /// The other members of the workspace, which the backend may not name.
 const OTHER_MEMBERS: [&str; 2] = ["clc_front", "clc"];
 
@@ -24,7 +28,8 @@ fn read(path: &Path) -> String {
 /// is in repository directory `dir`. That is: another member of the workspace;
 /// a module of the IR crate outside [`IR_MODULES`]; the IR crate named bare
 /// (`use clc_ir as x;`, `extern crate`); a method of [`REFUSED_METHODS`], called
-/// or named, or a type of [`REFUSED_TYPES`]; a `crate::` root other than the
+/// or named, or a type of [`REFUSED_TYPES`]; a macro of its own; another name for
+/// a type of [`READ_TYPES`]; a `crate::` root other than the
 /// backend's own modules; `crate` named other than as a path root; `include!`
 /// or a `path` attribute; an `include_str!`/`include_bytes!` whose argument is
 /// not one literal path inside the backend's sources or `compiler/runtime`; and
@@ -78,6 +83,20 @@ fn ir_violations(shown: &str, code: &str) -> Vec<String> {
     for name in REFUSED_TYPES {
         if !word_starts(&chars, name).is_empty() {
             violations.push(format!("{shown}: names the type {name}"));
+        }
+    }
+    if !word_starts(&chars, "macro_rules").is_empty() {
+        violations.push(format!("{shown}: defines a macro, which can put a refused name together"));
+    }
+    for name in READ_TYPES {
+        for at in word_starts(&chars, name) {
+            let rest: String = chars[at + name.len()..].iter().take(8).collect();
+            if rest.trim_start().starts_with("as ") {
+                violations.push(format!("{shown}: gives {name} another name"));
+            }
+            if rest.starts_with("::{") || rest.starts_with("::*") {
+                violations.push(format!("{shown}: names the variants of {name} alone"));
+            }
         }
     }
     for name in REFUSED_METHODS {

@@ -7,10 +7,12 @@
 //!
 //! - it defines none of the drop-deciding predicates (`duplicable`,
 //!   `emits_drop`, `maybe_owns`, `needs_release` and their like) and calls
-//!   neither them nor a front-end function that forwards one. It has no type table to ask, and it
-//!   depends on no crate that has;
-//! - every question about a type it answers is on a pinned list, so no
-//!   replacement predicate arrives under a new name;
+//!   neither them nor a front-end function that forwards one. It has no type
+//!   table to ask, and it depends on no crate that has;
+//! - everything it offers is on a record, `fixtures/drop_boundary/offered.txt`:
+//!   each public function, constant, type, field, trait impl and re-export, as
+//!   it is written. A new one of any shape fails until a person puts it there,
+//!   so no replacement predicate arrives under a new name;
 //! - it lists no recipes and finds none by type, so the backend cannot
 //!   recompute a drop answer by searching them: no result, public field or
 //!   payload is a collection of recipes, no accessor returns a collection of
@@ -29,8 +31,11 @@
 //!   it names every droppable aggregate, so a new comparison of keys or recipe
 //!   types with a type would rebuild the drop answer.
 //!
-//! "Offers" means public and outside the module `build`. The boundary suite
+//! "Offers" means public and outside the module `build`; a method written in
+//! `build` for a type defined elsewhere counts as well. The boundary suite
 //! rejects a backend that names `build`, a refused type or a refused method.
+//!
+//! The record is the lock; the other rules say what must not be put on it.
 //!
 //! The authority check is a function over a set of sources, so the same check
 //! runs on the real tree and on in-memory copies with one change each, which it
@@ -44,9 +49,12 @@ use std::path::{Path, PathBuf};
 mod audit;
 #[path = "backend_boundary/refused.rs"]
 mod refused;
+#[path = "backend_boundary/surface.rs"]
+mod surface;
 
 use audit::{index, matching_brace, rust_files, squeeze_paths, strip, without_test_items, Index};
 use refused::{REFUSED_METHODS, REFUSED_TYPES};
+use surface::surface;
 
 /// The drop-deciding predicates of the front end, with one name it no longer
 /// has.
@@ -57,12 +65,13 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// One set of sources: the IR crate and the front end (by module path, without
-/// test-only modules), and the backend (by file).
+/// One set of sources: the IR crate (by module path, without test-only
+/// modules), the front end's functions, each with the function it is only one
+/// call of, and the backend (by file).
 #[derive(Clone, Default)]
 struct Tree {
     ir: Vec<(String, String)>,
-    front: Vec<(String, String)>,
+    front: Vec<(String, Option<String>)>,
     backend: Vec<(String, String)>,
 }
 
@@ -125,7 +134,7 @@ fn real_tree() -> Tree {
         .into_iter()
         .map(|path| (path.strip_prefix(&src).unwrap_or(&path).display().to_string(), std::fs::read_to_string(&path).expect("a backend source")))
         .collect();
-    Tree { ir: member("compiler/ir"), front: member("compiler/front"), backend }
+    Tree { ir: member("compiler/ir"), front: forwarders(&code_of(&member("compiler/front"))), backend }
 }
 
 // ---------------------------------------------------------------------------
@@ -250,15 +259,19 @@ fn makes_plans(module: &str) -> bool {
     module.split("::").next() == Some("build")
 }
 
-/// The drop-deciding names: the predicates and every function in `code` that
+/// Every function in `code` with the function its body only calls, if any.
+fn forwarders(code: &[(String, String)]) -> Vec<(String, Option<String>)> {
+    code.iter().flat_map(|(_, code)| fn_defs(code)).map(|(name, body)| (name, forwarded_call(&body))).collect()
+}
+
+/// The drop-deciding names: the predicates and every function of `defs` that
 /// forwards one of them, transitively.
-fn deciding_names(code: &[(String, String)]) -> BTreeSet<String> {
-    let defs: Vec<(String, String)> = code.iter().flat_map(|(_, code)| fn_defs(code)).collect();
+fn deciding_names(defs: &[(String, Option<String>)]) -> BTreeSet<String> {
     let mut names: BTreeSet<String> = PREDICATES.iter().map(|name| (*name).to_owned()).collect();
     loop {
         let before = names.len();
-        for (name, body) in &defs {
-            if !names.contains(name) && forwarded_call(body).is_some_and(|called| names.contains(&called)) {
+        for (name, called) in defs {
+            if !names.contains(name) && called.as_ref().is_some_and(|called| names.contains(called)) {
                 names.insert(name.clone());
             }
         }
@@ -429,7 +442,10 @@ fn offered(index: &Index) -> Vec<Offered> {
             }
         }
     }
-    for found in index.impls.iter().filter(|found| found.trait_name.is_none() && !makes_plans(&found.module)) {
+    // A method written in `build` for a type defined elsewhere is reached
+    // through the type.
+    let made = |name: &str| index.items.get(name).is_some_and(|defs| defs.iter().all(|def| makes_plans(&def.module)));
+    for found in index.impls.iter().filter(|found| found.trait_name.is_none() && !(makes_plans(&found.module) && made(&found.target))) {
         for (name, params, result) in signatures(&found.body) {
             out.push(Offered { owner: found.target.clone(), module: found.module.clone(), name, params, result });
         }
@@ -487,8 +503,8 @@ fn without_attributes(text: &str) -> &str {
 /// one.
 fn asked_predicates(tree: &Tree) -> Vec<String> {
     let ir = code_of(&tree.ir);
-    let mut all = code_of(&tree.front);
-    all.extend(ir.iter().cloned());
+    let mut all = tree.front.clone();
+    all.extend(forwarders(&ir));
     let deciding = deciding_names(&all);
     let mut found = Vec::new();
     for (module, code) in &ir {
@@ -514,60 +530,22 @@ fn asked_predicates(tree: &Tree) -> Vec<String> {
     found
 }
 
+/// The record of what the IR crate offers.
+fn record() -> BTreeSet<String> {
+    let path = root().join("compiler/tests/fixtures/drop_boundary/offered.txt");
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {}: {error}", path.display()));
+    text.lines().filter(|line| !line.is_empty() && !line.starts_with('#')).map(str::to_owned).collect()
+}
+
+/// What the IR crate offers beyond the record, and what the scan cannot read.
+fn unrecorded(tree: &Tree) -> Vec<String> {
+    let record = record();
+    let found = surface(&tree.ir, "build");
+    found.lines.into_iter().filter(|line| !record.contains(line)).chain(found.unread.into_iter().map(|what| format!("unread {what}"))).collect()
+}
+
 /// The words that name a type or a type's key in a parameter.
 const TYPE_INDEXES: [&str; 4] = ["Ty", "TyKind", "str", "String"];
-
-/// What the IR crate answers about a type, other than with a type, a text or
-/// nothing: whether it is a scalar, a view, a null, an array, and how a length,
-/// a slice, a text or a parameter of it is written. `Place` and `Value` keep the
-/// type they are made with. None says whether a value is released.
-const TYPE_QUESTIONS: &[&str] = &[
-    "LenForm::for_type",
-    "ParameterForms::form",
-    "Place::env",
-    "Place::with_type",
-    "SliceForm::for_type",
-    "TextForm::for_type",
-    "Ty::contains_closure",
-    "Ty::is_bool",
-    "Ty::is_box",
-    "Ty::is_closure",
-    "Ty::is_fixed_array",
-    "Ty::is_integer",
-    "Ty::is_numeric",
-    "Ty::is_param",
-    "Ty::is_slice",
-    "Ty::is_unknown",
-    "Ty::is_void",
-    "Value::bool",
-    "Value::new",
-    "types::ty::contains_closure",
-    "types::ty::contains_param",
-    "types::ty::instance_bindings",
-    "types::ty::is_null_shaped",
-    "types::ty::is_view",
-    "types::ty::is_view_like",
-];
-
-/// The offered functions that take a type and answer with anything but a type,
-/// a text or nothing.
-fn type_questions(index: &Index) -> BTreeSet<String> {
-    offered(index)
-        .into_iter()
-        .filter(|function| {
-            let asks = function.takes().iter().any(|ty| names_word(ty, "Ty") || names_word(ty, "TyKind"));
-            let answer = unwrapped(&function.result);
-            let answer = if answer == "Self" { function.owner.clone() } else { answer };
-            asks && !matches!(answer.as_str(), "" | "()" | "Ty" | "TyKind" | "String" | "str") && !function.refused()
-        })
-        .map(|function| function.path())
-        .collect()
-}
-
-/// The offered questions about a type outside the pinned list.
-fn new_type_questions(index: &Index) -> Vec<String> {
-    type_questions(index).into_iter().filter(|path| !TYPE_QUESTIONS.contains(&path.as_str())).map(|path| format!("{path} answers a new question about a type")).collect()
-}
 
 /// The accessors allowed to return a collection of recipe identifiers: the
 /// box-helper inventory, one recipe for each box helper the backend must emit.
@@ -656,30 +634,14 @@ const RECORDS: [&str; 4] = ["concrete", "decls", "graph", "plan"];
 fn changing(index: &Index) -> BTreeSet<String> {
     offered(index)
         .into_iter()
-        .filter(|function| RECORDS.contains(&function.module.split("::").next().unwrap_or("")))
-        .filter(|function| function.takes().iter().any(|ty| ty.starts_with('&') && names_word(ty, "mut")))
+        .filter(|function| RECORDS.contains(&function.module.split("::").next().unwrap_or("")) || makes_plans(&function.module))
+        .filter(|function| {
+            // By reference, or by value and handed back.
+            let taken = function.params.trim_start();
+            function.takes().iter().any(|ty| ty.starts_with('&') && names_word(ty, "mut")) || taken.starts_with("mut self")
+        })
         .map(|function| function.name)
         .collect()
-}
-
-/// The traits a type of the IR crate may implement by hand: they compare,
-/// print, or give an empty value.
-const PLAIN_TRAITS: [&str; 10] = ["Clone", "Copy", "Debug", "Default", "Display", "Eq", "Error", "Hash", "Ord", "PartialEq"];
-
-/// Trait impls of the IR crate outside [`PLAIN_TRAITS`], and traits and macros
-/// it exports: each could list, find or change under a name no check reads.
-fn hidden_access(tree: &Tree, index: &Index) -> Vec<String> {
-    let mut found: Vec<String> = index
-        .impls
-        .iter()
-        .filter(|found| !makes_plans(&found.module))
-        .filter_map(|found| Some((found.trait_name.as_ref()?, &found.target)))
-        .filter(|(name, _)| !PLAIN_TRAITS.contains(&name.as_str()) && name.as_str() != "PartialOrd")
-        .map(|(name, target)| format!("{target} implements {name}"))
-        .collect();
-    found.extend(index.items.iter().flat_map(|(name, defs)| defs.iter().filter(|def| def.kind == "trait").map(move |_| format!("defines the trait {name}"))));
-    found.extend(code_of(&tree.ir).iter().filter(|(_, code)| code.contains("macro_export")).map(|(module, _)| format!("{module} exports a macro")));
-    found
 }
 
 // ---------------------------------------------------------------------------
@@ -784,7 +746,7 @@ fn constructible_keys(tree: &Tree, index: &Index) -> Vec<String> {
         if attributes_of(tree, &module, &name).iter().any(|line| line.starts_with("#[derive") && names_word(line, "Default")) {
             found.push(format!("{name} derives Default, which builds a lookup key"));
         }
-        for block in index.impls.iter().filter(|block| !makes_plans(&block.module) && block.resolved.iter().any(|(m, n)| *m == module && *n == name)) {
+        for block in index.impls.iter().filter(|block| block.resolved.iter().any(|(m, n)| *m == module && *n == name)) {
             match &block.trait_name {
                 Some(implemented) => {
                     let base = implemented.split('<').next().unwrap_or("").rsplit("::").next().unwrap_or("").trim();
@@ -872,6 +834,25 @@ const KEY_AND_TYPE_RECEIVERS: [(&str, &str); 19] = [
     ("codegen/test_support.rs", "planned_drop_helpers"),
 ];
 
+/// The backend functions that may ask how a formal is passed.
+///
+/// `ParameterForms::form` with the mode `borrow` tells for a struct whether it
+/// is lent in place, which is whether it is not copied, and so whether it is
+/// released. It has to answer for the formals of a function-pointer type and of
+/// an indirect call, which no body plan lists; nothing else may ask.
+const FORM_READERS: [(&str, &str); 3] =
+    [("codegen/calls.rs", "call_arguments"), ("codegen/helpers.rs", "signature_with_symbol"), ("codegen/types.rs", "signature_type")];
+
+/// The backend functions outside [`FORM_READERS`] that ask for a passing form.
+fn unpinned_form_readers(tree: &Tree) -> Vec<String> {
+    backend_fns(tree)
+        .iter()
+        .filter(|function| function.body.contains(".form(") || function.body.contains("ParameterForms::form"))
+        .filter(|function| !FORM_READERS.contains(&(function.file.as_str(), function.name.as_str())))
+        .map(|function| format!("{}::{} asks how a formal is passed", function.file, function.name))
+        .collect()
+}
+
 /// One backend function: its file, its name, its result as written (empty
 /// for none) and its stripped body.
 struct BackendFn {
@@ -882,12 +863,15 @@ struct BackendFn {
 }
 
 /// Every function with a body in the backend's non-test code, nested ones
-/// included.
+/// included, and for each file the code outside them (a closure in a constant)
+/// under the name `(outside functions)`.
 fn backend_fns(tree: &Tree) -> Vec<BackendFn> {
     let mut out = Vec::new();
     for (file, source) in &tree.backend {
         let code = without_test_items(&strip(source));
         let mut from = 0;
+        let mut outside = String::new();
+        let mut done = 0;
         while let Some(at) = code[from..].find("fn") {
             let start = from + at;
             from = start + 2;
@@ -912,8 +896,14 @@ fn backend_fns(tree: &Tree) -> Vec<BackendFn> {
             if let Some(end) = matching_brace(&code, open) {
                 out.push(BackendFn { file: file.clone(), name, result, body: code[open + 1..end].to_owned() });
                 from = open + 1;
+                if open >= done {
+                    outside.push_str(&code[done..=open]);
+                    done = end;
+                }
             }
         }
+        outside.push_str(&code[done..]);
+        out.push(BackendFn { file: file.clone(), name: "(outside functions)".to_owned(), result: "()".to_owned(), body: outside });
     }
     out
 }
@@ -925,12 +915,15 @@ fn key_and_type_reads(body: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (at, _) in body.match_indices(".key()") {
         let receiver: String = body[..at].chars().rev().take_while(|&c| ident_char(c)).collect::<Vec<_>>().into_iter().rev().collect();
-        if receiver != "body" {
+        // Beside a helper, a binding `body` can be one.
+        if receiver != "body" || ["helper", "HelperRef"].iter().any(|word| body.contains(word)) {
             found.push(format!("{receiver}.key()"));
         }
     }
-    if body.contains(".ty()") {
-        found.push(".ty()".to_owned());
+    for read in [".ty()", "RecipeView::ty", "HelperRef::key"] {
+        if body.contains(read) {
+            found.push(read.to_owned());
+        }
     }
     for (at, _) in body.match_indices("RecipeKind::") {
         let rest = &body[at..];
@@ -1046,17 +1039,23 @@ fn unpinned_key_and_type_users(tree: &Tree) -> Vec<String> {
 
 /// The authority check: every way the backend could decide a drop.
 fn authority_violations(tree: &Tree) -> Vec<String> {
+    let mut found = offered_violations(tree);
+    found.extend(unpinned_key_and_type_users(tree).into_iter().map(|line| format!("reads: {line}")));
+    found.extend(unpinned_form_readers(tree).into_iter().map(|line| format!("forms: {line}")));
+    found
+}
+
+/// The part of the authority check that reads the IR crate.
+fn offered_violations(tree: &Tree) -> Vec<String> {
     let index = index(&tree.ir);
     let tagged = |tag: &'static str, lines: Vec<String>| lines.into_iter().map(move |line| format!("{tag}: {line}"));
     let mut found: Vec<String> = tagged("predicate", asked_predicates(tree)).collect();
-    found.extend(tagged("question", new_type_questions(&index)));
+    found.extend(tagged("offers", unrecorded(tree)));
     found.extend(tagged("recipes", recipe_listings(&index)));
     found.extend(tagged("handed on", handed_on(&index)));
     found.extend(tagged("changes", changing(&index).into_iter().filter(|name| !REFUSED_METHODS.contains(&name.as_str())).collect()));
-    found.extend(tagged("hidden", hidden_access(tree, &index)));
     found.extend(tagged("keys", constructible_keys(tree, &index)));
     found.extend(tagged("keys", writable_records(tree, &index)));
-    found.extend(tagged("reads", unpinned_key_and_type_users(tree)));
     found
 }
 
@@ -1071,19 +1070,29 @@ fn the_ir_crate_asks_no_drop_deciding_predicate() {
     let tree = real_tree();
     assert!(tree.ir.len() > 9, "the IR sources are found ({})", tree.ir.len());
     assert_eq!(asked_predicates(&tree), Vec::<String>::new());
-    let front = code_of(&tree.front);
     for name in PREDICATES.into_iter().filter(|name| *name != "needs_drop") {
-        assert!(front.iter().any(|(_, code)| fn_defs(code).iter().any(|(found, _)| found == name)), "the front end defines {name}");
+        assert!(tree.front.iter().any(|(found, _)| found == name), "the front end defines {name}");
     }
-    assert!(deciding_names(&front).len() > PREDICATES.len(), "the scan finds the functions that forward a predicate");
+    assert!(deciding_names(&tree.front).len() > PREDICATES.len(), "the scan finds the functions that forward a predicate");
 }
 
-/// Every question about a type the IR crate answers is on the pinned list, and
-/// every entry of the list is such a question.
+/// The IR crate offers exactly what the record lists.
 #[test]
-fn the_ir_crate_answers_only_the_pinned_questions_about_a_type() {
-    let found = type_questions(&index(&real_tree().ir));
-    assert_eq!(found.iter().map(String::as_str).collect::<Vec<_>>(), TYPE_QUESTIONS);
+fn the_ir_crate_offers_exactly_the_recorded_surface() {
+    let found = surface(&real_tree().ir, "build");
+    assert_eq!(found.unread, Vec::<String>::new(), "write these so the scan can read them");
+    let record = record();
+    let added: Vec<&String> = found.lines.difference(&record).collect();
+    let gone: Vec<&String> = record.difference(&found.lines).collect();
+    let show = |lines: &[&String]| lines.iter().map(|line| format!("{line}\n")).collect::<String>();
+    assert!(
+        added.is_empty() && gone.is_empty(),
+        "compiler/tests/fixtures/drop_boundary/offered.txt is out of date. Before a line is added: can the backend learn from it \
+         whether a value is released, find a recipe, or change a plan?\n\nadd:\n{}\nremove:\n{}",
+        show(&added),
+        show(&gone)
+    );
+    assert!(record.len() > 300, "the record is read ({})", record.len());
 }
 
 /// The IR crate lists no recipes and finds none by type: the plan view gives
@@ -1114,13 +1123,12 @@ fn the_backend_may_name_no_method_that_changes_a_record() {
     let tree = real_tree();
     let index = index(&tree.ir);
     let open: Vec<String> = changing(&index).into_iter().filter(|name| !REFUSED_METHODS.contains(&name.as_str())).collect();
-    assert!(open.is_empty(), "add to REFUSED_METHODS, or move to `build`: {open:?}");
+    assert!(open.is_empty(), "the backend must not reach these: add them to REFUSED_METHODS, or make them free functions of `build`: {open:?}");
     let functions = offered(&index);
     let missing: Vec<&&str> = REFUSED_METHODS.iter().filter(|name| !functions.iter().any(|function| function.name == **name)).collect();
     assert!(missing.is_empty(), "refused methods the IR crate does not have: {missing:?}");
     let undefined: Vec<&str> = REFUSED_TYPES.into_iter().filter(|name| !index.items.contains_key(*name)).collect();
     assert!(undefined.is_empty(), "refused types the IR crate does not have: {undefined:?}");
-    assert_eq!(hidden_access(&tree, &index), Vec::<String>::new());
 }
 
 /// The backend cannot build a key that selects a recipe or a helper: the types
@@ -1222,13 +1230,13 @@ const CHANGES: &[Change] = &[
         name: "a predicate under a new name",
         at: "impl<'a> PlanView<'a> {",
         adds: "impl Ty {\n    /// Whether a value is only its bits.\n    pub fn plain(&self) -> bool { !matches!(self.kind, TyKind::Handle(_)) }\n}\n",
-        found: "question: Ty::plain answers a new question about a type",
+        found: "offers: plan::view Ty::fn plain(&self) -> bool",
     },
     Change {
         name: "the same as a function, with an answer that is no bool",
         at: "impl<'a> PlanView<'a> {",
         adds: "/// How a value is kept.\npub fn keeping(ty: &Ty) -> Keeping { Keeping::of(ty) }\n",
-        found: "question: plan::view::keeping answers a new question about a type",
+        found: "offers: plan::view fn keeping(ty: &Ty) -> Keeping",
     },
     Change {
         name: "every recipe",
@@ -1276,13 +1284,133 @@ const CHANGES: &[Change] = &[
         name: "a trait that finds a recipe",
         at: "impl<'a> PlanView<'a> {",
         adds: "impl<'a> std::ops::Index<&Ty> for PlanView<'a> {\n    type Output = Recipe;\n    fn index(&self, ty: &Ty) -> &Recipe { todo!() }\n}\n",
-        found: "hidden: PlanView implements Index",
+        found: "offers: plan::view impl<'a> std::ops::Index<&Ty> for PlanView<'a>",
     },
     Change {
         name: "a constructor of the identifier",
         at: "impl RecipeId {",
         adds: "impl RecipeId {\n    /// The first one.\n    pub const fn first() -> Self { Self(0) }\n}\n",
         found: "keys: RecipeId::first is a public constructor of a lookup key",
+    },
+    Change {
+        name: "a question by the key of a type",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub fn spells(&self, key: &str) -> bool { false }\n}\n",
+        found: "offers: plan::view PlanView::fn spells(&self, key: &str) -> bool",
+    },
+    Change {
+        name: "a question answered with the type",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub fn known(&self, ty: &Ty) -> Option<Ty> { None }\n}\n",
+        found: "offers: plan::view PlanView::fn known(&self, ty: &Ty) -> Option<Ty>",
+    },
+    Change {
+        name: "a recipe by its position",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub fn nth(&self, at: usize) -> Option<RecipeView<'a>> { None }\n}\n",
+        found: "offers: plan::view PlanView::fn nth(&self, at: usize) -> Option<RecipeView<'a>>",
+    },
+    Change {
+        name: "a visit of every recipe",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub fn visit(&self, mut each: impl FnMut(RecipeView<'a>)) {}\n}\n",
+        found: "offers: plan::view PlanView::fn visit(&self, mut each: impl FnMut(RecipeView<'a>))",
+    },
+    Change {
+        name: "a question behind another bound",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub fn spells<F: Fn(bool) -> bool>(&self, ty: &Ty, then: F) -> bool { then(false) }\n}\n",
+        found: "offers: plan::view PlanView::fn spells<F: Fn(bool) -> bool>(&self, ty: &Ty, then: F) -> bool",
+    },
+    Change {
+        name: "a question with another calling convention",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub extern \"Rust\" fn spells(&self, ty: &Ty) -> bool { false }\n}\n",
+        found: "offers: plan::view PlanView::fn spells(&self, ty: &Ty) -> bool",
+    },
+    Change {
+        name: "a question about a type under another name",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "use crate::types::Ty as Shape;\nimpl<'a> PlanView<'a> {\n    /// A question.\n    pub fn spells(&self, ty: &Shape) -> bool { false }\n}\n",
+        found: "offers: plan::view PlanView::fn spells(&self, ty: &Shape) -> bool",
+    },
+    Change {
+        name: "a comparison with a type",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl PartialEq<Ty>\n    for PlanView<'_> {\n    fn eq(&self, ty: &Ty) -> bool { false }\n}\n",
+        found: "offers: plan::view impl PartialEq<Ty> for PlanView<'_>",
+    },
+    Change {
+        name: "a constant that asks",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// The question.\npub const SPELLS: fn(&PlanView<'_>, &Ty) -> bool = |_, _| false;\n",
+        found: "offers: plan::view const SPELLS: fn(&PlanView<'_>, &Ty) -> bool",
+    },
+    Change {
+        name: "a question written by a macro",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "macro_rules! question { ($name:ident) => { impl PlanView<'_> { pub fn $name(&self) -> bool { false } } } }\nquestion!(spells);\n",
+        found: "offers: unread plan::view: a macro",
+    },
+    Change {
+        name: "a question in a block",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "const _: () = {\n    impl PlanView<'_> { pub fn spells(&self) -> bool { false } }\n};\n",
+        found: "offers: unread plan::view: an impl inside another item",
+    },
+    Change {
+        name: "a table of recipes by type",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl<'a> PlanView<'a> {\n    /// A question.\n    pub fn by_type(&self) -> &'a BTreeMap<String, RecipeId> { todo!() }\n}\n",
+        found: "recipes: PlanView::by_type returns a type-keyed recipe map",
+    },
+    Change {
+        name: "a record with an answer",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// A type.\npub struct Known { pub needs_release: bool }\n",
+        found: "predicate: plan::view defines needs_release",
+    },
+    Change {
+        name: "a record that hands the plan on",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// A holder.\npub struct Holder<'a> { pub plan: &'a ActionPlan }\n",
+        found: "handed on: Holder::plan hands on ActionPlan",
+    },
+    Change {
+        name: "a forwarder of a predicate",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "/// Asks the table.\npub fn kept(table: &impl Table, ty: &Ty) -> bool { table.owns(ty) }\n",
+        found: "predicate: plan::view::kept calls owns",
+    },
+    Change {
+        name: "a plan changed by value",
+        at: "impl<'a> PlanView<'a> {",
+        adds: "impl BodyPlan {\n    /// The plan without releases.\n    pub fn without_releases(mut self) -> Self { self }\n}\n",
+        found: "changes: without_releases",
+    },
+    Change {
+        name: "an answer beside the fields of a struct",
+        at: "    /// The fields in declaration order.\n    pub fields: Vec<FieldDecl>,",
+        adds: "    /// Whether a value of it is released.\n    pub released: bool,\n",
+        found: "offers: decls struct StructDecl",
+    },
+    Change {
+        name: "a constructor of the identifier written in `build`",
+        at: "/// The id of the recipe at `index` of the plan's recipe list.\npub fn recipe_id(",
+        adds: "impl crate::plan::RecipeId {\n    /// The one at `at`.\n    pub fn at(at: u32) -> Self { RecipeId::new(at) }\n}\n",
+        found: "keys: RecipeId::at is a public constructor of a lookup key",
+    },
+    Change {
+        name: "a change of a plan written in `build`",
+        at: "/// The id of the recipe at `index` of the plan's recipe list.\npub fn recipe_id(",
+        adds: "impl BodyPlan {\n    /// Drops the operations.\n    pub fn clear_operations(&mut self) {}\n}\n",
+        found: "changes: clear_operations",
+    },
+    Change {
+        name: "a question about a type written in `build`",
+        at: "/// The id of the recipe at `index` of the plan's recipe list.\npub fn recipe_id(",
+        adds: "impl Ty {\n    /// Whether a value is only its bits.\n    pub fn plain(&self) -> bool { false }\n}\n",
+        found: "offers: build::plan Ty::fn plain(&self) -> bool",
     },
 ];
 
@@ -1293,7 +1421,7 @@ fn every_way_to_decide_a_drop_through_the_ir_crate_is_rejected() {
     assert_eq!(authority_violations(&tree), Vec::<String>::new());
     for change in CHANGES {
         let changed = with_ir_change(&tree, change.at, &format!("{}\n{}", change.adds, change.at));
-        let found = authority_violations(&changed);
+        let found = offered_violations(&changed);
         assert!(found.iter().any(|line| line.starts_with(change.found)), "{}: rejected with `{}`: {found:?}", change.name, change.found);
     }
 }
@@ -1376,6 +1504,35 @@ impl<'a> super::Emitter<'a> {
 }
 ";
     assert_read_caught("laundered", "codegen/relay.rs", source, "same_kind", "calls releases_type");
+}
+
+/// The other ways to write such a read are rejected too: by the method's path,
+/// through a helper bound to the name a body has, and in a constant outside
+/// every function.
+#[test]
+fn a_read_of_a_key_or_a_type_is_rejected_however_it_is_written() {
+    for (source, name, what) in [
+        ("fn owns(plan: PlanView<'_>, key: &str) -> bool { plan.helpers().iter().map(HelperRef::key).any(|found| found == key) }", "owns", "HelperRef::key"),
+        ("fn owns(plan: PlanView<'_>, id: RecipeId, ty: &Ty) -> bool { Some(plan.recipe(id)).as_ref().map(RecipeView::ty) == Some(ty) }", "owns", "RecipeView::ty"),
+        ("fn owns(plan: PlanView<'_>, key: &str) -> bool { plan.helpers().iter().any(|body| body.key() == key) }", "owns", "body.key()"),
+        ("const OWNS: fn(PlanView<'_>, RecipeId, &Ty) -> bool = |plan, id, ty| plan.recipe(id).ty() == ty;", "(outside functions)", ".ty()"),
+    ] {
+        assert_read_caught(name, "codegen/probe.rs", source, name, what);
+    }
+}
+
+/// A passing form tells whether a struct is copied, so a new function that asks
+/// for one is rejected.
+#[test]
+fn a_backend_function_asking_for_a_passing_form_is_rejected() {
+    let tree = real_tree();
+    for source in [
+        "fn owns(plan: PlanView<'_>, ty: &Ty) -> bool { plan.forms().form(ty, Mode::Borrow) == ParameterForm::ByPointer }",
+        "fn owns(forms: &ParameterForms, ty: &Ty) -> bool { ParameterForms::form(forms, ty, Mode::Borrow) == ParameterForm::ByPointer }",
+    ] {
+        let found = unpinned_form_readers(&with_backend_file(&tree, "codegen/probe.rs", source));
+        assert_eq!(found, ["codegen/probe.rs::owns asks how a formal is passed"], "{source}");
+    }
 }
 
 // ---------------------------------------------------------------------------

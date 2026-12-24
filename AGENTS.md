@@ -236,9 +236,10 @@ path needs a different leg.
 - `#[cfg(test)] mod tests` in each member holds focused unit tests.
 - `compiler/tests/backend_boundary_spec_test.rs` checks the manifests and what the
   backend's sources name; `drop_boundary_spec_test.rs` checks that `clc-ir` offers
-  no way to decide a drop. A new question about a type, or a method that changes a
-  record, must be added to their lists on purpose
-  (`compiler/tests/backend_boundary/refused.rs`). Tests that need the full pipeline live in
+  no way to decide a drop. Everything `clc-ir` offers is a line of
+  `compiler/tests/fixtures/drop_boundary/offered.txt`, and a method that changes a
+  record is in `compiler/tests/backend_boundary/refused.rs`; add to either only on
+  purpose. Tests that need the full pipeline live in
   `compiler/tests/` and use `clc_cbackend::codegen::test_support` via a dev-dependency.
 - `tools/demo/test/*.spec.test.ts` and `*.impl.test.ts` follow the same split;
   `render.smoke.test.ts` is opt-in (`DEMO_E2E=1`, Chrome + ffmpeg).

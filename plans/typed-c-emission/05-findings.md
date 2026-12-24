@@ -293,19 +293,34 @@ Every running case is built with m68k GCC as well as host GCC, because AGENTS.md
 | no record entry is tagged with the drop decisions | gone with the record; the crate depends on nothing, so it cannot reach the type table that decides |
 | no facade item is a drop-deciding predicate | no function or field of the crate has such a name (six names, two of them new) |
 | no facade item forwards one | no function of the crate calls one, or a front-end function that forwards one |
-| the non-IR part of the record only shrinks | the 25 questions about a type the crate answers are pinned; a new one fails under any name and with any result type |
-| no item lists recipes or finds one by type | the same rule over every public function, field and payload outside `build` |
+| the non-IR part of the record only shrinks | everything the crate offers is on a record of 787 lines (`fixtures/drop_boundary/offered.txt`): a new function, constant, field, variant, trait impl or re-export fails until it is put there (since RV-701) |
+| no item lists recipes or finds one by type | the same rule over every public function, field and payload outside `build`, and over a method written in `build` for a type defined elsewhere (since RV-702) |
 | no lookup key can be built by the backend | the same rule; `HelperKey` is also `non_exhaustive` |
 | only pinned functions read keys and recipe types | unchanged |
 | only spelled C keeps a key from being handed on | unchanged |
-| every row has a consumer, every use is a row | gone with the record; the compiler checks what a crate offers |
-| 12 mutation controls | 15 changes to the real sources and 3 backend programs, each rejected with its own finding |
-| (new) | a method that changes a record is one the backend may not name (36), the three refused types are handed on by nothing, and no trait or macro opens another way |
+| every row has a consumer, every use is a row | gone: a line of the new record without a consumer is not reported, because rustc does not report unused public items of a library |
+| 12 mutation controls | 35 changes to the real sources and 9 backend programs, each rejected with its own finding |
+| (new) | a method that changes a record is one the backend may not name (36), the three refused types are handed on by nothing, a macro, a trait definition or an `impl` inside another item is an error in the crate, and a macro in the backend |
 
 - **The input record:** `Program` also carries the struct instances, the boxed types and the lifted lambdas, which the sketch in [03-01](03-01-ir-records.md) §5 left out. `emit` keeps the nesting bound of phase 6 as its last argument. With a full program always at hand, the emitter's plan is no longer optional.
 - **One commit for 7.1.1 to 7.2.6:** the tests do not build without the crate, and the crate does not build with the facade's tests, so the steps share `f4b21cca`. Each step was built on its own on the way: leaf modules, graph, concrete bodies, plans, declarations.
 - **Emission (7.2.4):** 2,331 of 2,331 identical. Unit tests: 734 before and after.
 - **The baseline of phase 7** is `f35d6689`. The last full run of phase 6 and the gate of phase 7 are one run on the tree of phase 7, which holds both (see the gate below).
+- **Correctness review:** no critical finding, three major, six minor. The backend decides no drop today and the move is clean; the major ones were holes in the two rewritten suites. The reviewer proved each with a change that rustc accepts and both suites passed.
+
+| Finding | Fix |
+|---|---|
+| RV-701 (major) the list of questions about a type missed a key as text, a type or text as the result, a recipe by position, a visitor, `PartialEq<Ty>`, constants, macros, `extern` functions, aliases and record fields; seven of ten tried routes failed the old suite | the list is replaced by a record of everything the crate offers, compared as text, so the check judges no names and no result types; what it cannot read is an error |
+| RV-702 (major) methods written inside `build` for a type of another module were exempt | they are on the record and under every rule; only the types `build` defines are exempt |
+| RV-703 (major) `build` could get a second path by an alias or a glob | the word `build` stands at two pinned places outside the module; globs of whole modules are not handed on, and the crate or a parent module gets no new name |
+| RV-704 (minor) a macro in the backend could put a refused method together | the backend may define no macro |
+| RV-705 (minor) six branches of the checks had no example | each has one |
+| RV-706 (minor) the passing form of a struct tells whether it is copied, and a comment said nothing did | the comment is gone; the three functions that ask for a form are pinned |
+| RV-707 (minor) four statements here and one in `AGENTS.md` said more than the suites checked | corrected |
+| RV-708 (minor) stale rows of the file-size record | judged again: eight rows new or replaced, two removed |
+| RV-709 (minor) unused scanner code | removed |
+
+  The review also listed older holes: a type beside its recipe in the initializer plan (`occurrences`, `slots`), a key or type read by the path of the method, through a helper bound to the name `body`, in a constant, or behind another name of its type. They are closed too. One stays: `BodyPlan::default()` gives the backend an empty plan, which it cannot fill. All 34 changes of the review were run again; every other one fails a suite now.
 
 ## Owner rulings of 2026-12-23
 

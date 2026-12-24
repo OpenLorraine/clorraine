@@ -404,49 +404,6 @@ fn fn_signature(after_fn: &str) -> (String, &str) {
     (name, &rest[..end])
 }
 
-/// The parameter list of a signature (the text after the name), past any
-/// generic parameters.
-fn params_of(signature: &str) -> &str {
-    let text = strip_generics_prefix(signature.trim_start());
-    let Some(open) = text.find('(') else { return "" };
-    let mut depth = 0i32;
-    for (offset, c) in text[open..].char_indices() {
-        match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return &text[open + 1..open + offset];
-                }
-            }
-            _ => {}
-        }
-    }
-    ""
-}
-
-/// Whether a signature's first parameter is a `self` receiver (`self`,
-/// `&self`, `&'a mut self`, `self: Box<Self>`, …).
-fn has_receiver(signature: &str) -> bool {
-    let Some(first) = split_top(params_of(signature)).into_iter().next() else { return false };
-    let mut param = first.trim().trim_start_matches('&').trim_start();
-    if let Some(lifetime) = param.strip_prefix('\'') {
-        param = lifetime.trim_start_matches(ident_char).trim_start();
-    }
-    let param = param.strip_prefix("mut ").unwrap_or(param).trim_start();
-    param.starts_with("self") && !param[4..].chars().next().is_some_and(ident_char)
-}
-
-/// The return type of a signature, without a `where` clause.
-fn return_of(signature: &str) -> Option<&str> {
-    let text = strip_generics_prefix(signature.trim_start());
-    let params = params_of(signature);
-    let after = text.find(params).map_or(text, |at| &text[at + params.len()..]);
-    let arrow = after.find("->")?;
-    let ret = &after[arrow + 2..];
-    Some(ret.split(" where ").next().unwrap_or(ret).trim())
-}
-
 /// The top-level items of a module body or an `impl` body, attributes
 /// included, in order.
 pub(crate) fn top_items(body: &str) -> Vec<&str> {
@@ -621,7 +578,6 @@ pub(crate) struct Impl {
     /// The definitions the target names, resolved where the impl is written
     /// (through aliases and `type` aliases).
     pub(crate) resolved: Vec<(String, String)>,
-    pub(crate) header: String,
     pub(crate) body: String,
 }
 
@@ -788,7 +744,6 @@ fn parse_impl(module: &str, item: &str) -> Option<Impl> {
         target,
         target_qualifier,
         resolved: Vec::new(),
-        header: header.to_owned(),
         body: after[open + 1..close].to_owned(),
     })
 }
@@ -829,7 +784,7 @@ fn base_name(text: &str) -> String {
 
 /// Splits `body` at top-level commas (outside brackets, braces, parens and
 /// generics; the `>` of `->` and `=>` closes nothing).
-fn split_top(body: &str) -> Vec<&str> {
+pub(crate) fn split_top(body: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;

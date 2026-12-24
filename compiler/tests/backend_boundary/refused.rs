@@ -8,7 +8,7 @@
 pub(crate) const REFUSED_TYPES: [&str; 3] = ["ActionPlan", "HelperKey", "Recipe"];
 
 /// The methods of the IR crate that list recipes, find one by a helper's key,
-/// or change a plan, a body or a graph.
+/// give types beside their recipes, or change a plan, a body or a graph.
 pub(crate) const REFUSED_METHODS: &[&str] = &[
     "bodies_mut",
     "body_list_mut",
@@ -26,6 +26,7 @@ pub(crate) const REFUSED_METHODS: &[&str] = &[
     "initializers_mut",
     "module_releases_mut",
     "moves_mut",
+    "occurrences",
     "operations_mut",
     "recipe_ids",
     "recipes",
@@ -43,7 +44,9 @@ pub(crate) const REFUSED_METHODS: &[&str] = &[
     "set_template_owned",
     "set_text_form",
     "sites_mut",
+    "slots",
     "slots_mut",
     "unreached_mut",
     "values_mut",
+    "with_type",
 ];

@@ -25,6 +25,9 @@ mod refused;
 mod rules;
 #[path = "backend_boundary/scanner_tests.rs"]
 mod scanner_tests;
+#[allow(dead_code)]
+#[path = "backend_boundary/surface.rs"]
+mod surface;
 
 /// The repository root.
 fn root() -> PathBuf {
@@ -229,38 +232,52 @@ fn should_have_no_facade_between_the_front_end_and_the_backend() {
     assert!(!declared(&audit::strip(&read("compiler/front/src/lib.rs"))), "clc-front declares no module `backend`");
 }
 
-/// `build` is where the IR crate makes and changes plans. No other module hands
-/// its items on under a second path, and the crate has no source the checks do
-/// not read.
+/// Where the IR crate names its module `build` outside it: its declaration, and
+/// the one rule the passing forms share with the planner.
+const BUILD_NAMED: [(&str, usize); 2] = [("lib.rs", 1), ("plan.rs", 1)];
+
+/// `build` is where the IR crate makes plans. No other module hands its items on
+/// under a second path: the word stands only in the pinned places, no module
+/// re-exports all of another, and the crate has no source the checks do not read.
 #[test]
 fn should_reach_the_plan_constructors_by_one_path() {
     let src = root().join("compiler/ir/src");
     let files = audit::rust_files(&src);
     assert!(files.len() > 9, "the IR sources are found ({})", files.len());
     let mut found = Vec::new();
+    let mut named = Vec::new();
     for path in files {
         let shown = path.strip_prefix(&src).unwrap_or(&path).display().to_string();
-        let code = audit::strip(&std::fs::read_to_string(&path).expect("an IR source"));
+        let code = audit::without_test_items(&audit::strip(&std::fs::read_to_string(&path).expect("an IR source")));
         found.extend(audit::hidden_sources(&code).into_iter().map(|hidden| format!("{shown}: {hidden}")));
         if shown == "build.rs" || shown.starts_with("build/") {
             continue;
         }
-        found.extend(second_paths(&code).into_iter().map(|tree| format!("{shown}: pub use {tree}")));
+        found.extend(opened_paths(&code).into_iter().map(|what| format!("{shown}: {what}")));
+        let count = surface::word_count(&code, "build");
+        if count > 0 {
+            named.push((shown, count));
+        }
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
-    let build = read("compiler/ir/src/lib.rs");
-    assert!(build.contains("pub mod build;"), "`build` is a module of clc-ir");
+    let named: Vec<(&str, usize)> = named.iter().map(|(file, count)| (file.as_str(), *count)).collect();
+    assert_eq!(named, BUILD_NAMED, "where the IR crate names `build`");
+    assert!(read("compiler/ir/src/lib.rs").contains("pub mod build;"), "`build` is a module of clc-ir");
 }
 
-/// The public `use` trees in stripped `code` that name the module `build`.
-fn second_paths(code: &str) -> Vec<String> {
+/// The ways stripped `code` opens a second path to a module: a glob of a whole
+/// module that is handed on, and the crate or a parent module under a new name.
+fn opened_paths(code: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for (at, _) in code.match_indices("pub") {
-        let rest = code[at + 3..].trim_start();
-        let rest = if rest.starts_with('(') { rest.split_once(')').map_or("", |(_, rest)| rest).trim_start() } else { rest };
-        let Some(tree) = rest.strip_prefix("use ").and_then(|tree| tree.split(';').next()) else { continue };
-        if audit::flatten_use(tree).iter().any(|(path, _)| path.iter().any(|segment| segment == "build")) {
-            found.push(tree.to_owned());
+    for (at, _) in code.match_indices("use ") {
+        let Some(tree) = code[at + 4..].split(';').next() else { continue };
+        let before = code[..at].trim_end();
+        let public = before.ends_with("pub") || (before.ends_with(')') && before.rfind("pub(").is_some_and(|open| !before[open..].contains(';')));
+        for (path, name) in audit::flatten_use(tree) {
+            let whole = path.last().is_some_and(|last| matches!(last.as_str(), "crate" | "super" | "self"));
+            if whole || (public && name == "*") {
+                found.push(format!("use {}", tree.trim()));
+            }
         }
     }
     found
@@ -268,10 +285,20 @@ fn second_paths(code: &str) -> Vec<String> {
 
 #[test]
 fn should_see_a_second_path_to_the_plan_constructors() {
-    for source in ["pub use crate::build::recipe_id;", "pub use crate::{types::Ty, build::*};", "pub(crate) use super::build as make;", "mod a {\n    pub use super::build;\n}"] {
-        assert_eq!(second_paths(source).len(), 1, "{source}");
+    for source in [
+        "pub use crate::*;",
+        "pub mod all { pub use crate::*; }",
+        "pub(crate) use super::*;",
+        "pub use crate::{types::Ty, plan::*};",
+        "use crate as whole;",
+        "pub use super as parent;",
+    ] {
+        assert_eq!(opened_paths(source).len(), 1, "{source}");
     }
-    assert_eq!(second_paths("use crate::build::recipe_id;\npub use crate::plan::{PlanView, builder};\npub mod build;"), Vec::<String>::new());
+    assert_eq!(opened_paths("use super::*;\npub use crate::plan::{PlanView, RecipeId};\nuse crate::types::{self, Ty};"), Vec::<String>::new());
+    for source in ["use crate::build as make;\npub use make::recipe_id;", "pub use crate::{types::Ty, build::recipe_id};", "mod a { pub use super::build; }"] {
+        assert_eq!(surface::word_count(source, "build"), 1, "{source}");
+    }
 }
 
 /// The text a backend file could use to reach another member, or the part of
@@ -309,11 +336,15 @@ const PROBES: &[(&str, &str)] = &[
     ("ir_group_alias.rs", "clc_ir::self"),
     ("ir_import.rs", "the IR crate is named other than as a path root"),
     ("ir_macro.rs", "the IR crate is named other than as a path root"),
+    ("macro_method.rs", "defines a macro"),
     ("mutator_method.rs", "uses the method forget_move"),
     ("mutator_path.rs", "uses the method forget_move"),
     ("path_attribute.rs", "#[path] pulls in text"),
+    ("recipe_ids_by_slot.rs", "uses the method slots"),
     ("recipe_ids_method.rs", "uses the method recipe_ids"),
     ("recipe_record.rs", "names the type Recipe"),
+    ("recipe_variants.rs", "names the variants of RecipeKind alone"),
+    ("recipe_view_alias.rs", "gives RecipeView another name"),
     ("recipes_method.rs", "uses the method recipes"),
     ("recipes_path.rs", "uses the method recipes"),
     ("recipes_spaced.rs", "uses the method recipes"),

@@ -1,0 +1,796 @@
+# What the crate clc-ir offers the backend: one line for each public function,
+# constant, type, field, enum variant, trait impl and re-export outside the
+# module `build`, as it is written in the source. The drop boundary suite
+# compares it with the crate.
+#
+# Before a line is added: can the backend learn from it whether a value is
+# released, find a recipe by a type, or change a plan? Then it does not belong
+# here.
+
+concrete ConcreteBody::fn bindings(&self) -> &BTreeMap<String, Ty>
+concrete ConcreteBody::fn call_type_args(&self, site: &OperandSite) -> Option<&[Ty]>
+concrete ConcreteBody::fn frame_bytes(&self) -> usize
+concrete ConcreteBody::fn frame_types(&self) -> Vec<&Ty>
+concrete ConcreteBody::fn function(&self) -> usize
+concrete ConcreteBody::fn key(&self) -> Option<&str>
+concrete ConcreteBody::fn local_types(&self) -> &[Ty]
+concrete ConcreteBody::fn operand_type(&self, site: &OperandSite) -> Option<&Ty>
+concrete ConcreteBody::fn origin(&self) -> &Origin
+concrete ConcreteBody::fn param_types(&self) -> &[Ty]
+concrete ConcreteBody::fn return_type(&self) -> &Ty
+concrete ConcreteBody::fn substitution(&self) -> &BTreeMap<String, Ty>
+concrete ConcreteBody::fn temp_types(&self) -> &[Ty]
+concrete ConcreteProgram::fn bodies(&self) -> &[ConcreteBody]
+concrete Origin::Declared { module: String, name: String }
+concrete Origin::Instance { module: String, name: String, ordinal: usize }
+concrete Origin::Lifted { site: usize, enclosing: Option<String> }
+concrete enum Origin + Clone, Debug, Eq, PartialEq
+concrete struct ConcreteBody + Clone, Debug
+concrete struct ConcreteProgram + Clone, Debug, Default
+concrete use site_index::SiteIndex as SiteIndex
+concrete use sites::OperandSite as OperandSite
+concrete use sites::Position as Position
+concrete use sites::address_taken_roots as address_taken_roots
+concrete use sites::for_each_operand as for_each_operand
+concrete use sites::statement_operands as statement_operands
+concrete use sites::terminator_operands as terminator_operands
+concrete use sites::value_children as value_children
+concrete::site_index SiteIndex::fn of(function: &crate::graph::Function) -> Self
+concrete::site_index SiteIndex::fn site(&self, value: &crate::graph::Value) -> Option<&OperandSite>
+concrete::site_index SiteIndex::fn statement(&self, statement: &crate::graph::Statement) -> Option<&OperandSite>
+concrete::site_index struct SiteIndex + Clone, Debug, Default
+concrete::sites Position::Statement(usize)
+concrete::sites Position::Terminator
+concrete::sites enum Position + Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+concrete::sites fn address_taken_roots(function: &Function) -> Vec<crate::graph::PlaceBase>
+concrete::sites fn for_each_operand<'g>(function: &'g Function, mut visit: impl FnMut(&OperandSite, &'g Value))
+concrete::sites fn statement_operands(statement: &Statement) -> Vec<&Value>
+concrete::sites fn terminator_operands(terminator: &Terminator) -> Vec<&Value>
+concrete::sites fn value_children(value: &Value) -> Vec<&Value>
+concrete::sites struct OperandSite { block: BlockId, position: Position, path: Vec<u32> } + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+decls Declarations::fn ffi_function(&self, id: &FfiId) -> Option<&FfiDecl>
+decls Declarations::fn instance_field(&self, base: &Ty, field: &str) -> Option<Ty>
+decls Declarations::fn module(&self, name: &str) -> Option<&ModuleDecl>
+decls Instance::fn dedupe_key(&self) -> String
+decls StructInstance::fn dedupe_key(&self) -> String
+decls ValueName::Enum { name: String, value: Option<i128> }
+decls ValueName::Function(FunctionId)
+decls ValueName::Global { id: GlobalId, fields: Vec<String> }
+decls ValueName::Unresolved
+decls enum ValueName + Clone, Debug, Eq, PartialEq
+decls struct Callee { global: Option<GlobalId>, function: Option<FunctionId>, ffi: Option<FfiId> } + Clone, Debug, Default, Eq, PartialEq
+decls struct Declarations { modules: Vec<ModuleDecl>, functions: BTreeMap<FunctionId, FunctionDecl>, structs: BTreeMap<String, StructDecl>, enums: BTreeMap<String, EnumDecl>, globals: BTreeMap<GlobalId, GlobalDecl>, ffi: Vec<FfiDecl>, ffi_index: BTreeMap<FfiId, usize>, handles: Vec<String>, init_order: Vec<String>, initializer_slices: BTreeMap<String, Vec<Ty>>, entry: Option<EntryDecl>, resolutions: BTreeMap<String, Resolutions> } + Clone, Debug, Default
+decls struct EntryDecl { function: FunctionId, span: Span } + Clone, Debug
+decls struct EnumDecl { name: String, typedef_backing: Ty, abi_backing: Option<Ty>, members: Vec<(String, i128)> } + Clone, Debug
+decls struct FfiDecl { id: FfiId, params: Vec<FfiParameter>, returns: Ty, name_span: Span } + Clone, Debug
+decls struct FfiId { module: String, name: String } + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+decls struct FfiParameter { ty: Ty, mode: Mode } + Clone, Debug
+decls struct FieldDecl { name: String, ty: Ty, volatile: bool } + Clone, Debug
+decls struct FunctionDecl { id: FunctionId, type_params: Vec<String>, params: Vec<ParameterDecl>, returns: Ty, exported: bool, span: Span, name_span: Span } + Clone, Debug
+decls struct FunctionId { module: String, name: String } + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+decls struct GlobalDecl { ty: Ty, volatile: bool } + Clone, Debug
+decls struct Instance { function: String, args: Vec<Ty> } + Clone, Debug, Eq, Hash, PartialEq
+decls struct LiftedSpecialization { site: usize, args: Vec<Ty> } + Clone, Debug, Eq, PartialEq
+decls struct ModuleDecl { name: String, embedded: bool, span: Span } + Clone, Debug
+decls struct ParameterDecl { name: String, ty: Ty, mode: Mode } + Clone, Debug
+decls struct Program<'a> { declarations: &'a Declarations, functions: &'a [Function], initializers: &'a BTreeMap<String, Function>, struct_instances: &'a [StructInstance], lifted: &'a [LiftedSpecialization], boxes: &'a [Ty], bodies: &'a [ConcreteBody], plan: PlanView<'a>, sources: &'a SourceMap } + Clone, Copy
+decls struct Resolutions { callees: BTreeMap<String, Callee>, values: BTreeMap<String, ValueName> } + Clone, Debug, Default
+decls struct StructDecl { name: String, type_params: Vec<String>, fields: Vec<FieldDecl> } + Clone, Debug
+decls struct StructInstance { name: String, args: Vec<Ty> } + Clone, Debug, Eq, Hash, PartialEq
+diag Diagnostic::fn cli_error(code: &'static str, message: impl Into<String>) -> Self
+diag Diagnostic::fn error(code: &'static str, message: impl Into<String>, span: Span) -> Self
+diag Diagnostic::fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Self
+diag Diagnostic::fn with_help(mut self, help: impl Into<String>) -> Self
+diag DiagnosticFormat::Human
+diag DiagnosticFormat::Json
+diag DiagnosticFormat::fn parse(value: &str) -> Result<Self, String>
+diag Diagnostics::fn absorb(&mut self, other: Diagnostics)
+diag Diagnostics::fn dedupe_from(&mut self, from: usize)
+diag Diagnostics::fn error_count(&self) -> usize
+diag Diagnostics::fn exit_code(&self) -> i32
+diag Diagnostics::fn failed(&self) -> bool
+diag Diagnostics::fn has_any_error_at(&self, span: Span) -> bool
+diag Diagnostics::fn has_error_at(&self, code: &str, span: Span) -> bool
+diag Diagnostics::fn is_empty(&self) -> bool
+diag Diagnostics::fn items(&self) -> &[Diagnostic]
+diag Diagnostics::fn new(deny_warnings: bool, max_errors: Option<usize>) -> Self
+diag Diagnostics::fn push(&mut self, diagnostic: Diagnostic)
+diag Diagnostics::fn render(&self, sources: &SourceMap) -> String
+diag Diagnostics::fn render_json(&self, sources: &SourceMap) -> String
+diag Diagnostics::fn render_with(&self, sources: &SourceMap, format: DiagnosticFormat) -> String
+diag Diagnostics::fn replace_at(&mut self, index: usize, diagnostic: Diagnostic)
+diag Diagnostics::fn warning_count(&self) -> usize
+diag Severity::Error
+diag Severity::Warning
+diag enum DiagnosticFormat + Clone, Copy, Debug, Eq, PartialEq
+diag enum Severity + Clone, Copy, Debug, Eq, PartialEq
+diag fn format_error(format: DiagnosticFormat, message: &str) -> String
+diag fn format_from_args(args: &[String]) -> DiagnosticFormat
+diag fn json_error_line(message: &str) -> String
+diag mod registry
+diag struct Diagnostic { code: &'static str, severity: Severity, message: String, span: Option<Span>, help: Option<String> } + Clone, Debug, Eq, PartialEq
+diag struct Diagnostics
+diag::registry fn explain(code: &str) -> Option<String>
+diag::registry struct RegistryEntry<'a> { code: &'a str, severity: Severity, section: String, trigger: &'a str, template: &'a str, help: Option<&'a str> } + Clone, Debug, Eq, PartialEq
+graph CheckCode::Bounds
+graph CheckCode::Division
+graph CheckCode::FloatRange
+graph CheckCode::fn diagnostic(self) -> &'static str
+graph CheckCode::fn message(self) -> &'static str
+graph CheckOperands::Bounds { base: Value, index: Value }
+graph CheckOperands::Division { dividend: Value, divisor: Value }
+graph CheckOperands::FloatRange { value: Value, target: Ty }
+graph CheckOperands::SliceRange { source: Value, lo: Value, hi: Value }
+graph CheckOperands::fn values(&self) -> Vec<&Value>
+graph CheckOperands::fn values_mut(&mut self) -> Vec<&mut Value>
+graph LenForm::ArrayCount
+graph LenForm::CStringLen
+graph LenForm::Extent(usize)
+graph LenForm::StringLen
+graph LenForm::Unresolved
+graph LenForm::ViewLen
+graph LenForm::Zero
+graph LenForm::fn for_type(ty: &Ty) -> Self
+graph LoanKind::Exclusive
+graph LoanKind::Shared
+graph RawViewKind::Slice
+graph RawViewKind::Str
+graph Release::fn place(&self) -> Place
+graph ReleaseTarget::Owner(Place)
+graph ReleaseTarget::Temp(TempId)
+graph SliceForm::FixedArray
+graph SliceForm::Unresolved
+graph SliceForm::View
+graph SliceForm::fn for_type(ty: &Ty) -> Self
+graph Statement::Adopt { target: Place, value: Value }
+graph Statement::Assign { target: Place, value: Value }
+graph Statement::Borrow { place: Place, kind: LoanKind }
+graph Statement::Call { callee: String, type_args: Vec<Ty>, args: Vec<Value>, receiver: Option<Box<Value>>, result: Option<Place> }
+graph Statement::Check { code: CheckCode, operands: CheckOperands }
+graph Statement::Defer { block: BlockId, scope: ScopeId, order: u32, end: BlockId }
+graph Statement::Discard { value: Value }
+graph Statement::Drop { place: Place, scope: ScopeId, order: u32 }
+graph Statement::Move { target: Place, source: Place }
+graph Statement::MoveOut { place: Place }
+graph Statement::MoveOutValue { value: Value }
+graph Statement::Nop
+graph Statement::ReleaseTemp(Release)
+graph Statement::ScopeEnd { scope: ScopeId }
+graph Statement::ScopeExit { scope: ScopeId }
+graph Statement::StorePointer { pointer: Value, value: Value }
+graph Terminator::Branch { condition: Value, on_true: BlockId, on_false: BlockId, shape: BranchShape }
+graph Terminator::Goto(BlockId)
+graph Terminator::Return { value: Option<Value>, releases: Vec<Release> }
+graph Terminator::Switch { value: Value, arms: Vec<(Value, BlockId)>, default: BlockId, join: BlockId }
+graph Terminator::Unreachable
+graph TextForm::Bool
+graph TextForm::F64
+graph TextForm::I32
+graph TextForm::Other(String)
+graph TextForm::Str
+graph TextForm::StringCopy
+graph TextForm::U32
+graph TextForm::Unresolved
+graph TextForm::fn for_type(ty: &Ty) -> Self
+graph Value::fn bool(ty: Ty, value: bool) -> Self
+graph Value::fn new(ty: Ty, kind: ValueKind) -> Self
+graph Value::fn place(place: Place) -> Self
+graph Value::fn selects_null(&self) -> bool
+graph ValueKind::Aggregate
+graph ValueKind::ArrayLit { elements: Vec<Value>, fill: Option<Box<Value>> }
+graph ValueKind::Binary { op: BinaryOp, left: Box<Value>, right: Box<Value> }
+graph ValueKind::Bool(bool)
+graph ValueKind::Call { callee: String, type_args: Vec<Ty>, args: Vec<Value>, receiver: Option<Box<Value>> }
+graph ValueKind::Cast { to: String, value: Box<Value> }
+graph ValueKind::Char(u8)
+graph ValueKind::Conditional { condition: Box<Value>, then_value: Box<Value>, else_value: Box<Value> }
+graph ValueKind::Float(f64)
+graph ValueKind::Index { base: Box<Value>, index: Box<Value> }
+graph ValueKind::Int(i128)
+graph ValueKind::IsNaN(Box<Value>)
+graph ValueKind::Len { value: Box<Value>, form: LenForm }
+graph ValueKind::Member { base: Box<Value>, name: String }
+graph ValueKind::Null
+graph ValueKind::OffsetOf { ty: Ty, field: String }
+graph ValueKind::Path(Vec<String>)
+graph ValueKind::Place(Place)
+graph ValueKind::RawView { kind: RawViewKind, element: Ty, pointer: Box<Value>, length: Box<Value> }
+graph ValueKind::SizeOf(Ty)
+graph ValueKind::SliceView { source: Box<Value>, lo: Box<Value>, hi: Box<Value>, element: Ty, form: SliceForm }
+graph ValueKind::Str(String)
+graph ValueKind::StructLit { name: String, fields: Vec<(String, Value)> }
+graph ValueKind::Temp(TempId)
+graph ValueKind::Unary { op: UnaryOp, operand: Box<Value> }
+graph enum CheckCode + Clone, Copy, Debug, Eq, PartialEq
+graph enum CheckOperands + Clone, Debug, PartialEq
+graph enum LenForm + Clone, Copy, Debug, Eq, PartialEq
+graph enum LoanKind + Clone, Copy, Debug, Eq, PartialEq
+graph enum RawViewKind + Clone, Copy, Debug, Eq, PartialEq
+graph enum ReleaseTarget + Clone, Debug, Eq, PartialEq
+graph enum SliceForm + Clone, Copy, Debug, Eq, PartialEq
+graph enum Statement + Clone, Debug
+graph enum Terminator + Clone, Debug
+graph enum TextForm + Clone, Debug, Eq, PartialEq
+graph enum ValueKind + Clone, Debug, PartialEq
+graph impl std::fmt::Debug for Value
+graph struct BasicBlock { id: BlockId, statements: Vec<Instr>, terminator: Terminator, terminator_span: Span } + Clone, Debug
+graph struct Function { name: String, module: String, params: Vec<Param>, ret: Ty, locals: Vec<Local>, temps: Vec<Ty>, scopes: Vec<ScopeInfo>, blocks: Vec<BasicBlock>, entry: BlockId, lambda_site: Option<usize>, lambda_span: Option<Span>, enclosing: Option<String> } + Clone, Debug
+graph struct Instr { span: Span, statement: Statement } + Clone, Debug
+graph struct Local { name: String, ty: Ty, generated: bool } + Clone, Debug, Eq, PartialEq
+graph struct Param { name: String, ty: Ty, mode: Mode } + Clone, Debug, Eq, PartialEq
+graph struct Release { target: ReleaseTarget, ty: Ty } + Clone, Debug
+graph struct ScopeInfo { parent: Option<ScopeId>, in_loop: bool, close_span: Span } + Clone, Debug, Eq, PartialEq
+graph struct Value { ty: Ty, kind: ValueKind, occurrence: Option<u32> } + Clone, PartialEq
+graph type BlockId = usize
+graph type ScopeId = usize
+graph type TempId = u32
+graph use control::BranchShape as BranchShape
+graph use control::LoopKind as LoopKind
+graph use global::GlobalId as GlobalId
+graph use origins::ProgramPoint as ProgramPoint
+graph use place::Place as Place
+graph use place::PlaceBase as PlaceBase
+graph use place::Projection as Projection
+graph::control BranchShape::If { join: BlockId }
+graph::control BranchShape::Loop { kind: LoopKind, header: BlockId, body: BlockId, exit: BlockId, step: Option<BlockId> }
+graph::control BranchShape::Plain
+graph::control LoopKind::DoWhile
+graph::control LoopKind::For
+graph::control LoopKind::While
+graph::control enum BranchShape + Clone, Copy, Debug, Eq, PartialEq
+graph::control enum LoopKind + Clone, Copy, Debug, Eq, PartialEq
+graph::global GlobalId::fn new(module: impl Into<String>, name: impl Into<String>) -> Self
+graph::global struct GlobalId { module: String, name: String } + Clone, Debug, Eq, Ord, PartialEq, PartialOrd
+graph::origins DrainKind::Edge
+graph::origins DrainKind::StatementEnd
+graph::origins Lifetime::Scope(ScopeId)
+graph::origins Lifetime::Statement
+graph::origins Owner::Binding(String)
+graph::origins Owner::Temp(TempId)
+graph::origins Role::Generated
+graph::origins Role::Local
+graph::origins Role::OutSlot
+graph::origins Role::Parameter
+graph::origins Role::StatementTemp
+graph::origins enum DrainKind + Clone, Copy, Debug, Eq, PartialEq
+graph::origins enum Lifetime + Clone, Copy, Debug, Eq, PartialEq
+graph::origins enum Owner + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+graph::origins enum Role + Clone, Copy, Debug, Eq, PartialEq
+graph::origins struct CallOrigin { callee: String, modes: Vec<Mode>, lowered: Vec<Mode>, operands: Vec<Option<Place>>, at: ProgramPoint } + Clone, Debug, PartialEq
+graph::origins struct DeferRun { scope: ScopeId, order: u32, at: ProgramPoint } + Clone, Debug, PartialEq
+graph::origins struct Drain { kind: DrainKind, floor: usize, releases: Vec<Release>, at: ProgramPoint } + Clone, Debug
+graph::origins struct LifetimeChange { owner: Owner, lifetime: Lifetime, at: ProgramPoint } + Clone, Debug, PartialEq
+graph::origins struct Origins { registrations: Vec<Registration>, lifetimes: Vec<LifetimeChange>, drains: Vec<Drain>, calls: Vec<CallOrigin>, scope_exits: Vec<ScopeExit>, retroactive: Vec<RetroactiveReleases>, defer_runs: Vec<DeferRun>, lent_snapshots: Vec<TempId> } + Clone, Debug, Default
+graph::origins struct ProgramPoint { block: BlockId, index: usize } + Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+graph::origins struct Registration { owner: Owner, ty: Ty, scope: ScopeId, order: u32, role: Role, owns: bool, at: ProgramPoint } + Clone, Debug, PartialEq
+graph::origins struct RetroactiveReleases { returns: Vec<BlockId>, releases: Vec<Release> } + Clone, Debug
+graph::origins struct ScopeExit { scope: ScopeId, at: ProgramPoint } + Clone, Debug, PartialEq
+graph::place Place::fn env(field: impl Into<String>, by_pointer: bool, ty: Ty) -> Self
+graph::place Place::fn global(id: GlobalId) -> Self
+graph::place Place::fn is_plain(&self) -> bool
+graph::place Place::fn local(name: impl Into<String>) -> Self
+graph::place Place::fn param(name: impl Into<String>) -> Self
+graph::place Place::fn with_type(mut self, ty: Ty) -> Self
+graph::place PlaceBase::DerefTemp { temp: TempId, ty: Ty }
+graph::place PlaceBase::EnvField { field: String, by_pointer: bool, ty: Ty }
+graph::place PlaceBase::Global(GlobalId)
+graph::place PlaceBase::Local(String)
+graph::place PlaceBase::Param(String)
+graph::place PlaceBase::Temp(TempId)
+graph::place Projection::Element(Option<usize>)
+graph::place Projection::ElementTemp(TempId)
+graph::place Projection::Field(String)
+graph::place enum PlaceBase + Clone, Debug, Eq, PartialEq
+graph::place enum Projection + Clone, Debug, Eq, Ord, PartialEq, PartialOrd
+graph::place struct Place { base: PlaceBase, projections: Vec<Projection>, ty: Ty } + Clone, Debug, Eq, PartialEq
+lib mod build
+lib mod concrete
+lib mod decls
+lib mod diag
+lib mod graph
+lib mod ops
+lib mod plan
+lib mod profile
+lib mod span
+lib mod types
+ops AssignOp::Add
+ops AssignOp::Assign
+ops AssignOp::BitAnd
+ops AssignOp::BitOr
+ops AssignOp::BitXor
+ops AssignOp::Div
+ops AssignOp::Mul
+ops AssignOp::Rem
+ops AssignOp::Shl
+ops AssignOp::Shr
+ops AssignOp::Sub
+ops AssignOp::fn binary_op(self) -> Option<BinaryOp>
+ops BinaryOp::Add
+ops BinaryOp::BitAnd
+ops BinaryOp::BitOr
+ops BinaryOp::BitXor
+ops BinaryOp::Div
+ops BinaryOp::Eq
+ops BinaryOp::Ge
+ops BinaryOp::Gt
+ops BinaryOp::Le
+ops BinaryOp::LogicalAnd
+ops BinaryOp::LogicalOr
+ops BinaryOp::Lt
+ops BinaryOp::Mul
+ops BinaryOp::Ne
+ops BinaryOp::Rem
+ops BinaryOp::Shl
+ops BinaryOp::Shr
+ops BinaryOp::Sub
+ops BinaryOp::fn precedence(self) -> u8
+ops Mode::Borrow
+ops Mode::Const
+ops Mode::None
+ops Mode::Take
+ops Radix::Binary
+ops Radix::Decimal
+ops Radix::Hex
+ops ScalarType::Bool
+ops ScalarType::F32
+ops ScalarType::F64
+ops ScalarType::I16
+ops ScalarType::I32
+ops ScalarType::I8
+ops ScalarType::Isize
+ops ScalarType::U16
+ops ScalarType::U32
+ops ScalarType::U8
+ops ScalarType::Usize
+ops UnaryOp::AddressOf
+ops UnaryOp::BitNot
+ops UnaryOp::Deref
+ops UnaryOp::Neg
+ops UnaryOp::Not
+ops UnaryOp::PostDecrement
+ops UnaryOp::PostIncrement
+ops UnaryOp::PreDecrement
+ops UnaryOp::PreIncrement
+ops UnaryOp::fn is_update(self) -> bool
+ops enum AssignOp + Clone, Copy, Debug, Eq, PartialEq
+ops enum BinaryOp + Clone, Copy, Debug, Eq, PartialEq
+ops enum Mode + Clone, Copy, Debug, Eq, Hash, PartialEq
+ops enum Radix + Clone, Copy, Debug, Eq, PartialEq
+ops enum ScalarType + Clone, Copy, Debug, Eq, Hash, PartialEq
+ops enum UnaryOp + Clone, Copy, Debug, Eq, PartialEq
+plan ActionPlan::fn bodies(&self) -> &[BodyPlan]
+plan ActionPlan::fn bodies_mut(&mut self) -> &mut [BodyPlan]
+plan ActionPlan::fn body_list_mut(&mut self) -> &mut Vec<BodyPlan>
+plan ActionPlan::fn box_helpers(&self) -> &[RecipeId]
+plan ActionPlan::fn closure(&self, site: usize) -> Option<&ClosurePlan>
+plan ActionPlan::fn forms(&self) -> &ParameterForms
+plan ActionPlan::fn helper_recipe(&self, key: &HelperKey) -> Option<RecipeId>
+plan ActionPlan::fn helpers(&self) -> &[HelperKey]
+plan ActionPlan::fn hooks(&self) -> &[HookPlan]
+plan ActionPlan::fn initializer_bodies(&self) -> impl Iterator<Item = (&String, &BodyPlan)>
+plan ActionPlan::fn initializer_body(&self, module: &str) -> Option<&BodyPlan>
+plan ActionPlan::fn initializers(&self) -> &[InitializerPlan]
+plan ActionPlan::fn initializers_mut(&mut self) -> &mut Vec<InitializerPlan>
+plan ActionPlan::fn module_releases(&self, module: &str) -> &[SlotId]
+plan ActionPlan::fn module_releases_mut(&mut self) -> &mut Vec<(String, Vec<SlotId>)>
+plan ActionPlan::fn recipe_ids(&self) -> impl Iterator<Item = (RecipeId, &Recipe)>
+plan ActionPlan::fn recipes(&self) -> &[Recipe]
+plan ActionPlan::fn recipes_mut(&mut self) -> &mut Vec<Recipe>
+plan ArmEntry::Restore
+plan ArmEntry::RestoreWhenSameAddress
+plan ArmEntry::Transfer
+plan BodyPlan::fn arm(&self, site: &OperandSite) -> Option<&ArmPlan>
+plan BodyPlan::fn box_element(&self, site: &OperandSite) -> Option<&Ty>
+plan BodyPlan::fn box_elements(&self) -> impl Iterator<Item = &Ty>
+plan BodyPlan::fn call_form(&self, site: &OperandSite) -> Option<&CallForm>
+plan BodyPlan::fn check(&self, site: &OperandSite) -> Option<&PlannedCheck>
+plan BodyPlan::fn check_conditions(&self) -> impl Iterator<Item = &crate::graph::Value>
+plan BodyPlan::fn checks_mut(&mut self) -> &mut BTreeMap<OperandSite, PlannedCheck>
+plan BodyPlan::fn cleanups(&self) -> &[ExitCleanup]
+plan BodyPlan::fn cleanups_mut(&mut self) -> &mut Vec<ExitCleanup>
+plan BodyPlan::fn closure_form(&self, site: &OperandSite) -> Option<&ClosureForm>
+plan BodyPlan::fn conditional(&self, site: &OperandSite) -> Option<&ConditionalPlan>
+plan BodyPlan::fn conditional_sites(&self) -> Vec<&OperandSite>
+plan BodyPlan::fn conditionals_mut(&mut self) -> &mut BTreeMap<OperandSite, ConditionalPlan>
+plan BodyPlan::fn discard_form(&self, site: &OperandSite) -> Option<DiscardForm>
+plan BodyPlan::fn discards_mut(&mut self) -> &mut BTreeMap<OperandSite, DiscardForm>
+plan BodyPlan::fn drop_registration<'s>(&'s self, site: &'s OperandSite) -> &'s OperandSite
+plan BodyPlan::fn empty_part(&mut self, site: &OperandSite)
+plan BodyPlan::fn field_range_sites(&self) -> impl Iterator<Item = (&OperandSite, &[FieldRange])>
+plan BodyPlan::fn field_ranges(&self, site: &OperandSite) -> &[FieldRange]
+plan BodyPlan::fn forget_check(&mut self, site: &OperandSite) -> Option<PlannedCheck>
+plan BodyPlan::fn forget_discard_form(&mut self, site: &OperandSite) -> Option<DiscardForm>
+plan BodyPlan::fn forget_move(&mut self, site: &OperandSite) -> Option<MovePlan>
+plan BodyPlan::fn forget_parts_at(&mut self, site: &OperandSite)
+plan BodyPlan::fn hidden_result(&self) -> bool
+plan BodyPlan::fn is_drop(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn is_stable_alias_source(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn is_stable_storage(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn len_form(&self, site: &OperandSite) -> Option<crate::graph::LenForm>
+plan BodyPlan::fn move_plan(&self, site: &OperandSite) -> Option<&MovePlan>
+plan BodyPlan::fn moves_mut(&mut self) -> &mut BTreeMap<OperandSite, MovePlan>
+plan BodyPlan::fn names_storage(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn operations(&self, site: &OperandSite) -> Option<&[Operation]>
+plan BodyPlan::fn operations_mut(&mut self, site: &OperandSite) -> Option<&mut Vec<Operation>>
+plan BodyPlan::fn panic_form(&self, site: &OperandSite) -> Option<PanicForm>
+plan BodyPlan::fn parameter_forms(&self) -> &[ParameterForm]
+plan BodyPlan::fn part(&self, site: &OperandSite) -> Option<&[Operation]>
+plan BodyPlan::fn part_ranges(&self) -> impl Iterator<Item = PartEntry<'_>>
+plan BodyPlan::fn part_regions(&self) -> impl Iterator<Item = ((bool, &OperandSite), &OperandSite, bool, usize, usize)>
+plan BodyPlan::fn part_sites(&self) -> Vec<OperandSite>
+plan BodyPlan::fn reads_base(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn reads_target(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn result_continuation(&self, site: &OperandSite) -> Option<&ResultContinuation>
+plan BodyPlan::fn results_mut(&mut self) -> &mut BTreeMap<OperandSite, ResultContinuation>
+plan BodyPlan::fn self_reads_target(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn set_box_element(&mut self, site: OperandSite, element: Ty)
+plan BodyPlan::fn set_call_form(&mut self, site: OperandSite, form: CallForm)
+plan BodyPlan::fn set_closure_form(&mut self, site: OperandSite, form: ClosureForm)
+plan BodyPlan::fn set_len_form(&mut self, site: OperandSite, form: crate::graph::LenForm)
+plan BodyPlan::fn set_panic_form(&mut self, site: OperandSite, form: PanicForm)
+plan BodyPlan::fn set_slice_form(&mut self, site: OperandSite, form: crate::graph::SliceForm)
+plan BodyPlan::fn set_template_form(&mut self, site: OperandSite, form: crate::graph::TextForm)
+plan BodyPlan::fn set_template_owned(&mut self, site: OperandSite)
+plan BodyPlan::fn set_text_form(&mut self, site: OperandSite, form: crate::graph::TextForm)
+plan BodyPlan::fn sites(&self) -> Vec<&OperandSite>
+plan BodyPlan::fn sites_mut(&mut self) -> &mut BTreeMap<OperandSite, Vec<Operation>>
+plan BodyPlan::fn slice_form(&self, site: &OperandSite) -> Option<crate::graph::SliceForm>
+plan BodyPlan::fn template_form(&self, site: &OperandSite) -> Option<&crate::graph::TextForm>
+plan BodyPlan::fn template_owned(&self, site: &OperandSite) -> bool
+plan BodyPlan::fn text_form(&self, site: &OperandSite) -> Option<&crate::graph::TextForm>
+plan BodyPlan::fn unreached(&self, block: crate::graph::BlockId) -> bool
+plan BodyPlan::fn unreached_mut(&mut self) -> &mut std::collections::BTreeSet<crate::graph::BlockId>
+plan CleanupStep::Defer { order: u32, block: crate::graph::BlockId, end: crate::graph::BlockId }
+plan CleanupStep::Drop(OperandSite)
+plan Operation::Clear { target: Target }
+plan Operation::CompareAddresses { target: Target, source: Target }
+plan Operation::NoWork
+plan Operation::Release { target: Target, recipe: RecipeId }
+plan Operation::ReleaseSaved { slot: u32, recipe: RecipeId }
+plan Operation::SaveOld { slot: u32, target: Target }
+plan Operation::Stage { slot: u32 }
+plan Operation::Store { target: Target, transfer: bool }
+plan ParameterForm::ByPointer
+plan ParameterForm::ByValue
+plan ParameterForms::fn form(&self, ty: &Ty, mode: crate::ops::Mode) -> ParameterForm
+plan ParameterForms::fn new() -> Self
+plan SupersedeGate::AfterDeferredStore
+plan SupersedeGate::Always
+plan Target::Place(Place)
+plan Target::Pointee(OperandSite)
+plan Target::Saved(u32)
+plan Target::Temp(TempId)
+plan enum ArmEntry + Clone, Copy, Debug, Eq, PartialEq
+plan enum CleanupStep + Clone, Debug, PartialEq
+plan enum Operation + Clone, Debug, PartialEq
+plan enum ParameterForm + Clone, Copy, Debug, Eq, PartialEq
+plan enum SupersedeGate + Clone, Copy, Debug, Eq, PartialEq
+plan enum Target + Clone, Debug, PartialEq
+plan struct ActionPlan + Clone, Debug, Default
+plan struct ArmPlan { arm: OperandSite, entry: ArmEntry, operations: Vec<Operation>, fields: Vec<usize>, inner: Vec<FieldRange> } + Clone, Debug, PartialEq
+plan struct BodyPlan + Clone, Debug, Default
+plan struct ConditionalPlan { arms: Vec<ArmPlan>, consumed_range: bool } + Clone, Debug, PartialEq
+plan struct ExitCleanup { scope: crate::graph::ScopeId, at: ProgramPoint, marker: Option<OperandSite>, steps: Vec<CleanupStep> } + Clone, Debug, PartialEq
+plan struct ParameterForms + Clone, Debug, Default
+plan struct ResultContinuation { recipe: RecipeId, gate: SupersedeGate } + Clone, Copy, Debug, Eq, PartialEq
+plan use calls::CallForm as CallForm
+plan use calls::ClosureForm as ClosureForm
+plan use calls::LambdaId as LambdaId
+plan use calls::PanicForm as PanicForm
+plan use checks::PlannedCheck as PlannedCheck
+plan use closures::CaptureKind as CaptureKind
+plan use closures::CapturePlan as CapturePlan
+plan use closures::ClosurePlan as ClosurePlan
+plan use conditionals::FieldRange as FieldRange
+plan use conditionals::deepest_field as deepest_field
+plan use conditionals::field_work_position as field_work_position
+plan use hooks::CallbackPlan as CallbackPlan
+plan use hooks::HookPlan as HookPlan
+plan use initializers::CallKind as CallKind
+plan use initializers::InitCall as InitCall
+plan use initializers::InitClear as InitClear
+plan use initializers::InitEmptying as InitEmptying
+plan use initializers::InitPin as InitPin
+plan use initializers::InitSave as InitSave
+plan use initializers::InitSlot as InitSlot
+plan use initializers::InitializerPlan as InitializerPlan
+plan use initializers::Occurrence as Occurrence
+plan use initializers::Records as Records
+plan use initializers::SlotId as SlotId
+plan use initializers::SlotKind as SlotKind
+plan use initializers::SlotOrigin as SlotOrigin
+plan use moves::AliasCapture as AliasCapture
+plan use moves::ConditionalForm as ConditionalForm
+plan use moves::DiscardForm as DiscardForm
+plan use moves::InitMove as InitMove
+plan use moves::MovePlan as MovePlan
+plan use moves::MoveSource as MoveSource
+plan use moves::MoveStrategy as MoveStrategy
+plan use recipes::Deleter as Deleter
+plan use recipes::HelperFamily as HelperFamily
+plan use recipes::HelperKey as HelperKey
+plan use recipes::Recipe as Recipe
+plan use recipes::RecipeId as RecipeId
+plan use recipes::RecipeKind as RecipeKind
+plan use view::HelperRef as HelperRef
+plan use view::PlanView as PlanView
+plan use view::RecipeView as RecipeView
+plan::calls CallForm::ClosureLiteral
+plan::calls CallForm::ClosureParam
+plan::calls CallForm::ClosureValue
+plan::calls CallForm::FuncValue
+plan::calls CallForm::Named
+plan::calls PanicForm::CString
+plan::calls PanicForm::None
+plan::calls PanicForm::Str
+plan::calls PanicForm::String
+plan::calls enum CallForm + Clone, Copy, Debug, Eq, PartialEq
+plan::calls enum PanicForm + Clone, Copy, Debug, Eq, PartialEq
+plan::calls struct ClosureForm { lambda: LambdaId, params: Vec<crate::types::Ty> } + Clone, Debug, Eq, PartialEq
+plan::calls struct LambdaId { site: usize, instance: Option<String> } + Clone, Debug, Eq, PartialEq
+plan::checks struct PlannedCheck { code: CheckCode, condition: Option<Value> } + Clone, Debug
+plan::closures CaptureKind::Copy
+plan::closures CaptureKind::ReadOnlyBorrow
+plan::closures CaptureKind::WriteBorrow
+plan::closures enum CaptureKind + Clone, Copy, Debug, Eq, PartialEq
+plan::closures struct CapturePlan { name: String, ty: Ty, mode: CaptureKind } + Clone, Debug
+plan::closures struct ClosurePlan { id: usize, params: Vec<Ty>, returns: Ty, captures: Vec<CapturePlan>, span: Option<Span> } + Clone, Debug
+plan::conditionals ArmPlan::fn destination_store(&self) -> Option<&Target>
+plan::conditionals ArmPlan::fn nested_work_position(&self, plan: &BodyPlan, nested: &OperandSite) -> Option<usize>
+plan::conditionals fn deepest_field<'r>(ranges: &'r [FieldRange], nested: &OperandSite) -> Option<&'r FieldRange>
+plan::conditionals fn field_work_position(plan: &BodyPlan, operations: &[Operation], field: &FieldRange, nested: &OperandSite) -> usize
+plan::conditionals struct FieldRange { path: Vec<u32>, start: usize, end: usize } + Clone, Debug, Eq, PartialEq
+plan::hooks struct CallbackPlan { arg: usize, closure: ClosureTy, hook_id: usize } + Clone, Debug
+plan::hooks struct HookPlan { id: usize, callee: String, params: Vec<Ty>, modes: Vec<Mode>, returns: Ty, callbacks: Vec<CallbackPlan> } + Clone, Debug
+plan::initializers CallKind::Closure
+plan::initializers CallKind::Indirect
+plan::initializers CallKind::Named
+plan::initializers InitializerPlan::fn bound(&self) -> &[u32]
+plan::initializers InitializerPlan::fn call_type_args(&self, call: Span) -> &[Ty]
+plan::initializers InitializerPlan::fn calls(&self) -> &[InitCall]
+plan::initializers InitializerPlan::fn clears(&self) -> &[InitClear]
+plan::initializers InitializerPlan::fn clears_mut(&mut self) -> &mut Vec<InitClear>
+plan::initializers InitializerPlan::fn emptyings(&self) -> &[InitEmptying]
+plan::initializers InitializerPlan::fn forget_move(&mut self, occurrence: u32, slot: Option<&SlotId>) -> Option<InitMove>
+plan::initializers InitializerPlan::fn kept(&self) -> &[InitClear]
+plan::initializers InitializerPlan::fn move_at(&self, occurrence: u32, slot: Option<&SlotId>) -> Option<&InitMove>
+plan::initializers InitializerPlan::fn moves(&self) -> std::collections::btree_map::Values<'_, (u32, Option<SlotId>), InitMove>
+plan::initializers InitializerPlan::fn moves_mut(&mut self) -> &mut BTreeMap<(u32, Option<SlotId>), InitMove>
+plan::initializers InitializerPlan::fn occurrence_number(&self, expression: usize) -> Option<u32>
+plan::initializers InitializerPlan::fn occurrences(&self) -> std::collections::btree_map::Values<'_, usize, Occurrence>
+plan::initializers InitializerPlan::fn pins(&self) -> &[InitPin]
+plan::initializers InitializerPlan::fn records_mut(&mut self) -> Records<'_>
+plan::initializers InitializerPlan::fn registered(&self) -> &[SlotId]
+plan::initializers InitializerPlan::fn release_at(&self, occurrence: u32) -> Option<RecipeId>
+plan::initializers InitializerPlan::fn releases(&self) -> &[SlotId]
+plan::initializers InitializerPlan::fn releases_mut(&mut self) -> &mut Vec<SlotId>
+plan::initializers InitializerPlan::fn saves(&self) -> &[InitSave]
+plan::initializers InitializerPlan::fn slots(&self) -> &[InitSlot]
+plan::initializers InitializerPlan::fn slots_mut(&mut self) -> &mut Vec<InitSlot>
+plan::initializers InitializerPlan::fn unpinned(&self) -> &[Option<u32>]
+plan::initializers SlotKind::Adopted
+plan::initializers SlotKind::Owned
+plan::initializers SlotKind::Retained
+plan::initializers SlotOrigin::Binding
+plan::initializers SlotOrigin::Pin
+plan::initializers SlotOrigin::Residual
+plan::initializers enum CallKind + Clone, Copy, Debug, Eq, PartialEq
+plan::initializers enum SlotKind + Clone, Copy, Debug, Eq, PartialEq
+plan::initializers enum SlotOrigin + Clone, Copy, Debug, Eq, PartialEq
+plan::initializers struct InitCall { span: Span, occurrence: u32, kind: CallKind, receiver_offset: u32, modes: Vec<Mode>, arguments: Vec<Option<Span>>, formals: Vec<Ty> } + Clone, Debug, PartialEq
+plan::initializers struct InitClear { slot: SlotId, path: String, guard: Vec<u32> } + Clone, Debug, Eq, PartialEq
+plan::initializers struct InitEmptying { occurrence: Option<u32>, path: String, guard: Vec<u32> } + Clone, Debug, Eq, PartialEq
+plan::initializers struct InitPin { occurrence: Option<u32>, slot: Option<SlotId> } + Clone, Debug, Eq, PartialEq
+plan::initializers struct InitSave { after: usize, ty: Ty, guard: Vec<u32>, occurrence: Option<u32>, released: bool } + Clone, Debug, Eq, PartialEq
+plan::initializers struct InitSlot { id: SlotId, origin: SlotOrigin, kind: SlotKind, span: Span, ty: Ty, recipe: Option<RecipeId> } + Clone, Debug, PartialEq
+plan::initializers struct InitializerPlan { module: String, global: String, retains: bool, keeps_owners: bool } + Clone, Debug
+plan::initializers struct Occurrence { ty: Ty, release: Option<RecipeId>, modes: Option<Vec<Mode>> } + Clone, Debug, PartialEq
+plan::initializers struct Records<'r> { occurrences: &'r mut BTreeMap<usize, Occurrence>, calls: &'r mut Vec<InitCall>, pins: &'r mut Vec<InitPin>, unpinned: &'r mut Vec<Option<u32>>, emptyings: &'r mut Vec<InitEmptying>, saves: &'r mut Vec<InitSave> }
+plan::initializers struct SlotId { module: String, global: String, occurrence: u32, slot: u32 } + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+plan::moves ConditionalForm::Branch
+plan::moves ConditionalForm::CallArm
+plan::moves ConditionalForm::CompareAddresses
+plan::moves ConditionalForm::Expression
+plan::moves DiscardForm::Destination
+plan::moves DiscardForm::FixedArrayDestination
+plan::moves DiscardForm::Value
+plan::moves MovePlan::fn conditional_form(&self) -> Option<ConditionalForm>
+plan::moves MovePlan::fn has_storage_root(&self, site: &OperandSite) -> bool
+plan::moves MovePlan::fn is_projected_place(&self) -> bool
+plan::moves MovePlan::fn is_saved(&self) -> bool
+plan::moves MovePlan::fn moves_pointee(&self, site: &OperandSite) -> bool
+plan::moves MoveSource::Place(Place)
+plan::moves MoveSource::Pointee(OperandSite)
+plan::moves MoveSource::Projection { base: Box<MoveSource>, steps: Vec<Projection> }
+plan::moves MoveSource::Temp(TempId)
+plan::moves MoveSource::fn is_projected_place(&self) -> bool
+plan::moves MoveSource::fn is_storage_at(&self, site: &OperandSite) -> bool
+plan::moves MoveSource::fn moves_pointee_at(&self, site: &OperandSite) -> bool
+plan::moves MoveStrategy::ArmLocal { literal: bool }
+plan::moves MoveStrategy::Conditional { form: ConditionalForm }
+plan::moves MoveStrategy::CopyThenEmpty
+plan::moves MoveStrategy::Direct
+plan::moves MoveStrategy::Saved { slot: u32 }
+plan::moves enum ConditionalForm + Clone, Copy, Debug, Eq, PartialEq
+plan::moves enum DiscardForm + Clone, Copy, Debug, Eq, PartialEq
+plan::moves enum MoveSource + Clone, Debug, PartialEq
+plan::moves enum MoveStrategy + Clone, Copy, Debug, Eq, PartialEq
+plan::moves struct AliasCapture { captured: OperandSite, target: MoveSource, consumed_range: bool } + Clone, Debug, PartialEq
+plan::moves struct InitMove { occurrence: u32, slot: Option<SlotId>, source: MoveSource, empties: Vec<MoveSource>, alias: Option<AliasCapture>, strategy: MoveStrategy } + Clone, Debug, PartialEq
+plan::moves struct MovePlan { source: MoveSource, empties: Vec<MoveSource>, alias: Option<AliasCapture>, strategy: MoveStrategy } + Clone, Debug, PartialEq
+plan::parts PartOwner::Arm(OperandSite)
+plan::parts PartOwner::Site(OperandSite)
+plan::parts enum PartOwner + Clone, Debug, Eq, Ord, PartialEq, PartialOrd
+plan::parts fn part_group(owner: &PartOwner, site: &OperandSite) -> PartGroup
+plan::parts struct PartEntry<'p> { site: &'p OperandSite, operations: Option<&'p [Operation]>, owner: (bool, &'p OperandSite), group: OperandSite, lone: bool, start: usize, end: usize }
+plan::parts struct PartRange { owner: PartOwner, start: usize, end: usize } + Clone, Debug, Eq, PartialEq
+plan::parts type PartGroup = (PartOwner, OperandSite, bool)
+plan::recipes Deleter::Builtin(String)
+plan::recipes Deleter::Ffi { name: String }
+plan::recipes Deleter::Native { module: String, name: String }
+plan::recipes HelperFamily::Array
+plan::recipes HelperFamily::Struct
+plan::recipes RecipeId::fn index(&self) -> u32
+plan::recipes RecipeKind::Box { element: Option<RecipeId> }
+plan::recipes RecipeKind::FixedArray { ty: Ty, extents: Vec<usize>, element: RecipeId }
+plan::recipes RecipeKind::Growable { ty: Ty, element: Option<RecipeId>, buffer: RecipeId }
+plan::recipes RecipeKind::Handle { deleter: Deleter }
+plan::recipes RecipeKind::Struct { ty: Ty, fields: Vec<(String, RecipeId)> }
+plan::recipes enum Deleter + Clone, Debug, Eq, PartialEq
+plan::recipes enum HelperFamily + Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd
+plan::recipes enum RecipeKind + Clone, Debug, PartialEq
+plan::recipes struct HelperKey { family: HelperFamily, key: String } + Clone, Debug, Eq, Ord, PartialEq, PartialOrd, non_exhaustive
+plan::recipes struct Recipe { ty: Ty, kind: RecipeKind, helper: Option<HelperKey>, expression: bool } + Clone, Debug, PartialEq
+plan::recipes struct RecipeId + Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+plan::view ActionPlan::fn for_backend(&self) -> PlanView<'_>
+plan::view HelperRef::fn family(&self) -> HelperFamily
+plan::view HelperRef::fn key(&self) -> &'a str
+plan::view HelperRef::fn recipe(&self) -> RecipeId
+plan::view PlanView::fn bodies(&self) -> &'a [BodyPlan]
+plan::view PlanView::fn box_helpers(&self) -> &'a [RecipeId]
+plan::view PlanView::fn closure(&self, site: usize) -> Option<&'a ClosurePlan>
+plan::view PlanView::fn discard_form(&self, body: usize, site: &OperandSite) -> Option<DiscardForm>
+plan::view PlanView::fn forms(&self) -> &'a ParameterForms
+plan::view PlanView::fn helpers(&self) -> Vec<HelperRef<'a>>
+plan::view PlanView::fn hooks(&self) -> &'a [HookPlan]
+plan::view PlanView::fn initializer_body(&self, module: &str) -> Option<&'a BodyPlan>
+plan::view PlanView::fn initializer_move(&self, module: &str, global: &str, occurrence: u32, slot: Option<&SlotId>) -> Option<&'a InitMove>
+plan::view PlanView::fn initializers(&self) -> &'a [InitializerPlan]
+plan::view PlanView::fn module_releases(&self, module: &str) -> &'a [SlotId]
+plan::view PlanView::fn move_plan(&self, body: usize, site: &OperandSite) -> Option<&'a MovePlan>
+plan::view PlanView::fn recipe(&self, id: RecipeId) -> RecipeView<'a>
+plan::view RecipeView::fn expression(&self) -> bool
+plan::view RecipeView::fn helper(&self) -> Option<HelperRef<'a>>
+plan::view RecipeView::fn kind(&self) -> &'a RecipeKind
+plan::view RecipeView::fn ty(&self) -> &'a Ty
+plan::view struct HelperRef<'a> + Clone, Copy
+plan::view struct PlanView<'a> + Clone, Copy
+plan::view struct RecipeView<'a> + Clone, Copy
+profile Profile::Freestanding
+profile Profile::Host
+profile Profile::HostedAmiga
+profile Profile::HostedAmiga13
+profile Profile::fn implemented(self) -> bool
+profile Profile::fn name(self) -> &'static str
+profile Profile::fn parse(name: &str) -> Option<Self>
+profile Profile::fn stack_frame_limit(self) -> usize
+profile Profile::fn supports_module(self, module: &str) -> bool
+profile enum Profile + Clone, Copy, Debug, Eq, PartialEq
+span SourceMap::fn add_file(&mut self, path: String, text: String) -> FileId
+span SourceMap::fn location(&self, id: FileId, offset: usize) -> Location
+span SourceMap::fn new() -> Self
+span SourceMap::fn path(&self, id: FileId) -> &str
+span SourceMap::fn snippet(&self, span: Span) -> &str
+span SourceMap::fn text(&self, id: FileId) -> &str
+span Span::fn is_empty(self) -> bool
+span Span::fn len(self) -> usize
+span Span::fn new(file: FileId, start: usize, end: usize) -> Self
+span impl Default for Span
+span struct FileId + Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
+span struct Location { line: u32, column: u32 } + Clone, Copy, Debug, Eq, PartialEq
+span struct SourceMap + Default
+span struct Span { file: FileId, start: u32, end: u32 } + Clone, Copy, Debug, Eq, PartialEq
+types mod graph
+types use keys::closure_key as closure_key
+types use keys::type_component as type_component
+types use keys::type_key as type_key
+types use keys::view_element as view_element
+types use keys::view_type as view_type
+types use ty::ClosureTy as ClosureTy
+types use ty::FuncParam as FuncParam
+types use ty::FuncTy as FuncTy
+types use ty::Ty as Ty
+types use ty::TyKind as TyKind
+types use ty::contains_closure as contains_closure
+types use ty::contains_param as contains_param
+types use ty::element_param as element_param
+types use ty::index_element as index_element
+types use ty::instance_bindings as instance_bindings
+types use ty::is_float_scalar as is_float_scalar
+types use ty::is_integer_scalar as is_integer_scalar
+types use ty::is_null_shaped as is_null_shaped
+types use ty::is_signed_scalar as is_signed_scalar
+types use ty::is_view as is_view
+types use ty::is_view_like as is_view_like
+types use ty::scalar_bits as scalar_bits
+types use ty::scalar_name as scalar_name
+types use ty::substitute as substitute
+types use ty::substitute_instance as substitute_instance
+types use ty::view_member_ty as view_member_ty
+types::graph Graph::fn add_edge(&mut self, from: usize, to: usize)
+types::graph Graph::fn components(&self) -> Vec<Vec<usize>>
+types::graph Graph::fn has_self_edge(&self, node: usize) -> bool
+types::graph Graph::fn is_cyclic(&self, component: &[usize]) -> bool
+types::graph Graph::fn len(&self) -> usize
+types::graph Graph::fn new(len: usize) -> Self
+types::graph Graph::fn successors(&self, node: usize) -> &[usize]
+types::graph struct Graph + Debug, Default
+types::keys fn closure_key(closure: &ClosureTy) -> String
+types::keys fn type_component(name: &str) -> String
+types::keys fn type_key(ty: &Ty) -> String
+types::keys fn view_element(ty: &Ty) -> Ty
+types::keys fn view_type(element: Ty) -> Ty
+types::ty FuncParam::fn display(&self) -> String
+types::ty Ty::fn array(element: Ty, extents: Vec<Option<usize>>) -> Self
+types::ty Ty::fn boolean() -> Self
+types::ty Ty::fn boxed(inner: Ty) -> Self
+types::ty Ty::fn contains_closure(&self) -> bool
+types::ty Ty::fn display(&self) -> String
+types::ty Ty::fn enum_(name: impl Into<String>) -> Self
+types::ty Ty::fn func(signature: FuncTy) -> Self
+types::ty Ty::fn handle(name: impl Into<String>) -> Self
+types::ty Ty::fn i32_ty() -> Self
+types::ty Ty::fn is_bool(&self) -> bool
+types::ty Ty::fn is_box(&self) -> bool
+types::ty Ty::fn is_closure(&self) -> bool
+types::ty Ty::fn is_fixed_array(&self) -> bool
+types::ty Ty::fn is_integer(&self) -> bool
+types::ty Ty::fn is_numeric(&self) -> bool
+types::ty Ty::fn is_param(&self) -> bool
+types::ty Ty::fn is_slice(&self) -> bool
+types::ty Ty::fn is_unknown(&self) -> bool
+types::ty Ty::fn is_void(&self) -> bool
+types::ty Ty::fn iterated_element(&self) -> Ty
+types::ty Ty::fn raw(inner: Ty) -> Self
+types::ty Ty::fn scalar(scalar: ScalarType) -> Self
+types::ty Ty::fn struct_(name: impl Into<String>) -> Self
+types::ty Ty::fn struct_with(name: impl Into<String>, args: Vec<Ty>) -> Self
+types::ty Ty::fn unknown() -> Self
+types::ty Ty::fn usize_ty() -> Self
+types::ty Ty::fn void() -> Self
+types::ty TyKind::Array { element: Box<Ty>, extents: Vec<Option<usize>> }
+types::ty TyKind::Box(Box<Ty>)
+types::ty TyKind::CString
+types::ty TyKind::Closure(ClosureTy)
+types::ty TyKind::Enum(String)
+types::ty TyKind::Func(FuncTy)
+types::ty TyKind::Handle(String)
+types::ty TyKind::Param(String)
+types::ty TyKind::Raw(Box<Ty>)
+types::ty TyKind::Scalar(ScalarType)
+types::ty TyKind::StaticStr
+types::ty TyKind::Str
+types::ty TyKind::Struct(String, Vec<Ty>)
+types::ty TyKind::Unknown
+types::ty TyKind::Void
+types::ty enum TyKind + Clone, Debug, Eq, Hash, PartialEq
+types::ty fn contains_closure(ty: &Ty) -> bool
+types::ty fn contains_param(ty: &Ty) -> bool
+types::ty fn element_param(name: &str) -> String
+types::ty fn index_element(ty: &Ty) -> Ty
+types::ty fn instance_bindings(params: &[String], args: &[Ty]) -> BTreeMap<String, Ty>
+types::ty fn is_float_scalar(scalar: ScalarType) -> bool
+types::ty fn is_integer_scalar(scalar: ScalarType) -> bool
+types::ty fn is_null_shaped(ty: &Ty) -> bool
+types::ty fn is_signed_scalar(scalar: ScalarType) -> bool
+types::ty fn is_view(ty: &Ty) -> bool
+types::ty fn is_view_like(ty: &Ty) -> bool
+types::ty fn scalar_bits(scalar: ScalarType) -> u32
+types::ty fn scalar_name(scalar: ScalarType) -> &'static str
+types::ty fn substitute(ty: &Ty, bindings: &BTreeMap<String, Ty>) -> Ty
+types::ty fn substitute_instance(declared: &Ty, params: &[String], args: &[Ty]) -> Ty
+types::ty fn view_member_ty(ty: &Ty, name: &str) -> Option<Ty>
+types::ty struct ClosureTy { id: usize, params: Vec<Ty>, returns: Box<Ty>, instance: Option<String> } + Clone, Debug, Eq, Hash, PartialEq
+types::ty struct FuncParam { ty: Ty, mode: Mode } + Clone, Debug, Eq, Hash, PartialEq
+types::ty struct FuncTy { params: Vec<FuncParam>, returns: Box<Ty> } + Clone, Debug, Eq, Hash, PartialEq
+types::ty struct Ty { kind: TyKind, nullable: bool } + Clone, Debug, Eq, Hash, PartialEq
