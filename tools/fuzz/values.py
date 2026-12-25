@@ -134,6 +134,8 @@ class Values:
                 lambda: model.eat_a(self.array(sub)),
                 lambda: model.lend_a(self.array(sub)),
                 lambda: model.lend_a(arrays[self.one_of(["a", "q.a"])]),
+                lambda: model.lend(self.lent_string(sub)),
+                lambda: model.length(self.lent_string(sub)),
                 lambda: model.part_n(self.struct(sub)),
                 lambda: model.pair(self.integer(sub), self.integer(sub)),
                 lambda: model.lend_q(model.make_q(self.name())),
@@ -141,6 +143,25 @@ class Values:
                 lambda: model.step_x(self.below(2) == 0),
                 lambda: model.element(self.numbers(depth), self.below(2)),
                 lambda: model.element(self.numbers(depth), self.below(2)),
+            ]
+        )
+
+    def lent_string(self, depth: int) -> Node:
+        """A string that is read where it is: an element, a variable, or a choice."""
+        arrays, strings = model.ARRAYS, model.STRINGS
+        base = [
+            lambda: model.element_at(arrays[self.one_of(["a", "q.a"])], self.an_index()),
+            lambda: model.element_at(model.make_a(self.name()), self.an_index()),
+            lambda: strings[self.one_of(["s", "p.s", "q.p.s"])],
+        ]
+        if depth <= 0:
+            return self.pick(base)
+        other = self.pick([lambda: self.lent_string(depth - 1), lambda: self.string(depth - 1)])
+        return self.pick(
+            base
+            + [
+                lambda: model.conditional(self.boolean(depth - 1), self.lent_string(depth - 1), other),
+                lambda: model.conditional(self.boolean(depth - 1), other, self.lent_string(depth - 1)),
             ]
         )
 

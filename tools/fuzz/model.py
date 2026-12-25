@@ -408,6 +408,16 @@ def element(array: Node, index: int) -> Node:
     return Node(f"{array.text}[{index}]", lambda state: array.run(state)[index])
 
 
+def element_at(array: Node, index: Node) -> Node:
+    """An element at a computed index: the array runs, then the index."""
+
+    def run(state: State) -> Any:
+        elements = array.run(state)
+        return elements[index.run(state)]
+
+    return Node(f"{array.text}[{index.text}]", run)
+
+
 def template(*nodes: Node) -> Node:
     """A template with the nodes as its placeholders, in order."""
     placeholders = " ".join(f"{{{node.text}}}" for node in nodes)

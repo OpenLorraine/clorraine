@@ -102,6 +102,8 @@ class ModelTests(unittest.TestCase):
         self.check(model.part_n(model.part_p(model.make_q(6))), "mkQ(6).p.n", ["Q6", "P6", "A6"], 6)
         self.check(model.element(model.part_a(model.make_q(6)), 1), "mkQ(6).a[1]", ["Q6", "P6", "A6"], "c6")
         self.check(model.first(model.ARRAYS["q.a"]), "first(q.a)", [], "q0")
+        at = model.element_at(model.make_a(3), model.make_int(4, 1))
+        self.check(model.length(at), "i32(len(mkA(3)[ni(4, 1)]))", ["A3", "i4"], 2)
         chosen = model.conditional(model.make_bool(1, False), model.array_literal(model.X, model.X), model.Z)
         self.check(model.element(chosen, 1), "(nb(1, false) ? [x, x] : z)[1]", ["b1"], 5)
         self.check(model.at(model.ARRAYS["a"], model.X_BIT), "at(a, x % 2)", [], "a1")
