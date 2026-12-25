@@ -28,32 +28,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// The block whose terminator is the loop's test, for the shape: the
-    /// current block when the condition settled a conditional's run-time arm
-    /// index on the arm's own path (`settles` is the count before the
-    /// condition was lowered), and otherwise the loop head, whose shape a
-    /// condition that branched on its own way has always taken.
-    pub(super) fn loop_test(&self, head: BlockId, settles: usize) -> BlockId {
-        if self.arm_settles > settles {
-            self.builder.current()
-        } else {
-            head
-        }
-    }
-
-    /// The shape of a loop whose test ends the block `test`: a condition
-    /// that branched on its own way to the test spans several blocks, which
-    /// a C loop header cannot hold, so the loop keeps the flat form.
-    pub(super) fn loop_test_shape(
-        &self,
-        kind: LoopKind,
-        body: BlockId,
-        exit: BlockId,
-        header: BlockId,
-        _test: BlockId,
-        check_test_statements: bool,
-    ) -> BranchShape {
-        self.loop_shape(kind, body, exit, header, check_test_statements)
+    /// The block whose terminator is the loop's test, once it has one.
+    ///
+    /// A condition with an operand that may be skipped branches on its own
+    /// way, partly when the terminator settles what the condition still
+    /// holds, so the test ends the block the branches join in, not always the
+    /// loop head. The loop's shape belongs to that block: on the head it
+    /// would replace the shape of the condition's own branch, and a flat loop
+    /// inside another one would not be counted as flat.
+    pub(super) fn loop_test(&self) -> BlockId {
+        self.builder.current()
     }
 
     /// The structured shape of a loop, or `Plain` when C cannot print it.

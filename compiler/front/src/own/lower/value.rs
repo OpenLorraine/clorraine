@@ -1243,8 +1243,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             // projection root for the enclosing scope: bind it
                             // to a scoped owner rather than a statement
                             // temporary, so the root outlives the reading and
-                            // releases at scope exit.
-                            let value = if name == "len" && projection_roots_at_call(&value) {
+                            // releases at scope exit. An operand that may be
+                            // skipped has no statement position, so its root
+                            // binds through the deferred fill instead.
+                            let value = if name == "len"
+                                && self.defer_move_outs == 0
+                                && projection_roots_at_call(&value)
+                            {
                                 self.bind_view_projection_root(value)
                             } else {
                                 self.bind_member_receiver(value)

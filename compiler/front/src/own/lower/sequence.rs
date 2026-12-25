@@ -1372,10 +1372,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 op: op @ (BinaryOp::LogicalAnd | BinaryOp::LogicalOr),
                 left,
                 right,
-            } if self.can_split_type(&ty)
-                && (self.split_pure_branch_work(&left)
-                    || self.split_pure_branch_work(&right)) =>
+            } if self.split_pure_branch_work(&left) || !Self::is_settled_pure(&right) =>
             {
+                // Any right operand that needs a statement gets a block of
+                // its own; the arm for plain operators below runs both.
                 let left = self.purify_condition_division(*left);
                 self.build_logical_check_cfg(ty, op, left, *right, true)
             }

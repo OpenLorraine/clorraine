@@ -556,14 +556,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         else_value,
                     },
                 );
-                if Self::value_has_effect_form(&field) {
+                if eager && Self::value_has_effect_form(&field) {
                     let settled = self.settle_deferred_value(field);
                     if Self::value_has_effect_form(&settled) {
                         return self.materialize_check_result(settled);
                     }
                     return self.materialize_discarded_field(settled, position);
                 }
-                // A settled conditional keeps its branch-local temporaries.
+                // A settled conditional keeps its branch-local temporaries, and
+                // one in an arm that may be skipped keeps its fills until that
+                // arm has a block of its own.
                 // Recurse into the arms only to register each owning temp's
                 // statement release; no path runs eagerly here.
                 let ValueKind::Conditional {

@@ -147,3 +147,30 @@ Other projects used the machine during all runs (load 9 before, 12 to 16 after).
 | `asan` | the one failure of #424, expected until phase 3 |
 
 `make check` runs the short tool suites first now, so such a mistake shows before the workspace tests.
+
+## Phase 2: Skipped operands
+
+### Red record of ST-10 to ST-18 (task 2.1.2)
+
+Run on `576095a1`: all 9 tests of `skipped_operands_spec_test.rs` fail, each for the reason it names: the skipped calls print (`mkP 2`, `own 1`, `BAD`), the generic argument leaks, and three programs with a value in a loop condition stop a debug compiler with `missing drop`.
+
+### Causes and fixes (tasks 2.2.1 to 2.2.5)
+
+| Issue | Cause | Fix |
+|---|---|---|
+| #421 | `len` of a part of a call bound the call's result at once | deferred when the operand may be skipped (`lower/value.rs`) |
+| #421 | a returned `&&` or `\|\|` got a branch only when its right side owned nothing | every right side that needs a statement gets a branch (`lower/sequence.rs`) |
+| #421, ST-18 | `own_ownerless_arm` ran a deferred value of an arm at once; added in `45e78a08` | the value stays deferred, as in v1.5.0 (`lower/view_arms.rs`) |
+| #371 | the loop's shape was put on the loop head although the condition had branched | it belongs to the block the condition ends in; the temporaries of a condition belong to the scope around the loop (`loops.rs`, `loops/shape.rs`) |
+| #391 | a `take` argument of a type parameter's type counted as copyable | every operand that may be skipped is deferred, whatever its type (`lower/materialize.rs`) |
+| #312 | the conditional field of an arm was settled when the arm was lowered | only when the arm has a block (`lower/discards.rs`) |
+| none, found by the guard | a conditional of fixed arrays whose element is read was stored at once: `g && (c ? [f(1), f(2)] : [3, 4])[0] > 0` | deferred like an array literal (`lower/reads.rs`) |
+
+The guard is a `debug_assert!` in `emit`: a statement written while an operand that may be skipped is lowered stops a debug compiler. The full suite tripped it once, on the last row, which no test had seen because its calls print nothing.
+
+### Hardening (task 2.3)
+
+- The matrix of ST-17 has 8 effects, 17 conditions that skip them and 17 places. It uses arrays, conditionals of arrays, struct literals, arguments, templates and indexes since the guard found the last row.
+- Each fix was taken out on its own: at least one test fails without it, and for four of the six files the guard fires too.
+- Comparison jobs: 2,331 identical, 0 changed.
+- Generator: 7,916 functions without a view of a borrowed array's element (#372), debug compiler: none fails because of a skipped operand, the guard never fires. 96 leaks and 15 wrong orders belong to phase 3; 23 stops with `nested effect` to T-15.3. The generator makes conditionals of number arrays now.

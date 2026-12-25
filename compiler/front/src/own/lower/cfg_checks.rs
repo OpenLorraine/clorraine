@@ -1228,7 +1228,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return false;
         }
         if Self::value_needs_effect_split(value) {
-            let before_block = self.builder.current();
             let pending = std::mem::replace(
                 value,
                 Value::new(Ty::unknown(), ValueKind::Aggregate),
@@ -1245,9 +1244,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.emit_value_into_target(place, pending, false);
             self.force_checks = saved_force;
             *value = Value::new(ty, ValueKind::Temp(result));
-            if self.builder.current() != before_block {
-                self.arm_settles += 1;
-            }
             return true;
         }
         let scalar_effect = self.can_split_type(&value.ty)
@@ -1260,101 +1256,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             return false;
         }
-        let branched = self.check_work_needs_branch(value);
-        let before_block = self.builder.current();
         let pending = std::mem::replace(
             value,
             Value::new(Ty::unknown(), ValueKind::Aggregate),
         );
         let settled = self.settle_deferred_value(pending);
         *value = self.ensure_pure_operand(settled);
-        if branched || self.builder.current() != before_block {
-            // The condition's test moved to a later join block; the loop
-            // keeps the flat block form so the condition branches stay in
-            // source order on every iteration.
-            self.arm_settles += 1;
-        }
         true
-    }
-
-    /// True when settling `value` would need branch blocks rather than only
-    /// head statements.
-    fn check_work_needs_branch(&self, value: &Value) -> bool {
-        if let Some(fill) = self.pending_fill_at(value) {
-            return self.check_work_needs_branch(&fill.value)
-                || fill
-                    .value_move_outs
-                    .iter()
-                    .any(|value| self.check_work_needs_branch(value));
-        }
-        match &value.kind {
-            ValueKind::Conditional {
-                condition,
-                then_value,
-                else_value,
-            } => {
-                self.check_work_needs_branch(condition)
-                    || self.split_safe_check_work(then_value)
-                    || self.split_safe_check_work(else_value)
-                    || self.check_work_needs_branch(then_value)
-                    || self.check_work_needs_branch(else_value)
-            }
-            ValueKind::Binary {
-                op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr,
-                left,
-                right,
-            } => {
-                self.check_work_needs_branch(left)
-                    || self.split_safe_check_work(right)
-                    || self.check_work_needs_branch(right)
-            }
-            ValueKind::Binary { left, right, .. } => {
-                self.check_work_needs_branch(left) || self.check_work_needs_branch(right)
-            }
-            ValueKind::Index { base, index } => {
-                self.check_work_needs_branch(base) || self.check_work_needs_branch(index)
-            }
-            ValueKind::Cast { value: inner, .. }
-            | ValueKind::Unary { operand: inner, .. }
-            | ValueKind::Member { base: inner, .. }
-            | ValueKind::IsNaN(inner) => self.check_work_needs_branch(inner),
-            ValueKind::Call {
-                args, receiver, ..
-            } => {
-                receiver
-                    .as_deref()
-                    .is_some_and(|receiver| self.check_work_needs_branch(receiver))
-                    || args.iter().any(|arg| self.check_work_needs_branch(arg))
-            }
-            ValueKind::StructLit { fields, .. } => {
-                fields.iter().any(|(_, field)| self.check_work_needs_branch(field))
-            }
-            ValueKind::ArrayLit { elements, fill } => {
-                elements.iter().any(|element| self.check_work_needs_branch(element))
-                    || fill.as_deref().is_some_and(|fill| self.check_work_needs_branch(fill))
-            }
-            ValueKind::Len { value: inner, .. } => self.check_work_needs_branch(inner),
-            ValueKind::RawView { pointer, length, .. } => {
-                self.check_work_needs_branch(pointer) || self.check_work_needs_branch(length)
-            }
-            ValueKind::SliceView { source, lo, hi, .. } => {
-                self.check_work_needs_branch(source)
-                    || self.check_work_needs_branch(lo)
-                    || self.check_work_needs_branch(hi)
-            }
-            ValueKind::SizeOf(_)
-            | ValueKind::OffsetOf { .. }
-            | ValueKind::Place(_)
-            | ValueKind::Int(_)
-            | ValueKind::Float(_)
-            | ValueKind::Char(_)
-            | ValueKind::Bool(_)
-            | ValueKind::Null
-            | ValueKind::Str(_)
-            | ValueKind::Path(_)
-            | ValueKind::Aggregate
-            | ValueKind::Temp(_) => false,
-        }
     }
 
     /// True when a result type can be held in the branch result temporary

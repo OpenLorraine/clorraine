@@ -441,7 +441,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         else {
             return value;
         };
-        self.arm_settles += 1;
         let cond_ty = condition.ty.clone();
         let cond_id = self.new_temp(cond_ty.clone());
         let cond_place = Place {

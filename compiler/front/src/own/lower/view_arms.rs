@@ -121,15 +121,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Binds one arm of a conditional lend argument when it owns storage.
     ///
     /// A place-rooted arm, or a conditional of place-rooted arms, stays
-    /// inline. A temporary that already carries a registered release keeps
-    /// that single owner. A projection arm binds its own root, so a selected
-    /// member read does not release alone while the root's other fields keep
-    /// their storage. Every other arm binds through the deferred fill.
+    /// inline, also when what it reads is a fill that has not run: the arm has
+    /// no block of its own here, so running the fill now would run it when the
+    /// other arm is chosen. A temporary that already carries a registered
+    /// release keeps that single owner. A projection arm binds its own root, so
+    /// a selected member read does not release alone while the root's other
+    /// fields keep their storage. Every other arm binds through the deferred
+    /// fill.
     pub(super) fn own_ownerless_arm(&mut self, value: Value) -> Value {
         if self.projects_from_place(&value) {
-            if self.defer_move_outs == 0 && Self::value_needs_effect_split(&value) {
-                return self.settle_branch_expression(value, true, true);
-            }
             return value;
         }
         match value.kind {

@@ -102,7 +102,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             defer_move_outs: 0,
             address_taken: BTreeSet::new(),
             flat_loops: 0,
-            arm_settles: 0,
             lambda_depth: 0,
             loop_condition_statements: false,
             loop_check_test_statements: false,

@@ -72,6 +72,11 @@ Programs that ran with a wrong value or freed memory twice:
 - A module that an initializer names only in a qualified call is initialized
   first (#365), also when a lambda in the initializer names it (#367). Two
   modules that name each other in this way are a cycle, `E11100`.
+- In a generic body, an argument that is a conditional was evaluated although
+  `&&`, `||` or a conditional skipped its call, and its value leaked (#391).
+- A statement that is a conditional of struct literals ran the calls of a field
+  that is a conditional itself although the other arm was chosen, or did not run
+  them at all (#312).
 
 Programs that were accepted and failed the C build:
 

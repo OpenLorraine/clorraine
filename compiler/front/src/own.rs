@@ -450,10 +450,6 @@ struct FunctionChecker<'a, 'd> {
     /// How many loops so far took the flat label-and-`goto` form; a loop
     /// whose body raises it is flat too.
     flat_loops: usize,
-    /// How many conditionals so far had a run-time arm index settled on the
-    /// arm's own path; a loop condition that raises it ends its test in a
-    /// block of its own.
-    arm_settles: usize,
     /// How many lambda bodies enclose the code being lowered.
     lambda_depth: u32,
     /// True while lowering a loop condition whose lowering emits loop-head

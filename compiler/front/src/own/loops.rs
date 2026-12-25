@@ -58,18 +58,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition_check = true;
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
-        let settles = self.arm_settles;
         let condition = self.lower_loop_condition(&decl.condition);
-        let test = self.loop_test(head, settles);
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
-        let shape = self.loop_test_shape(
+        let shape = self.loop_shape(
             LoopKind::While,
             body_block,
             exit,
             head,
-            test,
             self.loop_check_test_statements,
         );
         self.terminate(Terminator::Branch {
@@ -78,6 +75,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             on_false: exit,
             shape,
         });
+        let test = self.loop_test();
 
         self.exits
             .push(ExitFrame::new(exit, Some(head), floor, floor));
@@ -167,19 +165,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.in_loop_condition_check = true;
         self.eval(&decl.condition);
         self.in_loop_condition_check = saved_condition_check;
-        let settles = self.arm_settles;
         let condition = self.lower_loop_condition(&decl.condition);
         // A condition that is not view-carrying has already released what it
         // made, so only a view-carrying one leaves releases for the body's
         // returns to copy.
         self.append_condition_releases(body_block, body_floor, release_floor);
-        let test = self.loop_test(condition_block, settles);
-        let shape = self.loop_test_shape(
+        let shape = self.loop_shape(
             LoopKind::DoWhile,
             body_block,
             exit,
             condition_block,
-            test,
             self.loop_check_test_statements,
         );
         self.terminate(Terminator::Branch {
@@ -188,6 +183,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             on_false: exit,
             shape,
         });
+        let test = self.loop_test();
         self.settle_loop_shape(test, flat_before);
         let frame = self.exits.pop().expect("loop frame");
         // The condition may move an owner, so the state after evaluating it is
@@ -424,10 +420,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // here, and a use of it in the condition is recorded against that loan.
         self.state = entry.clone();
         self.switch_to(head);
+        let release_floor = self.pending_releases.len();
         if let Some(condition) = &decl.condition {
             self.eval(condition);
         }
-        let settles = self.arm_settles;
         let condition = match &decl.condition {
             Some(condition) => self.lower_loop_condition(condition),
             None => Value::bool(Ty::boolean(), true),
@@ -435,7 +431,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // The condition may move an owner, so the state after evaluating it is
         // the exit state on the false path, not the head state.
         let condition_state = self.state.clone();
-        let test = self.loop_test(head, settles);
         let condition_ok = !self.block_has_statements(head) || self.loop_check_test_statements;
         self.terminate(Terminator::Branch {
             condition,
@@ -443,6 +438,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             on_false: exit,
             shape: BranchShape::Plain,
         });
+        let test = self.loop_test();
+        // What a view-carrying condition made stays pending until the loop
+        // statement ends, after the header's scope: the scope around the loop
+        // owes its release.
+        if let Some(around) = floor.checked_sub(1).and_then(|at| self.scopes.get(at)).map(|scope| scope.id) {
+            for release in self.pending_releases[release_floor..].to_vec() {
+                if let Some(owner) = self.release_owner(&release.release) {
+                    self.record_lifetime(owner, ir::origins::Lifetime::Scope(around));
+                }
+            }
+        }
 
         self.exits.push(ExitFrame::new(
             exit,

@@ -9,7 +9,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// The current span is attached so the emitter can place a `#line`
     /// directive before the statement.
+    ///
+    /// # Panics
+    ///
+    /// In a debug build, when an operand that may be skipped is being lowered:
+    /// the current block runs on every path, so what such an operand needs is
+    /// recorded as a deferred fill and written on the operand's own path.
+    #[track_caller]
     pub(super) fn emit(&mut self, statement: Statement) {
+        debug_assert!(
+            self.defer_move_outs == 0,
+            "a statement of an operand that may be skipped would run on every path"
+        );
         let statement = self.settle_statement_materialize(statement);
         self.emit_raw(statement);
     }

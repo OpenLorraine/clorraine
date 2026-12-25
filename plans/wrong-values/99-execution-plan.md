@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-25 12:40
-> **Progress**: 10/80 tasks (12%)
+> **Last Updated**: 2026-12-25 14:28
+> **Progress**: 20/80 tasks (25%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -74,24 +74,24 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 07 §Skipped operands
 
-- [ ] 2.1.1 [spec-author] Write ST-10 to ST-18 (gh:421, gh:371, gh:391, gh:312) — `compiler/tests/skipped_operands_spec_test.rs`
-- [ ] 2.1.2 Run them and record the red result — `05-findings.md`
+- [x] 2.1.1 [spec-author] Write ST-10 to ST-18 (gh:421, gh:371, gh:391, gh:312) — `compiler/tests/skipped_operands_spec_test.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.1.2 Run them and record the red result — `05-findings.md` ✅ (completed: 2026-12-25 14:28)
 
 ### Step 2.2: Implementation
 
 **Reference**: 03-02 §Skipped operands · AR-28
 
-- [ ] 2.2.1 Defer `len` of a part of a call; branch a returned `&&` and `||`; run an arm beside an element at a constant index on its own path (gh:421) — `own/lower/value.rs`, `own/lower/sequence.rs`
-- [ ] 2.2.2 Return the block a loop condition ends in; flat inner loops; the scope of its temporaries (gh:371) — `own/loops.rs`, `own/loops/shape.rs`
-- [ ] 2.2.3 Judge a `take` argument of a type parameter's type as an owner (gh:391) — `own/lower/materialize.rs`
-- [ ] 2.2.4 Settle a conditional field inside its arm (gh:312) — `own/lower/discards.rs`, `own/lower/conditionals.rs`
-- [ ] 2.2.5 Add the assertion; delete the predicates nothing reads — `own/emission.rs`, `own/lower/cfg_checks.rs`
-- [ ] 2.2.6 Run ST-10 to ST-18 green — `05-findings.md`
+- [x] 2.2.1 Defer `len` of a part of a call; branch a returned `&&` and `||`; run an arm beside an element at a constant index on its own path (gh:421) — `own/lower/value.rs`, `own/lower/sequence.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.2.2 Return the block a loop condition ends in; flat inner loops; the scope of its temporaries (gh:371) — `own/loops.rs`, `own/loops/shape.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.2.3 Judge a `take` argument of a type parameter's type as an owner (gh:391) — `own/lower/materialize.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.2.4 Settle a conditional field inside its arm (gh:312) — `own/lower/discards.rs`, `own/lower/conditionals.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.2.5 Add the assertion; delete the predicates nothing reads — `own/emission.rs`, `own/lower/cfg_checks.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.2.6 Run ST-10 to ST-18 green — `05-findings.md` ✅ (completed: 2026-12-25 14:28)
 
 ### Step 2.3: Hardening
 
-- [ ] 2.3.1 Implementation tests of the emitted loops and of the assertion — `compiler/tests/skipped_operands_impl_test.rs`
-- [ ] 2.3.2 Run the generator; list changed comparison jobs — `05-findings.md`
+- [x] 2.3.1 Implementation tests of the emitted loops and of the assertion — `compiler/tests/skipped_operands_impl_test.rs` ✅ (completed: 2026-12-25 14:28)
+- [x] 2.3.2 Run the generator; list changed comparison jobs — `05-findings.md` ✅ (completed: 2026-12-25 14:28)
 - [ ] 2.3.3 Limitation pages, changelog, close the issues — `docs/`, `site/`, `CHANGELOG.md`
 - [ ] 2.3.4 Phase gate; correctness, memory-safety and emission reviews — `05-findings.md`
 

@@ -232,11 +232,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if self.arms_project_through_conditional(&value) {
             value = self.bind_fixed_array_root(value);
         }
-        // An array literal inside a conditionally evaluated operand must not be
-        // filled while the enclosing expression is lowered: the deferred fill
-        // is settled where the operand is actually evaluated, so a short
-        // circuit leaves its elements unread and unevaluated.
-        if self.defer_move_outs > 0 && matches!(value.kind, ValueKind::ArrayLit { .. }) {
+        // Inside a conditionally evaluated operand nothing may be filled while
+        // the enclosing expression is lowered: the deferred fill is settled
+        // where the operand is actually evaluated, so a short circuit leaves
+        // its elements unread and unevaluated.
+        if self.defer_move_outs > 0 {
             let temp = self.new_temp(ty.clone());
             self.mark_destination_temp(temp);
             self.register_pending_release(temp, &ty);
