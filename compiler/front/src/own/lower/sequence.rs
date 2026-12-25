@@ -727,7 +727,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // its operand; an unresolved generic operand decides at the
                 // concrete instance, so neither may settle effects here.
                 let inner = match form {
-                    ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
+                    ir::LenForm::Extent(_) => Box::new(self.run_len_operand(*inner)),
+                    ir::LenForm::Unresolved => {
                         if Self::len_operand_has_effect(form, &inner) {
                             let settled = self.settle_len_effect(*inner);
                             if Self::is_check_pure_value(&settled) {
@@ -1503,7 +1504,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // reads its operand, so settling the operand would add an
                 // evaluation the source does not have.
                 let inner = match form {
-                    ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
+                    ir::LenForm::Extent(_) => Box::new(self.run_len_operand(*inner)),
+                    ir::LenForm::Unresolved => {
                         if Self::len_operand_has_effect(form, &inner) {
                             Box::new(self.purify_len_value(*inner))
                         } else {
@@ -1766,7 +1768,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ValueKind::Len { value: inner, form } => {
                 let inner = match form {
-                    ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
+                    ir::LenForm::Extent(_) => Box::new(self.run_len_operand(*inner)),
+                    ir::LenForm::Unresolved => {
                         if Self::len_operand_has_effect(form, &inner) {
                             let settled = self.settle_len_effect(*inner);
                             if Self::is_check_pure_value(&settled) {
@@ -1779,6 +1782,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                     }
                     ir::LenForm::Zero => inner,
+                    _ if self.selects_owner_in_place(&inner) => Box::new(self.materialize_lent_read(*inner)),
                     _ => {
                         let inner = self.purify_condition_division(*inner);
                         if Self::is_check_pure_value(&inner) {
@@ -1943,6 +1947,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.materialize_pure_operand(value)
     }
 
+    /// Runs the operand of a `len` whose value the type gives.
+    ///
+    /// The length is a constant, so the operand needs no storage: its calls,
+    /// updates and checks run here as a discarded expression's do, and what it
+    /// makes is released with the statement.
+    pub(super) fn run_len_operand(&mut self, operand: Value) -> Value {
+        if is_pure_value(&operand) && !super::checks::value_has_runtime_check(&operand) {
+            return operand;
+        }
+        let ty = operand.ty.clone();
+        self.emit_discarded_value(operand);
+        Value::new(ty, ValueKind::Aggregate)
+    }
+
     /// Stores a direct effect operand of a structural `len` in a temporary.
     ///
     /// The temporary owns an owned call result for the statement's release,
@@ -1973,6 +1991,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             || matches!(&value.kind, ValueKind::Call { callee, .. } if callee != "$cl_template__")
         {
             self.settle_len_effect(value)
+        } else if self.selects_owner_in_place(&value) {
+            self.materialize_lent_read(value)
         } else {
             self.purify_return_value(value)
         };
@@ -2194,7 +2214,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ValueKind::Len { value: inner, form } => {
                 let inner = match form {
-                    ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
+                    ir::LenForm::Extent(_) => Box::new(self.run_len_operand(*inner)),
+                    ir::LenForm::Unresolved => {
                         if Self::len_operand_has_effect(form, &inner) {
                             Box::new(self.settle_len_effect(*inner))
                         } else {

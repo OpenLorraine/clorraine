@@ -174,3 +174,24 @@ The guard is a `debug_assert!` in `emit`: a statement written while an operand t
 - Each fix was taken out on its own: at least one test fails without it, and for four of the six files the guard fires too.
 - Comparison jobs: 2,331 identical, 0 changed.
 - Generator: 7,916 functions without a view of a borrowed array's element (#372), debug compiler: none fails because of a skipped operand, the guard never fires. 96 leaks and 15 wrong orders belong to phase 3; 23 stops with `nested effect` to T-15.3. The generator makes conditionals of number arrays now.
+
+### Reviews (task 2.3.4)
+
+Three reviews of `b9cb4a09`: correctness, memory safety, emitted C. None found a leak, double free or use after free that the commit causes. The emission review found one wrong value that it did cause, and the memory review one loop that no longer ended.
+
+| Finding | Severity | Since | Result |
+|---|---|---|---|
+| `len(mk().a[i])` in a skipped operand reads element 0 | critical | this phase | fixed with #425 |
+| Reading a part of an owned element behind `&&`, `\|\|`, `? :` or in a `return` moves the element out, and a variable index moves element 0: `return i < 0 ? 0 : i32(len(names[i]));` (#425) | critical | after v1.5.0 | fixed: `materialize_check_result` copies what is read from its place and leaves it there |
+| `len(c ? a[0] : s)` moves the chosen place | critical | after v1.5.0 | fixed with #425 |
+| A loop in a loop or an `if` in `defer` never ends | major | v1.5.0 | fixed: the end of a deferred copy jumps past the pieces printed after it |
+| Under `len` in a loop condition both arms run | major | v1.5.0 | fixed |
+| The matrix could not see updates in a `return`; no test of the guard | minor | | the place `return` checks its own variable; taking out a fix makes the guard fire in four files |
+| Debug stops with `missing drop` at `continue` and `break` | minor | after v1.5.0 | added to #384, T-15.3 |
+| #426, #428, #430, and the arm of #423 | critical to minor | after v1.5.0 | phase 3 |
+| #427, #429 | major | v1.5.0 | phase 3 |
+| #431 (false `E10021`), #432 (vbcc warning), #433 (`#line`) | minor | #432 after v1.5.0 | T-15.3 |
+
+A second safety net: the verifier reports `invalid move` for a move out of an element whose index the place does not know, because its C would empty element zero.
+
+The tests now have 14 cases. The new ones read an element in 15 ways under 7 conditions, in 13 ways in 10 kinds of statement, and choose between places in 9 ways in 11 positions. The generator reads elements at computed indexes and lengths of choices between places since then: 5,308 functions, no emptied value.

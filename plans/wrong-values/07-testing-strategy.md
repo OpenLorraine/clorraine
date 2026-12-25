@@ -33,6 +33,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | ST-15 | `c && eatT<T>(!c ? mk("x") : a) > 0` at `String`, `c` false | `mk` does not run, no leak | R2; #391 |
 | ST-16 | `ok ? Pair { a: c ? say("BAD") : say("bad"), b: say("x") } : Pair { a: say("good"), b: say("y") };` with `ok` false | `good`, `y` | R2; #312 |
 | ST-18 | `x = 1 + (c ? eatP(mkP(4)) : z[1]);`, also with the arms exchanged, with a field `r.a[1]` and as the condition of an `if`; `c` picks the element | `mkP` does not run | R2; #421 |
+| ST-19 | `yes() && xs[idx()].n > 0`, `i < 0 ? 0 : i32(len(names[i]))`, `i32(len(c ? a[0] : s))`, in every kind of statement | the element the index names; every array and variable is the same afterwards | R2, R5; #425; spec 03 |
 | ST-17 | Every skippable position with every effect (call, owned call, part of a call, `++`, trap) | nothing of the skipped side runs or traps | R2 |
 
 ### Order, views, roots
@@ -48,6 +49,8 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | ST-26 | `slice(mkS().a, lo(), hi())` with a fixed array `a` | `mkS`, `lo`, `hi` | R3; #341 |
 | ST-27 | `func first(a: String[2]): str { return a[0]; }`, also `a[i]`, `a[1][0]`, a conditional, a loop, `borrow a` | the caller's element is unchanged; no leak | R4; #372 |
 | ST-28 | `c ? P { s: own(), n: 3 }.n : re(borrow p).n`; `i32(len((f \|\| g) ? same(ns(1)) : same(ns(2))))` | 3 each, no leak | R5; #422, #423 |
+| ST-28a | `$"{(g ? mkP(1) : mkP(2)).s}"`, `let v: String = (c ? mkH().p : P { … }).s;`, `[(c ? p : mkP(3)).s]`, `P { s: c ? mkP(1).s : own(2), n: 3 };` | one release each; the variable `p` keeps its field, or the program is rejected | R5; #426, #429, #430 |
+| ST-28b | `lend(mk(1)[ix(1)])`; `for (borrow x in c ? HS { a: mkS(), n: one() }.a : h.a)` | `mk` before `ix`; the literal is made once | R3; #428, #427 |
 | ST-29 | `for (borrow row in outer) { row = [mk().v]; }` with `outer: str[1][1]` read after the loop | `E10030` (AR-34) | R5; #424; spec 03, 16 |
 
 ### Stores and captures

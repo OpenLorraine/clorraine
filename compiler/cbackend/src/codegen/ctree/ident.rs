@@ -149,6 +149,17 @@ impl CIdent {
         }
     }
 
+    /// The label after one copy of the deferred body that starts at `block`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// assert_eq!(CIdent::deferred_end(4, 2).as_str(), "__cl_d4__2");
+    /// ```
+    pub fn deferred_end(block: usize, copy: u32) -> Self {
+        CIdent(format!("__cl_d{block}__{copy}"))
+    }
+
     /// The C symbol of a module-level user function or binding.
     ///
     /// The ordinary spelling is `cl_<module>_<name>`, with the dots of a

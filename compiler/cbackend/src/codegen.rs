@@ -265,6 +265,9 @@ pub(super) struct Emitter<'a> {
     /// targets a block the main walk owns and prints, so that target keeps the
     /// main walk's plain label spelling.
     pub(super) copy_region: Option<(graph::BlockId, graph::BlockId)>,
+    /// Where the end of a deferred copy jumps when the copy prints in several
+    /// pieces: the label after it, and whether a jump names it.
+    pub(super) copy_exit: Option<(CIdent, bool)>,
     /// Entry block of each structured loop, mapped to the branch that describes
     /// it. The entry is the branch block for a `while`/`for` and the body block
     /// for a `do ... while`, whose test lives after the body.

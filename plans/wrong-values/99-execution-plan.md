@@ -115,11 +115,11 @@ The generator comes first, so that every later fix is judged by programs nobody 
 **Reference**: 03-02 §Order, §Views and roots · AR-29
 
 - [ ] 3.2.1 Return a view of an owned place without moving it (gh:372) — `own/lower/sequence.rs`
-- [ ] 3.2.2 Settle each operand of a literal before the next (gh:420, gh:331) — `own/lower/value.rs`, `own/sequencing.rs`
+- [ ] 3.2.2 Settle each operand of a literal before the next, and the base of an element before its index (gh:420, gh:331, gh:428) — `own/lower/value.rs`, `own/sequencing.rs`
 - [ ] 3.2.3 The same for operands of loop conditions — `own/lower/value.rs`, `own/loops.rs`
 - [ ] 3.2.4 The same for the source of `slice` (gh:341) — `own/call.rs`
 - [ ] 3.2.5 Pin an array read before a later change; read a volatile fill once — `own/lower/value.rs`, `own/lower/pins.rs`
-- [ ] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423); refuse a view of a new value that a loop keeps through a literal (gh:424, AR-34) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`, `borrow/`
+- [ ] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423), a field of a chosen call, variable or literal (gh:426, gh:429, gh:430); make a chosen literal once for a loop (gh:427); refuse a view of a new value that a loop keeps through a literal (gh:424, AR-34) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`, `borrow/`
 - [ ] 3.2.7 Run ST-20 to ST-29 green — `05-findings.md`
 
 ### Step 3.3: Hardening

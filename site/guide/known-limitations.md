@@ -303,6 +303,12 @@ Examples include:
   condition uses `&&` or `||`; bind the conditional to a local (issue #423).
 - A loop over the rows of an array that stores a view of a new owned value
   through a literal (`row = [mk().v];`) leaks each value (issue #424).
+- A field taken directly from a conditional of calls (`(g ? mkP(1) : mkP(2)).s`)
+  can be freed twice (issues #426, #429), or leaks in a discarded literal (issue
+  #430); store the conditional in a local first.
+- In `mk()[next()]` the index can run before the call (issue #428), and a loop
+  over a field of a literal in a conditional makes the literal once per element
+  (issue #427).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue
   #392), a literal arm that moves parts of the destination through a pointer
   (issue #393), and `*(&x)` of an array parameter (issue #396). `return *p;` of a

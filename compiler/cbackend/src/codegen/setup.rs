@@ -104,6 +104,7 @@ impl<'a> Emitter<'a> {
             cleanup_frames: Vec::new(),
             label_copy: 0,
             copy_region: None,
+            copy_exit: None,
             loop_entry: BTreeMap::new(),
             take_capture: Vec::new(),
             move_destination: None,

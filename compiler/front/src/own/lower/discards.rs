@@ -271,8 +271,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else_value,
             } => {
                 let condition = self.lower_value(condition);
+                // Only the chosen arm runs, so what an arm needs waits for the
+                // arm's own path.
+                self.defer_move_outs += 1;
                 let then_value = self.lower_len_operand_effects_value(then_value);
                 let else_value = self.lower_len_operand_effects_value(else_value);
+                self.defer_move_outs -= 1;
                 Value {
                     ty: Ty::usize_ty(),
                     occurrence: None,

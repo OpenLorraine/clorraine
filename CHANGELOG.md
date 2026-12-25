@@ -77,6 +77,10 @@ Programs that ran with a wrong value or freed memory twice:
 - A statement that is a conditional of struct literals ran the calls of a field
   that is a conditional itself although the other arm was chosen, or did not run
   them at all (#312).
+- `len` of a conditional of fixed arrays in the condition of a loop ran both
+  arms.
+- A loop in a `defer` block never ended when it stood in another loop or in an
+  `if`, and its condition made a value.
 
 Programs that were accepted and failed the C build:
 

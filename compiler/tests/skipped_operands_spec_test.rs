@@ -202,6 +202,42 @@ fn should_end_a_loop_around_a_loop_whose_condition_makes_a_value() {
     );
 }
 
+/// The same loops in a deferred block, which is printed once for every way out
+/// of its scope, end as well.
+#[test]
+fn should_end_the_loops_of_a_deferred_block() {
+    prints(
+        r#"func f(c: bool, early: bool): i32 {
+    let n: i32 = 0;
+    defer {
+        let i: i32 = 0;
+        while (i < 2) {
+            i++;
+            let j: i32 = 0;
+            while (j < 2 && len(own(j)) > 0) { j++; }
+            println($"after {j}");
+        }
+        println($"end {n}");
+    }
+    defer { if (c) { let j: i32 = 0; while (len(own(j + 5)) > 0 && j < 1) { j++; } } }
+    for (let k: i32 = 0; k < 2; k++) {
+        defer { let j: i32 = 0; do { j++; } while (j < 2 && len(own(j + 7)) > 0); println("round"); }
+        if (early) { return n; }
+        n++;
+    }
+    return n;
+}
+func main(): i32 {
+    println($"{f(false, true)}");
+    println($"{f(true, false)}");
+    return 0;
+}
+"#,
+        "own 8\nround\nown 0\nown 1\nafter 2\nown 0\nown 1\nafter 2\nend 0\n0\n\
+         own 8\nround\nown 8\nround\nown 5\nown 6\nown 0\nown 1\nafter 2\nown 0\nown 1\nafter 2\nend 2\n2\n",
+    );
+}
+
 /// An argument of a type parameter's type is made only when the call is
 /// evaluated.
 #[test]
@@ -247,6 +283,69 @@ fn should_evaluate_the_fields_of_the_chosen_arm_only() {
     );
 }
 
+/// The length of a choice between places, or between a place and a new value,
+/// moves nothing, wherever it stands; a new value is released.
+#[test]
+fn should_leave_what_a_length_chooses_where_it_is() {
+    let choices = [
+        ("c ? a[0] : a[1]", "c ? 3 : 2"),
+        ("c ? a[i] : a[0]", "c ? 2 : 3"),
+        ("c ? a[0] : s", "c ? 3 : 4"),
+        ("c ? s : own(12345)", "c ? 4 : 6"),
+        ("c ? q.a[0] : own(12345)", "c ? 1 : 6"),
+        ("c ? q.a[i] : a[1]", "c ? 5 : 2"),
+        ("c ? (d ? a[0] : s) : own(12345)", "c ? 3 : 6"),
+        ("c ? mk()[i] : a[0]", "c ? 7 : 3"),
+        ("c ? mkQ().a[1] : s", "c ? 8 : 4"),
+    ];
+    let bodies = [
+        "let n: i32 = i32(len(E)); return n;",
+        "return i32(len(E));",
+        "let n: i32 = 0; n = i32(len(E)); n += i32(len(E)); return n / 2;",
+        "if (i32(len(E)) == (V)) { return V; } return 0;",
+        "let n: i32 = 0; while (n < 2 && i32(len(E)) == (V)) { n++; } return n == 2 ? (V) : 0;",
+        "let n: i32 = 0; do { n++; } while (n < 2 && i32(len(E)) == (V)); return n == 2 ? (V) : 0;",
+        "return id(i32(len(E)));",
+        "return i > 0 ? i32(len(E)) : 0;",
+        "return i > 0 && i32(len(E)) == (V) ? (V) : 0;",
+        "let p: P = P { s: stringOf(\"\"), n: i32(len(E)) }; return p.n;",
+        "defer { if (i32(len(E)) != (V)) { println(\"BAD\"); } } return V;",
+    ];
+    let mut functions = String::from(
+        "struct Q { a: String[2]; n: i32; }\n\
+         func id(i: i32): i32 { return i; }\n\
+         func mk(): String[2] { return [stringOf(\"m\"), stringOf(\"m123456\")]; }\n\
+         func mkQ(): Q { return Q { a: [stringOf(\"q\"), stringOf(\"q1234567\")], n: 1 }; }\n",
+    );
+    let (mut calls, mut expected) = (String::new(), String::new());
+    for (choice, (expression, value)) in choices.iter().enumerate() {
+        // `own` prints; make the value without it.
+        let expression = expression.replace("own(12345)", "stringOf($\"o{i + 12344}\")");
+        for (body, text) in bodies.iter().enumerate() {
+            let text = text.replace('E', &expression).replace('V', value);
+            let _ = writeln!(
+                functions,
+                "func f{choice}x{body}(c: bool, d: bool, a: String[2], q: Q, s: String, i: i32): i32 {{ {text} }}"
+            );
+            let _ = writeln!(
+                calls,
+                "    println($\"{choice} {body} {{f{choice}x{body}(true, true, a, q, s, 1)}} {{f{choice}x{body}(false, true, a, q, s, 1)}} \
+                 {{a[0]}} {{a[1]}} {{q.a[0]}} {{q.a[1]}} {{s}}\");"
+            );
+            let (yes, no) = value.trim_start_matches("c ? ").split_once(" : ").expect("both values");
+            let _ = writeln!(expected, "{choice} {body} {yes} {no} a00 a1 q q1234 s000");
+        }
+    }
+    prints(
+        &format!(
+            "{functions}func main(): i32 {{\n    let a: String[2] = [stringOf(\"a00\"), stringOf(\"a1\")];\n\
+             let q: Q = Q {{ a: [stringOf(\"q\"), stringOf(\"q1234\")], n: 1 }};\n\
+             let s: String = stringOf(\"s000\");\n{calls}    return 0;\n}}\n"
+        ),
+        &expected,
+    );
+}
+
 /// The arm beside an element at a constant index is evaluated only when the
 /// condition chooses it.
 #[test]
@@ -269,6 +368,31 @@ fn should_skip_the_arm_beside_an_element() {
 }
 "#,
         "6\n5\nown 3\neat t3\n14\nlarger\nmkP 5\neatP 5\n6\n",
+    );
+}
+
+/// The length of a conditional in a loop condition evaluates the chosen arm
+/// only, and an index of the other one cannot end the program.
+#[test]
+fn should_skip_an_arm_under_a_length_in_a_loop_condition() {
+    prints(
+        r#"func main(): i32 {
+    let z: i32[2] = [4, 5];
+    let far: i32 = 9;
+    let k: i32 = 0;
+    while (len(no() ? [eat(own(1)), 2] : z) == 2 && k < 2) { k++; }
+    println($"{k}");
+    for (let i: i32 = 0; len(yes() ? z : [eat(own(2)), 2]) == 2 && i < 1; i++) { k++; }
+    println($"{k}");
+    do { k++; } while (len(no() ? [3, eatP(mkP(3))] : z) == 2 && k < 5);
+    println($"{k}");
+    while (len(no() ? [eat(stringOf($"{z[far]}")), z[far]] : z) == 2 && k < 6) { k++; }
+    while (len([no() ? own(4) : own(5), own(6)]) == 2 && k < 7) { k++; }
+    println($"{k} {len(no() ? [eat(own(7)), 2] : z)}");
+    return 0;
+}
+"#,
+        "2\n3\n5\nown 5\nown 6\nown 5\nown 6\n7 2\n",
     );
 }
 
@@ -327,7 +451,7 @@ const PLACES: [(&str, &str); 17] = [
     ("for next", "r = 0; for (let i: i32 = 0; i < 1 && (B); i++) { r++; continue; }"),
     ("do", "r = 0; let i: i32 = 0; do { i++; if (i > 1) { r = 1; break; } } while (B);"),
     ("switch", "switch ((B) ? 1 : 0) { case 1: r = 1; break; default: r = 0; break; }"),
-    ("return", "r = back(z, zero, far, n);"),
+    ("return", "r = back(z, zero, far);"),
 ];
 
 /// No effect of a skipped operand happens, for every effect in every place.
@@ -356,8 +480,9 @@ fn should_skip_every_effect_in_every_place() {
                 if *name == "return" {
                     let _ = writeln!(
                         functions,
-                        "func back{skip}(z: i32[2], zero: i32, far: i32, n: i32): i32 {{ return check{skip}(z, zero, far, n) ? 1 : 0; }}\n\
-                         func check{skip}(z: i32[2], zero: i32, far: i32, borrow n: i32): bool {{ return {condition}; }}"
+                        "func back{skip}(z: i32[2], zero: i32, far: i32): i32 {{ return check{skip}(z, zero, far) ? 1 : 0; }}\n\
+                         func check{skip}(z: i32[2], zero: i32, far: i32): bool {{\n\
+                         let n: i32 = 1; defer {{ if (n != 1) {{ println(\"BAD\"); }} }} return {condition}; }}"
                     );
                 }
                 let _ = writeln!(
@@ -381,4 +506,151 @@ fn should_skip_every_effect_in_every_place() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Reads through a computed index, each a number above zero.
+const READS: [&str; 15] = [
+    "xs[idx()].n",
+    "i32(len(xs[idx()].s))",
+    "lend(xs[idx()].s)",
+    "lendP(xs[idx()])",
+    "i32(len(ss[idx()]))",
+    "lend(ss[idx()])",
+    "see(view(ss[idx()]))",
+    "eat(stringOf(ss[idx()]))",
+    "xs[k++].n",
+    "i32(len(grid[idx()][k++]))",
+    "rows[idx()].ps[idx()].n",
+    "i32(len(rows[idx()].ps[idx()].s))",
+    "(no() ? xs[0] : xs[idx()]).n",
+    "lendP(yes() ? xs[idx()] : xs[0])",
+    "i32(len(yes() ? ss[idx()] : ss[0]))",
+];
+
+/// Conditions that evaluate the read in the place of `E`, and one that does
+/// not.
+const LOOKS: [&str; 7] = [
+    "yes() && E > 0",
+    "no() || E > 0",
+    "yes() ? E > 0 : no()",
+    "(yes() ? E : 1) > 0",
+    "(no() ? 1 : E) > 0",
+    "E > 0 && yes()",
+    "yes() || E > 9",
+];
+
+/// Reading a part of an element moves nothing: every element is the same
+/// afterwards, for a local array and for one of the caller.
+#[test]
+fn should_leave_an_element_where_it_is_when_a_part_is_read() {
+    let mut functions = String::from(
+        "struct Rows { ps: P[2]; }\n\
+         func idx(): i32 { return 1; }\n\
+         func lend(s: String): i32 { return i32(len(s)); }\n\
+         func lendP(p: P): i32 { return p.n; }\n\
+         func view(s: String): str { return s; }\n\
+         func see(v: str): i32 { return i32(len(v)); }\n\
+         func p(k: i32): P { return P { s: stringOf($\"p{k}\"), n: k }; }\n\
+         func show(xs: P[2], ss: String[2], grid: String[2][2], rows: Rows[2]): String {\n\
+             return stringOf($\"{xs[0].s}{xs[0].n} {xs[1].s}{xs[1].n} {ss[0]} {ss[1]} {grid[1][0]} {grid[1][1]} {rows[1].ps[1].s}{rows[1].ps[1].n}\");\n}\n",
+    );
+    let (mut calls, mut expected) = (String::new(), String::new());
+    for (read, expression) in READS.iter().enumerate() {
+        // Reading `ss` by value into a new string prints; keep that apart.
+        let prints_it = expression.starts_with("eat(");
+        for (look, condition) in LOOKS.iter().enumerate() {
+            let condition = condition.replace('E', expression);
+            let _ = writeln!(
+                functions,
+                "func r{read}x{look}(xs: P[2], ss: String[2], grid: String[2][2], rows: Rows[2]): bool {{ let k: i32 = 1; return {condition}; }}\n\
+                 func l{read}x{look}(): String {{\n\
+                 let xs: P[2] = [p(1), p(2)]; let ss: String[2] = [stringOf(\"s0\"), stringOf(\"s1\")];\n\
+                 let grid: String[2][2] = [[stringOf(\"g0\"), stringOf(\"g1\")], [stringOf(\"g2\"), stringOf(\"g3\")]];\n\
+                 let rows: Rows[2] = [Rows {{ ps: [p(3), p(4)] }}, Rows {{ ps: [p(5), p(6)] }}];\n\
+                 let k: i32 = 1; let hits: i32 = 0;\n\
+                 if ({condition}) {{ hits++; }} k = 1;\n\
+                 for (let i: i32 = 0; i < 2 && ({condition}); i++) {{ hits++; k = 1; }} k = 1;\n\
+                 let b: bool = {condition}; if (b) {{ hits++; }}\n\
+                 if (r{read}x{look}(xs, ss, grid, rows)) {{ hits++; }}\n\
+                 return stringOf($\"{{hits}} {{show(xs, ss, grid, rows)}}\"); }}"
+            );
+            let _ = writeln!(calls, "    println($\"{read} {look} {{l{read}x{look}()}}\");");
+            if prints_it && look != 6 {
+                expected.push_str(&"eat s1\n".repeat(5));
+            }
+            let _ = writeln!(expected, "{read} {look} 5 p11 p22 s0 s1 g2 g3 p66");
+        }
+    }
+    let output = run(&format!("{functions}func main(): i32 {{\n{calls}    return 0;\n}}\n"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wrong: Vec<_> = stdout.lines().filter(|line| !expected.lines().any(|wanted| wanted == *line)).collect();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(wrong.is_empty(), "{} lines are wrong:\n{}\n{stderr}", wrong.len(), wrong.join("\n"));
+    assert_eq!(stdout, expected, "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+}
+
+/// A read through an index in a skipped position reads the element the index
+/// names, of an array of the caller and of one a call returned, and leaves the
+/// array as it was.
+#[test]
+fn should_read_the_element_the_index_names() {
+    let reads = [
+        ("i32(len(names[i]))", 3),
+        ("i32(len(ps[i].s))", 4),
+        ("ps[i].n", 7),
+        ("i32(len(h.a[i]))", 2),
+        ("i32(len(mk()[i]))", 5),
+        ("i32(len(mkH().a[i]))", 2),
+        ("mkP2()[i].n", 7),
+        ("i32(len(mkP2()[i].s))", 4),
+        ("i32(len(i > 0 ? names[i] : names[0]))", 3),
+        ("i32(len(i > 0 ? mk()[i] : mk()[0]))", 5),
+        ("i32(len(i > 0 ? mk()[i] : names[i]))", 5),
+        ("i32(len(names[id(i)]))", 3),
+        ("i32(len(mk()[id(i)]))", 5),
+    ];
+    let bodies = [
+        "return i < 0 ? 0 : E;",
+        "return !(i < 0) ? E : 0;",
+        "let v: i32 = i < 0 ? 0 : E; return v;",
+        "return (i < 0 ? 0 : E) + (i > 5 ? E : 0);",
+        "if (i > 0 && E == V) { return V; } return 0;",
+        "let b: bool = i < 0 || E != V; return b ? 0 : V;",
+        "return id(i < 0 ? 0 : E);",
+        "let k: i32 = 0; while (k < 2 && E == V) { k++; } return k == 2 ? V : 0;",
+        "for (let k: i32 = 0; k < 2 && E == V; k++) { if (k == 1) { return V; } } return 0;",
+        "switch (i < 0 ? 0 : E) { case 0: return 0; default: break; } return i < 0 ? 0 : E;",
+    ];
+    let mut functions = String::from(
+        "struct Held { a: String[2]; n: i32; }\n\
+         func id(i: i32): i32 { return i; }\n\
+         func mk(): String[2] { return [stringOf(\"m\"), stringOf(\"m1234\")]; }\n\
+         func mkH(): Held { return Held { a: [stringOf(\"\"), stringOf(\"h1\")], n: 1 }; }\n\
+         func mkP2(): P[2] { return [P { s: stringOf(\"p\"), n: 6 }, P { s: stringOf(\"p123\"), n: 7 }]; }\n",
+    );
+    let (mut calls, mut expected) = (String::new(), String::new());
+    for (read, (expression, value)) in reads.iter().enumerate() {
+        for (body, text) in bodies.iter().enumerate() {
+            let text = text.replace('E', expression).replace('V', &value.to_string());
+            let _ = writeln!(functions, "func f{read}x{body}(names: String[2], ps: P[2], h: Held, i: i32): i32 {{ {text} }}");
+            let _ = writeln!(
+                calls,
+                "    println($\"{read} {body} {{f{read}x{body}(names, ps, h, 1)}} {{names[0]}} {{names[1]}} {{ps[0].s}} {{ps[1].s}}{{ps[1].n}} {{h.a[0]}} {{h.a[1]}}\");"
+            );
+            let _ = writeln!(expected, "{read} {body} {value} n0 n12 q0 q1237 h0 h1");
+        }
+    }
+    let program = format!(
+        "{functions}func main(): i32 {{\n    let names: String[2] = [stringOf(\"n0\"), stringOf(\"n12\")];\n\
+         let ps: P[2] = [P {{ s: stringOf(\"q0\"), n: 6 }}, P {{ s: stringOf(\"q123\"), n: 7 }}];\n\
+         let h: Held = Held {{ a: [stringOf(\"h0\"), stringOf(\"h1\")], n: 1 }};\n{calls}    return 0;\n}}\n"
+    );
+    let output = run(&program);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let wrong: Vec<_> = stdout.lines().filter(|line| !expected.lines().any(|wanted| wanted == *line)).collect();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(wrong.is_empty(), "{} lines are wrong:\n{}\n{stderr}", wrong.len(), wrong.join("\n"));
+    assert_eq!(stdout, expected, "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
 }

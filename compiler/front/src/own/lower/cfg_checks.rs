@@ -260,7 +260,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.materialize_check_result(operation)
             }
             ValueKind::Index { base, index } => {
-                let base = self.settle_check_operand(*base);
+                let base = if self.reads_owner_in_place(&base) {
+                    self.settle_call_operand(*base)
+                } else {
+                    self.settle_check_operand(*base)
+                };
                 let index = self.settle_check_operand(*index);
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::Bounds,
@@ -342,7 +346,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::Member { base, name } => {
-                let base = self.settle_operand_effect(*base);
+                let base = self.settle_read_source(*base);
                 Value::new(
                     ty,
                     ValueKind::Member {
@@ -457,7 +461,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ValueKind::Len { value: inner, form } => {
                 let inner = match form {
-                    ir::LenForm::Unresolved | ir::LenForm::Extent(_) => {
+                    ir::LenForm::Extent(_) => Box::new(self.run_len_operand(*inner)),
+                    ir::LenForm::Unresolved => {
                         if Self::len_operand_has_effect(form, &inner) {
                             Box::new(self.settle_operand_effect(*inner))
                         } else {
@@ -465,7 +470,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                     }
                     ir::LenForm::Zero => inner,
-                    _ => Box::new(self.settle_operand_effect(*inner)),
+                    _ => Box::new(self.settle_read_source(*inner)),
                 };
                 Value::new(
                     ty,
@@ -901,6 +906,69 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && !matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
     }
 
+    /// Settles the value a field or a length is read from.
+    ///
+    /// Reading a part lends the whole. A value that owns something and is an
+    /// element or a field of something else stays in its place: a copy in a
+    /// temporary would move it there, and the statement would release it.
+    fn settle_read_source(&mut self, value: Value) -> Value {
+        if self.reads_owner_in_place(&value) {
+            self.settle_call_operand(value)
+        } else {
+            self.settle_operand_effect(value)
+        }
+    }
+
+    /// Copies a value that its place keeps owning into a temporary that nothing
+    /// releases.
+    pub(in crate::own) fn materialize_lent_read(&mut self, value: Value) -> Value {
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        self.mark_lent_snapshot_temp(temp);
+        let target = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit_value_into_target(target, value, true);
+        Value::new(ty, ValueKind::Temp(temp))
+    }
+
+    /// True for a conditional whose arms all name storage that keeps its
+    /// value: such a place, a variable, or a temporary the statement releases.
+    pub(super) fn selects_owner_in_place(&self, value: &Value) -> bool {
+        let ValueKind::Conditional { then_value, else_value, .. } = &value.kind else {
+            return false;
+        };
+        let owned = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
+        owned
+            && pending_marker_id(value).is_none()
+            && [then_value, else_value].into_iter().all(|arm| {
+                self.reads_owner_in_place(arm)
+                    || self.selects_owner_in_place(arm)
+                    || match &arm.kind {
+                        ValueKind::Place(place) => !matches!(place.base, ir::PlaceBase::Temp(_)),
+                        ValueKind::Temp(temp) => {
+                            pending_marker_id(arm).is_none() && self.has_pending_release(*temp, &arm.ty)
+                        }
+                        _ => false,
+                    }
+            })
+    }
+
+    /// True for an element, a field or a pointee that owns something, whose
+    /// parts are read where it is.
+    fn reads_owner_in_place(&self, value: &Value) -> bool {
+        pending_marker_id(value).is_none()
+            && matches!(
+                &value.kind,
+                ValueKind::Index { .. }
+                    | ValueKind::Member { .. }
+                    | ValueKind::Unary { op: UnaryOp::Deref, .. }
+            )
+            && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+    }
+
     /// Settles an operand position of an effectful expression and ensures the
     /// result is a pure value: an effect left at the top level becomes a
     /// temporary assignment at its source position.
@@ -1038,7 +1106,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// Stores one check result in a statement temporary and returns it.
+    ///
+    /// The temporary owns a new value. A value that is read from storage of
+    /// its own (an element, a field, a choice between such places) stays with
+    /// its owner: the temporary is a snapshot nothing releases, and the place
+    /// keeps what it holds.
     pub(in crate::own) fn materialize_check_result(&mut self, value: Value) -> Value {
+        if self.reads_owner_in_place(&value) || self.selects_owner_in_place(&value) {
+            return self.materialize_lent_read(value);
+        }
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
         self.note_carried_owners(temp, &value, &ty);

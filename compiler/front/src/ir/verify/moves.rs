@@ -387,6 +387,13 @@ pub(super) fn check_body(
                     roots.insert(site.clone());
                 }
             }
+            // The C of a place has no spelling for an element nobody named; it
+            // would move element zero.
+            if let Statement::Move { source: place, .. } | Statement::MoveOut { place } = &instr.statement {
+                if place.projections.iter().any(|step| matches!(step, crate::ir::Projection::Element(None))) {
+                    return Err(violation(function, &site));
+                }
+            }
             if let Statement::Discard { value } = &instr.statement {
                 let Some(form) = plan.discard_form(&site) else {
                     return Err(violation(function, &site));

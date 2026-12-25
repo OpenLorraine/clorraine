@@ -116,6 +116,7 @@ impl<'a> Emitter<'a> {
         self.active_defers.clear();
         self.label_copy = 0;
         self.copy_region = None;
+        self.copy_exit = None;
         self.used_rung_labels.clear();
         self.deferred_result_store = false;
         self.emit_regions(function, has_cleanup);
@@ -172,6 +173,11 @@ impl<'a> Emitter<'a> {
     /// runs with a copy-local printed-block set (so an earlier activation's
     /// set cannot suppress it) and the activation's label namespace (so copies
     /// do not collide on function-scoped C labels).
+    ///
+    /// A body with a branch that has no structured form prints as several
+    /// labelled pieces, and its last block need not be the last one printed:
+    /// there the end of the body jumps past the pieces that follow it, to a
+    /// label after the copy.
     pub(super) fn emit_closure(
         &mut self,
         function: &'a graph::Function,
@@ -186,14 +192,23 @@ impl<'a> Emitter<'a> {
         let saved_emitted = std::mem::take(&mut self.emitted);
         let saved_label_copy = self.label_copy;
         let saved_region = self.copy_region;
+        let saved_exit = self.copy_exit.take();
         self.label_copy = activation;
         self.copy_region = Some((root, end));
+        let in_pieces = closure
+            .iter()
+            .any(|id| matches!(function.blocks[*id].terminator, Terminator::Branch { shape: BranchShape::Plain, .. }));
+        self.copy_exit = in_pieces.then(|| (CIdent::deferred_end(root, activation), false));
         let empty = BTreeSet::new();
         self.emit_flow(function, root, &empty, ctx);
         for id in 0..function.blocks.len() {
             if closure.contains(&id) && !self.emitted.contains(&id) {
                 self.emit_flow(function, id, &empty, ctx);
             }
+        }
+        if let Some((exit, true)) = std::mem::replace(&mut self.copy_exit, saved_exit) {
+            self.statement(CStmt::label(exit));
+            self.statement(CStmt::block(4, Vec::new()));
         }
         self.copy_region = saved_region;
         self.label_copy = saved_label_copy;
@@ -295,7 +310,16 @@ impl<'a> Emitter<'a> {
                     self.return_site = outer;
                     return;
                 }
-                Terminator::Unreachable => return,
+                Terminator::Unreachable => {
+                    // Only a block that another piece follows has to jump.
+                    let last = self.reachable.is_subset(&self.emitted);
+                    if let Some((exit, named)) = self.copy_exit.as_mut().filter(|_| !last) {
+                        *named = true;
+                        let jump = CStmt::goto(4, exit.clone());
+                        self.statement(jump);
+                    }
+                    return;
+                }
             }
         }
     }

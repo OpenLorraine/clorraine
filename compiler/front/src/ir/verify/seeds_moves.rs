@@ -93,6 +93,37 @@ fn a_missing_move_fact_is_reported() {
 }
 
 #[test]
+fn a_move_out_of_an_element_nobody_named_is_reported() {
+    const ELEMENT: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct Held { a: String[2]; }
+func main(): i32 {
+    let h: Held = Held { a: [stringOf("a"), stringOf("b")] };
+    let g: Held = h;
+    return i32(len(g.a[0]));
+}
+"#;
+    let edited = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let seen = std::sync::Arc::clone(&edited);
+    let result = seeded(
+        ELEMENT,
+        move |ownership| {
+            let (_, function) = ownership.functions.iter_mut().map(|function| ((), function)).last().expect("main");
+            for instr in function.blocks.iter_mut().flat_map(|block| block.statements.iter_mut()) {
+                if let Statement::Move { source, .. } = &mut instr.statement {
+                    source.projections.push(crate::ir::Projection::Field("a".to_owned()));
+                    source.projections.push(crate::ir::Projection::Element(None));
+                    seen.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        },
+        |_, _| {},
+    );
+    assert!(edited.load(std::sync::atomic::Ordering::Relaxed), "the program moves a value");
+    expect_invalid(result, "t::main", "block ");
+}
+
+#[test]
 fn a_corrupted_move_source_is_reported() {
     let result = seeded(MOVE, |_| {}, move |fixture, plan| {
         let index = fixture.index("t::main");

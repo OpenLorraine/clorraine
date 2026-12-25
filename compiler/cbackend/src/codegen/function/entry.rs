@@ -152,6 +152,7 @@ impl<'a> Emitter<'a> {
         self.cleanup_frames.clear();
         self.label_copy = 0;
         self.copy_region = None;
+        self.copy_exit = None;
         self.loop_entry.clear();
         self.function = Some(function);
         self.sites = concrete::SiteIndex::of(function);
