@@ -17,3 +17,109 @@ Run on `8c242ae0` before `model.py`, `values.py` and `packs.py` existed: `Module
 - The model has a production that changes `x` inside an expression (`++x`, `x++`) and one that changes `p` (`upP(borrow p)`), so reads beside a change are generated too.
 - Views that a variable keeps are generated in the five forms the language accepts. A view of an existing string names `t`, which nothing stores to, because of #124.
 - ST-02 was run on Python 3.14.4 and 3.11.2: the same digest over 400 functions.
+
+### What 8,000 functions find (task 1.2.4)
+
+Seeds 0 to 7,999 of the family `values`, 200 packs of 40, AddressSanitizer, UndefinedBehaviorSanitizer and leaks. ST-01 to ST-04 are green; 58 tests of the fuzzer pass.
+
+| Compiler | Sanitizer | Wrong output | C does not build | Total | Time |
+|---|---|---|---|---|---|
+| v1.5.0 | 234 | 60 | 25 | 319 | 16 min |
+| `develop` at `8c242ae0` | 1,013 | 71 | 0 | 1,084 | 37 min |
+| Combined prototypes | 81 | 1 | 0 | 82 | 6 min; 8 of the packs also on m68k, with no other result |
+| Combined prototypes, debug build | 81 | 1 | 0 | 82 | 11 min; 114 functions not judged because of `nested effect` (T-15.3) |
+
+- The shortest failures of `develop` are all views of an element of a fixed array (#372), then the order in literals (#420).
+- The 81 of the prototypes are ST-29, the use after free their order rule adds. The 1 is ST-18, a new shape of #421.
+- The first run also rejected 3 functions because the generator named a variable `u8`. The generator is corrected, and the 3 are not in the table.
+- A run reports how many functions it did not judge because of an allowed stop (`not-judged`).
+
+### Compile time before the first fix (task 1.3.3)
+
+`make bench-compile` on `ea41a0a8`, whose compiler is that of `8c242ae0`; release `clc`, median of 5 runs in ms and the largest memory in MB.
+
+| Workload | Time | Memory |
+|---|---|---|
+| `benchmark/calibration` | 5.9 | 17 |
+| `benchmark/container` | 13.0 | 17 |
+| `benchmark/local-table` | 8.6 | 17 |
+| `benchmark/lookup` | 67.7 | 17 |
+| `benchmark/matrix` | 8.6 | 17 |
+| `benchmark/moves` | 9.1 | 17 |
+| `benchmark/sieve` | 13.9 | 17 |
+| `benchmark/strings` | 9.0 | 17 |
+| `benchmark/text-scan` | 10.1 | 17 |
+| `corpus` | 553.6 | 17 |
+| `generated/calls-4000` | 357.0 | 81 |
+| `generated/deep-chain-5000` | 290.3 | 38 |
+| `generated/deep-chain-reversed-5000` | 282.4 | 38 |
+| `generated/deep-diamond-20` | 9.3 | 18 |
+| `generated/deep-ring-5000` | 406.0 | 59 |
+| `generated/deep-tree-2` | 5.0 | 18 |
+| `generated/deep-wrapped-64` | 573.6 | 23 |
+| `generated/functions-1000` | 98.8 | 34 |
+| `generated/functions-2000` | 188.0 | 60 |
+| `generated/functions-4000` | 380.2 | 110 |
+| `generated/functions-8000` | 763.3 | 212 |
+| `generated/locals-4000` | 519.1 | 69 |
+| `generated/mixed-4000` | 1147.4 | 184 |
+| `generated/statements-4000` | 149.3 | 47 |
+| `real/boing` | 38.6 | 17 |
+| `real/exec-demo` | 45.4 | 17 |
+| `real/gui` | 41.6 | 17 |
+| `real/imageviewer` | 92.7 | 21 |
+| `real/services` | 15.0 | 17 |
+| `real/workbench` | 38.4 | 17 |
+
+### Benchmarks before the first fix (task 1.3.3)
+
+`make bench` on the same commit: instructions under `vamos` without the start of the program, code size in bytes with GCC and vbcc.
+
+| Program | Instructions | GCC text | vbcc text |
+|---|---|---|---|
+| `container` | 64,825 | 7,188 | 85,240 |
+| `local-table` | 2,828 | 7,700 | 85,756 |
+| `lookup` | 8,684 | 23,016 | 100,024 |
+| `matrix` | 9,278 | 6,724 | 88,056 |
+| `moves` | 44,543 | 6,812 | 84,240 |
+| `sieve` | 1,040,000 | 6,944 | 92,088 |
+| `strings` | 995,912 | 7,104 | 84,124 |
+| `text-scan` | 375,212 | 7,260 | 84,876 |
+
+### Review of the generator's tooling (task 1.3.4)
+
+Correctness review: no critical finding, 3 major, 6 minor. All nine are fixed.
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| RV-001 | major | A failure that only the whole pack shows was dropped, and the run ended with 0 | Reported as a finding of the pack |
+| RV-002 | major | A program that prints bytes that are no text ended the run without a report | Such bytes are shown escaped and compared; an error of the tool is a finding of its pack |
+| RV-003 | major | Most of the judging had no test | A fake compiler plants one defect at a time: 12 cases on the host, 2 on the target; 16 mutations of the tool are all noticed |
+| RV-004 | minor | The probe of `asan-defaults.sh` did not go through the wrapper | It is built with the finished wrapper |
+| RV-005 | minor | A run that judges nothing ended with 0 | It fails; counts must be at least 1 |
+| RV-006 | minor | Reports did not name the leg; `vamos` leak lines were ignored | Both fixed; the summary counts the m68k packs |
+| RV-007 | minor | Text outside the known sections was ignored | The whole output is compared too |
+| RV-008 | minor | `FUZZ_MODEL_ARGS` replaced the defaults | It is added to them |
+| RV-009 | minor | `drop-helpers` under `verify` had no test | Test added |
+
+RV-005 changed the input of ST-04: its fake compiler now stops on one of two functions, because a run in which every function stops is a failure. What ST-04 expects is the same.
+
+### Review of the model (task 1.3.4)
+
+Semantics review, against chapters 3 to 6, 8 and 16: no production predicts a wrong value. Every production of the first version was generated and run.
+
+| # | Severity | Finding | Result |
+|---|---|---|---|
+| M1 | major | Views kept past their statement contradict "temporaries drop at the statement end" | No change: an earlier ruling says that a value captured by a local or literal belongs to a generated owner with the scope of that local. The comment in `values.py` now says so |
+| M2 | major | The same as RV-001 | Fixed there |
+| M3 | major | `continue` and exits from inner blocks were hardly tested | `break`, `continue` and `return` stand in any block of a loop or `switch`, also below `defer` |
+| M4 | major | Order of fields, of placeholders and of an index before the stored value could not be seen | Fields in either order, two placeholders, an index that prints |
+| M5 | major | Ten broken rules passed the tests | Hand-computed tests; 19 mutations of the rules are all noticed |
+| m1 | minor | Python integers do not wrap | A value past 32 bits is an error of the model |
+| m2 | minor | No moves of named variables; only `x +=` | Moves on one path or on all with a store after them; `p.n +=`, `z[i] +=`. A writable lend of a copied value comes with the family `arrays`, traps with ST-17 and `division` |
+
+The numbers of task 1.2.4 are those of the first version: the same seed now names another function.
+
+### What the check for returned stack frames found (task 1.3.2)
+
+`make asan` with the new option fails one specification test, `should_keep_a_view_array_element_alias_memory_clean`. The leak is real, also in v1.5.0; the stack held a stale pointer that hid it. Filed as #424; AR-34 asks the owner what the program should do.

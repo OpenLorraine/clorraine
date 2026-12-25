@@ -48,7 +48,10 @@ class Values:
         self.choices = 0
         self.names = 0
         self.in_template = False
+        # What `break` and `continue` may leave here: how many loops and how
+        # many loops or switches enclose the statement being chosen.
         self.loops = 0
+        self.leavable = 0
 
     # -- choices -----------------------------------------------------------
 
@@ -161,9 +164,9 @@ class Values:
     def a_template(self, depth: int) -> Node:
         """A template; the language has none inside another's placeholder."""
         self.in_template = True
-        node = model.template(self.integer(depth))
+        nodes = [self.integer(depth) for _ in range(1 + self.below(2))]
         self.in_template = False
-        return node
+        return model.template(*nodes)
 
     def a_view(self, depth: int) -> Node:
         strings, arrays = model.STRINGS, model.ARRAYS
@@ -185,6 +188,7 @@ class Values:
             [
                 new,
                 lambda: model.p_literal(self.string(sub), self.integer(sub)),
+                lambda: model.p_literal(self.string(sub), self.integer(sub), n_first=True),
                 lambda: self.choice(self.struct, depth),
                 lambda: model.part_p(model.make_q(self.name())),
                 lambda: model.RENEW_P,
@@ -210,8 +214,19 @@ class Values:
     def store(self, target: str, value: Node, put: Callable[[State, Any], None]) -> Node:
         return Node(f"{target} = {value.text};", lambda state: put(state, value.run(state)))
 
+    def an_index(self) -> Node:
+        """An index of an array of two, sometimes one that prints."""
+        return self.pick(
+            [
+                lambda: model.constant(0),
+                lambda: model.constant(1),
+                lambda: model.X_BIT,
+                lambda: model.make_int(self.name(), self.below(2)),
+            ]
+        )
+
     def store_element(self, depth: int) -> Node:
-        index, value = self.one_of([model.constant(0), model.constant(1), model.X_BIT]), self.string(depth)
+        index, value = self.an_index(), self.string(depth)
 
         def run(state: State) -> None:
             position = index.run(state)
@@ -219,14 +234,49 @@ class Values:
 
         return Node(f"a[{index.text}] = {value.text};", run)
 
-    def add_to_x(self, depth: int) -> Node:
+    def add_to(self, depth: int) -> Node:
+        """A compound assignment: the index runs, then the read, then the value."""
+        target = self.one_of(["x", "p.n", "z"])
+        index = self.an_index() if target == "z" else model.constant(0)
         value = self.integer(depth)
 
         def run(state: State) -> None:
-            old = state.x
-            state.x = old + value.run(state)
+            position = index.run(state)
+            if target == "x":
+                old = state.x
+                state.x = model.i32(old + value.run(state))
+            elif target == "p.n":
+                old = state.p.n
+                state.p.n = model.i32(old + value.run(state))
+            else:
+                old = state.z[position]
+                state.z[position] = model.i32(old + value.run(state))
 
-        return Node(f"x += {value.text};", run)
+        place = f"z[{index.text}]" if target == "z" else target
+        return Node(f"{place} += {value.text};", run)
+
+    def moved(self) -> Node:
+        """A move out of a variable, on one path or on all, and a store after it."""
+        one = self.name()
+        name, callee, new, put = self.one_of(
+            [
+                ("s", model.eat, model.make_string, lambda e, v: setattr(e, "s", v)),
+                ("p.s", model.eat, model.make_string, lambda e, v: setattr(e.p, "s", v)),
+                ("p", model.eat_p, model.make_p, lambda e, v: setattr(e, "p", v)),
+                ("a", model.eat_a, model.make_a, lambda e, v: setattr(e, "a", v)),
+            ]
+        )
+        source = {**model.STRINGS, **model.STRUCTS, **model.ARRAYS}[name]
+        call = callee(Node(f"take {name}", source.run))
+        if self.below(2) == 0:
+            call = model.conditional(self.boolean(1), call, model.make_int(self.name(), self.below(6)))
+        value = new(one)
+
+        def run(state: State) -> None:
+            state.x = call.run(state)
+            put(state, value.run(state))
+
+        return Node(f"x = {call.text}; {name} = {value.text};", run)
 
     def discard(self, text: str, value: Node) -> Node:
         def run(state: State) -> None:
@@ -248,16 +298,18 @@ class Values:
             state.x = u.n + 6 + len(w[0])
 
         text = (
-            f"{{ let u{k}: P = {one.text}; let w{k}: String[2] = {two.text}; "
-            f"x = lendP(u{k}) + lendA(w{k}) + see(first(w{k})) + lendA(w{k}); }}"
+            f"{{ let one{k}: P = {one.text}; let two{k}: String[2] = {two.text}; "
+            f"x = lendP(one{k}) + lendA(two{k}) + see(first(two{k})) + lendA(two{k}); }}"
         )
         return Node(text, run)
 
     def kept_view(self) -> Node:
         """A view of a new string that a variable or an array keeps.
 
-        The language refuses most of these; the forms here are those it takes,
-        so what the view points into has to live as long as the variable. A view
+        A value that a local or a literal captures through a view belongs to a
+        generated owner, which lives as long as the variable. In a loop that
+        writes the elements of an array there is one owner for all rounds, and
+        most such programs are refused; the forms here are accepted. A view
         of an existing string names `t`, which nothing stores to: a loop that
         stores to what a view of an earlier round names is refused.
         """
@@ -304,13 +356,18 @@ class Values:
     def switch(self, depth: int) -> Node:
         """Three labels; a body without `break` falls into the next one."""
         value = self.integer(1)
+        self.leavable += 1
         bodies = [self.statement(depth - 1) for _ in range(3)]
+        self.leavable -= 1
         falls = [self.below(3) == 0, self.below(3) == 0, False]
 
         def run(state: State) -> None:
             label = value.run(state) % 3
             while True:
-                bodies[label].run(state)
+                try:
+                    bodies[label].run(state)
+                except Break:
+                    return
                 if not falls[label]:
                     return
                 label += 1
@@ -335,7 +392,8 @@ class Values:
     def leave(self) -> Node:
         """`break`, `continue` or `return` behind a condition."""
         condition = self.boolean(1)
-        kind = self.one_of(["break", "continue", "return"])
+        kinds = ["return"] + ["break"] * (self.leavable > 0) * 2 + ["continue"] * (self.loops > 0) * 2
+        kind = self.one_of(kinds)
         value = self.integer(1) if kind == "return" else None
 
         def run(state: State) -> None:
@@ -349,16 +407,12 @@ class Values:
         return Node(f"if ({condition.text}) {{ {words}; }}", run)
 
     def loop_body(self, depth: int) -> Node:
-        body = self.sequence(depth - 1, 1 + self.below(2))
-        if self.below(3) != 0:
-            return body
-        leave = self.leave()
-
-        def run(state: State) -> None:
-            body.run(state)
-            leave.run(state)
-
-        return Node(f"{body.text} {leave.text}", run)
+        self.loops += 1
+        self.leavable += 1
+        body = self.sequence(depth - 1, 1 + self.below(3))
+        self.loops -= 1
+        self.leavable -= 1
+        return body
 
     def loop(self, depth: int, size: int) -> Node:
         """A loop of any form that runs at most three rounds."""
@@ -425,11 +479,15 @@ class Values:
             lambda: self.store("q.a[1]", self.string(size), lambda e, v: e.q.a.__setitem__(1, v)),
             lambda: self.store("z[0]", self.integer(size), lambda e, v: e.z.__setitem__(0, v)),
             lambda: self.store_element(size),
-            lambda: self.add_to_x(size),
+            lambda: self.add_to(size),
+            lambda: self.moved(),
+            lambda: self.leave(),
             lambda: self.call_statement(size),
             lambda: self.locals(size),
             lambda: self.kept_view(),
         ]
+        if self.loops > 0:
+            options += [lambda: self.leave()] * 3
         if depth > 0:
             options += [
                 lambda: self.branch(depth, size),

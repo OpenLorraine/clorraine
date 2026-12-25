@@ -48,7 +48,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | ST-26 | `slice(mkS().a, lo(), hi())` with a fixed array `a` | `mkS`, `lo`, `hi` | R3; #341 |
 | ST-27 | `func first(a: String[2]): str { return a[0]; }`, also `a[i]`, `a[1][0]`, a conditional, a loop, `borrow a` | the caller's element is unchanged; no leak | R4; #372 |
 | ST-28 | `c ? P { s: own(), n: 3 }.n : re(borrow p).n`; `i32(len((f \|\| g) ? same(ns(1)) : same(ns(2))))` | 3 each, no leak | R5; #422, #423 |
-| ST-29 | `for (borrow row in outer) { row = [mk().v]; }` with `outer: str[1][1]` read after the loop | `aa`; no use after free | R5; spec 03 |
+| ST-29 | `for (borrow row in outer) { row = [mk().v]; }` with `outer: str[1][1]` read after the loop | waits for AR-34: `E10030`, or `aa` without a use after free | R5; #424; spec 03 |
 
 ### Stores and captures
 

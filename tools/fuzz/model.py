@@ -19,6 +19,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+
+def i32(value: int) -> int:
+    """`value`, which must fit: the language wraps, and this model does not."""
+    if not -(2**31) <= value < 2**31:
+        raise OverflowError(f"{value} is no i32")
+    return value
+
+
 PRELUDE = """module g;
 import { println } from std.io;
 import { String, stringOf } from std.text;
@@ -241,7 +249,7 @@ def length(node: Node) -> Node:
 def pair(left: Node, right: Node) -> Node:
     def run(state: State) -> int:
         a = left.run(state)
-        return a * 3 + right.run(state)
+        return i32(a * 3 + right.run(state))
 
     return Node(f"pair({left.text}, {right.text})", run)
 
@@ -299,7 +307,7 @@ def step_x(prefix: bool) -> Node:
 
     def run(state: State) -> int:
         old = state.x
-        state.x = old + 1
+        state.x = i32(old + 1)
         return state.x if prefix else old
 
     return Node("(++x)" if prefix else "(x++)", run)
@@ -368,17 +376,23 @@ def compare(left: Node, operator: str, right: Node) -> Node:
 def add(left: Node, right: Node) -> Node:
     def run(state: State) -> int:
         a = left.run(state)
-        return a + right.run(state)
+        return i32(a + right.run(state))
 
     return Node(f"({left.text} + {right.text})", run)
 
 
-def p_literal(s: Node, n: Node) -> Node:
+def p_literal(s: Node, n: Node, n_first: bool = False) -> Node:
+    """A literal of `P`; the fields run in the order they are written in."""
+
     def run(state: State) -> P:
+        if n_first:
+            number = n.run(state)
+            return P(s.run(state), number)
         value = s.run(state)
         return P(value, n.run(state))
 
-    return Node(f"P {{ s: {s.text}, n: {n.text} }}", run)
+    fields = [f"s: {s.text}", f"n: {n.text}"]
+    return Node(f"P {{ {', '.join(reversed(fields) if n_first else fields)} }}", run)
 
 
 def array_literal(one: Node, two: Node) -> Node:
@@ -393,5 +407,7 @@ def element(array: Node, index: int) -> Node:
     return Node(f"{array.text}[{index}]", lambda state: array.run(state)[index])
 
 
-def template(node: Node) -> Node:
-    return Node(f'$"[{{{node.text}}}]"', lambda state: f"[{node.run(state)}]")
+def template(*nodes: Node) -> Node:
+    """A template with the nodes as its placeholders, in order."""
+    placeholders = " ".join(f"{{{node.text}}}" for node in nodes)
+    return Node(f'$"[{placeholders}]"', lambda state: f"[{' '.join(str(node.run(state)) for node in nodes)}]")

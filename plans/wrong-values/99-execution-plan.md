@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-25 09:30
-> **Progress**: 4/80 tasks (5%)
+> **Last Updated**: 2026-12-25 10:51
+> **Progress**: 8/80 tasks (10%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -50,16 +50,16 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 - [x] 1.2.1 Write the model and the `values` family — `tools/fuzz/model.py`, `tools/fuzz/values.py` ✅ (completed: 2026-12-25 09:30)
 - [x] 1.2.2 Write the packer, the comparison per function and the shortest report — `tools/fuzz/packs.py` ✅ (completed: 2026-12-25 09:30)
-- [ ] 1.2.3 Add the subcommand and `make fuzz-model`; run a few packs on m68k — `tools/fuzz/fuzz.py`, `Makefile`
-- [ ] 1.2.4 Run ST-01 to ST-04 green; record what 8,000 functions find on `develop` and on v1.5.0 — `05-findings.md`
+- [x] 1.2.3 Add the subcommand and `make fuzz-model`; run a few packs on m68k — `tools/fuzz/fuzz.py`, `Makefile` ✅ (completed: 2026-12-25 10:51)
+- [x] 1.2.4 Run ST-01 to ST-04 green; record what 8,000 functions find on `develop` and on v1.5.0 — `05-findings.md` ✅ (completed: 2026-12-25 10:51)
 
 ### Step 1.3: Hardening and baselines
 
 **Reference**: AR-25 to AR-27
 
-- [ ] 1.3.1 Unit tests of each production against hand-computed output — `tools/fuzz/tests/test_model.py`
+- [x] 1.3.1 Unit tests of each production against hand-computed output — `tools/fuzz/tests/test_model.py` ✅ (completed: 2026-12-25 10:51)
 - [ ] 1.3.2 Turn on `detect_stack_use_after_return` in the sanitizer legs, with a probe — `docker/scripts/asan-suite.sh`, `tools/fuzz/fuzz.py`
-- [ ] 1.3.3 Record compile time and benchmarks before the first fix — `05-findings.md`
+- [x] 1.3.3 Record compile time and benchmarks before the first fix — `05-findings.md` ✅ (completed: 2026-12-25 10:51)
 - [ ] 1.3.4 Phase gate and review — `05-findings.md`
 
 **Verify (gate)**: `make gate BASE=<phase start>`

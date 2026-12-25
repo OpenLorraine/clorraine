@@ -138,6 +138,7 @@ path needs a different leg.
 | `make drop-helpers` | Run `codegen_run_spec_test`, `corpus_spec_test`, `array_value_integrity_spec_test`, `deep_type_walks_spec_test`, and `run_fault_spec_test` under AddressSanitizer (a `cc` wrapper; an activation probe must fire), then `fuzz-smoke`, `corpus-amiga`, and `run-fault-amiga`, all with `CLORRAINE_FORCE_DROP_HELPERS=1` so every droppable struct and fixed array is released through a generated drop helper; part of `make verify` |
 | `make fuzz-test` | Fuzzer unit tests; part of `make check` |
 | `make fuzz-smoke` | Bounded deterministic differential fuzzer matrix (12 seeds, generated 0–15 on host, and the first seed of every generator family also under ASan/UBSan and on m68k); part of `make check` |
+| `make fuzz-model [FUZZ_MODEL_ARGS=…]` | Random functions whose output a model of the language predicts (`tools/fuzz/model.py`): 200 packs of 40 under ASan/UBSan with leak detection, four of them also on m68k; reports the shortest failing function. Finds wrong values every C compiler agrees on. `--family`, `--seed-start`, `--packs`, `--size`, `--target-packs`, and `--stops` choose the run; not yet part of `make check` |
 | `make fuzz-smoke-host` | Host-only fuzzer fallback; no m68k leg |
 | `make fuzz` | Longer local fuzzer run (generated 0–255, full host/sanitizer matrix) |
 | `make differential` | Compare host and hosted-amiga stdout for `buffer-container`, `file-copier`, and `string-parser`; `DIFF_ONLY=1` re-diffs an existing `OUTDIR` |
@@ -207,7 +208,7 @@ path needs a different leg.
 | `compiler/tests/` | Rust integration test drivers |
 | `benchmarks/` | Generated-C benchmark fixtures (not spec goldens) |
 | `tools/perf/` | Benchmark harness and its unit tests |
-| `tools/fuzz/` | Deterministic differential fuzzer, committed seeds and goldens, and its unit tests |
+| `tools/fuzz/` | Deterministic differential fuzzer, committed seeds and goldens, the generator of programs with a known output (`model.py`, `values.py`, `packs.py`), and their unit tests |
 | `tools/gate/` | `make gate` selector (changed paths → gate legs) and its unit tests |
 | `tools/emission/` | Base/head emission diff (`make emission-diff`) and its unit tests |
 | `docker/` | Pinned Amiga SDK: toolchain config, scripts, and emulator wrappers |

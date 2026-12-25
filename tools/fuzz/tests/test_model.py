@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
+import re
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -106,6 +109,10 @@ class ModelTests(unittest.TestCase):
         self.check(model.add(one, two), "(ni(1, 3) + ni(2, 4))", ["i1", "i2"], 7)
         self.check(model.pair(one, two), "pair(ni(1, 3), ni(2, 4))", ["i1", "i2"], 13)
         self.check(model.compare(one, "<", two), "ni(1, 3) < ni(2, 4)", ["i1", "i2"], True)
+        for operator, less, equal, more in ((">", 0, 0, 1), ("<", 1, 0, 0), ("==", 0, 1, 0), ("!=", 1, 0, 1)):
+            values = [model.compare(model.constant(n), operator, model.constant(3)) for n in (2, 3, 4)]
+            self.assertEqual([model.evaluate(node)[1] for node in values], [less, equal, more], operator)
+        self.assertEqual([model.evaluate(model.greater(model.constant(n), 3))[1] for n in (3, 4)], [False, True])
         self.check(model.array_literal(one, two), "[ni(1, 3), ni(2, 4)]", ["i1", "i2"], [3, 4])
 
     def test_or_and_negation(self) -> None:
@@ -126,8 +133,21 @@ class ModelTests(unittest.TestCase):
         self.assertEqual(model.UPDATE_P.run(state), 8)
         self.assertEqual(state.p, model.P("up", 8))
 
-    def test_a_template_shows_its_value(self) -> None:
+    def test_a_template_shows_its_values_in_order(self) -> None:
         self.check(model.template(model.make_int(1, 3)), '$"[{ni(1, 3)}]"', ["i1"], "[3]")
+        two = model.template(model.make_int(1, 3), model.make_int(2, 4))
+        self.check(two, '$"[{ni(1, 3)} {ni(2, 4)}]"', ["i1", "i2"], "[3 4]")
+
+    def test_fields_run_as_written_not_as_declared(self) -> None:
+        literal = model.p_literal(model.make_string(1), model.make_int(2, 5), n_first=True)
+        self.check(literal, "P { n: ni(2, 5), s: ns(1) }", ["i2", "s1"], model.P("t1", 5))
+
+    def test_a_number_past_32_bits_is_an_error_of_the_model(self) -> None:
+        large = model.constant(2**31 - 1)
+        self.assertEqual(model.evaluate(model.add(large, model.constant(0)))[1], 2**31 - 1)
+        for node in (model.add(large, model.constant(1)), model.pair(large, model.constant(0))):
+            with self.assertRaises(OverflowError):
+                model.evaluate(node)
 
 
 class Fixed(values.Values):
@@ -156,6 +176,10 @@ CONDITIONS = {
 GROW = model.Node("x += ni(5, 1);", lambda state: (state.say("i5"), setattr(state, "x", state.x + 1))[0])
 
 
+NEW_P = model.Node("one()", lambda _: model.P("n", 1))
+NEW_A = model.Node("two()", lambda _: ["n0", "n1"])
+
+
 class StatementTests(unittest.TestCase):
     """The rules of statements, with the parts chosen by hand."""
 
@@ -173,35 +197,189 @@ class StatementTests(unittest.TestCase):
 
     def test_a_loop_tests_before_each_round(self) -> None:
         chooser = fixed_statement(GROW, "always")
-        chooser.numbers = [0, 1, 0, 0]
+        chooser.numbers = [0, 0, 0]
         node = chooser.loop(1, 1)
         self.assertEqual(node.text, "for (let l1: i32 = 0; l1 < 2 && nb(1, true); l1++) { x += ni(5, 1); }")
         self.assertEqual(self.lines(node), (["b1", "i5", "b1", "i5"], 3))
 
     def test_the_call_runs_before_the_bound_when_it_stands_first(self) -> None:
         chooser = fixed_statement(GROW, "always")
-        chooser.numbers = [0, 1, 1, 2]
+        chooser.numbers = [0, 1, 2]
         node = chooser.loop(1, 1)
         self.assertEqual(node.text, "{ let l1: i32 = 0; while (nb(1, true) && l1 < 2) { l1++; x += ni(5, 1); } }")
         self.assertEqual(self.lines(node), (["b1", "i5", "b1", "i5", "b1"], 3))
 
     def test_a_do_loop_runs_before_it_tests(self) -> None:
         chooser = fixed_statement(GROW, "never")
-        chooser.numbers = [0, 1, 1, 3]
+        chooser.numbers = [0, 1, 3]
         node = chooser.loop(1, 1)
         self.assertEqual(node.text, "{ let l1: i32 = 0; do { l1++; x += ni(5, 1); } while (nb(1, false) && l1 < 2); }")
         self.assertEqual(self.lines(node), (["i5", "b1"], 2))
 
-    def test_continue_runs_the_step_and_break_does_not_run_the_condition(self) -> None:
-        for kind, expected in (("continue", ["i5", "b1", "i5", "b1"]), ("break", ["i5", "b1"])):
-            chooser = fixed_statement(GROW, "always")
-            chooser.numbers = [0, 0, ["break", "continue"].index(kind), 3, 0]
-            node = chooser.loop(1, 1)
-            self.assertEqual(
-                node.text,
-                f"for (let l1: i32 = 0; l1 < 2; l1++) {{ x += ni(5, 1); if (nb(1, true)) {{ {kind}; }} }}",
-            )
-            self.assertEqual(self.lines(node)[0], expected, kind)
+    def leaving(self, kind: str) -> tuple[values.Values, model.Node]:
+        """A chooser in a loop, and a `kind` behind a condition that holds."""
+        chooser = fixed_statement(GROW, "always")
+        chooser.loops = chooser.leavable = 1
+        chooser.integer = lambda depth: model.make_int(8, 4)  # type: ignore[method-assign]
+        chooser.one_of = lambda options: kind if "return" in options else options[0]  # type: ignore[method-assign]
+        return chooser, chooser.leave()
+
+    def loop_around(self, kind: str, form: int) -> model.Node:
+        """A loop whose body leaves with `kind` before it reaches `GROW`."""
+        _, leave = self.leaving(kind)
+        chooser = fixed_statement(GROW, "always")
+        parts = iter([values.SHOW, leave, GROW])
+        chooser.statement = lambda depth: next(parts)  # type: ignore[method-assign]
+        chooser.numbers = [2, 3, form]
+        return chooser.loop(1, 1)
+
+    def test_continue_skips_the_rest_of_the_round(self) -> None:
+        for form, text in enumerate(["for (", "for (", "while (", "do {"]):
+            node = self.loop_around("continue", form)
+            self.assertIn(text, node.text)
+            self.assertIn("if (nb(1, true)) { continue; } x += ni(5, 1); }", node.text)
+            lines, x = self.lines(node)
+            self.assertEqual(([line for line in lines if line[0] != "="], x), (["b1", "b1"], 1), text)
+
+    def test_break_ends_the_loop(self) -> None:
+        for form in range(4):
+            lines, x = self.lines(self.loop_around("break", form))
+            self.assertEqual(([line for line in lines if line[0] != "="], x), (["b1"], 1), form)
+
+    def test_return_ends_the_function(self) -> None:
+        state = model.State(True)
+        with self.assertRaises(values.Return) as caught:
+            self.loop_around("return", 0).run(state)
+        self.assertEqual(str(caught.exception), "4")
+        self.assertEqual(state.lines[1:], ["b1", "i8"])
+
+    def test_break_in_a_switch_leaves_only_the_switch(self) -> None:
+        for kind, error in (("break", None), ("continue", values.Continue), ("return", values.Return)):
+            _, leave = self.leaving(kind)
+            chooser = fixed_statement(leave, "always")
+            chooser.integer = lambda depth: model.constant(0)  # type: ignore[method-assign]
+            chooser.numbers = [0, 1]
+            node = chooser.switch(1)
+            state = model.State(True)
+            if error is None:
+                node.run(state)
+                self.assertEqual(state.lines, ["b1"], "a `break` does not fall into the next case")
+            else:
+                self.assertRaises(error, node.run, state)
+
+    def test_only_a_loop_offers_continue(self) -> None:
+        offered: list[list[str]] = []
+        chooser = fixed_statement(GROW, "always")
+        chooser.integer = lambda depth: model.constant(1)  # type: ignore[method-assign]
+        chooser.one_of = lambda options: (offered.append(sorted(set(options))), "return")[1]  # type: ignore
+        for loops, leavable in ((0, 0), (0, 1), (1, 1)):
+            chooser.loops, chooser.leavable = loops, leavable
+            chooser.leave()
+        self.assertEqual(offered, [["return"], ["break", "return"], ["break", "continue", "return"]])
+
+    def test_the_third_condition_calls_only_after_the_first_round(self) -> None:
+        chooser = fixed_statement(GROW, "always")
+        chooser.numbers = [0, 2, 0]
+        node = chooser.loop(1, 1)
+        self.assertIn("l1 < 1 || (l1 < 3 && nb(1, true))", node.text)
+        self.assertEqual(self.lines(node), (["i5", "b1", "i5", "b1", "i5"], 4))
+
+    def test_the_statements_of_a_block_run_in_order(self) -> None:
+        chooser = fixed_statement(GROW, "always")
+        parts = iter([GROW, model.Node("say();", lambda state: state.say("second"))])
+        chooser.statement = lambda depth: next(parts)  # type: ignore[method-assign]
+        self.assertEqual(self.lines(chooser.sequence(0, 2))[0], ["i5", "second"])
+
+    def test_a_compound_assignment_reads_its_target_first(self) -> None:
+        chooser = Fixed(0)
+        chooser.integer = lambda depth: model.step_x(False)  # type: ignore[method-assign]
+        node = chooser.add_to(1)
+        self.assertEqual((node.text, self.lines(node)), ("x += (x++);", ([], 2)))
+        chooser = Fixed(1)
+        chooser.integer = lambda depth: model.UPDATE_P  # type: ignore[method-assign]
+        node, state = chooser.add_to(1), model.State(True)
+        node.run(state)
+        self.assertEqual((node.text, state.p), ("p.n += upP(borrow p);", model.P("up", 15)))
+        chooser = Fixed(2, 3, 1)
+        chooser.integer = lambda depth: model.make_int(9, 3)  # type: ignore[method-assign]
+        node, state = chooser.add_to(1), model.State(True)
+        node.run(state)
+        self.assertEqual((node.text, state.lines, state.z), ("z[ni(1, 1)] += ni(9, 3);", ["i1", "i9"], [4, 8]))
+
+    def test_a_moved_variable_gets_a_new_value(self) -> None:
+        expected = {
+            "x = eat(take s); s = ns(1);": (["eat S", "s1"], "s", "t1"),
+            "x = eat(take p.s); p.s = ns(1);": (["eat ps", "s1"], "p", model.P("t1", 7)),
+            "x = eatP(take p); p = mkP(1);": (["eatP ps 7", "P1"], "p", model.P("p1", 1)),
+            "x = eatA(take a); a = mkA(1);": (["eatA a0 a1", "A1"], "a", ["a1", "c1"]),
+        }
+        for index, (text, (lines, name, value)) in enumerate(expected.items()):
+            node, state = Fixed(index, 1).moved(), model.State(True)
+            node.run(state)
+            self.assertEqual((node.text, state.lines, getattr(state, name)), (text, lines, value))
+        chooser = Fixed(0, 0)
+        chooser.boolean = lambda depth: CONDITIONS["never"]  # type: ignore[method-assign]
+        node = chooser.moved()
+        self.assertEqual(node.text, "x = (nb(1, false) ? eat(take s) : ni(2, 0)); s = ns(1);")
+        self.assertEqual(self.lines(node), (["b1", "i2", "s1"], 0))
+
+    def test_the_variables_of_a_block_are_lent_from_left_to_right(self) -> None:
+        chooser = Fixed()
+        chooser.struct = lambda depth: model.make_p(4)  # type: ignore[method-assign]
+        chooser.array = lambda depth: model.make_a(5)  # type: ignore[method-assign]
+        node = chooser.locals(1)
+        self.assertEqual(
+            node.text,
+            "{ let one1: P = mkP(4); let two1: String[2] = mkA(5); "
+            "x = lendP(one1) + lendA(two1) + see(first(two1)) + lendA(two1); }",
+        )
+        lines = ["P4", "A5", "lendP p4 4", "lendA a5 c5", "see a5", "lendA a5 c5"]
+        self.assertEqual(self.lines(node), (lines, 4 + 3 + 2 + 3))
+
+    def test_a_store_changes_its_own_place(self) -> None:
+        before = model.State(True)
+        fields = ("x", "s", "t", "p", "a", "q", "z")
+        changes = {}
+        for index in range(9):
+            chooser = Fixed(1, index)
+            chooser.integer = lambda depth: model.constant(77)  # type: ignore[method-assign]
+            chooser.string = lambda depth: model.text("new")  # type: ignore[method-assign]
+            chooser.struct = lambda depth: NEW_P  # type: ignore[method-assign]
+            chooser.array = lambda depth: NEW_A  # type: ignore[method-assign]
+            node, state = chooser.statement(0), model.State(True)
+            node.run(state)
+            changed = {name: getattr(state, name) for name in fields if getattr(state, name) != getattr(before, name)}
+            changes[node.text.split(" = ")[0]] = changed
+        new_p, q = model.P("n", 1), before.q
+        self.assertEqual(
+            changes,
+            {
+                "x": {"x": 77},
+                "s": {"s": "new"},
+                "p": {"p": new_p},
+                "p.s": {"p": model.P("new", 7)},
+                "a": {"a": ["n0", "n1"]},
+                "q.p": {"q": model.Q(new_p, q.a, 9)},
+                "q.a[1]": {"q": model.Q(q.p, ["q0", "new"], 9)},
+                "z[0]": {"z": [77, 5]},
+                "a[0]": {"a": ["new", "a1"]},
+            },
+        )
+
+    def test_a_function_shows_its_variables_unless_it_returned(self) -> None:
+        chooser = Fixed(1)
+        chooser.statement = lambda depth: GROW  # type: ignore[method-assign]
+        result, body, run = chooser.function()
+        state = model.State(True)
+        self.assertEqual((result, run(state)), ("i32", "2"))
+        self.assertTrue(body.startswith("x += ni(5, 1);\n    println(") and body.endswith("return x;"))
+        self.assertEqual(state.lines, ["i5", "= 2 S T ps 7 a0 a1 qp 8 q0 q1 9 4 5"])
+        chooser = Fixed(1)
+        _, leave = self.leaving("return")
+        chooser.statement = lambda depth: leave  # type: ignore[method-assign]
+        _, _, run = chooser.function()
+        state = model.State(True)
+        self.assertEqual((run(state), state.lines), ("4", ["b1", "i8"]))
 
     def test_a_case_without_break_falls_through(self) -> None:
         chooser = fixed_statement(GROW, "always")
@@ -220,6 +398,9 @@ class StatementTests(unittest.TestCase):
         with self.assertRaises(values.Return):
             fixed_statement(model.Node("return 4;", leave), "always").deferred(1).run(state)
         self.assertEqual(state.lines, ["body", "d1"])
+        state = model.State(True)
+        fixed_statement(GROW, "always").deferred(1).run(state)
+        self.assertEqual(state.lines, ["i5", "d1"])
 
     def test_an_index_runs_before_the_stored_value(self) -> None:
         chooser = Fixed(2)
@@ -231,59 +412,198 @@ class StatementTests(unittest.TestCase):
         self.assertEqual(state.a, ["a0", "a1"])
 
     def test_every_kept_view_reads_what_it_was_given(self) -> None:
-        for form in range(5):
-            node = Fixed(form).kept_view()
-            state = model.State(True)
+        expected = [
+            ('v1 = view(ns(3)); see(v1);', ["s3", "see t3"]),
+            ('v1 = (nb(1, true) ? view(ns(3)) : view(t)); see(v1);', ["b1", "s3", "see t3"]),
+            ("let v1: str[2] = [view(ns(3)), view(ns(4))]; see(v1[1]);", ["s3", "s4", "see t4"]),
+            ("let v1: str = mkP(2).s; see(v1);", ["P2", "see p2"]),
+            ("for (borrow r in v1) { r = [mkP(2).s]; } see(v1[0][0]);", ["P2", "see p2"]),
+        ]
+        for form, (text, lines) in enumerate(expected):
+            chooser = Fixed(form)
+            chooser.boolean = lambda depth: CONDITIONS["always"]  # type: ignore[method-assign]
+            node, state = chooser.kept_view(), model.State(True)
             node.run(state)
-            self.assertTrue(state.lines[-1].startswith("see "), node.text)
-            self.assertNotIn("see w", state.lines[-1], node.text)
+            self.assertIn(text, node.text)
+            self.assertEqual(state.lines, lines, node.text)
 
 
-def run_model(*arguments: str) -> tuple[int, str]:
-    """Runs the `model` subcommand and returns its exit status and output."""
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-        status = fuzz.main(["model", *arguments])
-    return status, output.getvalue()
+# A compiler for the tests: it returns `<profile>.c` from its own directory,
+# with a macro for each function of the program (`HAS_fn2`), and stops as `stops.txt` there says: a message for each function name, and one
+# for a program with several functions.
+FAKE_COMPILER = """#!/usr/bin/env python3
+import re, sys
+from pathlib import Path
+
+home = Path(__file__).parent
+profile, output = sys.argv[sys.argv.index("--profile") + 1], sys.argv[sys.argv.index("-o") + 1]
+names = re.findall(r"^func (fn\\d+)\\(", Path(sys.argv[-1]).read_text(), re.MULTILINE)
+for line in (home / "stops.txt").read_text().splitlines():
+    name, _, message = line.partition("=")
+    if name in names or (name == "several" and len(names) > 1):
+        print(message, file=sys.stderr)
+        sys.exit(101)
+macros = "".join(f"#define HAS_{name}\\n" for name in names)
+Path(output).write_text(macros + (home / f"{profile}.c").read_text())
+"""
+NESTED = "internal compiler error: IR verifier: nested effect in g::f at block 0 statement 2"
+MISSING = "internal compiler error: IR verifier: missing drop in g::f at block 4 statement 0"
 
 
-class ReportTests(unittest.TestCase):
-    def test_a_wrong_output_is_reported_for_its_function(self) -> None:
-        right = packs.Function("f1", "func f1(f: bool): i32 { return ni(1, 4); }", "i1\n> 4\ni1\n> 4")
-        changed = packs.Function("f2", "func f2(f: bool): i32 { return ni(2, 6); }", "i2\n> 7\ni2\n> 7")
-        with tempfile.TemporaryDirectory() as work:
-            findings = packs.check(packs.of_functions([right, changed]), packs.Tools(fuzz.DEFAULT_CLC), Path(work))
-        self.assertEqual([finding.function.name for finding in findings], ["f2"])
-        report = packs.report(findings)
-        self.assertIn("f2", report)
-        self.assertIn("return ni(2, 6);", report)
-        self.assertIn("expected: > 7", report)
-        self.assertIn("observed: > 6", report)
+def c_program(output: str, extra: str = "", status: int = 0) -> str:
+    """A C program that prints `output`, runs `extra` and returns `status`."""
+    lines, inside = "", False
+    for line in output.split("\n"):
+        if re.fullmatch(r"#fn\d+", line):
+            lines += ("#endif\n" if inside else "") + f"#ifdef HAS_{line[1:]}\n"
+            inside = True
+        lines += f"    puts({json.dumps(line)});\n"
+    lines += "#endif\n" if inside else ""
+    return (
+        "#include <stdio.h>\n#include <stdlib.h>\nvoid *volatile kept;\n"
+        "static void keep(void) { int local = 7; kept = &local; }\n"
+        f"int main(void) {{\n    (void)keep;\n{lines}    {extra}\n    return {status};\n}}\n"
+    )
 
-    def fake_compiler(self, directory: str, message: str) -> str:
-        path = Path(directory) / "clc"
-        path.write_text(f"#!/bin/sh\necho 'internal compiler error: {message}' >&2\nexit 101\n", encoding="utf-8")
+
+def predicted(pack: packs.Pack) -> str:
+    return "\n".join(f"#{f.name}\n{f.expected}" for f in pack.functions)
+
+
+class JudgeTests(unittest.TestCase):
+    """What the tool says about a compiler with one planted defect."""
+
+    def setUp(self) -> None:
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.home = Path(scratch.name)
+        self.pack = packs.pack("values", 2, 2)
+        self.script("clc", FAKE_COMPILER)
+        self.plant(c_program(predicted(self.pack)))
+        (self.home / "stops.txt").write_text("", encoding="utf-8")
+
+    def script(self, name: str, text: str) -> str:
+        path = self.home / name
+        path.write_text(text, encoding="utf-8")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
         return str(path)
 
-    def test_only_the_named_stop_is_allowed(self) -> None:
-        arguments = ("--family", "values", "--packs", "1", "--size", "2", "--stops", "nested-effect")
-        with tempfile.TemporaryDirectory() as directory:
-            known = self.fake_compiler(directory, "IR verifier: nested effect in g::f1 at block 0 statement 2")
-            status, _ = run_model(*arguments, "--clc", known)
-            self.assertEqual(status, 0)
-        with tempfile.TemporaryDirectory() as directory:
-            other = self.fake_compiler(directory, "IR verifier: missing drop in g::f1 at block 4 statement 0")
-            status, output = run_model(*arguments, "--clc", other)
-            self.assertEqual(status, 1)
-            self.assertIn("missing drop", output)
+    def plant(self, source: str, profile: str = "host") -> None:
+        (self.home / f"{profile}.c").write_text(source, encoding="utf-8")
 
-    def test_no_stop_is_allowed_without_the_option(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            known = self.fake_compiler(directory, "IR verifier: nested effect in g::f1 at block 0 statement 2")
-            status, output = run_model("--family", "values", "--packs", "1", "--size", "2", "--clc", known)
+    def stop(self, **messages: str) -> None:
+        text = "".join(f"{name}={message}\n" for name, message in messages.items())
+        (self.home / "stops.txt").write_text(text, encoding="utf-8")
+
+    def judge(self, *arguments: str) -> tuple[int, str]:
+        clc = str(self.home / "clc")
+        return run_model("--packs", "1", "--size", "2", "--seed-start", "2", "--clc", clc, *arguments)
+
+    def test_a_right_program_passes(self) -> None:
+        status, output = self.judge()
+        self.assertEqual((status, output), (0, "fuzz-model: functions=2 m68k-packs=0 findings=0 not-judged=0\n"))
+
+    def test_each_defect_of_the_program_is_reported(self) -> None:
+        output = predicted(self.pack)
+        defects = {
+            "a leak": (c_program(output, "kept = malloc(17); kept = NULL;"), "sanitizer", "17 byte"),
+            "a returned frame": (c_program(output, "keep(); if (*(int *)kept == 7) { puts(\"\"); }"), "sanitizer", "stack-use"),
+            "an overflow": (c_program(output, "volatile int n = 2147483647; n = n + 1;"), "sanitizer", "runtime error"),
+            "a status": (c_program(output, status=3), "crash", "exit 3"),
+            "C that does not build": ("int main(void) { return x; }\n", "invalid-c", "error:"),
+            "a last line": (c_program(output.rsplit("\n", 1)[0] + "\n> 987"), "wrong-output: fn3 on host", "observed: > 987"),
+            "text after a value": (c_program(output + "#more"), "wrong-output", "#more"),
+            "text before the first name": (c_program("early\n" + output), "wrong-output", "observed: early"),
+            "bytes that are no text": (c_program(output, 'putchar(0xff);'), "wrong-output", "xff"),
+            "no output": (c_program(""), "wrong-output", "observed: "),
+        }
+        for name, (source, kind, detail) in defects.items():
+            with self.subTest(name):
+                self.plant(source)
+                status, report = self.judge()
+                self.assertEqual(status, 1, report)
+                self.assertIn(kind if ":" in kind else f"{kind}: fn", report)
+                self.assertIn(detail, report)
+
+    def test_a_program_that_never_ends_is_reported(self) -> None:
+        self.plant(c_program(predicted(self.pack), "for (;;) { }"))
+        with unittest.mock.patch.object(fuzz, "SANITIZER_RUN_TIMEOUT", 1):
+            status, report = self.judge()
         self.assertEqual(status, 1)
-        self.assertIn("nested effect", output)
+        self.assertIn("hang: fn", report)
+
+    def test_a_failure_of_the_functions_together_is_reported(self) -> None:
+        for name, message in (("another stop", MISSING), ("a rejection", "error E10031: cannot modify")):
+            with self.subTest(name):
+                self.stop(several=message)
+                status, report = self.judge()
+                self.assertEqual(status, 1)
+                self.assertIn(": fn2 to fn3 on host\n2 functions in one program\n", report)
+                self.assertIn(message, report)
+                self.assertIn("findings=1", report)
+
+    def test_only_the_named_stop_is_allowed(self) -> None:
+        self.plant(c_program(predicted(packs.pack("values", 2, 1))))
+        self.stop(fn3=NESTED)
+        status, report = self.judge("--stops", "nested-effect")
+        self.assertEqual(status, 0, report)
+        self.assertIn("findings=0 not-judged=1", report)
+        self.assertEqual(self.judge()[0], 1)
+        self.stop(fn3=MISSING)
+        status, report = self.judge("--stops", "nested-effect")
+        self.assertEqual(status, 1)
+        self.assertIn("missing drop", report)
+
+    def test_a_run_that_judges_nothing_fails(self) -> None:
+        self.stop(fn2=NESTED, fn3=NESTED)
+        status, report = self.judge("--stops", "nested-effect")
+        self.assertEqual(status, 1)
+        self.assertIn("no function was judged", report)
+        for arguments in (["--packs", "0"], ["--size", "0"], ["--size", "-5"]):
+            with self.assertRaises(SystemExit):
+                self.judge(*arguments)
+
+    def test_an_error_of_the_tool_keeps_the_other_findings(self) -> None:
+        self.plant(c_program("wrong"))
+        real, calls = packs.check, []
+
+        def check(*arguments: object) -> list[packs.Finding]:
+            calls.append(arguments)
+            if len(calls) == 1:
+                raise ValueError("broken")
+            return real(*arguments)  # type: ignore[arg-type]
+
+        with unittest.mock.patch.object(packs, "check", check):
+            status, report = self.judge("--packs", "2")
+        self.assertEqual(status, 1)
+        self.assertIn("ValueError('broken')", report)
+        self.assertIn("wrong-output: fn", report)
+
+    def test_the_target_runs_too(self) -> None:
+        # The compiler for the target copies a shell script, which `vamos` runs.
+        build = self.script("target-cc", '#!/bin/sh\nwhile [ "$1" != -o ]; do shift; done\ncp "$3" "$2"\n')
+        run = self.script("target-run", '#!/bin/sh\nexec sh "$1"\n')
+        right = "".join(f"echo '{line}'\n" for line in predicted(self.pack).split("\n"))
+        orphan = "echo '12:00:00.000 mem_alloc:WARNING:  orphan: [@001000 +000010]' >&2\n"
+        with unittest.mock.patch.multiple(fuzz, AMIGA_CC=build, VAMOS=run):
+            for name, script, status, text in (
+                ("right", right, 0, "m68k-packs=1 findings=0"),
+                ("wrong", right + "echo more\n", 1, "on hosted-amiga"),
+                ("leak", right + orphan, 1, "orphan"),
+            ):
+                with self.subTest(name):
+                    self.plant(script, "hosted-amiga")
+                    observed, report = self.judge("--target-packs", "4")
+                    self.assertEqual(observed, status, report)
+                    self.assertIn(text, report)
+                    self.plant("exit 1\n", "hosted-amiga")
+                    self.assertEqual(self.judge()[0], 0)
+
+    def test_a_missing_compiler_is_an_error_of_the_run(self) -> None:
+        command = [sys.executable, fuzz.__file__, "model", "--clc", str(self.home / "none")]
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("compiler not found", result.stderr)
 
 
 if __name__ == "__main__":

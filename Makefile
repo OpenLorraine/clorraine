@@ -259,10 +259,11 @@ fuzz-smoke-host:
 	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet && python3 tools/fuzz/fuzz.py run --mode smoke-host"
 
 # Programs whose output a model of the language predicts, so a wrong value is
-# seen without a second compiler. Pass FUZZ_MODEL_ARGS for other seeds.
-FUZZ_MODEL_ARGS ?= --packs 200 --target-packs 4
+# seen without a second compiler. FUZZ_MODEL_ARGS is added to the defaults, so
+# `--seed-start 8000` runs as many functions from another seed.
+FUZZ_MODEL_ARGS ?=
 fuzz-model:
-	$(DOCKER_MAKE) exec CMD="cargo build --release -p clc --bin clc --quiet && python3 tools/fuzz/fuzz.py model --clc target/release/clc $(FUZZ_MODEL_ARGS)"
+	$(DOCKER_MAKE) exec CMD="cargo build --release -p clc --bin clc --quiet && python3 tools/fuzz/fuzz.py model --clc target/release/clc --packs 200 --target-packs 4 $(FUZZ_MODEL_ARGS)"
 
 fuzz:
 	$(DOCKER_MAKE) exec CMD="cargo build --workspace --quiet && python3 tools/fuzz/fuzz.py run --mode full"

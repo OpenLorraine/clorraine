@@ -30,13 +30,13 @@ The model follows the rules of the specification and never looks at the compiler
 - A pack holds 40 functions `f<n>(f: bool)`. Each has its own variables (a `String`, two structs, arrays), one statement or `return`, and prints every variable at the end. `main` calls each with `true` and `false`.
 - Every helper prints when it runs, so order and skipped parts are visible.
 - Choices come from the present SHA-256 function `decide(seed, index, label, modulus)` (AR-22).
-- Not generated (AR-18): a comparison of a value with itself, a template inside a template, reads of `x` beside a change of `x` in one expression until the model has a production that changes it.
+- Not generated (AR-18): a comparison of a value with itself, a template inside a template, a store to a variable that a view of an earlier loop round names (#124), and anything that ends the program.
 
 ## Families
 
 | Family | Phase | Shapes |
 |---|---|---|
-| `values` | 1 | expressions, literals, assignments, `if`, `switch` with fall-through, the three loops with `break`, `continue` and `return`, `defer`, view returns, views kept in variables and arrays over loop rounds |
+| `values` | 1 | expressions, literals with fields in any order, templates with one or two placeholders, assignments and `+=`, moves of a variable on one path or on all and a store after them, `if`, `switch` with fall-through, the three loops, `break`, `continue` and `return` in any block of them, `defer`, view returns, views kept in variables and arrays over loop rounds |
 | `pointers` | 4 | `*p = …`, `p.f = …`, `a = *p`, `return *p`, `[borrow s]` captures |
 | `arrays` | 5 | arrays of `i32` and `u8`, rows, slices of them, all modes, forwarding, function values |
 | `division` | 6 | `/` and `%` over all widths and signs, constants, traps |
@@ -44,6 +44,6 @@ The model follows the rules of the specification and never looks at the compiler
 ## Running
 
 - `fuzz.py model --family F --seed-start N --packs K --clc PATH [--stops nested-effect]`.
-- Per pack: compile, strict host build with the runner's flags, run, compare per function; then the same program with AddressSanitizer, UndefinedBehaviorSanitizer and leaks. A failing pack is run again function by function, and the report shows the shortest failing function, its seed, expected and observed lines.
+- Per pack: compile, strict host build with AddressSanitizer, UndefinedBehaviorSanitizer and leaks, run, compare per function and as a whole. A pack that fails is halved until single functions remain; a failure that only the functions together show is a finding of the pack. The report shows the shortest failing functions with their seeds, expected and observed lines, and the number of functions an allowed stop kept from being judged.
 - A few packs run on `hosted-amiga` under `vamos` when the toolchain is there.
 - `make fuzz-model` runs all families; `make check` runs a bounded number of packs from the end of phase 3 (AR-21).

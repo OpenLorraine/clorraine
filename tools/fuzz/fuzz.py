@@ -68,6 +68,8 @@ SANITIZER_FLAGS = [
     "-no-pie",
 ]
 
+ASAN_OPTIONS = "detect_leaks=1:symbolize=0:detect_stack_use_after_return=1"
+
 COMPILER_TIMEOUT = 60
 BUILD_TIMEOUT = 120
 HOST_RUN_TIMEOUT = 30
@@ -144,6 +146,14 @@ def non_negative(value: str) -> int:
     parsed = int(value)
     if parsed < 0:
         raise argparse.ArgumentTypeError("must be non-negative")
+    return parsed
+
+
+def positive(value: str) -> int:
+    """An argparse type for a count that has to select something."""
+    parsed = int(value)
+    if parsed < 1:
+        raise argparse.ArgumentTypeError("must be at least 1")
     return parsed
 
 
@@ -616,6 +626,9 @@ def run_command(
             cwd=str(cwd),
             capture_output=True,
             text=True,
+            # A program that reads memory it does not own prints bytes that
+            # are no text; that is a finding, not an error of the harness.
+            errors="backslashreplace",
             timeout=timeout,
             env=child_env,
             preexec_fn=_core_limit,
@@ -693,7 +706,7 @@ class Runner:
                 case_dir,
                 SANITIZER_RUN_TIMEOUT,
                 env={
-                    "ASAN_OPTIONS": "detect_leaks=1:symbolize=0:detect_stack_use_after_return=1",
+                    "ASAN_OPTIONS": ASAN_OPTIONS,
                     "UBSAN_OPTIONS": "print_stacktrace=0",
                 },
                 label="sanitizer-run",

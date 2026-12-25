@@ -306,6 +306,8 @@ Examples include:
   leaks the literal's other owned fields (issue #422).
 - `len` of a conditional of calls that hand an owned value on leaks it when the
   condition uses `&&` or `||`; bind the conditional to a local (issue #423).
+- A loop over the rows of an array that stores a view of a new owned value
+  through a literal (`row = [mk().v];`) leaks each value (issue #424).
 - In a generic body an argument can be evaluated although `&&` or a conditional
   skips its call (issue #391).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue

@@ -3,7 +3,8 @@
 A pack is one program with many small functions. `main` calls each of them
 with `true` and `false`, and the output of each stands under its name, so one
 build judges all of them. A pack that does not build or that a sanitizer stops
-is halved until single functions remain, and a report starts with the shortest
+is halved until single functions remain; a failure that only the functions
+together show is reported for the whole pack. A report starts with the shortest
 function that fails.
 """
 
@@ -11,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import tempfile
 from collections import Counter
@@ -29,6 +31,12 @@ FAMILIES = {"values": values.Values}
 STOPS = {"nested-effect": "internal compiler error: IR verifier: nested effect in "}
 
 WRONG_OUTPUT = "wrong-output"
+ALLOWED_STOP = "allowed-stop"
+
+# A vamos line naming memory or a library the program left behind; vamos itself
+# still exits with 0. The runtime hands its heap back when the program ends, so
+# a value nothing released shows only on the host.
+TARGET_LEAK = re.compile(r"can't expunge|mem_alloc:WARNING:\s+orphan")
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,7 @@ class Finding:
     function: Function
     kind: str
     detail: str
+    profile: str = "host"
 
 
 @dataclass(frozen=True)
@@ -97,10 +106,28 @@ def pack(family: str, start: int, size: int) -> Pack:
 # ---------------------------------------------------------------------------
 
 
-def _outputs(stdout: str) -> dict[str, str]:
-    """The output below each function's name."""
-    parts = fuzz.normalize(stdout).split("#")
-    return {name: rest.rstrip("\n") for name, _, rest in (part.partition("\n") for part in parts[1:])}
+def _predicted(functions: Sequence[Function]) -> str:
+    """The whole output of a pack."""
+    return "\n".join(f"#{f.name}\n{f.expected}" for f in functions)
+
+
+def _together(functions: Sequence[Function], expected: str = "") -> Function:
+    """What a finding names when only the functions together fail."""
+    names = f"{functions[0].name} to {functions[-1].name}"
+    return Function(names, f"{len(functions)} functions in one program", expected)
+
+
+def _compared(functions: Sequence[Function], output: str, profile: str) -> list[Finding]:
+    """The functions whose lines differ, or the pack when other text does."""
+    parts = re.split(r"^#(\w+)$\n?", output, flags=re.MULTILINE)
+    lines = {name: rest.rstrip("\n") for name, rest in zip(parts[1::2], parts[2::2])}
+    wrong = [
+        Finding(f, WRONG_OUTPUT, lines.get(f.name, ""), profile) for f in functions if lines.get(f.name) != f.expected
+    ]
+    predicted = _predicted(functions)
+    if not wrong and output != predicted:
+        return [Finding(_together(functions, predicted), WRONG_OUTPUT, output, profile)]
+    return wrong
 
 
 def _compiled(pack_: Pack, tools: Tools, work: Path, profile: str, program: Path) -> None:
@@ -127,12 +154,9 @@ def _compiled(pack_: Pack, tools: Tools, work: Path, profile: str, program: Path
         raise fuzz.CaseFailure(fuzz.INVALID_C, first)
 
 
-def _ran(command: list[str], work: Path, timeout: int) -> dict[str, str]:
-    """Runs a program under the sanitizers' settings and splits its output."""
-    env = {
-        "ASAN_OPTIONS": "detect_leaks=1:symbolize=0:detect_stack_use_after_return=1",
-        "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=0",
-    }
+def _ran(command: list[str], work: Path, timeout: int) -> str:
+    """Runs a program under the sanitizers' settings and returns its output."""
+    env = {"ASAN_OPTIONS": fuzz.ASAN_OPTIONS, "UBSAN_OPTIONS": "halt_on_error=1:print_stacktrace=0"}
     result = fuzz.run_command(command, work, timeout, env)
     if result.returncode != 0:
         lines = result.stderr.splitlines()
@@ -140,34 +164,43 @@ def _ran(command: list[str], work: Path, timeout: int) -> dict[str, str]:
         if first is not None:
             raise fuzz.CaseFailure(fuzz.SANITIZER, first)
         raise fuzz.CaseFailure(fuzz.CRASH, f"exit {result.returncode}: {result.stderr[:200]}")
-    return _outputs(result.stdout)
+    leak = next((line for line in result.stderr.splitlines() if TARGET_LEAK.search(line)), None)
+    if leak is not None:
+        raise fuzz.CaseFailure(fuzz.SANITIZER, leak)
+    return fuzz.normalize(result.stdout)
 
 
 def _search(functions: tuple[Function, ...], tools: Tools, work: Path) -> list[Finding]:
     """The findings of some functions; halves them when the whole says too little."""
+    profile = "host"
     try:
         program = of_functions(functions)
-        _compiled(program, tools, work, "host", work / "host")
-        outputs = [_ran([str(work / "host")], work, fuzz.SANITIZER_RUN_TIMEOUT)]
-        if tools.target:
-            _compiled(program, tools, work, "hosted-amiga", work / "amiga")
-            outputs.append(_ran([fuzz.VAMOS, str(work / "amiga")], work, fuzz.AMIGA_RUN_TIMEOUT))
+        _compiled(program, tools, work, profile, work / "host")
+        output = _ran([str(work / "host")], work, fuzz.SANITIZER_RUN_TIMEOUT)
+        findings = _compared(functions, output, profile)
+        if tools.target and not findings:
+            profile = "hosted-amiga"
+            _compiled(program, tools, work, profile, work / "amiga")
+            output = _ran([fuzz.VAMOS, str(work / "amiga")], work, fuzz.AMIGA_RUN_TIMEOUT)
+            findings = _compared(functions, output, profile)
+        return findings
     except fuzz.CaseFailure as failure:
-        if len(functions) > 1:
-            middle = len(functions) // 2
-            return _search(functions[:middle], tools, work) + _search(functions[middle:], tools, work)
-        if any(STOPS[stop] in failure.detail for stop in tools.stops):
-            return []
-        return [Finding(functions[0], failure.kind, failure.detail)]
-    return [
-        Finding(f, WRONG_OUTPUT, output.get(f.name, ""))
-        for f in functions
-        if (output := next((o for o in outputs if o.get(f.name) != f.expected), None)) is not None
-    ]
+        allowed = any(STOPS[stop] in failure.detail for stop in tools.stops)
+        if len(functions) == 1:
+            return [Finding(functions[0], ALLOWED_STOP if allowed else failure.kind, failure.detail, profile)]
+        middle = len(functions) // 2
+        parts = _search(functions[:middle], tools, work) + _search(functions[middle:], tools, work)
+        if not allowed and all(part.kind == ALLOWED_STOP for part in parts):
+            parts.append(Finding(_together(functions), failure.kind, failure.detail, profile))
+        return parts
 
 
 def check(pack_: Pack, tools: Tools, work: Path) -> list[Finding]:
-    """Builds and runs a pack and returns what is wrong, per function."""
+    """Builds and runs a pack and returns what is wrong, per function.
+
+    A stop the run allows comes back as `ALLOWED_STOP`, so a report can say
+    how many functions were not judged.
+    """
     return _search(pack_.functions, tools, work)
 
 
@@ -192,14 +225,15 @@ def report(findings: Sequence[Finding], limit: int = 20) -> str:
     for finding in ordered:
         f = finding.function
         text = f.text.replace(model.VARIABLES, "")
-        body = text.partition("\n")[2]
+        body = text.partition("\n")[2] or text
         if body in seen:
             continue
         if len(seen) == limit:
             break
         seen.add(body)
         wrong = finding.kind == WRONG_OUTPUT
-        parts.append(f"{finding.kind}: {f.name}\n{text}\n" + (_difference(f.expected, finding.detail) if wrong else f"  {finding.detail}"))
+        detail = _difference(f.expected, finding.detail) if wrong else f"  {finding.detail}"
+        parts.append(f"{finding.kind}: {f.name} on {finding.profile}\n{text}\n{detail}")
     kinds = Counter(finding.kind for finding in findings)
     parts.append("findings: " + ", ".join(f"{count} {kind}" for kind, count in sorted(kinds.items())))
     return "\n".join(parts)
@@ -213,8 +247,8 @@ def report(findings: Sequence[Finding], limit: int = 20) -> str:
 def add_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--family", choices=[*sorted(FAMILIES), "all"], default="all")
     parser.add_argument("--seed-start", type=fuzz.non_negative, default=0)
-    parser.add_argument("--packs", type=fuzz.non_negative, default=25)
-    parser.add_argument("--size", type=int, default=40, help="functions in a pack")
+    parser.add_argument("--packs", type=fuzz.positive, default=25)
+    parser.add_argument("--size", type=fuzz.positive, default=40, help="functions in a pack")
     parser.add_argument("--clc", default=str(fuzz.DEFAULT_CLC))
     parser.add_argument("--stops", action="append", choices=sorted(STOPS), default=[])
     parser.add_argument("--target-packs", type=fuzz.non_negative, default=0, help="packs that also run under vamos")
@@ -235,14 +269,25 @@ def run_mode(args: argparse.Namespace) -> int:
         family, index = job
         tools = Tools(clc, tuple(args.stops), index < args.target_packs)
         work = Path(tempfile.mkdtemp(prefix=f"{family}-{index}-", dir=root))
+        functions = pack(family, args.seed_start + index * args.size, args.size)
         try:
-            return check(pack(family, args.seed_start + index * args.size, args.size), tools, work)
+            return check(functions, tools, work)
+        except fuzz.HarnessError:
+            raise
+        except Exception as error:  # noqa: BLE001 - the other packs still report
+            return [Finding(_together(functions.functions), fuzz.HARNESS, repr(error))]
         finally:
             shutil.rmtree(work)
 
     with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
-        findings = [finding for result in pool.map(judge, jobs) for finding in result]
+        results = [finding for result in pool.map(judge, jobs) for finding in result]
+    findings = [finding for finding in results if finding.kind != ALLOWED_STOP]
     if findings:
         print(report(findings))
-    print(f"fuzz-model: functions={len(jobs) * args.size} findings={len(findings)}")
+    functions, stopped = len(jobs) * args.size, len(results) - len(findings)
+    target = len(families) * min(args.packs, args.target_packs)
+    print(f"fuzz-model: functions={functions} m68k-packs={target} findings={len(findings)} not-judged={stopped}")
+    if stopped == functions:
+        print("fuzz-model: no function was judged")
+        return 1
     return 1 if findings else 0
