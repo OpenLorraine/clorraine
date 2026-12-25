@@ -48,8 +48,8 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 03-01 §Rules, §Programs, §Families, §Running
 
-- [ ] 1.2.1 Write the model and the `values` family — `tools/fuzz/model.py`
-- [ ] 1.2.2 Write the packer, the comparison per function and the shortest report — `tools/fuzz/model.py`
+- [ ] 1.2.1 Write the model and the `values` family — `tools/fuzz/model.py`, `tools/fuzz/values.py`
+- [ ] 1.2.2 Write the packer, the comparison per function and the shortest report — `tools/fuzz/packs.py`
 - [ ] 1.2.3 Add the subcommand and `make fuzz-model`; run a few packs on m68k — `tools/fuzz/fuzz.py`, `Makefile`
 - [ ] 1.2.4 Run ST-01 to ST-04 green; record what 8,000 functions find on `develop` and on v1.5.0 — `05-findings.md`
 

@@ -104,7 +104,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 
 **Test slices:** N/A — the named suites per task, `make gate` per phase.
 
-## Specification tests that change (owner: AR-05, AR-07, AR-13)
+## Specification tests that change (owner: AR-05, AR-07, AR-13, AR-33)
 
 - `codegen_run_spec_test`: `element_loops_copy_and_write_through`, `element_loop_write_back_survives_break_and_continue`
 - `evaluation_order_and_temporaries_spec_test`: `should_keep_the_owner_alive_when_another_function_made_the_pointer`
@@ -112,7 +112,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 - `generated_c_optimization_spec_test`: `should_fill_an_adjusted_parameter_and_a_return_slot`
 - `constant_array_residuals_spec_test`: `should_run_an_adjusted_array_parameter_table`
 - `nested_fill_compaction_spec_test`: `should_zero_an_array_parameter`
-- `checker_conformance_spec_test`: `should_context_type_a_literal_at_a_generic_concrete_parameter` (AR-33, waits for the owner)
+- `checker_conformance_spec_test`: `should_context_type_a_literal_at_a_generic_concrete_parameter`
 - `cleanup_shapes_runtime_spec_test`: the two entries of `KNOWN_DEVIATIONS`
 - `drop_boundary_spec_test`: lines of `offered.txt` and `refused.rs`
 - `should_fail_the_c_build_when_an_enum_member_is_missing_from_the_emitted_enum` (an implementation test) and the fixture `same_named_enums`: expect `E11101`

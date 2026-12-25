@@ -5,7 +5,15 @@
 
 ## What it is
 
-`tools/fuzz/model.py` makes programs whose output it knows (R1). A production returns two things: source text, and a function that evaluates it on a model of the variables. The model follows the rules of the specification and never looks at the compiler. The scratch version that discovery used is `build/tmp/wv/gen2.py`, `gen3.py`, `run3.py`.
+Three files make programs whose output they know (R1):
+
+| File | Contents |
+|---|---|
+| `tools/fuzz/model.py` | the variables of a function and the nodes: each node is source text and a function that evaluates it on the variables |
+| `tools/fuzz/values.py` | the `values` family: which nodes a seed picks; later families get a file each |
+| `tools/fuzz/packs.py` | packs, build, run, comparison per function, report |
+
+The model follows the rules of the specification and never looks at the compiler. The scratch version that discovery used is `build/tmp/wv/gen2.py`, `gen3.py`, `run3.py`.
 
 ## Rules of the model
 
