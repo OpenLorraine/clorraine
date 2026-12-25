@@ -1,0 +1,468 @@
+"""The `values` family: expressions, stores and control flow over owned values.
+
+`Values` turns a seed into one function. Every choice is a `fuzz.decide` of
+the seed and a running index, so a seed names the same function everywhere.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import fuzz
+import model
+from model import Node, State
+
+
+class Break(Exception):
+    """A `break` of the innermost loop."""
+
+
+class Continue(Exception):
+    """A `continue` of the innermost loop."""
+
+
+class Return(Exception):
+    """A `return` inside a statement, with the value's text."""
+
+
+SHOW = Node(
+    'println($"= {x} {s} {t} {p.s} {p.n} {a[0]} {a[1]} {q.p.s} {q.p.n} {q.a[0]} {q.a[1]} {q.m} {z[0]} {z[1]}");',
+    lambda e: e.say(
+        f"= {e.x} {e.s} {e.t} {e.p.s} {e.p.n} {e.a[0]} {e.a[1]} {e.q.p.s} {e.q.p.n}"
+        f" {e.q.a[0]} {e.q.a[1]} {e.q.m} {e.z[0]} {e.z[1]}"
+    ),
+)
+
+
+def _shown(value: Any) -> str:
+    """A value as a template placeholder writes it."""
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
+class Values:
+    """Chooses the nodes of one function."""
+
+    def __init__(self, seed: int):
+        self.seed = seed
+        self.choices = 0
+        self.names = 0
+        self.in_template = False
+        self.loops = 0
+
+    # -- choices -----------------------------------------------------------
+
+    def below(self, bound: int) -> int:
+        self.choices += 1
+        return fuzz.decide(self.seed, self.choices, "values", bound)
+
+    def one_of(self, options: Sequence[Any]) -> Any:
+        return options[self.below(len(options))]
+
+    def pick(self, options: Sequence[Callable[[], Node]]) -> Node:
+        return self.one_of(options)()
+
+    def name(self) -> int:
+        self.names += 1
+        return self.names
+
+    # -- expressions -------------------------------------------------------
+
+    def choice(self, sub: Callable[[int], Node], depth: int) -> Node:
+        condition = self.boolean(depth - 1)
+        then = sub(depth - 1)
+        return model.conditional(condition, then, sub(depth - 1))
+
+    def boolean(self, depth: int) -> Node:
+        base = [
+            lambda: model.make_bool(self.name(), self.below(2) == 0),
+            lambda: model.greater(model.X, self.below(5)),
+            lambda: model.FLAG,
+        ]
+        if depth <= 0:
+            return self.pick(base)
+        sub = depth - 1
+        return self.pick(
+            [
+                base[0],
+                lambda: self.comparison(sub),
+                lambda: model.logical_and(self.boolean(sub), self.boolean(sub)),
+                lambda: model.logical_or(self.boolean(sub), self.boolean(sub)),
+                lambda: model.negation(self.boolean(sub)),
+                lambda: self.choice(self.boolean, depth),
+                lambda: model.logical_and(self.boolean(sub), model.greater(self.integer(sub), self.below(4))),
+                lambda: model.logical_or(self.boolean(sub), model.greater(self.integer(sub), self.below(4))),
+            ]
+        )
+
+    def comparison(self, depth: int) -> Node:
+        """A comparison. C compilers reject one of a value with itself."""
+        left, operator, right = self.integer(depth), self.one_of([">", "<", "==", "!="]), self.integer(depth)
+        if left.text == right.text:
+            right = model.make_int(self.name(), self.below(6))
+        return model.compare(left, operator, right)
+
+    def integer(self, depth: int) -> Node:
+        base = [
+            lambda: model.constant(self.below(10)),
+            lambda: model.X,
+            lambda: model.make_int(self.name(), self.below(6)),
+            lambda: model.P_N,
+            lambda: model.Q_M,
+            lambda: model.Z_1,
+        ]
+        if depth <= 0:
+            return self.pick(base)
+        sub = depth - 1
+        strings, arrays, structs = model.STRINGS, model.ARRAYS, model.STRUCTS
+        return self.pick(
+            base[2:]
+            + [
+                lambda: model.add(self.integer(sub), self.integer(sub)),
+                lambda: self.choice(self.integer, depth),
+                lambda: model.eat(self.string(sub)),
+                lambda: model.lend(self.string(sub)),
+                lambda: model.lend(strings[self.one_of(["s", "t", "p.s", "q.p.s", "a[0]", "q.a[1]"])]),
+                lambda: model.see(self.a_view(sub)),
+                lambda: model.length(self.string(sub)),
+                lambda: model.eat_p(self.struct(sub)),
+                lambda: model.lend_p(self.struct(sub)),
+                lambda: model.lend_p(structs[self.one_of(["p", "q.p"])]),
+                lambda: model.eat_a(self.array(sub)),
+                lambda: model.lend_a(self.array(sub)),
+                lambda: model.lend_a(arrays[self.one_of(["a", "q.a"])]),
+                lambda: model.part_n(self.struct(sub)),
+                lambda: model.pair(self.integer(sub), self.integer(sub)),
+                lambda: model.lend_q(model.make_q(self.name())),
+                lambda: model.UPDATE_P,
+                lambda: model.step_x(self.below(2) == 0),
+                lambda: model.element(model.array_literal(self.integer(sub), self.integer(sub)), self.below(2)),
+            ]
+        )
+
+    def string(self, depth: int) -> Node:
+        new = lambda: model.make_string(self.name())  # noqa: E731
+        if depth <= 0:
+            return new()
+        sub = depth - 1
+        options = [
+            new,
+            lambda: model.same(self.string(sub)),
+            lambda: self.choice(self.string, depth),
+            lambda: model.string_of(self.a_view(sub)),
+            lambda: model.plus(model.STRINGS[self.one_of(["s", "p.s", "a[1]"])]),
+            lambda: model.part_s(model.make_p(self.name())),
+            lambda: model.part_s(model.part_p(model.make_q(self.name()))),
+        ]
+        if not self.in_template:
+            options.append(lambda: self.a_template(sub))
+        return self.pick(options)
+
+    def a_template(self, depth: int) -> Node:
+        """A template; the language has none inside another's placeholder."""
+        self.in_template = True
+        node = model.template(self.integer(depth))
+        self.in_template = False
+        return node
+
+    def a_view(self, depth: int) -> Node:
+        strings, arrays = model.STRINGS, model.ARRAYS
+        index = lambda: self.one_of([model.constant(0), model.constant(1), model.X_BIT])  # noqa: E731
+        base = [
+            lambda: model.text(f"w{self.name()}"),
+            lambda: model.view(strings[self.one_of(["s", "t", "p.s", "a[0]", "q.a[1]"])]),
+            lambda: model.first(arrays[self.one_of(["a", "q.a"])]),
+            lambda: model.at(arrays["a"], index()),
+        ]
+        return self.pick(base if depth <= 0 else base + [lambda: self.choice(self.a_view, depth)])
+
+    def struct(self, depth: int) -> Node:
+        new = lambda: model.make_p(self.name())  # noqa: E731
+        if depth <= 0:
+            return new()
+        sub = depth - 1
+        return self.pick(
+            [
+                new,
+                lambda: model.p_literal(self.string(sub), self.integer(sub)),
+                lambda: self.choice(self.struct, depth),
+                lambda: model.part_p(model.make_q(self.name())),
+                lambda: model.RENEW_P,
+            ]
+        )
+
+    def array(self, depth: int) -> Node:
+        new = lambda: model.make_a(self.name())  # noqa: E731
+        if depth <= 0:
+            return new()
+        sub = depth - 1
+        return self.pick(
+            [
+                new,
+                lambda: model.array_literal(self.string(sub), self.string(sub)),
+                lambda: self.choice(self.array, depth),
+                lambda: model.part_a(model.make_q(self.name())),
+            ]
+        )
+
+    # -- statements --------------------------------------------------------
+
+    def store(self, target: str, value: Node, put: Callable[[State, Any], None]) -> Node:
+        return Node(f"{target} = {value.text};", lambda state: put(state, value.run(state)))
+
+    def store_element(self, depth: int) -> Node:
+        index, value = self.one_of([model.constant(0), model.constant(1), model.X_BIT]), self.string(depth)
+
+        def run(state: State) -> None:
+            position = index.run(state)
+            state.a[position] = value.run(state)
+
+        return Node(f"a[{index.text}] = {value.text};", run)
+
+    def add_to_x(self, depth: int) -> Node:
+        value = self.integer(depth)
+
+        def run(state: State) -> None:
+            old = state.x
+            state.x = old + value.run(state)
+
+        return Node(f"x += {value.text};", run)
+
+    def discard(self, text: str, value: Node) -> Node:
+        def run(state: State) -> None:
+            value.run(state)
+
+        return Node(text, run)
+
+    def locals(self, depth: int) -> Node:
+        """New variables that the rest of a block lends, reads and drops."""
+        k, one, two = self.name(), self.struct(depth), self.array(1)
+
+        def run(state: State) -> None:
+            u = one.run(state)
+            w = two.run(state)
+            state.say(f"lendP {u.s} {u.n}")
+            state.say(f"lendA {w[0]} {w[1]}")
+            state.say(f"see {w[0]}")
+            state.say(f"lendA {w[0]} {w[1]}")
+            state.x = u.n + 6 + len(w[0])
+
+        text = (
+            f"{{ let u{k}: P = {one.text}; let w{k}: String[2] = {two.text}; "
+            f"x = lendP(u{k}) + lendA(w{k}) + see(first(w{k})) + lendA(w{k}); }}"
+        )
+        return Node(text, run)
+
+    def kept_view(self) -> Node:
+        """A view of a new string that a variable or an array keeps.
+
+        The language refuses most of these; the forms here are those it takes,
+        so what the view points into has to live as long as the variable. A view
+        of an existing string names `t`, which nothing stores to: a loop that
+        stores to what a view of an earlier round names is refused.
+        """
+        k, new = self.name(), lambda: model.view(model.make_string(self.name()))
+        part = model.part_s(model.make_p(self.name()))
+        start, named = f'let v{k}: str = "w{k}";', model.view(model.STRINGS["t"])
+        form = self.below(5)
+        if form == 0:
+            value = new()
+            words = f"{start} v{k} = {value.text}; see(v{k});"
+        elif form == 1:
+            value = model.conditional(self.boolean(1), new(), named)
+            words = f"{start} v{k} = {value.text}; see(v{k});"
+        elif form == 2:
+            both = model.array_literal(new(), new())
+            value = model.element(both, 1)
+            words = f"let v{k}: str[2] = {both.text}; see(v{k}[1]);"
+        elif form == 3:
+            value = part
+            words = f"let v{k}: str = {value.text}; see(v{k});"
+        else:
+            value = part
+            words = f'let v{k}: str[1][1] = [["w{k}"]]; for (borrow r in v{k}) {{ r = [{value.text}]; }} see(v{k}[0][0]);'
+        return self.discard(f"{{ {words} }}", model.see(value))
+
+    def sequence(self, depth: int, count: int) -> Node:
+        parts = [self.statement(depth) for _ in range(count)]
+
+        def run(state: State) -> None:
+            for part in parts:
+                part.run(state)
+
+        return Node(" ".join(part.text for part in parts), run)
+
+    def branch(self, depth: int, size: int) -> Node:
+        condition = self.boolean(size)
+        then = self.sequence(depth - 1, 1 + self.below(2))
+        other = self.sequence(depth - 1, 1)
+        return Node(
+            f"if ({condition.text}) {{ {then.text} }} else {{ {other.text} }}",
+            lambda state: then.run(state) if condition.run(state) else other.run(state),
+        )
+
+    def switch(self, depth: int) -> Node:
+        """Three labels; a body without `break` falls into the next one."""
+        value = self.integer(1)
+        bodies = [self.statement(depth - 1) for _ in range(3)]
+        falls = [self.below(3) == 0, self.below(3) == 0, False]
+
+        def run(state: State) -> None:
+            label = value.run(state) % 3
+            while True:
+                bodies[label].run(state)
+                if not falls[label]:
+                    return
+                label += 1
+
+        labels = ["case 0", "case 1", "default"]
+        clauses = [
+            f"{label}: {body.text}" + ("" if fall else " break;") for label, body, fall in zip(labels, bodies, falls)
+        ]
+        return Node(f"switch ({value.text} % 3) {{ {' '.join(clauses)} }}", run)
+
+    def deferred(self, depth: int) -> Node:
+        k, body = self.name(), self.statement(depth - 1)
+
+        def run(state: State) -> None:
+            try:
+                body.run(state)
+            finally:
+                state.say(f"d{k}")
+
+        return Node(f'{{ defer {{ println("d{k}"); }} {body.text} }}', run)
+
+    def leave(self) -> Node:
+        """`break`, `continue` or `return` behind a condition."""
+        condition = self.boolean(1)
+        kind = self.one_of(["break", "continue", "return"])
+        value = self.integer(1) if kind == "return" else None
+
+        def run(state: State) -> None:
+            if not condition.run(state):
+                return
+            if value is not None:
+                raise Return(_shown(value.run(state)))
+            raise Break if kind == "break" else Continue
+
+        words = kind if value is None else f"return {value.text}"
+        return Node(f"if ({condition.text}) {{ {words}; }}", run)
+
+    def loop_body(self, depth: int) -> Node:
+        body = self.sequence(depth - 1, 1 + self.below(2))
+        if self.below(3) != 0:
+            return body
+        leave = self.leave()
+
+        def run(state: State) -> None:
+            body.run(state)
+            leave.run(state)
+
+        return Node(f"{body.text} {leave.text}", run)
+
+    def loop(self, depth: int, size: int) -> Node:
+        """A loop of any form that runs at most three rounds."""
+        k = self.name()
+        counter = Node(f"l{k}", lambda state: state.own[f"l{k}"])
+        extra, body = self.boolean(size), self.loop_body(depth)
+        low = Node(f"l{k} < 2", lambda state: counter.run(state) < 2)
+        condition = self.one_of(
+            [
+                Node(f"{low.text} && {extra.text}", lambda state: low.run(state) and extra.run(state)),
+                Node(f"{extra.text} && {low.text}", lambda state: extra.run(state) and low.run(state)),
+                Node(
+                    f"l{k} < 1 || (l{k} < 3 && {extra.text})",
+                    lambda state: counter.run(state) < 1 or (counter.run(state) < 3 and extra.run(state)),
+                ),
+                low,
+            ]
+        )
+        form = self.one_of(["for", "for", "while", "do"])
+
+        def count(state: State) -> None:
+            state.own[f"l{k}"] += 1
+
+        def round_(state: State) -> bool:
+            """Runs the body; false when it leaves the loop."""
+            try:
+                body.run(state)
+            except Break:
+                return False
+            except Continue:
+                pass
+            return True
+
+        def run(state: State) -> None:
+            state.own[f"l{k}"] = 0
+            if form == "do":
+                while True:
+                    count(state)
+                    if not round_(state) or not condition.run(state):
+                        return
+            while condition.run(state):
+                if form == "while":
+                    count(state)
+                if not round_(state):
+                    return
+                if form == "for":
+                    count(state)
+
+        if form == "for":
+            return Node(f"for (let l{k}: i32 = 0; {condition.text}; l{k}++) {{ {body.text} }}", run)
+        if form == "while":
+            return Node(f"{{ let l{k}: i32 = 0; while ({condition.text}) {{ l{k}++; {body.text} }} }}", run)
+        return Node(f"{{ let l{k}: i32 = 0; do {{ l{k}++; {body.text} }} while ({condition.text}); }}", run)
+
+    def statement(self, depth: int) -> Node:
+        size = self.one_of([1, 2, 2, 3])
+        options: list[Callable[[], Node]] = [
+            lambda: self.store("x", self.integer(size), lambda e, v: setattr(e, "x", v)),
+            lambda: self.store("s", self.string(size), lambda e, v: setattr(e, "s", v)),
+            lambda: self.store("p", self.struct(size), lambda e, v: setattr(e, "p", v)),
+            lambda: self.store("p.s", self.string(size), lambda e, v: setattr(e.p, "s", v)),
+            lambda: self.store("a", self.array(size), lambda e, v: setattr(e, "a", v)),
+            lambda: self.store("q.p", self.struct(size), lambda e, v: setattr(e.q, "p", v)),
+            lambda: self.store("q.a[1]", self.string(size), lambda e, v: e.q.a.__setitem__(1, v)),
+            lambda: self.store("z[0]", self.integer(size), lambda e, v: e.z.__setitem__(0, v)),
+            lambda: self.store_element(size),
+            lambda: self.add_to_x(size),
+            lambda: self.call_statement(size),
+            lambda: self.locals(size),
+            lambda: self.kept_view(),
+        ]
+        if depth > 0:
+            options += [
+                lambda: self.branch(depth, size),
+                lambda: self.loop(depth, size),
+                lambda: self.loop(depth, size),
+                lambda: self.loop(depth, size),
+                lambda: self.deferred(depth),
+                lambda: self.switch(depth),
+            ]
+        return self.pick(options)
+
+    def call_statement(self, size: int) -> Node:
+        value = self.pick([lambda: model.see(self.a_view(size)), lambda: model.eat_p(self.struct(size))])
+        return self.discard(f"{value.text};", value)
+
+    # -- functions ---------------------------------------------------------
+
+    def function(self) -> tuple[str, str, Callable[[State], str]]:
+        """The result type, the body, and what a call yields as text."""
+        if self.below(3) == 0:
+            result, value = self.one_of(
+                [("i32", self.integer), ("bool", self.boolean), ("String", self.string)]
+            )
+            node = value(3)
+            return result, f"return {node.text};", lambda state: _shown(node.run(state))
+        node = self.statement(self.one_of([0, 1, 1, 2]))
+
+        def run(state: State) -> str:
+            try:
+                node.run(state)
+            except Return as returned:
+                return str(returned)
+            SHOW.run(state)
+            return _shown(state.x)
+
+        return "i32", f"{node.text}\n    {SHOW.text}\n    return x;", run

@@ -693,7 +693,7 @@ class Runner:
                 case_dir,
                 SANITIZER_RUN_TIMEOUT,
                 env={
-                    "ASAN_OPTIONS": "detect_leaks=1:symbolize=0",
+                    "ASAN_OPTIONS": "detect_leaks=1:symbolize=0:detect_stack_use_after_return=1",
                     "UBSAN_OPTIONS": "print_stacktrace=0",
                 },
                 label="sanitizer-run",
@@ -997,6 +997,11 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--seed-start", type=non_negative, default=0)
     gen.add_argument("--count", type=non_negative, default=4)
     gen.set_defaults(handler=generate_mode)
+
+    # `packs` builds on this module, so it is loaded once this one is complete.
+    import packs
+
+    packs.add_arguments(sub.add_parser("model", help="run programs whose output a model of the language predicts"))
     return parser
 
 
@@ -1011,4 +1016,6 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    # `packs` imports this file as `fuzz`; both names must be one module.
+    sys.modules["fuzz"] = sys.modules["__main__"]
     sys.exit(main())

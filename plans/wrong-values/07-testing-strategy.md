@@ -32,6 +32,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | ST-14 | `while (i < 2) { i++; let j: i32 = 0; do { j++; n++; } while (j < 2 && len(own(j)) > 0); }` | ends; `n` is 4 | R2; #371 |
 | ST-15 | `c && eatT<T>(!c ? mk("x") : a) > 0` at `String`, `c` false | `mk` does not run, no leak | R2; #391 |
 | ST-16 | `ok ? Pair { a: c ? say("BAD") : say("bad"), b: say("x") } : Pair { a: say("good"), b: say("y") };` with `ok` false | `good`, `y` | R2; #312 |
+| ST-18 | `x = 1 + (c ? eatP(mkP(4)) : z[1]);`, also with the arms exchanged, with a field `r.a[1]` and as the condition of an `if`; `c` picks the element | `mkP` does not run | R2; #421 |
 | ST-17 | Every skippable position with every effect (call, owned call, part of a call, `++`, trap) | nothing of the skipped side runs or traps | R2 |
 
 ### Order, views, roots

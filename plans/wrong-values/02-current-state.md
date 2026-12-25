@@ -24,6 +24,7 @@ The table leaves out #372, which alone makes 1 of 10 functions wrong. #372 came 
 |---|---|---|
 | #421 | `own/lower/value.rs:1247` | `len` of a part of a call binds the call's result at once, also in a skippable operand |
 | #421 | `own/lower/sequence.rs:1375` | a returned `&&` or `\|\|` gets a branch only when its right side makes no owner |
+| #421 | `own/lower/` (a scalar conditional as an operand) | `c ? eatP(mkP(4)) : z[1]`: the fill of one arm is emitted before the branch when the other arm is an element at a constant index; an index at run time is right. Found by the generator in phase 1; the prototype does not fix it, place to be confirmed in 2.2.1 |
 | #371 | `own/loops/shape.rs:36` | `loop_test` returns the loop head although the condition has branched; a flat inner loop is not counted as flat, so an outer loop can repeat without end |
 | #391 | `own/lower/materialize.rs:365` | a `take` argument of a type parameter's type counts as copyable |
 | #312 | the discarded struct conditional | a conditional field of the arm that is not chosen is settled before the branch |
