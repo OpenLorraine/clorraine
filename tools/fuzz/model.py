@@ -289,6 +289,7 @@ X_BIT = Node("x % 2", lambda state: state.x % 2)
 P_N = Node("p.n", lambda state: state.p.n)
 Q_M = Node("q.m", lambda state: state.q.m)
 Z_1 = Node("z[1]", lambda state: state.z[1])
+Z = Node("z", lambda state: state.z)
 STRINGS = {
     "s": Node("s", lambda state: state.s),
     "t": Node("t", lambda state: state.t),

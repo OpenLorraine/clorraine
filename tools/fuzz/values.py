@@ -139,7 +139,23 @@ class Values:
                 lambda: model.lend_q(model.make_q(self.name())),
                 lambda: model.UPDATE_P,
                 lambda: model.step_x(self.below(2) == 0),
-                lambda: model.element(model.array_literal(self.integer(sub), self.integer(sub)), self.below(2)),
+                lambda: model.element(self.numbers(depth), self.below(2)),
+                lambda: model.element(self.numbers(depth), self.below(2)),
+            ]
+        )
+
+    def numbers(self, depth: int) -> Node:
+        """An array of two numbers: a literal, or a choice with `z`."""
+        sub = depth - 1
+        literal = lambda: model.array_literal(self.integer(sub), self.integer(sub))  # noqa: E731
+        if depth <= 0:
+            return model.Z
+        return self.pick(
+            [
+                literal,
+                lambda: model.conditional(self.boolean(sub), literal(), model.Z),
+                lambda: model.conditional(self.boolean(sub), model.Z, literal()),
+                lambda: model.conditional(self.boolean(sub), literal(), literal()),
             ]
         )
 
