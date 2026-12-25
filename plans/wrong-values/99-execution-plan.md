@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-25 14:28
-> **Progress**: 20/80 tasks (25%)
+> **Last Updated**: 2026-12-25 17:37
+> **Progress**: 22/80 tasks (28%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -92,8 +92,8 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 - [x] 2.3.1 Implementation tests of the emitted loops and of the assertion — `compiler/tests/skipped_operands_impl_test.rs` ✅ (completed: 2026-12-25 14:28)
 - [x] 2.3.2 Run the generator; list changed comparison jobs — `05-findings.md` ✅ (completed: 2026-12-25 14:28)
-- [ ] 2.3.3 Limitation pages, changelog, close the issues — `docs/`, `site/`, `CHANGELOG.md`
-- [ ] 2.3.4 Phase gate; correctness, memory-safety and emission reviews — `05-findings.md`
+- [x] 2.3.3 Limitation pages, changelog, close the issues — `docs/`, `site/`, `CHANGELOG.md` ✅ (completed: 2026-12-25 17:37)
+- [x] 2.3.4 Phase gate; correctness, memory-safety and emission reviews — `05-findings.md` ✅ (completed: 2026-12-25 17:37)
 
 **Verify (gate)**: `make gate BASE=<phase start>`
 

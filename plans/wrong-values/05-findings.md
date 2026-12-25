@@ -195,3 +195,15 @@ Three reviews of `b9cb4a09`: correctness, memory safety, emitted C. None found a
 A second safety net: the verifier reports `invalid move` for a move out of an element whose index the place does not know, because its C would empty element zero.
 
 The tests now have 14 cases. The new ones read an element in 15 ways under 7 conditions, in 13 ways in 10 kinds of statement, and choose between places in 9 ways in 11 positions. The generator reads elements at computed indexes and lengths of choices between places since then: 5,308 functions, no emptied value.
+
+### Gate of phase 2 (task 2.3.4)
+
+`make gate BASE=576095a1` selects `check`, `ubsan` and `asan`; run on `1bdb226c`.
+
+| Leg | Result |
+|---|---|
+| `check` | passes, 2,013 s. A first run on `b9cb4a09`, beside three reviews, failed one test on its limit of 10 s CPU time (`should_record_the_boxed_elements_of_a_long_ring_in_linear_time`); it passes on the quiet machine |
+| `ubsan` | passes, 214 s |
+| `asan` | 361 s; the one failure of #424, expected until phase 3 |
+
+Closed: #312, #371, #391, #421, #425.
