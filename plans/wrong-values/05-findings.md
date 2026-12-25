@@ -135,3 +135,15 @@ The owner asked for faster tests. Half of both runs was one suite that also buil
 | `make drop-helpers` | 316 s | not changed | | none |
 
 Other projects used the machine during all runs (load 9 before, 12 to 16 after).
+
+### Gate of phase 1 (task 1.3.4)
+
+`make gate BASE=8c242ae0` selects `check`, `ubsan`, `asan` and `drop-helpers`.
+
+| Leg | Result |
+|---|---|
+| `check` | 2,002 s; all workspace tests and the Windows check pass. `fuzz-test` failed on a helper that an edit of the tests had removed (committed in `d2900b04` after a run of only part of the suite); restored, then `fuzz-test` (77), `fuzz-smoke`, `gate-test` and `emission-diff-test` pass |
+| `ubsan`, `drop-helpers` | pass |
+| `asan` | the one failure of #424, expected until phase 3 |
+
+`make check` runs the short tool suites first now, so such a mistake shows before the workspace tests.

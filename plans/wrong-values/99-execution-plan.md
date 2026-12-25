@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-25 12:02
-> **Progress**: 9/80 tasks (11%)
+> **Last Updated**: 2026-12-25 12:40
+> **Progress**: 10/80 tasks (12%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -60,7 +60,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 - [x] 1.3.1 Unit tests of each production against hand-computed output — `tools/fuzz/tests/test_model.py` ✅ (completed: 2026-12-25 10:51)
 - [x] 1.3.2 Turn on `detect_stack_use_after_return` in the sanitizer legs, with a probe — `docker/scripts/asan-suite.sh`, `tools/fuzz/fuzz.py` ✅ (completed: 2026-12-25 12:02)
 - [x] 1.3.3 Record compile time and benchmarks before the first fix — `05-findings.md` ✅ (completed: 2026-12-25 10:51)
-- [ ] 1.3.4 Phase gate and review — `05-findings.md`
+- [x] 1.3.4 Phase gate and review — `05-findings.md` ✅ (completed: 2026-12-25 12:40)
 
 **Verify (gate)**: `make gate BASE=<phase start>`
 
@@ -107,7 +107,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 07 §Order, views, roots · AR-05
 
-- [ ] 3.1.1 [spec-author] Write ST-20 to ST-29 (gh:420, gh:331, gh:341, gh:372, gh:422, gh:423) — `compiler/tests/operand_order_spec_test.rs`
+- [ ] 3.1.1 [spec-author] Write ST-20 to ST-29 (gh:420, gh:331, gh:341, gh:372, gh:422, gh:423, gh:424) — `compiler/tests/operand_order_spec_test.rs`
 - [ ] 3.1.2 Run them and record the red result — `05-findings.md`
 
 ### Step 3.2: Implementation
@@ -119,7 +119,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 - [ ] 3.2.3 The same for operands of loop conditions — `own/lower/value.rs`, `own/loops.rs`
 - [ ] 3.2.4 The same for the source of `slice` (gh:341) — `own/call.rs`
 - [ ] 3.2.5 Pin an array read before a later change; read a volatile fill once — `own/lower/value.rs`, `own/lower/pins.rs`
-- [ ] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`
+- [ ] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423); refuse a view of a new value that a loop keeps through a literal (gh:424, AR-34) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`, `borrow/`
 - [ ] 3.2.7 Run ST-20 to ST-29 green — `05-findings.md`
 
 ### Step 3.3: Hardening

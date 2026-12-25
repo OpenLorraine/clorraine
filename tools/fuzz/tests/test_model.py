@@ -428,6 +428,14 @@ class StatementTests(unittest.TestCase):
             self.assertEqual(state.lines, lines, node.text)
 
 
+def run_model(*arguments: str) -> tuple[int, str]:
+    """Runs the `model` subcommand and returns its exit status and output."""
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        status = fuzz.main(["model", *arguments])
+    return status, output.getvalue()
+
+
 # A compiler for the tests: it returns `<profile>.c` from its own directory,
 # with a macro for each function of the program (`HAS_fn2`), and stops as `stops.txt` there says: a message for each function name, and one
 # for a program with several functions.
