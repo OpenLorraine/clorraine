@@ -182,7 +182,10 @@ class GateScriptTest(unittest.TestCase):
     def test_a_runner_script_selects_the_leg_that_runs_it(self):
         self.assertEqual(self.legs("asan-suite.sh"), {"asan"})
         self.assertEqual(self.legs("ubsan-suite.sh"), {"ubsan"})
-        self.assertEqual(self.legs("drop-helpers.sh"), {"verify"})
+        self.assertEqual(self.legs("drop-helpers.sh"), {"drop-helpers"})
+        self.assertEqual(self.legs("sanitizer-common.sh"), {"asan", "ubsan", "drop-helpers"})
+        both = [f"docker/scripts/{name}" for name in ("drop-helpers.sh", "bench-shape.sh")]
+        self.assertEqual(select(both).legs, ["verify"])
         self.assertEqual(self.legs("bench-shape.sh"), {"verify"})
         self.assertEqual(self.legs("run-fault-amiga.sh"), {"corpus-amiga", "differential", "run-fault-amiga"})
 

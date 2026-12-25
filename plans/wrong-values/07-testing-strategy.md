@@ -48,7 +48,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | ST-26 | `slice(mkS().a, lo(), hi())` with a fixed array `a` | `mkS`, `lo`, `hi` | R3; #341 |
 | ST-27 | `func first(a: String[2]): str { return a[0]; }`, also `a[i]`, `a[1][0]`, a conditional, a loop, `borrow a` | the caller's element is unchanged; no leak | R4; #372 |
 | ST-28 | `c ? P { s: own(), n: 3 }.n : re(borrow p).n`; `i32(len((f \|\| g) ? same(ns(1)) : same(ns(2))))` | 3 each, no leak | R5; #422, #423 |
-| ST-29 | `for (borrow row in outer) { row = [mk().v]; }` with `outer: str[1][1]` read after the loop | waits for AR-34: `E10030`, or `aa` without a use after free | R5; #424; spec 03 |
+| ST-29 | `for (borrow row in outer) { row = [mk().v]; }` with `outer: str[1][1]` read after the loop | `E10030` (AR-34) | R5; #424; spec 03, 16 |
 
 ### Stores and captures
 
@@ -105,7 +105,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 
 **Test slices:** N/A — the named suites per task, `make gate` per phase.
 
-## Specification tests that change (owner: AR-05, AR-07, AR-13, AR-33)
+## Specification tests that change (owner: AR-05, AR-07, AR-13, AR-33, AR-34)
 
 - `codegen_run_spec_test`: `element_loops_copy_and_write_through`, `element_loop_write_back_survives_break_and_continue`
 - `evaluation_order_and_temporaries_spec_test`: `should_keep_the_owner_alive_when_another_function_made_the_pointer`

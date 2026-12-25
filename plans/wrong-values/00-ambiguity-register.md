@@ -1,6 +1,6 @@
 # Ambiguity Register: Wrong values and memory errors (T-15.1)
 
-> **Status**: ✅ GATE PASSED (2026-12-25); AR-34 is a named deferral
+> **Status**: ✅ GATE PASSED (2026-12-25)
 > **Mode**: auto-design (technical decisions delegated by the owner on 2026-12-24), strict scope
 > **CodeOps Artifact Schema**: 1
 
@@ -38,7 +38,7 @@
 | AR-30 | Technical | Use of the prototypes | A reference, on the local branch `wrong-values-prototype`. Each task writes its tests first and takes only what they need. The caller analysis in it is not used (AR-08) | AI | ✅ Resolved |
 | AR-31 | Architecture | Files over the size signal that the plan touches | Kept whole here: each gets a few lines in a function it already has. New code goes into new files | AI | ✅ Resolved |
 | AR-33 | Testing (spec tests) | An eighth specification test expects the callee to write the caller's array: `should_context_type_a_literal_at_a_generic_concrete_parameter` in `checker_conformance_spec_test.rs` | Corrected like the seven of AR-07; what it is about, the type of a literal, stays checked | Owner, 2026-12-25 | ✅ Resolved |
-| AR-34 | Language | `for (borrow row in outer) { row = [mk().v]; }`: accepted today, and the value of each round leaks (#424); found by the option of AR-25 | Proposed: rejected with `E10030`, as the same store without the literal is; one specification test changes (`should_keep_a_view_array_element_alias_memory_clean`). The owner decides before task 3.1.1 | Owner | ⏸ Deferred |
+| AR-34 | Language | `for (borrow row in outer) { row = [mk().v]; }`: accepted today, and the value of each round leaks (#424); found by the option of AR-25 | Rejected with `E10030`, as the same store without the literal is; one specification test changes (`should_keep_a_view_array_element_alias_memory_clean`) | Owner, 2026-12-25 | ✅ Resolved |
 | AR-32 | Testing | Verify commands | Per task the named suites and `make fuzz-model`; per phase `make gate BASE=<phase start>`; at the end `make bench-compare`, `make asan`, `make verify` | AI, from `AGENTS.md` | ✅ Resolved |
 
 ## Coverage Map

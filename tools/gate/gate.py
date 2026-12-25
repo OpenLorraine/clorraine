@@ -19,9 +19,9 @@ running it.
 The full `make verify` is selected only for a change that reaches the Amiga
 platform (`std.amiga.*`, the hosted-Amiga shims, the helpers several FS-UAE
 legs share, the Amiga examples), because only its emulator legs observe those
-paths, and for the runner scripts only `make verify` runs (`drop-helpers.sh`,
-`bench-shape.sh`). A change to one FS-UAE gate's script or fixture selects that gate's own
-`sdk-*` target instead (the gates that use a fixture, through their recipe,
+paths, and for a runner script only `make verify` runs (`bench-shape.sh`). A
+change to one FS-UAE gate's script or fixture selects that gate's own `sdk-*`
+target instead (the gates that use a fixture, through their recipe,
 their script, or a make prerequisite). Run `make verify` directly before a
 release.
 
@@ -51,6 +51,7 @@ LEG_ORDER = [
     "dist-check",
     "ubsan",
     "asan",
+    "drop-helpers",
     "corpus-amiga",
     "differential",
     "run-fault-amiga",
@@ -81,7 +82,7 @@ LEG_ORDER = [
 # Legs that a broader leg already runs, so selecting the broader one drops
 # them. `check` runs the spec check, the docs-guide test (inside the
 # workspace tests), and the tool suites; `verify` runs `check`, `ubsan`, the
-# Amiga corpus, the differential, the runtime faults, and every FS-UAE gate.
+# forced drop helpers, the Amiga corpus, the differential, the runtime faults, and every FS-UAE gate.
 SUBSUMED_BY = {
     "check": {
         "spec-check",
@@ -106,6 +107,7 @@ SUBSUMED_BY = {
         "setup-check",
         "dist-check",
         "ubsan",
+        "drop-helpers",
         "corpus-amiga",
         "differential",
         "run-fault-amiga",
@@ -247,12 +249,14 @@ RULES = [
     # the catch-all `check` would not.
     Rule("AddressSanitizer runner", ("docker/scripts/asan-suite.sh",), ("asan",)),
     Rule("UndefinedBehaviorSanitizer runner", ("docker/scripts/ubsan-suite.sh",), ("ubsan",)),
-    # Only `make verify` runs the drop-helper and generated-C shape legs.
+    Rule("forced drop helpers runner", ("docker/scripts/drop-helpers.sh",), ("drop-helpers",)),
     Rule(
-        "verify-only runners",
-        ("docker/scripts/drop-helpers.sh", "docker/scripts/bench-shape.sh"),
-        ("verify",),
+        "shared part of the sanitizer runners",
+        ("docker/scripts/sanitizer-common.sh",),
+        ("asan", "ubsan", "drop-helpers"),
     ),
+    # Only `make verify` runs the generated-C shape leg.
+    Rule("verify-only runner", ("docker/scripts/bench-shape.sh",), ("verify",)),
     Rule("runtime-fault runner", ("docker/scripts/run-fault-amiga.sh",), ("run-fault-amiga",)),
     Rule(
         "emission, ownership, IR, or runtime",

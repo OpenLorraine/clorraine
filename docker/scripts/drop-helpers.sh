@@ -36,6 +36,8 @@ probe_dir="$(mktemp -d)"
 trap 'rm -rf "${wrapper}" "${probe_dir}"' EXIT
 # The SDK image's GCC 12 ASan runtime is unstable for PIE executables, so a
 # sanitized link is non-PIE, as in `make asan`.
+. docker/scripts/sanitizer-common.sh
+build_asan_defaults "${real_cc}" "${wrapper}"
 cat > "${wrapper}/cc" <<WRAPPER
 #!/bin/sh
 case " \$* " in
@@ -45,13 +47,17 @@ case " \$* " in
     *"-fsanitize="*)
         exec "${real_cc}" "\$@" -no-pie
         ;;
+    *" -c "*" -std=c99 "*|*" -std=c99 "*" -c "*)
+        exec "${real_cc}" "\$@" -fsanitize=address -fno-omit-frame-pointer
+        ;;
     *" -std=c99 "*)
-        exec "${real_cc}" "\$@" -fsanitize=address -fno-omit-frame-pointer -no-pie
+        exec "${real_cc}" "\$@" -fsanitize=address -fno-omit-frame-pointer -no-pie "${wrapper}/asan-defaults.o"
         ;;
 esac
 exec "${real_cc}" "\$@"
 WRAPPER
 chmod +x "${wrapper}/cc"
+prove_asan_defaults "${wrapper}/cc" "${wrapper}" || { echo "drop-helpers: the defaults are not active" >&2; exit 2; }
 
 # Activation self-test: a use after free built through the wrapper must be
 # reported, or the suites below would prove nothing.

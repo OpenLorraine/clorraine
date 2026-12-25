@@ -3,7 +3,7 @@
 #
 # The suites discover the sanitizer through the `RDC_UBSAN` environment
 # variable. This runner finds every test file that references it, runs each
-# suite in its own bounded process with one test thread, and reports the
+# suite in its own bounded process without the Amiga tools, and reports the
 # discovered count. It also proves the leg is active: a known-overflow C probe
 # must report `runtime error:` before any suite runs. The SDK image's GCC 12
 # runtime is unstable for PIE executables, so a temporary `cc` wrapper adds
@@ -13,7 +13,8 @@
 #   docker/scripts/ubsan-suite.sh
 #
 # Environment overrides:
-#   UBSAN_SUITE_TIMEOUT  per-suite timeout in seconds (default: 1800)
+#   UBSAN_SUITE_TIMEOUT      per-suite timeout in seconds (default: 1800)
+#   SANITIZER_SUITE_THREADS  tests at a time (default: number of processors)
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -29,16 +30,25 @@ real_cc="$(command -v cc)"
 wrapper="$(mktemp -d)"
 probe_dir="$(mktemp -d)"
 trap 'rm -rf "${wrapper}" "${probe_dir}"' EXIT
+. docker/scripts/sanitizer-common.sh
+build_asan_defaults "${real_cc}" "${wrapper}"
 cat > "${wrapper}/cc" <<WRAPPER
 #!/bin/sh
 case " \$* " in
-    *"-fsanitize=undefined"*|*"-fsanitize=address,undefined"*)
+    *"-fsanitize=address"*" -c "*|*" -c "*"-fsanitize=address"*)
+        exec "${real_cc}" "\$@"
+        ;;
+    *"-fsanitize=address"*)
+        exec "${real_cc}" "\$@" -no-pie "${wrapper}/asan-defaults.o"
+        ;;
+    *"-fsanitize=undefined"*)
         exec "${real_cc}" "\$@" -no-pie
         ;;
 esac
 exec "${real_cc}" "\$@"
 WRAPPER
 chmod +x "${wrapper}/cc"
+prove_asan_defaults "${wrapper}/cc" "${wrapper}" -fsanitize=address,undefined || { echo "ubsan: the defaults are not active" >&2; exit 2; }
 
 # Activation self-test. The probe exits 1 under -fno-sanitize-recover=all, so
 # capture its status instead of letting `set -e` turn the expected failure into
@@ -66,31 +76,6 @@ if ! printf '%s' "${probe_output}" | grep -q 'runtime error:'; then
     exit 2
 fi
 
+hide_target_tools
 export PATH="${wrapper}:${PATH}"
-
-files="$(grep -l 'RDC_UBSAN' compiler/tests/*.rs | sort || true)"
-if [ -z "${files}" ]; then
-    echo "ubsan: no RDC_UBSAN suites discovered" >&2
-    exit 2
-fi
-
-count=0
-status=0
-while IFS= read -r file; do
-    suite="$(basename "${file}" .rs)"
-    count=$((count + 1))
-    echo "ubsan: ${suite}"
-    if ! timeout --kill-after=30 "${suite_timeout}" env RDC_UBSAN=1 \
-        cargo test --test "${suite}" -- --test-threads=1; then
-        echo "ubsan: ${suite}: FAILED" >&2
-        status=1
-    fi
-done <<< "${files}"
-
-if [ "${count}" -lt 2 ]; then
-    echo "ubsan: expected at least two suites, discovered ${count}" >&2
-    exit 2
-fi
-
-echo "ubsan: ${count} suites"
-exit "${status}"
+run_sanitizer_suites ubsan RDC_UBSAN "${suite_timeout}"

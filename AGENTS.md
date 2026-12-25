@@ -264,14 +264,19 @@ path needs a different leg.
 - Golden inputs live under `spec/tests/{compile-fail,run,staged,corpus}`; run the
   whole suite with `cargo test --workspace` via `make check`.
 - `make asan` discovers the suites that reference `RDC_ASAN`, runs each in its
-  own bounded process with `--test-threads=1`, and installs a temporary `cc`
-  wrapper that appends `-no-pie` to ASan links. The wrapper is required: the
-  SDK image's GCC 12 ASan runtime is unstable for PIE executables.
+  own bounded process, and installs a temporary `cc` wrapper that appends
+  `-no-pie` to ASan links and links in `detect_stack_use_after_return=1`,
+  proved by a probe. The wrapper is required: the SDK image's GCC 12 ASan
+  runtime is unstable for PIE executables.
 - `make ubsan` discovers the suites that reference `RDC_UBSAN`, runs each in
-  its own bounded process with `--test-threads=1`, proves the sanitizer is
-  active with a known signed-overflow probe, and appends `-no-pie` to
-  sanitizer links. The robustness suite also builds its own ASan/UBSan
-  controls, so a silently unsanitized child build is a failure.
+  its own bounded process, proves the sanitizer is active with a known
+  signed-overflow probe, and appends `-no-pie` to sanitizer links. The
+  robustness suite also builds its own ASan/UBSan controls, so a silently
+  unsanitized child build is a failure.
+- Both sanitizer runners take the Amiga compilers and `vamos` off `PATH`
+  (`docker/scripts/sanitizer-common.sh`), so the suites skip their m68k legs
+  there; `make check` runs those. `SANITIZER_SUITE_THREADS` sets the tests that
+  run at a time (default: the number of processors).
 - Ad-hoc compiler and sanitizer probes run under `timeout` with
   `ulimit -f 1048576` (1 GiB per file) and write logs under `build/tmp`;
   `make asan` and `make ubsan` apply the same cap. The host `/tmp` is a small

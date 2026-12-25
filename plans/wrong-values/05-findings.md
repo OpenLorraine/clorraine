@@ -122,4 +122,16 @@ The numbers of task 1.2.4 are those of the first version: the same seed now name
 
 ### What the check for returned stack frames found (task 1.3.2)
 
-`make asan` with the new option fails one specification test, `should_keep_a_view_array_element_alias_memory_clean`. The leak is real, also in v1.5.0; the stack held a stale pointer that hid it. Filed as #424; AR-34 asks the owner what the program should do.
+`make asan` with the new option fails one specification test, `should_keep_a_view_array_element_alias_memory_clean`. The leak is real, also in v1.5.0; the stack held a stale pointer that hid it. Filed as #424; the owner ruled that the program is rejected (AR-34), so the test fails until phase 3. All other tests of the three runs pass with the option.
+
+### The time of the sanitizer runs
+
+The owner asked for faster tests. Half of both runs was one suite that also builds each program for the Amiga and emulates it, which a sanitizer cannot see and `make check` repeats. The runners now hide the Amiga tools and run as many tests at a time as there are processors; no test file changed.
+
+| Run | Before | After | Tests | Failures |
+|---|---|---|---|---|
+| `make asan` | 1,854 s | 528 s | 2,552, the same names | the one of #424, both times |
+| `make ubsan` | 1,289 s | 282 s | 1,087, the same names | none |
+| `make drop-helpers` | 316 s | not changed | | none |
+
+Other projects used the machine during all runs (load 9 before, 12 to 16 after).

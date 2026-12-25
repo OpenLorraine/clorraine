@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-25 10:51
-> **Progress**: 8/80 tasks (10%)
+> **Last Updated**: 2026-12-25 12:02
+> **Progress**: 9/80 tasks (11%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -58,7 +58,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 **Reference**: AR-25 to AR-27
 
 - [x] 1.3.1 Unit tests of each production against hand-computed output — `tools/fuzz/tests/test_model.py` ✅ (completed: 2026-12-25 10:51)
-- [ ] 1.3.2 Turn on `detect_stack_use_after_return` in the sanitizer legs, with a probe — `docker/scripts/asan-suite.sh`, `tools/fuzz/fuzz.py`
+- [x] 1.3.2 Turn on `detect_stack_use_after_return` in the sanitizer legs, with a probe — `docker/scripts/asan-suite.sh`, `tools/fuzz/fuzz.py` ✅ (completed: 2026-12-25 12:02)
 - [x] 1.3.3 Record compile time and benchmarks before the first fix — `05-findings.md` ✅ (completed: 2026-12-25 10:51)
 - [ ] 1.3.4 Phase gate and review — `05-findings.md`
 
