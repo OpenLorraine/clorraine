@@ -1087,6 +1087,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             if !self.projects_from_place(&lowered) {
                 let rebound = self.bind_ownerless_projection_root(lowered);
+                let rebound = self.materialize_index_chain(rebound);
                 if let Some(source) = self.value_place(&rebound) {
                     return PreparedStore::Move { source };
                 }
@@ -2797,7 +2798,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 );
             }
             let lowered = self.settle_return_view(lowered);
-            let lowered = self.materialize_return_effect(lowered);
+            let lowered = self.materialize_return_effect(lowered, &returns);
             let carries = self.return_carries_view(value);
             self.settle_full_expression(owner_floor, carries);
             self.emit_return_cleanup();

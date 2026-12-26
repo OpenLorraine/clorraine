@@ -278,9 +278,10 @@ func main(): i32 {
     assert!(step < release, "the step release must follow the store:\n{c}");
 }
 
-/// IT-7: the adopted aggregate is zeroed and stored before the later copy.
+/// IT-7: the call inside a nested literal runs before the later field, and the
+/// nested literal is stored in place, without a copy of its own.
 #[test]
-fn it7_adopted_aggregate_is_stored_before_the_copy() {
+fn it7_a_nested_literal_runs_its_call_first_and_stores_in_place() {
     let string_source = r#"module spec.tpri.aggstring;
 import { println } from std.io;
 import { String, stringOf } from std.text;
@@ -297,26 +298,11 @@ func main(): i32 {
 }
 "#;
     let c = emitted_profile("aggstring", "host", string_source);
-    let call = c
-        .find("__cl_tmp1 = cl_spec_tpri_aggstring_mkString();")
-        .expect("the inner call was not materialized before the aggregate");
-    let inner = c
-        .find("__cl_tmp0.a = __cl_tmp1;")
-        .expect("the aggregate was not adopted before the copy");
-    let mark = c
-        .find("__cl_tmp2 = cl_spec_tpri_aggstring_mark(2);")
-        .expect("the outer field was not evaluated after the inner aggregate");
-    let outer = c
-        .find("p.inner = __cl_tmp0;")
-        .expect("the outer literal is missing");
-    assert!(
-        call < inner && inner < mark && mark < outer,
-        "the inner call and aggregate must precede the outer field and copy:\n{c}"
-    );
-    assert!(
-        c.contains("p.inner = __cl_tmp0;"),
-        "the outer literal did not read the adopted aggregate:\n{c}"
-    );
+    let at = |text: &str| c.find(text).unwrap_or_else(|| panic!("{text:?} is missing:\n{c}"));
+    let call = at("__cl_tmp0 = cl_spec_tpri_aggstring_mkString();");
+    let mark = at("__cl_tmp1 = cl_spec_tpri_aggstring_mark(2);");
+    let inner = at("p.inner.a = __cl_tmp0;");
+    assert!(call < mark && mark < inner, "the fields run in source order, then the literal is stored:\n{c}");
 
     let fixed_source = r#"module spec.tpri.aggarr;
 import { println } from std.io;
@@ -339,8 +325,8 @@ func main(): i32 {
         "the fixed-array aggregate temporary was not zeroed:\n{c}"
     );
     assert!(
-        c.contains("p.inner = __cl_tmp0;"),
-        "the outer literal did not read the adopted fixed-array aggregate:\n{c}"
+        c.contains("memcpy(&(p.inner.a), &(__cl_tmp0), sizeof(p.inner.a));"),
+        "the array the call made is not stored in its field:\n{c}"
     );
 }
 
@@ -365,8 +351,8 @@ func main(): i32 {
     for profile in ["host", "hosted-amiga"] {
         let c = emitted_profile("aggprofiles", profile, source);
         assert!(
-            c.contains("cl_zero(&__cl_tmp") && c.contains("p.inner = __cl_tmp0;"),
-            "{profile}: the aggregate adopt shape is missing:\n{c}"
+            c.contains("cl_zero(&__cl_tmp0);") && c.contains("memcpy(&(p.inner.a), &(__cl_tmp0), sizeof(p.inner.a));"),
+            "{profile}: the array is not stored in its field:\n{c}"
         );
     }
 }

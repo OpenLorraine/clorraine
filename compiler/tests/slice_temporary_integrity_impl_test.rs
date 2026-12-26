@@ -922,16 +922,15 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("sti-impl17", source);
-    // The `out` literal's elements are now evaluated in source order, which
-    // pins each element's fields and literal before the next element, so the
-    // store index is a later temporary (`__cl_tmp11`).
+    // The fields of the `out` literal's elements are evaluated in source order
+    // into eight temporaries, so the store index is the ninth.
     assert_contains(
         "sti-impl17",
         &emitted,
-        "if ((*(&(out[__cl_tmp11]))).a) { FreeString((*(&(out[__cl_tmp11]))).a); }",
+        "if ((*(&(out[__cl_tmp8]))).a) { FreeString((*(&(out[__cl_tmp8]))).a); }",
     );
-    assert_contains("sti-impl17", &emitted, "(*(&(out[__cl_tmp11]))).a = NULL;");
-    assert_absent("sti-impl17", &emitted, "*(&(out[__cl_tmp11])).a");
+    assert_contains("sti-impl17", &emitted, "(*(&(out[__cl_tmp8]))).a = NULL;");
+    assert_absent("sti-impl17", &emitted, "*(&(out[__cl_tmp8])).a");
     let output = run_host("sti-impl17-run", source);
     assert_exit("sti-impl17-run", &output, 3);
 }

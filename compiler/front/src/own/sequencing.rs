@@ -507,195 +507,75 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// True when evaluating `expr` emits no statement and changes nothing.
+    pub(super) fn runs_no_code(&self, expr: &Expr) -> bool {
+        self.classify_operand(expr, &ConstructWrites::of(&[])) != OperandClass::Effect && !self.makes_released_value(expr)
+    }
+
+    /// True when an operand with an effect stands before one that makes a
+    /// value something has to release: a statement stores that value, and the
+    /// earlier operand has to run before it.
+    pub(super) fn loop_condition_needs_order(&self, expr: &Expr) -> bool {
+        let operands = self.eager_operands(expr);
+        let first =
+            operands.iter().position(|operand| self.classify_operand(operand, &ConstructWrites::of(&[])) == OperandClass::Effect);
+        first.is_some_and(|at| operands[at + 1..].iter().any(|operand| self.makes_released_value(operand)))
+            || operands.iter().any(|operand| self.loop_condition_needs_order(operand))
+    }
+
+    /// True when evaluating `expr` can make a value that something has to
+    /// release or that needs storage. A value that only one path makes counts:
+    /// the branch that makes it is a statement.
+    fn makes_released_value(&self, expr: &Expr) -> bool {
+        let made = match &expr.kind {
+            ExprKind::Call { args, .. } => {
+                !(self.sema.type_casts.contains(&(expr as *const Expr as usize)) && args.len() == 1)
+            }
+            ExprKind::StructLiteral { .. } | ExprKind::ArrayLiteral { .. } | ExprKind::Template(_) => true,
+            _ => false,
+        };
+        let released = |ty: &Ty| ty.is_fixed_array() || self.owns_drop(ty) || self.maybe_owns(ty);
+        let skippable: Vec<&Expr> = match &expr.kind {
+            ExprKind::Binary { op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr, right, .. } => vec![right],
+            ExprKind::Conditional { then_value, else_value, .. } => vec![then_value, else_value],
+            _ => Vec::new(),
+        };
+        (made && released(&self.ty(expr)))
+            || self.eager_operands(expr).into_iter().chain(skippable).any(|operand| self.makes_released_value(operand))
+    }
+
+    /// The operands of `expr` that run whenever it does, in source order: not
+    /// the right side of `&&` and `||`, not an arm of `? :`, not a lambda's
+    /// body, and not the name of the function a call names.
+    fn eager_operands<'e>(&self, expr: &'e Expr) -> Vec<&'e Expr> {
+        match &expr.kind {
+            ExprKind::Binary { op: BinaryOp::LogicalAnd | BinaryOp::LogicalOr, left, .. } => vec![left],
+            ExprKind::Conditional { condition, .. } => vec![condition],
+            ExprKind::Call { callee, args, .. } => {
+                let receiver = match &callee.kind {
+                    ExprKind::Member { base, .. } if self.is_dot_call(callee) => Some(base.as_ref()),
+                    ExprKind::Name(_) | ExprKind::Qualified(_) | ExprKind::Member { .. } => None,
+                    _ => Some(callee.as_ref()),
+                };
+                receiver.into_iter().chain(args.iter().map(|arg| &arg.value)).collect()
+            }
+            _ => {
+                let mut operands = Vec::new();
+                for_each_child(expr, |child| operands.push(child));
+                operands
+            }
+        }
+    }
+
     /// The order pins of a fixed-array literal's leaf elements, in source
     /// order.
     ///
     /// The literal is stored element by element once every element is
-    /// lowered, so leaves are evaluated in order at their stores unless a later
-    /// leaf emits statements while it is lowered (its own pins, an update, a
-    /// template part, an owned argument's binding); those statements would run
-    /// first. A leaf that is not stable is therefore pinned when some later
-    /// leaf may emit statements.
-    pub(super) fn literal_leaf_pins(&self, leaves: &[&Expr], view_elements: bool) -> Vec<bool> {
-        let writes = ConstructWrites::of(leaves);
-        let hoists: Vec<bool> = leaves
-            .iter()
-            .map(|leaf| {
-                self.may_emit_statements(leaf)
-                    || self.literal_effect_operand(leaf)
-                    || (view_elements && self.array_element_needs_owning_settlement(leaf))
-            })
-            .collect();
-        leaves
-            .iter()
-            .enumerate()
-            .map(|(position, leaf)| {
-                self.classify_operand(leaf, &writes) != OperandClass::Stable
-                    && hoists[position + 1..].iter().any(|hoists| *hoists)
-            })
-            .collect()
-    }
-
-    /// True when lowering this literal operand ends in a direct owner-free
-    /// scalar effect form that the eager literal store materializes.
-    fn literal_effect_operand(&self, expr: &Expr) -> bool {
-        if !self.literal_settle_scope {
-            return false;
-        }
-        match &expr.kind {
-            ExprKind::Call { args, .. } => {
-                let site = expr as *const Expr as usize;
-                let ty = self.ty(expr);
-                !(self.sema.type_casts.contains(&site) && args.len() == 1)
-                    && !ty.is_unknown()
-                    && !ty.is_fixed_array()
-                    && !is_view_like(&ty)
-                    && (self.can_split_type(&ty)
-                        || self.owns_drop(&ty)
-                        || self.maybe_owns(&ty))
-            }
-            ExprKind::Unsafe(inner) => self.literal_effect_operand(inner),
-            _ => false,
-        }
-    }
-
-    /// True when lowering `expr` in an eager context may emit statements of
-    /// its own: an update, a template with an effectful part, a construct
-    /// whose operands the order rule pins, or a call argument that is an owned
-    /// call result or that has no C value form (both are bound by a statement).
-    /// A lambda body is not examined.
-    /// True when lowering `expr` as a scalar child emits a statement for a
-    /// nested effect form (its materialization into a temporary).
-    fn settle_would_emit(&self, expr: &Expr) -> bool {
-        if !self.can_split_type(&self.ty(expr)) {
-            return false;
-        }
-        match &expr.kind {
-            ExprKind::Call { .. } => true,
-            ExprKind::Unary { op, operand } if !op.is_update() => self.settle_would_emit(operand),
-            ExprKind::Binary { op, left, right }
-                if !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) =>
-            {
-                self.settle_would_emit(left) || self.settle_would_emit(right)
-            }
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.settle_would_emit(value)
-            }
-            ExprKind::Index { base, index } => {
-                self.settle_would_emit(base) || self.settle_would_emit(index)
-            }
-            ExprKind::Conditional { condition, .. } => self.settle_would_emit(condition),
-            _ => false,
-        }
-    }
-
-    pub(super) fn may_emit_statements(&self, expr: &Expr) -> bool {
-        let operands = |exprs: Vec<&Expr>| -> bool {
-            let pairs: Vec<(&Expr, Option<Mode>)> = exprs.into_iter().map(|expr| (expr, None)).collect();
-            self.operand_pins(&pairs).into_iter().any(|pin| pin)
-        };
-        let owned_call = |arg: &Expr| {
-            matches!(arg.kind, ExprKind::Call { .. }) && {
-                let ty = self.ty(arg);
-                !self.sema.table.duplicable(&ty) && !is_view(&ty)
-            }
-        };
-        let local = match &expr.kind {
-            ExprKind::Unary { op, .. } if op.is_update() => true,
-            ExprKind::Unary { op, operand } if !op.is_update() => self.settle_would_emit(operand),
-            ExprKind::Cast { value, .. } | ExprKind::RawCast { value, .. } => {
-                self.settle_would_emit(value)
-            }
-            ExprKind::Template(pieces) => pieces.iter().any(|piece| match piece {
-                TemplatePiece::Placeholder(inner) => {
-                    self.classify_operand(inner, &ConstructWrites::of(&[])) == OperandClass::Effect
-                }
-                TemplatePiece::Literal(_) => false,
-            }),
-            ExprKind::Call { callee, args, .. } => {
-                let receiver_binds = match &callee.kind {
-                    ExprKind::Member { base, .. } => {
-                        owned_call(base) || self.argument_needs_statement_position(base)
-                    }
-                    _ => false,
-                };
-                // The callable value or dot receiver is position zero of the
-                // call's order pins, exactly as the call lowering decides.
-                let has_callable = !self.is_dot_call(callee)
-                    && !matches!(callee.kind, ExprKind::Name(_) | ExprKind::Qualified(_));
-                let (receiver_pin, argument_pins) =
-                    self.call_operand_pins(callee, args, has_callable, None);
-                receiver_binds
-                    || args.iter().any(|arg| {
-                        owned_call(&arg.value)
-                            || self.argument_needs_statement_position(&arg.value)
-                            || self.settle_would_emit(&arg.value)
-                    })
-                    || receiver_pin
-                    || argument_pins.into_iter().any(|pin| pin)
-            }
-            ExprKind::IntrinsicCall { args, .. } => {
-                let exprs: Vec<&Expr> = args
-                    .iter()
-                    .filter_map(|arg| match arg {
-                        IntrinsicArg::Expr(inner) => Some(inner),
-                        IntrinsicArg::Type(_) => None,
-                    })
-                    .collect();
-                exprs
-                    .iter()
-                    .any(|arg| owned_call(arg) || self.argument_needs_statement_position(arg))
-                    || operands(exprs)
-            }
-            ExprKind::Binary { op, left, right }
-                if !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr) =>
-            {
-                operands(vec![left, right])
-                    || self.settle_would_emit(left)
-                    || self.settle_would_emit(right)
-            }
-            // An element of a fixed-array literal reads a temporary the
-            // literal's element stores fill first.
-            ExprKind::Index { base, .. } | ExprKind::Member { base, .. }
-                if matches!(base.kind, ExprKind::ArrayLiteral { .. }) && self.ty(base).is_fixed_array() =>
-            {
-                true
-            }
-            ExprKind::Index { base, index } => {
-                operands(vec![base, index])
-                    || self.settle_would_emit(base)
-                    || self.settle_would_emit(index)
-            }
-            // A field holding a fixed array is never pinned (it keeps its
-            // element-wise store), so only the other fields' pins count.
-            ExprKind::StructLiteral { fields, .. } => {
-                let pairs: Vec<(&Expr, Option<Mode>)> =
-                    fields.iter().map(|field| (&field.value, None)).collect();
-                self.operand_pins(&pairs)
-                    .into_iter()
-                    .zip(fields)
-                    .any(|(pin, field)| pin && !self.ty(&field.value).is_fixed_array())
-            }
-            // A fixed-array literal follows its own leaf rule; a view-array
-            // literal follows the ordinary operand rule.
-            ExprKind::ArrayLiteral { elements, fill } => {
-                if self.ty(expr).is_fixed_array() {
-                    let leaves: Vec<&Expr> = elements.iter().chain(fill.as_deref()).collect();
-                    self.literal_leaf_pins(&leaves, is_view_like(&self.ty(expr))).into_iter().any(|pin| pin)
-                } else {
-                    operands(elements.iter().chain(fill.as_deref()).collect())
-                }
-            }
-            _ => false,
-        };
-        if local {
-            return true;
-        }
-        let mut found = false;
-        for_each_child(expr, |child| {
-            found = found || self.may_emit_statements(child);
-        });
-        found
+    /// lowered, and each element with an effect settles while it is lowered,
+    /// so the leaves follow the rule of every other construct.
+    pub(super) fn literal_leaf_pins(&self, leaves: &[&Expr]) -> Vec<bool> {
+        let operands: Vec<(&Expr, Option<Mode>)> = leaves.iter().map(|leaf| (*leaf, None)).collect();
+        self.operand_pins(&operands)
     }
 
     /// The class of one call argument passed in `mode`.

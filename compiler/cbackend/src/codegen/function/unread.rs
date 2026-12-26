@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use clc_ir::{concrete, graph};
-use clc_ir::graph::{Place, Statement, Terminator, Value, ValueKind};
+use clc_ir::graph::{LenForm, Place, Statement, Terminator, Value, ValueKind};
 use clc_ir::types::Ty;
 
 
@@ -227,6 +227,9 @@ pub(in crate::codegen) fn note_value(value: &Value, read: &mut BTreeSet<String>,
                 }
             }
         }
+        // A length the type gives is written as a constant: the operand does
+        // not appear in the C.
+        ValueKind::Len { form: LenForm::Extent(_) | LenForm::Zero, .. } => {}
         ValueKind::Len { value: inner, .. } => note_value(inner, read, null_shape),
         ValueKind::RawView { pointer, length, .. } => {
             note_value(pointer, read, null_shape);

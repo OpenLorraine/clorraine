@@ -1,6 +1,8 @@
 //! Expression lowering entry, casts, box allocation, global const folding and projection roots.
 
 use super::*;
+use super::super::initializer_lowering::expr_may_have_effect;
+use super::super::sequencing::{ConstructWrites, OperandClass};
 use super::stability::{contains_template_placeholder, contains_update, fixed_array_extent, value_initializer_is_stable};
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
@@ -81,20 +83,40 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// The helper keeps this arm's temporaries out of `lower_value`'s own stack
     /// frame so deeply nested calls keep the bounded-stack margin.
     #[inline(never)]
+    /// Lowers the read of an element of a chosen array of owned values,
+    /// `(c ? a : b)[i]`.
+    ///
+    /// Reading an element lends the array, so the arrays stay where they are:
+    /// the choice settles first, then the index and its check run once. An
+    /// operand that may be skipped keeps its form and settles the same way on
+    /// its path.
+    fn lower_chosen_element(&mut self, base: Value, index: &'a Expr, ty: &Ty) -> ValueKind {
+        let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
+        if !eager {
+            let base = self.store_array_literal_arms(base);
+            let index = self.lower_value(index);
+            return ValueKind::Index { base: Box::new(base), index: Box::new(index) };
+        }
+        let base = self.settle_chosen_read(base);
+        let index = self.lower_value(index);
+        let read = Value::new(ty.clone(), ValueKind::Index { base: Box::new(base), index: Box::new(index) });
+        self.settle_operand_in_place(read).kind
+    }
+
     fn lower_index_value(&mut self, base: &'a Expr, index: &'a Expr, ty: &mut Ty) -> ValueKind {
         // The guard and the access both read these operands. A
         // side-effecting operand (a call such as `a[next()]`) is
         // stored once so the guard and the access inspect the same
         // value instead of re-running the call.
-        // A conditional base is materialized into a temporary by the
-        // read path, and that store moves the chosen owned arm.
-        self.mark_read_conditional_move(base);
         let fixed_array_base = matches!(
             &self.ty(base).kind,
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some)
         );
         let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
         let base = self.lower_value(base);
+        if fixed_array_base && self.chooses_a_place(&base) {
+            return self.lower_chosen_element(base, index, ty);
+        }
         let base = self.materialize_literal_read_base(base);
         // The base evaluates before the index. When the index could
         // change it, the base pins only its location — a store or a
@@ -104,10 +126,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // consuming statement's guards.
         let base = if pin_base {
             if matches!(base.kind, ValueKind::Call { .. })
-                && self.sema.table.duplicable(&ty)
+                || (base.ty.is_fixed_array() && matches!(base.kind, ValueKind::Conditional { .. }))
             {
                 let base = self.materialize_guard_operand(base);
                 self.settle_projection_base(base)
+            } else if pending_marker_id(&base).is_some() {
+                // A new array whose store still waits, such as a choice
+                // between two: it is stored before the index runs.
+                self.settle_projection_base(base)
+            } else if base.ty.is_fixed_array()
+                && matches!(base.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+                && !Self::names_storage(&base)
+                && self.defer_move_outs == 0
+            {
+                // An array that is a part of a fresh value: the value runs,
+                // and is stored, before the index.
+                self.bind_fixed_array_root(base)
             } else if is_view_like(&base.ty) && !base.ty.is_fixed_array() {
                 // A view base is a copyable descriptor: the copy still
                 // names the same storage, so a store or read through
@@ -499,7 +533,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && !self.in_loop_condition
                     && !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
                     && crate::own::initializer_lowering::expr_has_runtime_check(right)
-                    && crate::own::initializer_lowering::expr_may_have_effect(left);
+                    && expr_may_have_effect(left);
                 // A division guard re-reads both operands, so a
                 // side-effecting one is stored once and the guard and the
                 // operation share it.
@@ -769,18 +803,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let field_operands: Vec<(&Expr, Option<Mode>)> =
                     fields.iter().map(|field| (&field.value, None)).collect();
                 let field_pins = self.operand_pins(&field_operands);
-                let saved_settle_scope = self.literal_settle_scope;
-                self.literal_settle_scope = saved_settle_scope
-                    && !deferred
-                    && !self.in_loop_condition
-                    && !self.speculative_lowering
-                    && fields.iter().all(|field| {
-                        let field_ty = self.member_type(&ty, &field.name);
-                        self.literal_effects_settleable_in(
-                            &field.value,
-                            !is_view_like(&field_ty),
-                        )
-                    });
                 let mut lowered = Vec::with_capacity(fields.len());
                 for (position, field) in fields.iter().enumerate() {
                     let field_ty = self.member_type(&ty, &field.name);
@@ -891,35 +913,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } else {
                         self.consume_place(value)
                     };
-                    let order_pin = field_pins[position] && self.literal_operand_pinnable(&value);
-                    let mut value = if pin_fields || order_pin {
-                        self.pin_literal_operand(value, &field_ty)
-                    } else if field_pins[position]
-                        && value.ty.is_fixed_array()
-                        && matches!(
-                            value.kind,
-                            ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. }
-                        )
-                    {
-                        self.pin_literal_effect_leaves(value)
-                    } else {
-                        value
-                    };
+                    let last = fields[position + 1..].iter().all(|field| self.runs_no_code(&field.value));
+                    // An array is copied element by element in the order it is
+                    // read, so only a later operand that can change it asks for
+                    // an earlier copy.
+                    let changes = !value.ty.is_fixed_array()
+                        || fields[position + 1..].iter().any(|field| expr_may_have_effect(&field.value));
+                    let pinned = pin_fields || (field_pins[position] && changes);
+                    let mut value = self.settle_literal_operand(value, &field_ty, pinned, pin_fields, last);
                     if self.defer_move_outs == 0
                         && !self.in_loop_condition
                         && fields[position + 1..]
                             .iter()
                             .any(|later| crate::own::initializer_lowering::expr_has_runtime_check(&later.value))
-                        && crate::own::initializer_lowering::expr_may_have_effect(&field.value)
+                        && expr_may_have_effect(&field.value)
                         && self.sema.table.duplicable(&value.ty)
                         && !value.ty.is_fixed_array()
                     {
                         value = self.pin_update_value(value);
                     }
-                    let value = self.settle_eager_literal_operand(value);
                     lowered.push((field.name.clone(), value));
                 }
-                self.literal_settle_scope = saved_settle_scope;
                 let literal = Value::new(
                     ty.clone(),
                     ValueKind::StructLit {
@@ -965,16 +979,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .collect();
                     self.operand_pins(&element_operands)
                 };
-                let saved_settle_scope = self.literal_settle_scope;
-                self.literal_settle_scope = saved_settle_scope
-                    && self.defer_move_outs == 0
-                    && !self.in_loop_condition
-                    && !self.speculative_lowering
-                    && self.array_literal_effects_settleable(
-                        elements,
-                        fill.as_deref(),
-                        !is_view_like(&ty),
-                    );
                 // A nested row keeps consuming its outer literal's queue; any
                 // other literal installs its own (or none) and restores the
                 // enclosing state once it is built.
@@ -987,7 +991,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 if !row_context && fixed && eager {
                     let mut leaves = Vec::new();
                     self.collect_fixed_literal_leaves(elements, fill.as_deref(), &mut leaves);
-                    self.literal_leaf_pins = Some(self.literal_leaf_pins(&leaves, is_view_like(&ty)).into_iter().collect());
+                    self.literal_leaf_pins = Some(self.literal_leaf_pins(&leaves).into_iter().collect());
                 }
                 let element_target_ty = ty.iterated_element();
                 let kind = ValueKind::ArrayLit {
@@ -1058,6 +1062,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 // releases only its un-moved fields, while the
                                 // element store copies the carrier the array owns.
                                 self.materialize_guarded_conditional_projection(value, true)
+                            } else if self.defer_move_outs > 0
+                                && !self.projects_from_place(&value)
+                                && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
+                                && self.conditional_projection_root_owns_residual(&value)
+                            {
+                                // As for a struct field: the root of a part of
+                                // a fresh value releases what the element does
+                                // not take.
+                                self.bind_guarded_projection_root(value)
                             } else if self.defer_move_outs > 0 {
                                 value
                             } else if matches!(value.kind, ValueKind::Conditional { .. })
@@ -1077,13 +1090,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             } else {
                                 self.consume_place(value)
                             };
-                            let order_pin = (leaf_pin || element_pins.get(position).copied().unwrap_or(false))
-                                && self.literal_operand_pinnable(&value);
-                            let mut value = if pin_elements || order_pin {
-                                self.pin_literal_operand(value, &element_target_ty)
-                            } else {
-                                value
-                            };
+                            // As for a field: an array waits for its store unless
+                            // a later element can change it.
+                            let changes = !value.ty.is_fixed_array()
+                                || elements[position + 1..].iter().chain(fill.as_deref()).any(expr_may_have_effect);
+                            let pinned = pin_elements
+                                || ((leaf_pin || element_pins.get(position).copied().unwrap_or(false)) && changes);
+                            let mut value = self.settle_literal_operand(value, &element_target_ty, pinned, pin_elements, false);
                             let later_check = elements[position + 1..]
                                 .iter()
                                 .chain(fill.as_deref())
@@ -1091,13 +1104,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             if self.defer_move_outs == 0
                                 && !self.in_loop_condition
                                 && later_check
-                                && crate::own::initializer_lowering::expr_may_have_effect(element)
+                                && expr_may_have_effect(element)
                                 && self.sema.table.duplicable(&value.ty)
                                 && !value.ty.is_fixed_array()
                             {
                                 value = self.pin_update_value(value);
                             }
-                            self.settle_eager_literal_operand(value)
+                            value
                         })
                         .collect(),
                     fill: fill.as_ref().map(|fill| {
@@ -1114,28 +1127,31 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                         // The fill's value copies to every remaining element, so
                         // a fill whose evaluation must happen once — an
-                        // updating fill, or a view element that reads fresh
+                        // updating fill, a scalar with a call or a `volatile`
+                        // read in it, or a view element that reads fresh
                         // storage whose root would otherwise be re-created for
                         // every element — pins at its own position: the
                         // element stores then read one temporary. In a
                         // conditionally evaluated operand the pin settles into
                         // the per-evaluation fill, so it never becomes a
                         // statement on a path that skips the operand.
+                        let runs = self.can_split_type(&lowered.ty)
+                            && self.classify_operand(fill, &ConstructWrites::of(&[])) == OperandClass::Effect;
                         let needs_pin = contains_update(fill)
+                            || runs
                             || (is_view_like(&ty) && self.view_element_needs_binding(&lowered))
-                            || (leaf_pin && self.literal_operand_pinnable(&lowered));
+                            || (leaf_pin && !lowered.ty.is_fixed_array());
                         let lowered = if needs_pin {
                             self.pin_update_value(lowered)
                         } else {
                             lowered
                         };
-                        Box::new(self.settle_eager_literal_operand(lowered))
+                        Box::new(self.settle_literal_operand(lowered, &element_target_ty, false, false, false))
                     }),
                 };
                 if !row_context {
                     self.literal_leaf_pins = saved_leaf_pins;
                 }
-                self.literal_settle_scope = saved_settle_scope;
                 kind
             }
             ExprKind::Unsafe(inner) => return self.lower_value(inner),
@@ -1397,171 +1413,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             };
         }
         value
-    }
-
-    /// True when an eager array literal's effect operands all settle in
-    /// source order, including direct owning calls under the flat rule.
-    fn array_literal_effects_settleable(
-        &self,
-        elements: &[Expr],
-        fill: Option<&Expr>,
-        allow_owning: bool,
-    ) -> bool {
-        let has_owning = allow_owning
-            && elements
-                .iter()
-                .chain(fill)
-                .any(|element| self.array_element_needs_owning_settlement(element));
-        if has_owning {
-            return elements
-                .iter()
-                .chain(fill)
-                .all(|element| self.array_element_direct_effect_settleable(element));
-        }
-        elements
-            .iter()
-            .chain(fill)
-            .all(|element| self.literal_effects_settleable_in(element, allow_owning))
-    }
-
-    /// True when an array element is a direct owning call that needs an
-    /// adopted temporary.
-    pub(in crate::own) fn array_element_needs_owning_settlement(&self, expr: &Expr) -> bool {
-        match &expr.kind {
-            ExprKind::Unsafe(inner) => self.array_element_needs_owning_settlement(inner),
-            ExprKind::Call { args, .. } => {
-                let site = expr as *const Expr as usize;
-                if self.sema.type_casts.contains(&site) && args.len() == 1 {
-                    return false;
-                }
-                let ty = self.ty(expr);
-                self.owns_drop(&ty) || self.maybe_owns(&ty)
-            }
-            _ => false,
-        }
-    }
-
-    /// True when a flat owning array element is pure or a direct effect call
-    /// whose arguments are settleable.
-    fn array_element_direct_effect_settleable(&self, expr: &Expr) -> bool {
-        if !crate::own::initializer_lowering::expr_may_have_effect(expr) {
-            return true;
-        }
-        match &expr.kind {
-            ExprKind::Unsafe(inner) => self.array_element_direct_effect_settleable(inner),
-            ExprKind::Call { args, .. } => {
-                let site = expr as *const Expr as usize;
-                if self.sema.type_casts.contains(&site) && args.len() == 1 {
-                    return self.literal_effects_settleable(&args[0].value);
-                }
-                let ty = self.ty(expr);
-                !ty.is_unknown()
-                    && !ty.is_fixed_array()
-                    && !is_view_like(&ty)
-                    && (self.can_split_type(&ty)
-                        || self.owns_drop(&ty)
-                        || self.maybe_owns(&ty))
-                    && args
-                        .iter()
-                        .all(|arg| self.literal_effects_settleable(&arg.value))
-            }
-            ExprKind::IntrinsicCall { name, args } => {
-                let volatile = matches!(
-                    name.as_str(),
-                    "readVolatile8"
-                        | "readVolatile16"
-                        | "readVolatile32"
-                        | "writeVolatile8"
-                        | "writeVolatile16"
-                        | "writeVolatile32"
-                );
-                let ty = self.ty(expr);
-                volatile
-                    && !ty.is_unknown()
-                    && self.can_split_type(&ty)
-                    && args.iter().all(|arg| match arg {
-                        IntrinsicArg::Expr(inner) => self.literal_effects_settleable(inner),
-                        IntrinsicArg::Type(_) => true,
-                    })
-            }
-            _ => false,
-        }
-    }
-
-    /// True when lowering this literal operand runs every effect it carries
-    /// as a source-order statement, so eager literal settlement preserves
-    /// sibling evaluation order.
-    fn literal_effects_settleable(&self, expr: &Expr) -> bool {
-        self.literal_effects_settleable_in(expr, true)
-    }
-
-    /// True when the literal operand settles its effects in source order;
-    /// `allow_owning` is false in a view position, where an owning call must
-    /// stay a call so its backing remains visible to the view checks.
-    fn literal_effects_settleable_in(&self, expr: &Expr, allow_owning: bool) -> bool {
-        if !crate::own::initializer_lowering::expr_may_have_effect(expr) {
-            return true;
-        }
-        match &expr.kind {
-            ExprKind::Call { args, .. } => {
-                let site = expr as *const Expr as usize;
-                if self.sema.type_casts.contains(&site) && args.len() == 1 {
-                    return self.literal_effects_settleable_in(&args[0].value, allow_owning);
-                }
-                let ty = self.ty(expr);
-                let owner_non_view = allow_owning
-                    && !is_view_like(&ty)
-                    && (self.owns_drop(&ty)
-                        || self.maybe_owns(&ty)
-                        || ty.is_fixed_array());
-                !ty.is_unknown()
-                    && (self.can_split_type(&ty) || owner_non_view)
-                    && args
-                        .iter()
-                        .all(|arg| self.literal_effects_settleable_in(&arg.value, allow_owning))
-            }
-            ExprKind::IntrinsicCall { name, args } => {
-                let volatile = matches!(
-                    name.as_str(),
-                    "readVolatile8"
-                        | "readVolatile16"
-                        | "readVolatile32"
-                        | "writeVolatile8"
-                        | "writeVolatile16"
-                        | "writeVolatile32"
-                );
-                let ty = self.ty(expr);
-                volatile
-                    && !ty.is_unknown()
-                    && self.can_split_type(&ty)
-                    && args.iter().all(|arg| match arg {
-                        IntrinsicArg::Expr(inner) => {
-                            self.literal_effects_settleable_in(inner, allow_owning)
-                        }
-                        IntrinsicArg::Type(_) => true,
-                    })
-            }
-            ExprKind::Unsafe(inner) => self.literal_effects_settleable_in(inner, allow_owning),
-            ExprKind::Member { base, .. } => self.literal_effects_settleable_in(base, allow_owning),
-            ExprKind::StructLiteral { fields, .. } => fields.iter().all(|field| {
-                let field_ty = self.member_type(&self.ty(expr), &field.name);
-                self.literal_effects_settleable_in(
-                    &field.value,
-                    allow_owning && !is_view_like(&field_ty),
-                )
-            }),
-            ExprKind::ArrayLiteral { elements, fill } => {
-                let element_allow =
-                    allow_owning && !is_view_like(&self.ty(expr));
-                elements
-                    .iter()
-                    .all(|element| self.literal_effects_settleable_in(element, element_allow))
-                    && fill.as_deref().is_none_or(|fill| {
-                        self.literal_effects_settleable_in(fill, element_allow)
-                    })
-            }
-            _ => false,
-        }
     }
 
     /// Folds a read of a module-level scalar `const` to a typed literal.

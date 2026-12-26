@@ -208,12 +208,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_loop_condition = self.in_loop_condition;
         let saved_statements = self.loop_condition_statements;
         self.in_loop_condition = true;
-        self.loop_condition_statements = self.loop_condition_needs_statements(condition);
+        let saved_in_order = self.loop_condition_in_order;
+        self.loop_condition_in_order = self.loop_condition_needs_order(condition);
+        self.loop_condition_statements = self.loop_condition_in_order || self.loop_condition_needs_statements(condition);
         let mut lowered = self.lower_value(condition);
+        self.loop_condition_in_order = saved_in_order;
         self.in_loop_condition = saved_loop_condition;
         self.loop_condition_statements = saved_statements;
         self.materialize_owned_calls(&mut lowered);
-        if self.contains_discard_then(&lowered) {
+        if self.contains_discard_then(&lowered) || self.measures_new_value(&lowered) {
             lowered = self.materialize_loop_condition_operand(lowered);
         }
         self.loop_check_test_statements = self.settle_loop_condition_checks(&mut lowered);
@@ -536,6 +539,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             _ => false,
         }
+    }
+
+    /// True when `value` takes the constant length of a new value. The length
+    /// does not name the value, so the test has to run it as a statement.
+    fn measures_new_value(&self, value: &Value) -> bool {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return self.measures_new_value(&fill.value);
+        }
+        if let ValueKind::Len { value: inner, form: ir::LenForm::Extent(_) } = &value.kind {
+            return self.len_operand_runs(inner);
+        }
+        crate::ir::concrete::value_children(value).into_iter().any(|child| self.measures_new_value(child))
     }
 
     /// Materializes every owned call result in an eagerly evaluated value.

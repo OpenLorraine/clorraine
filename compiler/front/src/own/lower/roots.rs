@@ -179,7 +179,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     || self.view_position_ownerless(&value))
                     && self.materialize_owned_temporaries;
                 if self.conditional_has_ownerless_projection_arm(&value) {
-                    if arm_fill {
+                    if arm_fill && self.defer_move_outs > 0 {
+                        // An operand that may be skipped has no statement of
+                        // its own here: each arm waits for its own path.
+                        self.own_ownerless_conditional_arms(value)
+                    } else if arm_fill {
                         self.hoist_view_conditional_arms(value)
                     } else {
                         value

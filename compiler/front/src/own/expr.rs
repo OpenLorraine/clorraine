@@ -414,6 +414,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// applied to each arm, and duplicable or still-generic arms are left to
     /// their own rules, mirroring the conditional move rule.
     pub(super) fn conditional_projection_move_sources(&self, expr: &Expr) -> Vec<PlaceTarget> {
+        // A part that owns nothing is copied.
+        if self.sema.table.duplicable(&self.ty(expr)) {
+            return Vec::new();
+        }
         let mut steps: Vec<ir::Projection> = Vec::new();
         let mut cursor = expr;
         loop {
@@ -443,6 +447,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let mut sources = Vec::new();
         self.projection_move_arm_sources(cursor, &steps, &mut sources);
+        sources
+    }
+
+    /// The owned places a stored value may move out of: the arms of a
+    /// conditional (`c ? a : b`), or their parts when a part of the chosen one
+    /// is stored (`(c ? a : b).v`).
+    fn chosen_move_sources(&self, expr: &Expr) -> Vec<PlaceTarget> {
+        let sources = self.conditional_move_sources(expr);
+        if sources.is_empty() {
+            return self.conditional_projection_move_sources(expr);
+        }
         sources
     }
 
@@ -767,8 +782,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 self.eval_qualified(name, expr.span, message.is_none())
             }
-            ExprKind::Member { base, .. } => {
-                let base_ty = self.eval(base);
+            ExprKind::Member { base, name } => {
+                self.eval_part(base, vec![name.clone()]);
+                let base_ty = self.ty(base);
                 if base_ty.nullable {
                     self.check_nonnull_expr(base, expr.span);
                 }
@@ -861,15 +877,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 else_value,
             } => {
                 self.eval(condition);
-                let (then_facts, else_facts) = self.condition_facts(condition);
-                let then_previous = self.fact_states(&then_facts);
-                self.apply_facts(&then_facts);
-                self.eval_conditional_arm(then_value, message.as_deref_mut(), ty.nullable);
-                self.restore_facts_after(&then_facts, &then_previous, then_value);
-                let else_previous = self.fact_states(&else_facts);
-                self.apply_facts(&else_facts);
-                self.eval_conditional_arm(else_value, message.take(), ty.nullable);
-                self.restore_facts_after(&else_facts, &else_previous, else_value);
+                self.eval_arms(condition, [then_value, else_value], |checker, arm| {
+                    checker.eval_conditional_arm(arm, message.as_deref_mut(), ty.nullable);
+                });
+                // Each arm judged the message itself.
+                message = None;
             }
             ExprKind::Cast { value, .. } => {
                 self.eval(value);
@@ -996,7 +1008,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // The field copies its chosen arm; the source stays
                         // usable.
                     } else {
-                        for source in self.conditional_move_sources(&field.value) {
+                        for source in self.chosen_move_sources(&field.value) {
                             self.move_target(source, field.value.span);
                         }
                         // A conditional field whose arm is rooted at a type
@@ -1057,13 +1069,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // A view or duplicable element copies its chosen arm;
                         // the source stays usable.
                     } else {
-                        for source in self.conditional_move_sources(element) {
+                        for source in self.chosen_move_sources(element) {
                             // A projected arm (an array row) travels through
-                            // the literal's row store, not the scalar
-                            // partial-move rule, so only a whole-binding arm
-                            // is marked here.
+                            // the literal's row store, not the partial-move
+                            // rule, so only a whole-binding arm of one is
+                            // marked here.
                             if let PlaceTarget::Local(_, projections) = &source {
-                                if projections.is_empty() {
+                                if projections.is_empty() || !element_ty.is_fixed_array() {
                                     self.move_target(source, element.span);
                                 }
                             }
@@ -1623,6 +1635,51 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn expr_is_narrowed(&self, expr: &Expr) -> bool {
         self.plain_binding(expr)
             .is_some_and(|(id, projections)| self.state.place(id).is_narrowed(&projections))
+    }
+
+    /// Evaluates both arms of a conditional, each under what its condition
+    /// says about nulls there.
+    fn eval_arms(&mut self, condition: &'a Expr, arms: [&'a Expr; 2], mut eval: impl FnMut(&mut Self, &'a Expr)) {
+        let (then_facts, else_facts) = self.condition_facts(condition);
+        for (arm, facts) in arms.into_iter().zip([then_facts, else_facts]) {
+            let previous = self.fact_states(&facts);
+            self.apply_facts(&facts);
+            eval(self, arm);
+            self.restore_facts_after(&facts, &previous, arm);
+        }
+    }
+
+    /// Evaluates `value` for one part of it, the fields `path` names.
+    ///
+    /// A part of a chosen variable reads that part only: `(c ? p : mk()).b`
+    /// is a use of `p.b`, which stays usable after `p.a` moved.
+    fn eval_part(&mut self, value: &'a Expr, mut path: Vec<String>) {
+        match &value.kind {
+            ExprKind::Conditional { condition, then_value, else_value } => {
+                self.note_opaque_use(value, value.span);
+                self.eval(condition);
+                self.eval_arms(condition, [then_value, else_value], |checker, arm| checker.eval_part(arm, path.clone()));
+            }
+            ExprKind::Member { base, name } if matches!(base.kind, ExprKind::Conditional { .. } | ExprKind::Member { .. }) => {
+                let base_ty = self.ty(base);
+                path.insert(0, name.clone());
+                self.note_opaque_use(value, value.span);
+                self.eval_part(base, path);
+                if base_ty.nullable {
+                    self.check_nonnull_expr(base, value.span);
+                }
+                self.check_member_raw(&base_ty, value.span);
+            }
+            ExprKind::Name(name) if self.lookup(name).is_some() => {
+                self.note_opaque_use(value, value.span);
+                let id = self.lookup(name).expect("the guard found the binding");
+                let path: Vec<ir::Projection> = path.into_iter().map(ir::Projection::Field).collect();
+                self.read_place(id, &path, value.span);
+            }
+            _ => {
+                self.eval(value);
+            }
+        }
     }
 
     /// Reads an arm under its guard. An arm that can only yield `null`
@@ -2187,6 +2244,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 }
                             } else {
                                 self.consume_owned_place(value, value.span);
+                                if !self.sema.table.duplicable(&value_ty) && !self.maybe_owns(&value_ty) {
+                                    for source in self.conditional_projection_move_sources(value) {
+                                        self.move_target(source, value.span);
+                                    }
+                                }
                             }
                         }
                         let lowered = self.lower_value(value);
@@ -2247,12 +2309,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // element's backing, so it keeps the derived element in place.
                 let saved_adopts = self.view_destination_adopts;
                 // A `for (borrow e in xs)` element alias is a local whose
-                // place override points into the iterable, which outlives
-                // the iteration, so only a genuine frame local may adopt a
-                // backing here. A projected destination under a frame local
-                // shares the frame, so it may adopt too.
+                // place override points into the iterable. When that is a
+                // local of this frame, the value a stored view reads gets an
+                // owner as well: it ends with the round, so the loan recorded
+                // on the iterable below reports a view that is read later. An
+                // iterable of the caller or of the module reports the store
+                // itself. A projected destination under a frame local shares
+                // the frame, so it may adopt too.
                 self.view_destination_adopts = self.bindings[id].kind == BindingKind::Local
-                    && self.bindings[id].base.is_none();
+                    && match &self.bindings[id].alias_root {
+                        Some(PlaceTarget::Local(root, _)) => !self.is_caller_slot(*root),
+                        Some(PlaceTarget::Global(..)) => false,
+                        None => self.bindings[id].base.is_none(),
+                    };
                 // A view-typed store is judged against the frame its storage
                 // lives in: a slot the caller keeps carries the escape, while
                 // this frame's own container element records the backing's
@@ -2366,6 +2435,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                     }
                                 }
                                 self.move_target(source, value.span);
+                            }
+                            // A part of the chosen value moves out of it, unless
+                            // it is the destination itself.
+                            for source in self.conditional_projection_move_sources(value) {
+                                let own = matches!(&source, PlaceTarget::Local(source_id, source_projections)
+                                    if *source_id == id && source_projections == &projections);
+                                if !own {
+                                    self.move_target(source, value.span);
+                                }
                             }
                         }
                         // A conditional arm rooted at a type parameter is a
@@ -5044,7 +5122,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             match self.place_target(value) {
                 Some(source) => vec![source],
-                None => self.conditional_move_sources(value),
+                None => self.chosen_move_sources(value),
             }
         };
         if !direct_place {

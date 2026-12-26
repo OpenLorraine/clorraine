@@ -320,8 +320,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let saved_move_outs = self.defer_move_outs;
         let saved_loop_condition = self.in_loop_condition;
         let saved_loop_condition_statements = self.loop_condition_statements;
-        let saved_literal_settle_scope = self.literal_settle_scope;
-        self.literal_settle_scope = true;
         let saved_registration = self.next_registration;
         let saved_owned_temp = self.next_owned_temp;
         let saved_pending_fills = self.pending_fills.clone();
@@ -345,6 +343,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_move_outs = 0;
         self.in_loop_condition = false;
         self.loop_condition_statements = false;
+        let saved_in_order = std::mem::replace(&mut self.loop_condition_in_order, false);
         self.eager_conditional_arm = false;
         self.returns = ret.clone();
         self.lambda_depth += 1;
@@ -405,7 +404,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.judge_return_moves(value, value.span);
                 let returned = self.lower_value(value);
                 let returned = self.settle_return_view(returned);
-                let returned = self.materialize_return_effect(returned);
+                let returns = self.returns.clone();
+                let returned = self.materialize_return_effect(returned, &returns);
                 if !self.is_terminated() {
                     // Mirror `Stmt::Return`: the scope cleanup becomes a
                     // cleanup ladder the emitter runs after the returned value
@@ -515,7 +515,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_move_outs = saved_move_outs;
         self.in_loop_condition = saved_loop_condition;
         self.loop_condition_statements = saved_loop_condition_statements;
-        self.literal_settle_scope = saved_literal_settle_scope;
+        self.loop_condition_in_order = saved_in_order;
         self.next_registration = saved_registration;
         self.next_owned_temp = saved_owned_temp;
         self.pending_fills = saved_pending_fills;

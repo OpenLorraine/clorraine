@@ -270,6 +270,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // must stay in place.
         let literal = matches!(value.kind, ValueKind::StructLit { .. })
             && (self.literal_read_needs_stores(&value)
+                // What the literal owns beside the field needs an owner; the
+                // statement binds one, except for the test of a loop.
+                || (self.in_loop_condition && self.may_own(&value.ty) && !value.ty.is_unknown())
                 || (self.sema.table.duplicable(&value.ty)
                     && !self.sema.table.can_hold_view(&value.ty)));
         let conditional = matches!(value.kind, ValueKind::Conditional { .. });

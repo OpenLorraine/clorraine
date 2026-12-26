@@ -345,8 +345,8 @@ class Values:
 
         A value that a local or a literal captures through a view belongs to a
         generated owner, which lives as long as the variable. In a loop that
-        writes the elements of an array there is one owner for all rounds, and
-        most such programs are refused; the forms here are accepted. A view
+        writes the elements of an array the owner ends with the round, so the
+        view is read before that. A view
         of an existing string names `t`, which nothing stores to: a loop that
         stores to what a view of an earlier round names is refused.
         """
@@ -369,7 +369,7 @@ class Values:
             words = f"let v{k}: str = {value.text}; see(v{k});"
         else:
             value = part
-            words = f'let v{k}: str[1][1] = [["w{k}"]]; for (borrow r in v{k}) {{ r = [{value.text}]; }} see(v{k}[0][0]);'
+            words = f'let v{k}: str[1][1] = [["w{k}"]]; for (borrow r in v{k}) {{ r = [{value.text}]; see(r[0]); }}'
         return self.discard(f"{{ {words} }}", model.see(value))
 
     def sequence(self, depth: int, count: int) -> Node:

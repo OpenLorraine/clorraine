@@ -160,11 +160,9 @@ fn a_release_of_a_lent_element_snapshot_is_reported() {
 const ADOPTED: &str = r#"module t;
 import { println } from std.io;
 import { String, stringOf } from std.text;
-struct InnerA { a: String[2]; }
-struct PA { inner: InnerA; b: String; }
-func mkPair(): String[2] { return [stringOf("1"), stringOf("x")]; }
+struct PA { a: String; b: String; }
 func main(): i32 {
-    let p: PA = PA { inner: InnerA { a: mkPair() }, b: stringOf("b") };
+    let p: PA = PA { a: stringOf("1"), b: stringOf("b") };
     println(p.b);
     return 0;
 }
@@ -182,26 +180,15 @@ fn a_release_of_an_adopted_temporary_after_its_consumer_is_reported() {
         let Statement::Adopt { target, .. } = statement_at(graph, &adopt[0]) else { unreachable!() };
         let target = target.clone();
         let consumer = sites(graph, |statement| matches!(statement, Statement::Assign { target, .. } if named(target, "p")));
-        let recipe = ops(fixture, plan, label, &consumer[0])
-            .iter()
-            .find_map(|op| match op {
-                Operation::Release { recipe, .. } => Some(*recipe),
-                _ => None,
-            })
-            .expect("the fill of p releases its old value");
         // Release the adopted temporary with the recipe its type takes.
-        let inner = plan
-            .recipes()
-            .iter()
-            .position(|found| matches!(&found.kind, RecipeKind::Struct { ty, .. } if ty.display() == "InnerA"))
-            .map(|at| clc_ir::build::recipe_id(at as u32))
-            .unwrap_or(recipe);
+        let string = plan.recipes().iter().position(|recipe| recipe.ty == crate::types::Ty::handle("String")).expect("String");
+        let string = clc_ir::build::recipe_id(string as u32);
         let planned = ops(fixture, plan, label, &consumer[0]);
         let store = planned
             .iter()
             .position(|op| matches!(op, Operation::Store { target: Target::Place(place), .. } if named(place, "p")))
             .expect("the store into p");
-        planned.insert(store + 1, Operation::Release { target: Target::Place(target), recipe: inner });
+        planned.insert(store + 1, Operation::Release { target: Target::Place(target), recipe: string });
     });
     assert_eq!(caught(result, "t::main"), Invariant::DoubleRelease);
 }

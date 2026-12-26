@@ -223,7 +223,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let distributed = self
             .distribute_conditional_projection(&value)
             .unwrap_or(value);
-        if self.projects_from_place(&distributed) {
+        // An arm that is still to be made is no storage yet: read from here,
+        // every element would make it again.
+        if self.projects_from_place(&distributed) && !Self::value_contains_materialize(&distributed) {
             return self.pin_conditional_condition(distributed, None);
         }
         self.hoist_ownerless_conditional_arms(distributed)

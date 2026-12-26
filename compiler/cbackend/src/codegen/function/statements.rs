@@ -319,7 +319,7 @@ impl<'a> Emitter<'a> {
                                     emitter.statement(CStmt::expression(8, call));
                                 }
                                 if !closure {
-                                    emitter.emit_ignored(8, dest.clone());
+                                    emitter.mark_used(8, dest.clone());
                                 }
                             },
                             |_, _| {},
@@ -367,7 +367,7 @@ impl<'a> Emitter<'a> {
                                 |emitter, dest| {
                                     emitter.emit_struct_conditional_assign(dest, &ty, condition, then_value, else_value);
                                 },
-                                |emitter, dest| emitter.emit_ignored(8, dest.clone()),
+                                |emitter, dest| emitter.mark_used(8, dest.clone()),
                             );
                         } else {
                             let condition = self.value(condition);

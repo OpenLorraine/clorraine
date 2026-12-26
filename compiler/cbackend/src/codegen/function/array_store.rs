@@ -188,6 +188,11 @@ impl<'a> Emitter<'a> {
                 self.emit_planned_release(&target.text, array_recipe, ty);
             }
             let stored = self.store_value(value, ty);
+            if !owned && self.value_storage_volatile(value) {
+                // `memcpy` would drop the qualifier of what it reads.
+                self.emit_volatile_array_copy(target, ty, &stored);
+                return;
+            }
             let source = self.array_source_address(value, &stored);
             self.copy_array(4, target, source);
             if owned {
@@ -405,8 +410,10 @@ impl<'a> Emitter<'a> {
             emitter.declare(8, ty, &dest, emitter.empty_value(ty));
             let target = ArrayTarget::object(CExpr::named(&dest));
             emitter.emit_fixed_array_discard_branch(4, ty, condition, then_value, else_value, Some(&target));
-            if let Some(recipe) = emitter.discard_release_recipe() {
-                emitter.emit_typed_release(&target.text, recipe, ty);
+            match emitter.discard_release_recipe() {
+                Some(recipe) => emitter.emit_typed_release(&target.text, recipe, ty),
+                // Nothing reads what the arms stored.
+                None => emitter.mark_used(8, CExpr::named(&dest)),
             }
         });
     }

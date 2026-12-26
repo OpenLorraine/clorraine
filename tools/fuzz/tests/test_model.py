@@ -421,7 +421,7 @@ class StatementTests(unittest.TestCase):
             ('v1 = (nb(1, true) ? view(ns(3)) : view(t)); see(v1);', ["b1", "s3", "see t3"]),
             ("let v1: str[2] = [view(ns(3)), view(ns(4))]; see(v1[1]);", ["s3", "s4", "see t4"]),
             ("let v1: str = mkP(2).s; see(v1);", ["P2", "see p2"]),
-            ("for (borrow r in v1) { r = [mkP(2).s]; } see(v1[0][0]);", ["P2", "see p2"]),
+            ("for (borrow r in v1) { r = [mkP(2).s]; see(r[0]); }", ["P2", "see p2"]),
         ]
         for form, (text, lines) in enumerate(expected):
             chooser = Fixed(form)

@@ -240,6 +240,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Member { .. } | ValueKind::Index { .. } => {
                 self.materialize_discard_projection_root(value)
             }
+            // A place keeps what it owns, so a choice between owned values is
+            // not copied: only a new value gets a temporary.
+            ValueKind::Conditional { .. } if self.chooses_an_owner(&value) => {
+                let ty = value.ty.clone();
+                let ValueKind::Conditional { condition, then_value, else_value } = value.kind else {
+                    unreachable!("the value was matched as a conditional");
+                };
+                let then_value = Box::new(self.materialize_discard_root(*then_value));
+                let else_value = Box::new(self.materialize_discard_root(*else_value));
+                Value::new(ty, ValueKind::Conditional { condition, then_value, else_value })
+            }
             ValueKind::Call { .. }
             | ValueKind::StructLit { .. }
             | ValueKind::ArrayLit { .. }
@@ -720,6 +731,46 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.emit_discarded_value_with(value);
     }
 
+    /// Evaluates the arm a discarded conditional chose, in the arm's block.
+    ///
+    /// A literal has no value of its own here: each field or element is
+    /// prepared and evaluated before the next one, so an operand that keeps
+    /// its form until it is evaluated cannot run after a later one.
+    fn emit_discarded_arm(&mut self, value: Value) {
+        let Value { ty, kind, .. } = value;
+        let operands: Vec<(Value, Ty)> = match kind {
+            ValueKind::StructLit { name, fields } => {
+                let declared = self.instance_fields(&ty, &name);
+                fields
+                    .into_iter()
+                    .map(|(field, value)| {
+                        let position = declared
+                            .iter()
+                            .find(|(name, _)| *name == field)
+                            .map_or_else(|| value.ty.clone(), |(_, ty)| ty.clone());
+                        (value, position)
+                    })
+                    .collect()
+            }
+            ValueKind::ArrayLit { elements, fill } => {
+                let element = ty.iterated_element();
+                elements.into_iter().chain(fill.map(|fill| *fill)).map(|value| (value, element.clone())).collect()
+            }
+            other => {
+                self.emit_discarded_value_with(Value::new(ty, other));
+                return;
+            }
+        };
+        for (value, position) in operands {
+            if matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) {
+                self.emit_discarded_arm(value);
+            } else {
+                let value = self.materialize_discarded_field(value, &position);
+                self.emit_discarded_value_with(value);
+            }
+        }
+    }
+
     /// Evaluates a discarded value, settling deferred fills on their paths.
     fn emit_discarded_value_with(&mut self, value: Value) {
         if pending_marker_id(&value).is_some() {
@@ -779,12 +830,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     shape: BranchShape::If { join },
                 });
                 self.switch_to(then_block);
-                let then_value = self.materialize_discarded_literal(*then_value);
-                self.emit_discarded_value_with(then_value);
+                self.emit_discarded_arm(*then_value);
                 self.terminate(Terminator::Goto(join));
                 self.switch_to(else_block);
-                let else_value = self.materialize_discarded_literal(*else_value);
-                self.emit_discarded_value_with(else_value);
+                self.emit_discarded_arm(*else_value);
                 self.terminate(Terminator::Goto(join));
                 self.switch_to(join);
             }

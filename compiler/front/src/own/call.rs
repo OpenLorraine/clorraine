@@ -939,6 +939,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ) && self.literal_fields_need_stores(&value)
             {
                 self.materialize_guard_literal(value)
+            } else if self.defer_move_outs > 0 {
+                self.store_array_literal_arms(value)
             } else {
                 value
             }
@@ -1654,6 +1656,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // only the location of a fixed array, whose storage the view must
             // point into.
             let value = if pin && value.ty.is_fixed_array() {
+                // A part of a fresh value is storage only once its root is
+                // stored.
+                let value = if Self::names_storage(&value) { value } else { self.bind_fixed_array_root(value) };
                 self.pin_operand_location(value)
             } else if pin {
                 let value = self.pin_operand_location(value);

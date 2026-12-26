@@ -282,7 +282,7 @@ fn should_keep_the_guarded_place_arm_inline_and_bind_the_fresh_root() {
     let tag = "armguard";
     let emitted = emit_host(tag, GUARD_SOURCE);
     assert_contains(tag, &emitted, "__cl_tmp4 = c;");
-    assert_contains(tag, &emitted, "(__cl_tmp4 ? b : __cl_tmp1).v");
+    assert_contains(tag, &emitted, "(__cl_tmp4 ? b.v : __cl_tmp1.v)");
     assert_contains(
         tag,
         &emitted,

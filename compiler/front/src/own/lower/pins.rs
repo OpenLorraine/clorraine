@@ -197,91 +197,153 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             .unwrap_or(false)
     }
 
-    /// True when an order pin may store this literal operand in a temporary.
+    /// Settles one operand of a literal at its own position.
     ///
-    /// A fixed-array operand keeps its element-wise store (a copy through a
-    /// temporary would also drop a `volatile` qualifier), and inside a guarded
-    /// or loop context only a copyable, non-owning operand is pinned: an owned
-    /// operand there would be released by the deferred fill while the literal
-    /// also owns it.
-    /// Pins the effectful leaves inside a literal field in source order.
+    /// The operands of a literal run in source order, and the literal itself
+    /// is stored after all of them. In an eager position an operand with an
+    /// effect is therefore stored in a temporary before the next operand is
+    /// lowered, whatever its shape, so no effect is left inside the literal.
+    /// `pinned` says that a later operand could observe or change this one:
+    /// it is then stored even when it only reads. A conditionally evaluated
+    /// literal keeps its operands, which the path that evaluates it settles;
+    /// `forced` pins them there, as an update or a template in it asks for.
     ///
-    /// A fixed-array field keeps its element-wise store and cannot be pinned
-    /// as one value, but an effectful element still has to run before a later
-    /// field's check or effect. Each leaf effect becomes a statement at its
-    /// source position while the literal is lowered, so the enclosing
-    /// statement's guards run after the leaf effects.
-    pub(super) fn pin_literal_effect_leaves(&mut self, value: Value) -> Value {
-        let ty = value.ty.clone();
-        self.pin_literal_effect_leaves_at(value, &ty)
+    /// `last` says that nothing after the operand runs code, so a conditional
+    /// of arrays or of owned values may stay: the literal's store writes its arms in place,
+    /// except an arm that takes a part of a new value, whose rest needs an
+    /// owner.
+    pub(super) fn settle_literal_operand(&mut self, value: Value, target_ty: &Ty, pinned: bool, forced: bool, last: bool) -> Value {
+        let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
+        if !eager {
+            let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
+            return if forced || (pinned && copied && !value.ty.is_fixed_array()) {
+                self.pin_literal_operand(value, target_ty)
+            } else {
+                value
+            };
+        }
+        let effect = !self.speculative_lowering && self.carries_effect(&value);
+        if !(pinned || effect) || value.ty.is_unknown() {
+            return value;
+        }
+        let in_place = last && !pinned && !self.conditional_has_ownerless_projection_arm(&value);
+        // The operands of a nested literal settled their effects while it was
+        // lowered; only its reads can still be waiting.
+        if matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) {
+            return if pinned { self.settle_nested_literal(value, target_ty) } else { value };
+        }
+        if value.ty.is_fixed_array() {
+            let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
+            // A plain read of an array keeps its element-wise store, unless a
+            // later operand could change the elements before they are copied.
+            if pinned && copied && Self::names_storage(&value) {
+                let ty = self.materialized_ty(&value);
+                return self.materialize_value_type(value, ty);
+            }
+            return match value.kind {
+                ValueKind::Temp(_) if effect => self.settle_deferred_value(value),
+                // The literal takes the elements over, so nothing releases them
+                // here.
+                ValueKind::Call { .. } if self.owns_drop(&value.ty) => self.materialize_adopted_operand(value),
+                ValueKind::Call { .. } => self.materialize_check_result(value),
+                ValueKind::Conditional { .. } if in_place => value,
+                ValueKind::Conditional { .. } if effect && copied => self.materialize_check_result(value),
+                ValueKind::Conditional { .. } if effect && !is_view_like(target_ty) => self.adopt_chosen_arm(value),
+                _ => value,
+            };
+        }
+        if pending_marker_id(&value).is_some() {
+            return self.settle_deferred_value(value);
+        }
+        let owning = self.owns_drop(&value.ty) || self.maybe_owns(&value.ty);
+        if owning && is_view_like(target_ty) && !matches!(value.kind, ValueKind::Call { .. }) {
+            // The view reads its backing, which a scope owner keeps.
+            return if effect { self.bind_view_projection_root(value) } else { value };
+        }
+        if owning && matches!(value.kind, ValueKind::Conditional { .. }) {
+            return if in_place { value } else { self.adopt_chosen_arm(value) };
+        }
+        if owning && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) && self.roots_in_conditional(&value) {
+            return self.adopt_chosen_part(value);
+        }
+        if pinned {
+            return self.pin_literal_operand(value, target_ty);
+        }
+        if is_view_like(target_ty) || is_view_like(&value.ty) {
+            return value;
+        }
+        match value.kind {
+            ValueKind::Call { .. } if owning => self.materialize_adopted_operand(value),
+            ValueKind::Call { .. } => self.materialize_value(value),
+            _ => value,
+        }
     }
 
-    /// Pins literal effect leaves with their declared destination types so a
-    /// view element keeps an owning backing instead of an adopting alias.
-    fn pin_literal_effect_leaves_at(&mut self, value: Value, ty: &Ty) -> Value {
-        let own_ty = value.ty.clone();
+    /// True when evaluating `value` runs code or changes storage, also inside
+    /// a fill that is not settled yet.
+    fn carries_effect(&self, value: &Value) -> bool {
+        if let Some(fill) = self.pending_fill_at(value) {
+            return !fill.settled && self.carries_effect(&fill.value);
+        }
+        match &value.kind {
+            ValueKind::Call { callee, .. } if callee != "$cl_template__" && !callee.starts_with("$cl_closure__") => true,
+            ValueKind::Unary { op, .. } if op.is_update() => true,
+            _ => crate::ir::concrete::value_children(value).into_iter().any(|child| self.carries_effect(child)),
+        }
+    }
+
+    /// Settles the operands of a literal inside a literal, because an operand
+    /// after it could change what they read.
+    fn settle_nested_literal(&mut self, value: Value, target_ty: &Ty) -> Value {
+        let ty = value.ty.clone();
         match value.kind {
             ValueKind::ArrayLit { elements, fill } => {
-                let element_ty = ty.iterated_element();
-                let elements = elements
-                    .into_iter()
-                    .map(|element| self.pin_literal_effect_leaves_at(element, &element_ty))
-                    .collect();
-                let fill = fill.map(|fill| {
-                    Box::new(self.pin_literal_effect_leaves_at(*fill, &element_ty))
-                });
-                Value::new(own_ty, ValueKind::ArrayLit { elements, fill })
+                let element_ty = target_ty.iterated_element();
+                let elements =
+                    elements.into_iter().map(|element| self.settle_literal_operand(element, &element_ty, true, false, false)).collect();
+                let fill = fill.map(|fill| Box::new(self.settle_literal_operand(*fill, &element_ty, true, false, false)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
             }
             ValueKind::StructLit { name, fields } => {
-                let declared = self.instance_fields(ty, &name);
+                let declared = self.instance_fields(&ty, &name);
                 let fields = fields
                     .into_iter()
-                    .map(|(field_name, field)| {
-                        let field_ty = declared
+                    .map(|(field, value)| {
+                        let position = declared
                             .iter()
-                            .find(|(declared, _)| declared == &field_name)
-                            .map(|(_, field_ty)| field_ty.clone())
-                            .unwrap_or_else(|| field.ty.clone());
-                        (
-                            field_name,
-                            self.pin_literal_effect_leaves_at(field, &field_ty),
-                        )
+                            .find(|(name, _)| *name == field)
+                            .map_or_else(|| value.ty.clone(), |(_, ty)| ty.clone());
+                        (field, self.settle_literal_operand(value, &position, true, false, false))
                     })
                     .collect();
-                Value::new(own_ty, ValueKind::StructLit { name, fields })
+                Value::new(ty, ValueKind::StructLit { name, fields })
             }
-            ValueKind::Member { base, name } => {
-                let base_ty = base.ty.clone();
-                let base = self.pin_literal_effect_leaves_at(*base, &base_ty);
-                Value::new(own_ty, ValueKind::Member { base: Box::new(base), name })
-            }
-            ValueKind::Index { base, index } => {
-                let base_ty = base.ty.clone();
-                let index_ty = index.ty.clone();
-                let base = self.pin_literal_effect_leaves_at(*base, &base_ty);
-                let index = self.pin_literal_effect_leaves_at(*index, &index_ty);
-                Value::new(own_ty, ValueKind::Index { base: Box::new(base), index: Box::new(index) })
-            }
-            other => {
-                let value = Value::new(own_ty, other);
-                if matches!(value.kind, ValueKind::Call { .. })
-                    || matches!(&value.kind, ValueKind::Unary { op, .. } if op.is_update())
-                {
-                    self.pin_literal_operand(value, ty)
-                } else {
-                    value
-                }
-            }
+            kind => Value::new(ty, kind),
         }
     }
 
-    pub(super) fn literal_operand_pinnable(&self, value: &Value) -> bool {
-        if value.ty.is_fixed_array() {
-            return false;
-        }
-        let eager = self.defer_move_outs == 0
-            && (!self.in_loop_condition || self.loop_condition_statements);
-        eager || (self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty))
+    /// Moves a part of a chosen value into one temporary the literal adopts,
+    /// so the rest of the value stays with its owner.
+    fn adopt_chosen_part(&mut self, value: Value) -> Value {
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        let target = Place {
+            base: ir::PlaceBase::Temp(temp),
+            projections: Vec::new(),
+            ty: ty.clone(),
+        };
+        self.emit_assigned_into_target(&target, value);
+        Value::new(ty, ValueKind::Temp(temp))
+    }
+
+    /// Stores the arm an owned conditional chooses in one temporary the
+    /// literal adopts, so the condition and the arm run here and an arm that
+    /// names storage moves out of it on its own path.
+    fn adopt_chosen_arm(&mut self, value: Value) -> Value {
+        let ty = self.materialized_ty(&value);
+        let temp = self.new_temp(ty.clone());
+        let fill = self.defer_temp_fill(ty.clone(), temp, value, Vec::new(), Vec::new(), true);
+        self.settle_deferred_value(fill)
     }
 
     /// Pins one literal operand at its source position when the literal

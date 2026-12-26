@@ -2570,21 +2570,6 @@ say y\nsay m\nsay c\nsay s\nsay y\nsay m\nsayP e\n"),
     all
 }
 
-/// Embedded programs whose spec-derived output a documented open defect
-/// changes today, with the defect. Each is checked by its spec-derived exit
-/// status, the same output in both helper modes and the sanitizers until the
-/// defect is fixed; its spec-derived output stays in `embedded_expectations`.
-const KNOWN_DEVIATIONS: [(&str, &str); 2] = [
-    (
-        "built_literal_nested_arrays",
-        "a statement struct literal runs an array field's calls after a later struct field's calls (#331)",
-    ),
-    (
-        "discarded_literal_owning_conditional_field",
-        "a conditional field of a discarded struct literal whose arm reads an owning place runs neither arm (#312)",
-    ),
-];
-
 /// The embedded programs as runtime controls, written into `dir`.
 fn embedded_programs(dir: &Path) -> Vec<Program> {
     let expected = embedded_expectations();
@@ -2599,11 +2584,7 @@ fn embedded_programs(dir: &Path) -> Vec<Program> {
                 cwd: dir.to_path_buf(),
                 extra: Vec::new(),
                 compiles: Compiles::Accepted(Vec::new()),
-                runs: if KNOWN_DEVIATIONS.iter().any(|(deviating, _)| deviating == name) {
-                    Runs::Exits(exit)
-                } else {
-                    Runs::Output { stdout, exit, normalized: false }
-                },
+                runs: Runs::Output { stdout, exit, normalized: false },
                 profile: None,
                 host_rejects: false,
                 has_main: true,
@@ -2854,9 +2835,6 @@ fn every_embedded_shape_has_an_expectation() {
     sorted.dedup();
     assert_eq!(sorted.len(), names.len(), "embedded names are unique");
     assert_eq!(sorted, expected, "embedded programs and expectations match");
-    for (name, _) in KNOWN_DEVIATIONS {
-        assert!(names.contains(&name), "a known deviation names an embedded program: {name}");
-    }
 }
 
 /// The handle probe, whose only owner is a handle with an external release,

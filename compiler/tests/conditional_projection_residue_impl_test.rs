@@ -797,7 +797,7 @@ fn should_move_out_of_a_literal_projection_arm() {
     assert_contains(
         tag,
         body,
-        "__cl_tmp2 = ((cl_string_view((__cl_tmp3 ? a : __cl_tmp0).v)).len > 0);",
+        "__cl_tmp2 = ((cl_string_view((__cl_tmp3 ? a.v : __cl_tmp0.v))).len > 0);",
     );
     assert_contains(tag, body, "if (__cl_tmp0.w) { FreeString(__cl_tmp0.w); }");
 }
@@ -1347,7 +1347,8 @@ fn should_bind_the_conditional_field_and_element_roots() {
         "cl_spec_cpr_fieldcondplain_use(bool c, ClBox a)\n{",
     );
     assert_contains(tag, body, "__cl_tmp1 = cl_spec_cpr_fieldcondplain_mkBox();");
-    assert_store_then_zero(tag, body, "o.v = __cl_tmp1.v;", "__cl_tmp1.v = NULL;");
+    assert_follows(tag, body, "__cl_tmp2 = __cl_tmp1.v;", "__cl_tmp1.v = NULL;");
+    assert_follows(tag, body, "o.v = __cl_tmp2;", "__cl_tmp2 = NULL;");
     assert_contains(tag, body, "if (__cl_tmp1.w) { FreeString(__cl_tmp1.w); }");
 
     let tag = "elementcond";
@@ -1358,7 +1359,8 @@ fn should_bind_the_conditional_field_and_element_roots() {
         "cl_spec_cpr_elementcond_use(bool c, ClBox a)\n{",
     );
     assert_contains(tag, body, "__cl_tmp1 = cl_spec_cpr_elementcond_mkBox();");
-    assert_store_then_zero(tag, body, "__cl_rhs_1[0] = __cl_tmp1.v;", "__cl_tmp1.v = NULL;");
+    assert_follows(tag, body, "__cl_tmp2 = __cl_tmp1.v;", "__cl_tmp1.v = NULL;");
+    assert_follows(tag, body, "arr[0] = __cl_tmp2;", "__cl_tmp2 = NULL;");
     assert_contains(tag, body, "if (__cl_tmp1.w) { FreeString(__cl_tmp1.w); }");
 
     let tag = "takecond";
@@ -3106,21 +3108,19 @@ fn should_build_a_discarded_call_filled_literal_per_field() {
     let tag = "fixedfield";
     let (_scratch, emitted) = emit_host(tag, FIXED_FIELD_SOURCE);
     let body = function_body(tag, &emitted, "cl_spec_cprimpl_fixedfield_use(bool ok)\n{");
-    assert_contains(tag, body, "__cl_tmp0 = ok;");
-    assert_follows(tag, body, "__cl_tmp0 = ok;", "if (__cl_tmp0) {");
-    assert_contains(tag, body, "ClStr __cl_tmp1[2] = {0};");
-    assert_contains(tag, body, "ClStr __cl_tmp2[2] = {0};");
+    assert_contains(tag, body, "if (ok) {");
+    assert_contains(tag, body, "ClStr __cl_tmp0[2] = {0};");
     assert_contains(tag, body, "ClStr __cl_call_2[2] = {0};");
     assert_follows(
         tag,
         body,
         "cl_spec_cprimpl_fixedfield_n1(__cl_call_2);",
-        "memcpy(&(__cl_tmp1), &(__cl_call_2), sizeof(__cl_tmp1));",
+        "memcpy(&(__cl_tmp0), &(__cl_call_2), sizeof(__cl_tmp0));",
     );
     assert_follows(
         tag,
         body,
-        "memcpy(&(__cl_tmp1), &(__cl_call_2), sizeof(__cl_tmp1));",
+        "memcpy(&(__cl_tmp0), &(__cl_call_2), sizeof(__cl_tmp0));",
         "cl_zero(&__cl_call_2);",
     );
     assert_contains(tag, body, "} else {");
@@ -3129,22 +3129,22 @@ fn should_build_a_discarded_call_filled_literal_per_field() {
         tag,
         body,
         "cl_spec_cprimpl_fixedfield_n2(__cl_call_3);",
-        "memcpy(&(__cl_tmp2), &(__cl_call_3), sizeof(__cl_tmp2));",
+        "memcpy(&(__cl_tmp0), &(__cl_call_3), sizeof(__cl_tmp0));",
     );
     assert_follows(
         tag,
         body,
-        "memcpy(&(__cl_tmp2), &(__cl_call_3), sizeof(__cl_tmp2));",
+        "memcpy(&(__cl_tmp0), &(__cl_call_3), sizeof(__cl_tmp0));",
         "cl_zero(&__cl_call_3);",
     );
-    assert_contains(tag, body, "__cl_tmp3 = cl_std_text_stringOf(cl_str(\"x\"));");
+    assert_contains(tag, body, "__cl_tmp1 = cl_std_text_stringOf(cl_str(\"x\"));");
     assert_release_after(
         tag,
         body,
-        "__cl_tmp3 = cl_std_text_stringOf(cl_str(\"x\"));",
-        "if (__cl_tmp3) { FreeString(__cl_tmp3); }",
+        "__cl_tmp1 = cl_std_text_stringOf(cl_str(\"x\"));",
+        "if (__cl_tmp1) { FreeString(__cl_tmp1); }",
     );
-    assert_contains(tag, body, "__cl_tmp3 = NULL;");
+    assert_contains(tag, body, "__cl_tmp1 = NULL;");
     assert_absent(tag, body, "(void)((ClMixed){");
 }
 
@@ -3579,24 +3579,24 @@ fn should_bind_the_residual_root_of_a_duplicable_projection() {
     assert_contains(tag, take, "__cl_tmp0 = c;");
     assert_follows(tag, take, "__cl_tmp0 = c;", "if (__cl_tmp0) {");
     assert_contains(tag, take, "__cl_tmp1 = a.n;");
-    assert_contains(tag, take, "__cl_tmp2 = cl_spec_cprimpl_impldupres_mkBox(7);");
-    assert_contains(tag, take, "__cl_tmp1 = __cl_tmp2.n;");
+    assert_contains(tag, take, "__cl_owned0 = cl_spec_cprimpl_impldupres_mkBox(7);");
+    assert_contains(tag, take, "__cl_tmp1 = __cl_owned0.n;");
     assert_release_after(
         tag,
         take,
-        "__cl_tmp3 = cl_spec_cprimpl_impldupres_holdNum(__cl_tmp1);",
-        "if (__cl_tmp2.v) { FreeString(__cl_tmp2.v); }",
+        "__cl_tmp2 = cl_spec_cprimpl_impldupres_holdNum(__cl_tmp1);",
+        "if (__cl_owned0.v) { FreeString(__cl_owned0.v); }",
     );
     assert_absent(tag, take, "? a.n : cl_spec_cprimpl_impldupres_mkBox(7).n)");
     let ret = function_body(tag, &emitted, "cl_spec_cprimpl_impldupres_retPos(bool c, ClBox a)\n{");
     assert_contains(tag, ret, "__cl_tmp0 = c;");
     assert_contains(tag, ret, "__cl_tmp1 = a.n;");
-    assert_contains(tag, ret, "__cl_tmp1 = __cl_tmp2.n;");
+    assert_contains(tag, ret, "__cl_tmp1 = __cl_owned0.n;");
     assert_release_after(
         tag,
         ret,
         "__cl_ret = __cl_tmp1;",
-        "if (__cl_tmp2.v) { FreeString(__cl_tmp2.v); }",
+        "if (__cl_owned0.v) { FreeString(__cl_owned0.v); }",
     );
 
     let tag = "impldupresread";
@@ -4384,31 +4384,30 @@ fn should_empty_the_read_position_of_a_deep_or_array_module_view() {
         &emitted,
         "static void cl_init_spec_cprimpl_implxmodarray(void)\n{",
     );
-    assert_contains(tag, init, "ClBox __cl_itmp1 = {0};");
-    assert_contains(tag, init, "ClBox __cl_itmp2 = {0};");
+    assert_contains(tag, init, "__cl_owned0 = cl_spec_cprimpl_implxmodarray_mk();");
     assert_follows(
         tag,
         init,
-        "__cl_itmp2 = cl_spec_cprimpl_implxmodarray_mk();",
-        "cl_spec_cprimpl_implxmodarray_a[0] = cl_string_view(__cl_itmp1.v);",
+        "__cl_owned1 = cl_spec_cprimpl_implxmodarray_mk();",
+        "cl_spec_cprimpl_implxmodarray_a[0] = cl_string_view(__cl_owned0.v);",
     );
     assert_follows(
         tag,
         init,
-        "cl_spec_cprimpl_implxmodarray_a[0] = cl_string_view(__cl_itmp1.v);",
-        "cl_spec_cprimpl_implxmodarray_a[1] = cl_string_view(__cl_itmp2.w);",
+        "cl_spec_cprimpl_implxmodarray_a[0] = cl_string_view(__cl_owned0.v);",
+        "cl_spec_cprimpl_implxmodarray_a[1] = cl_string_view(__cl_owned1.w);",
     );
     assert_follows(
         tag,
         init,
-        "cl_spec_cprimpl_implxmodarray_a[1] = cl_string_view(__cl_itmp2.w);",
-        "__cl_itmp1.v = NULL;",
+        "cl_spec_cprimpl_implxmodarray_a[1] = cl_string_view(__cl_owned1.w);",
+        "__cl_owned0.v = NULL;",
     );
     assert_release_after(
         tag,
         init,
-        "__cl_itmp2.w = NULL;",
-        "if (__cl_itmp1.w) { FreeString(__cl_itmp1.w); }",
+        "__cl_owned1.w = NULL;",
+        "if (__cl_owned0.w) { FreeString(__cl_owned0.w); }",
     );
 }
 
@@ -5077,7 +5076,7 @@ fn should_settle_a_mixed_arm_receiver_at_argument_position_zero() {
         "__cl_tmp0 = cl_spec_cprimpl_implrecvsettle_mkH();",
         "} else {",
     );
-    assert_contains(tag, looped, "__cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0 : a).call)(5);");
+    assert_contains(tag, looped, "__cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0.call : a.call))(5);");
     assert_contains(tag, looped, "__cl_tmp1 = (__cl_tmp4 > 0);");
     assert_released_between(
         tag,
@@ -5508,8 +5507,8 @@ func main(): i32 {
 }
 "#;
 
-/// A conditional iterable beside an element read of a second conditional: the
-/// loop keeps its arms usable while the read still marks its own.
+/// A conditional iterable beside an element read of a second conditional: both
+/// lend their arms, which stay usable.
 const ITERABLE_ELEMENT_READ_SOURCE: &str = r#"module spec.cprimpl.implcombined;
 
 import { String, stringOf } from std.text;
@@ -5590,20 +5589,15 @@ fn should_keep_the_whole_array_conditional_iterable_in_place() {
     assert_contains(duplicable, body, "((*__cl_tmp1))");
 }
 
-/// The element and projection spellings keep their own move marks beside the
-/// in-place iterable. The mixed program's single report is the element read's
-/// mark: the loop's later reads stay accepted, and a re-added iterable mark
-/// would add a second report, while a dropped element mark would leave none.
-/// The projection guard reports the moved member of its selected arm.
+/// Reading an element of a chosen array lends it, as the loop lends its
+/// iterable, so the later reads of every array are accepted and see what the
+/// arrays hold. A part that is moved out of a chosen value still marks its
+/// arm.
 #[test]
-fn should_report_the_element_and_projection_marks_beside_the_iterable() {
-    assert_rejected_at_line(
-        "implcombined",
-        ITERABLE_ELEMENT_READ_SOURCE,
-        "E10020",
-        1,
-        15,
-    );
+fn should_accept_the_element_read_and_report_the_moved_part_beside_the_iterable() {
+    let tag = "implcombined";
+    let (scratch, emitted) = emit_host(tag, ITERABLE_ELEMENT_READ_SOURCE);
+    assert_eq!(run_host_c(tag, &scratch, &emitted), 5, "{tag}: the exit status");
     assert_rejected_at_line("implprojread", PROJECTION_READ_SOURCE, "E10020", 1, 12);
 }
 
@@ -7303,20 +7297,20 @@ func main(): i32 {
     assert_follows(
         tag,
         body,
-        "__cl_tmp6 = cl_std_text_stringOf(v);",
-        "__cl_tmp7 = cl_std_text_stringOf(cl_str(\"xx\"));",
+        "__cl_tmp5 = cl_std_text_stringOf(v);",
+        "__cl_tmp6 = cl_std_text_stringOf(cl_str(\"xx\"));",
     );
     assert_follows(
         tag,
         body,
-        "__cl_tmp7 = cl_std_text_stringOf(cl_str(\"xx\"));",
-        "if (a[__cl_tmp5].names[0]) { FreeString(a[__cl_tmp5].names[0]); }",
+        "__cl_tmp6 = cl_std_text_stringOf(cl_str(\"xx\"));",
+        "if (a[__cl_tmp4].names[0]) { FreeString(a[__cl_tmp4].names[0]); }",
     );
     assert_follows(
         tag,
         body,
-        "a[__cl_tmp5].names[0] = __cl_tmp6;\n    __cl_tmp6 = NULL;",
-        "a[__cl_tmp5].names[1] = __cl_tmp7;",
+        "a[__cl_tmp4].names[0] = __cl_tmp5;\n    __cl_tmp5 = NULL;",
+        "a[__cl_tmp4].names[1] = __cl_tmp6;",
     );
 }
 
@@ -7702,14 +7696,14 @@ func main(): i32 {
     assert_follows(
         tag,
         body,
-        "memcpy(&(a[__cl_tmp7].names), &(z.names), sizeof(a[__cl_tmp7].names));",
+        "memcpy(&(a[__cl_tmp6].names), &(z.names), sizeof(a[__cl_tmp6].names));",
         "cl_zero(&z.names);",
     );
     assert_follows(
         tag,
         body,
         "if (c) {",
-        "if (a[__cl_tmp7].names[0]) { FreeString(a[__cl_tmp7].names[0]); }",
+        "if (a[__cl_tmp6].names[0]) { FreeString(a[__cl_tmp6].names[0]); }",
     );
     assert_absent(tag, body, "__cl_save_");
 
@@ -9881,14 +9875,14 @@ fn should_pin_the_literal_sibling_order_before_a_deref_fill() {
     assert_occurs_before(
         element,
         body,
-        "__cl_tmp1.a = __cl_tmp2;",
-        "__cl_tmp3 = cl_bump__String(rp, rq);",
+        "__cl_tmp2 = cl_bump__String(rp, rq);",
+        "__cl_rhs_1[0].a = __cl_tmp1;",
     );
     assert_occurs_before(
         element,
         body,
-        "__cl_tmp3 = cl_bump__String(rp, rq);",
-        "__cl_rhs_1[1].b = *(__cl_tmp3);",
+        "__cl_rhs_1[0].a = __cl_tmp1;",
+        "__cl_rhs_1[1].b = *(__cl_tmp2);",
     );
 }
 
@@ -9999,7 +9993,7 @@ fn should_pin_the_hidden_view_destination_at_every_read_shape() {
         &emitted,
         "cl_spec_cprimpl_hiddenread_use(void)\n{",
     );
-    assert_contains(read, body, "ClInner __cl_tmp0 = {0};");
+    assert_contains(read, body, "ClInner __cl_tmp1 = {0};");
     assert_contains(read, body, "ClStr __cl_call_1[2] = {0};");
     assert_contains(
         read,
@@ -10010,12 +10004,12 @@ fn should_pin_the_hidden_view_destination_at_every_read_shape() {
         read,
         body,
         "cl_spec_cprimpl_hiddenread_n1(__cl_call_1);",
-        "memcpy(&(__cl_tmp1), &(__cl_call_1), sizeof(__cl_tmp1));",
+        "memcpy(&(__cl_tmp0), &(__cl_call_1), sizeof(__cl_tmp0));",
     );
     assert_contains(
         read,
         body,
-        "memcpy(&(__cl_tmp0.row), &(__cl_tmp1), sizeof(__cl_tmp0.row));",
+        "memcpy(&(__cl_tmp1.row), &(__cl_tmp0), sizeof(__cl_tmp1.row));",
     );
     assert_absent(read, body, "(ClInner){ cl_spec_cprimpl_hiddenread_n1()");
 
@@ -10193,7 +10187,7 @@ fn should_re_emit_the_hidden_view_destination_programs_byte_identically() {
         (
             "hiddenread",
             HIDDEN_READ_SOURCE,
-            "memcpy(&(__cl_tmp0.row), &(__cl_tmp1), sizeof(__cl_tmp0.row));",
+            "memcpy(&(__cl_tmp1.row), &(__cl_tmp0), sizeof(__cl_tmp1.row));",
         ),
         (
             "hiddenrowcond",
@@ -11193,7 +11187,7 @@ fn should_pin_the_call_filled_element_move_out() {
         let signature = format!("cl_spec_cprimpl_{tag}_use(void)\n{{");
         let body = function_body(tag, &emitted, &signature);
         assert_contains(tag, body, "ClHolder __cl_owned0 = {0};");
-        let call = format!("cl_spec_cprimpl_{tag}_n1(__cl_call_1);");
+        let call = format!("cl_spec_cprimpl_{tag}_n1(__cl_tmp0);");
         assert_contains(tag, body, &call);
         let moved = format!("s = __cl_owned0.names[{index}];");
         let emptied = format!("__cl_owned0.names[{index}] = NULL;");
@@ -13703,14 +13697,14 @@ func main(): i32 {
     assert_contains(
         tag,
         body,
-        "__cl_tmp6 = cl_std_text_stringOf(cl_string_view(a[i].names[0]));",
+        "__cl_tmp5 = cl_std_text_stringOf(cl_string_view(a[i].names[0]));",
     );
-    assert_contains(tag, body, "__cl_tmp7 = cl_std_text_stringOf(cl_str(\"xx\"));");
+    assert_contains(tag, body, "__cl_tmp6 = cl_std_text_stringOf(cl_str(\"xx\"));");
     let fill = body
-        .find("__cl_tmp6 = cl_std_text_stringOf(cl_string_view(a[i].names[0]));")
+        .find("__cl_tmp5 = cl_std_text_stringOf(cl_string_view(a[i].names[0]));")
         .unwrap();
     let release = body
-        .find("if (a[__cl_tmp5].names[0]) { FreeString(a[__cl_tmp5].names[0]); }")
+        .find("if (a[__cl_tmp4].names[0]) { FreeString(a[__cl_tmp4].names[0]); }")
         .unwrap();
     assert!(
         fill < release,

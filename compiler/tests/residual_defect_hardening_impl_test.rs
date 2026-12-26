@@ -707,27 +707,18 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-p3condel", source);
-    // The chosen arm moves into the element and is emptied; the un-chosen arm
-    // stays owned for the statement-end release.
-    assert_contains("rdhimpl-p3condel", &emitted, "__cl_tmp3 = c;");
-    assert_contains("rdhimpl-p3condel", &emitted, "if (__cl_tmp3) {");
+    // The chosen arm fills one temporary, which the element takes over and
+    // empties.
+    assert_contains("rdhimpl-p3condel", &emitted, "    if (c) {");
     assert_contains(
         "rdhimpl-p3condel",
         &emitted,
         "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"ab\"));",
     );
-    let then_moves = emitted.matches("__cl_tmp2[0] = __cl_tmp0;").count();
-    assert_eq!(
-        then_moves, 1,
-        "rdhimpl-p3condel: the then arm moves into the element once"
-    );
-    let else_moves = emitted.matches("__cl_tmp2[0] = __cl_tmp1;").count();
-    assert_eq!(
-        else_moves, 1,
-        "rdhimpl-p3condel: the else arm moves into the element once"
-    );
+    assert_contains("rdhimpl-p3condel", &emitted, "__cl_tmp0 = cl_std_text_stringOf(cl_str(\"c\"));");
+    assert_eq!(emitted.matches("__cl_tmp1[0] = __cl_tmp0;\n").count(), 1, "rdhimpl-p3condel: one move into the element");
     // A plain conditional copy was the double-free shape.
-    assert_absent("rdhimpl-p3condel", &emitted, "__cl_tmp2[0] = (__cl_tmp3 ?");
+    assert_absent("rdhimpl-p3condel", &emitted, "__cl_tmp1[0] = (__cl_tmp");
 }
 
 /// An owned call trapped in an eagerly stored read still gets a temporary.

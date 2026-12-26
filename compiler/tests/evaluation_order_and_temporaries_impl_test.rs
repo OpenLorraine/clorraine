@@ -933,12 +933,12 @@ fn should_evaluate_fixed_array_literal_leaves_in_order_when_an_element_emits_sta
             "{tag}: {name} must evaluate s(1) to s(4) in source order:\n{body}"
         );
     }
-    // The first call leaf settles into a scalar temporary before its literal
-    // sibling reads it.
+    // Every call leaf settles into a scalar temporary, and the literals are
+    // stored after the last of them.
     let structs = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_structs(void)\n{");
     assert_contains(tag, structs, "__cl_tmp0 = cl_spec_eotimpl_leaves_s(1);");
     assert_contains(tag, structs, "__cl_tmp1 = cl_spec_eotimpl_leaves_s(2);");
-    assert_contains(tag, structs, "__cl_tmp2 = (ClP){ __cl_tmp0, __cl_tmp1 };");
+    assert_contains(tag, structs, "    __cl_tmp3 = cl_spec_eotimpl_leaves_s(4);\n    xs[0] = (ClP){ __cl_tmp0, __cl_tmp1 };\n    xs[1] = (ClP){ __cl_tmp2, __cl_tmp3 };");
     // Every scalar call element of the call array settles in source order
     // before the element stores.
     let calls = function_body(tag, &emitted, "cl_spec_eotimpl_leaves_calls(void)\n{");
@@ -1456,7 +1456,7 @@ fn should_split_a_draining_flat_loop_condition_before_the_callable_designator() 
     assert_contains(
         tag,
         body,
-        "    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0 : a).call)(5);\n    __cl_tmp1 = (__cl_tmp4 > 0);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp5 = __cl_tmp1;\n    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    if (!(__cl_tmp5)) break;",
+        "    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    __cl_tmp0 = cl_spec_eotimpl_flatsplit_mkH();\n    } else {\n    }\n    __cl_tmp4 = ((__cl_tmp3 ? __cl_tmp0.call : a.call))(5);\n    __cl_tmp1 = (__cl_tmp4 > 0);\n    } else {\n    __cl_tmp1 = 0;\n    }\n    __cl_tmp5 = __cl_tmp1;\n    if (__cl_tmp0.s) { FreeString(__cl_tmp0.s); }\n    __cl_tmp0.s = NULL;\n    if (!(__cl_tmp5)) break;",
     );
     assert_absent(tag, body, "(__cl_tmp0 = ");
 }
@@ -1743,17 +1743,17 @@ fn should_store_an_earlier_array_element_before_a_later_element_is_bound() {
         &body,
         "    __cl_tmp0 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp1 = cl_spec_eotimpl_initfill_counter;\n    __cl_tmp2 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_g[0] = __cl_tmp0;\n    cl_spec_eotimpl_initfill_g[1] = __cl_tmp1;\n    cl_spec_eotimpl_initfill_g[2] = __cl_tmp2;",
     );
-    // A struct element whose fields are pinned stores before the next
-    // element's pin; the last element stays in its store.
+    // The fields of both struct elements are read in source order before the
+    // first element is stored; the last field stays in its store.
     assert_contains(
         tag,
         &body,
-        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    i32 __cl_tmp1 = 0;\n    if (sizeof(__cl_tmp1)) { }\n    i32 __cl_tmp2 = 0;\n    if (sizeof(__cl_tmp2)) { }\n    i32 __cl_tmp3 = 0;\n    if (sizeof(__cl_tmp3)) { }\n    ClP __cl_tmp4 = {0};\n    if (sizeof(__cl_tmp4)) { }\n    i32 __cl_tmp5 = 0;\n    if (sizeof(__cl_tmp5)) { }",
+        "    i32 __cl_tmp0 = 0;\n    if (sizeof(__cl_tmp0)) { }\n    i32 __cl_tmp1 = 0;\n    if (sizeof(__cl_tmp1)) { }\n    i32 __cl_tmp2 = 0;\n    if (sizeof(__cl_tmp2)) { }\n    i32 __cl_tmp3 = 0;\n    if (sizeof(__cl_tmp3)) { }\n    i32 __cl_tmp4 = 0;\n    if (sizeof(__cl_tmp4)) { }\n    i32 __cl_tmp5 = 0;\n    if (sizeof(__cl_tmp5)) { }",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp3 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp4 = (ClP){ __cl_tmp3, cl_spec_eotimpl_initfill_counter };\n    __cl_tmp5 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = __cl_tmp4;\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_tmp5, cl_spec_eotimpl_initfill_counter };",
+        "    __cl_tmp3 = cl_spec_eotimpl_initfill_next();\n    __cl_tmp4 = cl_spec_eotimpl_initfill_counter;\n    __cl_tmp5 = cl_spec_eotimpl_initfill_next();\n    cl_spec_eotimpl_initfill_ps[0] = (ClP){ __cl_tmp3, __cl_tmp4 };\n    cl_spec_eotimpl_initfill_ps[1] = (ClP){ __cl_tmp5, cl_spec_eotimpl_initfill_counter };",
     );
 }
 
@@ -2081,40 +2081,40 @@ func main(): i32 {
 fn should_make_an_early_read_owning_literal_the_owner_of_its_fields() {
     let tag = "inittake";
     let body = init_body(tag, INIT_TAKEOVER_SOURCE, "spec_eotimpl_inittake");
-    // The stored literal keeps its field's string in its owned temporary;
-    // the element store moves that temporary's struct out and zeroes it.
+    // Each field's string waits in a temporary until the element's own store
+    // takes it over and empties the temporary.
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp0 = cl_std_text_stringOf(cl_str(\"a\"));\n    __cl_tmp1 = cl_spec_eotimpl_inittake_next();\n    cl_zero(&__cl_tmp2);\n    __cl_tmp2.s = __cl_tmp0;\n    __cl_tmp0 = NULL;\n    __cl_tmp2.n = __cl_tmp1;",
+        "    __cl_tmp0 = cl_std_text_stringOf(cl_str(\"a\"));\n    __cl_tmp1 = cl_spec_eotimpl_inittake_next();\n    __cl_tmp2 = cl_std_text_stringOf(cl_str(\"bb\"));\n    __cl_tmp3 = cl_spec_eotimpl_inittake_next();",
     );
-    assert_contains(tag, &body, "    __cl_owned0.ps[0] = __cl_tmp2;\n    cl_zero(&__cl_tmp2);");
+    assert_contains(tag, &body, "    __cl_owned0.ps[0].s = __cl_tmp0;\n    __cl_tmp0 = NULL;\n    __cl_owned0.ps[0].n = __cl_tmp1;");
     // A conditional argument fills its owned carrier from only the chosen arm.
     assert_contains(tag, &body, "    if (cl_spec_eotimpl_inittake_flag) {");
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp5 = cl_std_text_stringOf(cl_str(\"c\"));",
+        "    __cl_tmp4 = cl_std_text_stringOf(cl_str(\"c\"));",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_owned1.s = __cl_tmp5;\n    __cl_tmp5 = NULL;\n    __cl_owned1.n = cl_spec_eotimpl_inittake_counter;",
+        "    __cl_owned1.s = __cl_tmp4;\n    __cl_tmp4 = NULL;\n    __cl_owned1.n = cl_spec_eotimpl_inittake_counter;",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp6 = cl_std_text_stringOf(cl_str(\"d\"));",
+        "    __cl_tmp5 = cl_std_text_stringOf(cl_str(\"d\"));",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_owned1.s = __cl_tmp6;\n    __cl_tmp6 = NULL;\n    __cl_owned1.n = 9;",
+        "    __cl_owned1.s = __cl_tmp5;\n    __cl_tmp5 = NULL;\n    __cl_owned1.n = 9;",
     );
     assert_contains(
         tag,
         &body,
-        "    __cl_tmp7 = cl_spec_eotimpl_inittake_next();\n    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, __cl_tmp7);\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
+        "    __cl_tmp6 = cl_spec_eotimpl_inittake_next();\n    cl_spec_eotimpl_inittake_y = cl_spec_eotimpl_inittake_psLen(__cl_owned1, __cl_tmp6);\n    if (__cl_owned1.s) { FreeString(__cl_owned1.s); }",
     );
     // Every owner keeps its one null-guarded release; the moved copies are
     // zeroed instead.

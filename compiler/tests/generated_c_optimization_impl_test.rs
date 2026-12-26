@@ -437,7 +437,7 @@ func main(): i32 {
 }
 
 #[test]
-fn should_keep_a_volatile_place_read_in_the_compact_loop() {
+fn should_read_a_volatile_fill_once_before_the_compact_loop() {
     let emitted = emit(
         "fill-volatile",
         &[(
@@ -453,8 +453,11 @@ func main(): i32 {
         )],
         "main.clo",
     );
-    assert_absent("fill-volatile", &emitted, "for (__cl_fill_");
-    assert_contains("fill-volatile", &emitted, "a[4095] = cl_bench_ImplVolatile_seed;");
+    assert_contains("fill-volatile", &emitted, "__cl_tmp0 = cl_bench_ImplVolatile_seed;");
+    assert_contains("fill-volatile", &emitted, "for (__cl_fill_");
+    assert_contains("fill-volatile", &emitted, "a[__cl_fill_1] = __cl_tmp0;");
+    let main = emitted.rfind("cl_bench_ImplVolatile_main(void)\n{").expect("main is emitted");
+    assert_eq!(emitted[main..].matches("ImplVolatile_seed").count(), 1, "the value is read once");
     assert_absent("fill-volatile", &emitted, "memset(&(a[0])");
 }
 
@@ -1002,7 +1005,7 @@ func main(): i32 {
         )],
         "main.clo",
     );
-    assert_contains("fill-byte-nonconst-threshold", &threshold, "a[63] = cl_bench_ImplByteNonconstThreshold_seed;");
+    assert_contains("fill-byte-nonconst-threshold", &threshold, "for (__cl_fill_");
 }
 
 

@@ -461,6 +461,10 @@ struct FunctionChecker<'a, 'd> {
     /// statements too: every operand then settles in source order, instead of
     /// a deferred per-iteration fill running after a later head statement.
     loop_condition_statements: bool,
+    /// True while lowering a loop condition in which an operand with an effect
+    /// stands before one whose value a statement stores, so each operand
+    /// settles into the loop head at its own position.
+    loop_condition_in_order: bool,
     /// True when the last lowered loop condition emitted check-test
     /// statements that the structured loop body prints before the test.
     loop_check_test_statements: bool,
@@ -473,9 +477,6 @@ struct FunctionChecker<'a, 'd> {
     /// therefore decides the pins over all its leaves (nested rows flattened)
     /// at once, and each leaf takes its flag in turn.
     literal_leaf_pins: Option<std::collections::VecDeque<bool>>,
-    /// True while lowering an eager literal whose effect operands all settle
-    /// into statements at their source positions.
-    literal_settle_scope: bool,
     /// True while a loop condition is being lowered.
     ///
     /// A loop condition has its own owned-call materialization and release

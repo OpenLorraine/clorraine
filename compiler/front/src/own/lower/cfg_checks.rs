@@ -346,14 +346,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             }
             ValueKind::Member { base, name } => {
-                let base = self.settle_read_source(*base);
-                Value::new(
-                    ty,
-                    ValueKind::Member {
-                        base: Box::new(base),
-                        name,
-                    },
-                )
+                // A literal the member is read from owns its other fields, so
+                // it is bound to an owner the statement releases.
+                let bound = self.bind_residual_projection_root(Value::new(ty.clone(), ValueKind::Member { base, name }));
+                let ValueKind::Member { base, name } = bound.kind else {
+                    unreachable!("the projection shape is preserved");
+                };
+                self.settle_field_read(ty, *base, name)
             }
             ValueKind::Call {
                 callee,
@@ -807,11 +806,37 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// container, with no move into a temporary, while an effect form still
     /// binds to a statement temporary at its source position.
     pub(in crate::own) fn settle_call_operand(&mut self, value: Value) -> Value {
+        // A part of a choice is a part of each arm: the choice settles first,
+        // each arm on its path, and the part then names the arm's storage.
+        if self.reads_a_part_of_a_choice(&value) {
+            let value = self.own_read_root(value);
+            let settled = self.settle_operand_in_place(value);
+            return self.distribute_conditional_projection(&settled).unwrap_or(settled);
+        }
+        self.settle_operand_in_place(value)
+    }
+
+    /// True for a field or an element of a choice between owned values.
+    fn reads_a_part_of_a_choice(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                self.chooses_an_owner(base) || self.reads_a_part_of_a_choice(base)
+            }
+            _ => false,
+        }
+    }
+
+    /// Settles a call operand whose root is settled or no choice.
+    pub(super) fn settle_operand_in_place(&mut self, value: Value) -> Value {
+        // A settled choice names places and has nothing left to run.
+        if self.chooses_an_owner(&value) && !Self::value_has_effect_form(&value) && !Self::value_contains_materialize(&value) {
+            return value;
+        }
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::Index { base, index } => self.settle_call_index_operand(ty, *base, *index),
             ValueKind::Member { base, name } => {
-                let base = self.settle_call_operand(*base);
+                let base = self.settle_operand_in_place(*base);
                 Value::new(
                     ty,
                     ValueKind::Member {
@@ -849,8 +874,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn settle_call_index_operand(&mut self, ty: Ty, base: Value, index: Value) -> Value {
         let base = match &base.kind {
             ValueKind::Index { .. } | ValueKind::Member { .. } | ValueKind::Unary { .. } => {
-                self.settle_call_operand(base)
+                self.settle_operand_in_place(base)
             }
+            _ if self.chooses_an_owner(&base) => self.settle_operand_in_place(base),
             _ => {
                 let base = self.settle_deferred_value(base);
                 if Self::is_call_operand_effect_free(&base) {
@@ -910,12 +936,180 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// Reading a part lends the whole. A value that owns something and is an
     /// element or a field of something else stays in its place: a copy in a
-    /// temporary would move it there, and the statement would release it.
-    fn settle_read_source(&mut self, value: Value) -> Value {
+    /// temporary would move it there, and the statement would release it. A
+    /// choice stays a choice, see [`Self::settle_chosen_read`].
+    pub(super) fn settle_read_source(&mut self, value: Value) -> Value {
         if self.reads_owner_in_place(&value) {
+            let value = self.own_read_root(value);
             self.settle_call_operand(value)
+        } else if self.chooses_an_owner(&value) {
+            self.settle_chosen_read(value)
         } else {
             self.settle_operand_effect(value)
+        }
+    }
+
+    /// Settles the read of one field, `base.name`.
+    ///
+    /// A field of a choice becomes the field of each arm, so the C names it in
+    /// the arm's own storage.
+    pub(super) fn settle_field_read(&mut self, ty: Ty, base: Value, name: String) -> Value {
+        let base = self.settle_read_source(base);
+        let read = Value::new(ty, ValueKind::Member { base: Box::new(base), name });
+        if self.roots_in_conditional(&read) {
+            return self.distribute_conditional_projection(&read).unwrap_or(read);
+        }
+        read
+    }
+
+    /// True when `base` is a choice, an element or a field that owns
+    /// something, or a new value that does.
+    pub(super) fn reads_from_an_owner(&self, base: &Value) -> bool {
+        self.may_own(&base.ty) && !matches!(base.kind, ValueKind::Place(_) | ValueKind::Temp(_)) && pending_marker_id(base).is_none()
+    }
+
+    /// True for a conditional whose value owns something.
+    pub(super) fn chooses_an_owner(&self, value: &Value) -> bool {
+        matches!(value.kind, ValueKind::Conditional { .. }) && pending_marker_id(value).is_none() && self.may_own(&value.ty)
+    }
+
+    pub(super) fn may_own(&self, ty: &Ty) -> bool {
+        !self.sema.table.duplicable(ty) || self.maybe_owns(ty)
+    }
+
+    /// Settles a choice between owned values that is only read.
+    ///
+    /// The condition runs once, and each arm on its own path: an arm that
+    /// names storage keeps its place, and a new value gets a temporary the
+    /// statement releases. The result is a choice between places, which moves
+    /// nothing.
+    pub(super) fn settle_chosen_read(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        let ValueKind::Conditional { condition, then_value, else_value } = value.kind else {
+            return self.settle_chosen_arm(value);
+        };
+        let condition = self.settle_operand_effect(*condition);
+        let condition = if matches!(condition.kind, ValueKind::Temp(_) | ValueKind::Bool(_)) {
+            condition
+        } else {
+            let cond_ty = condition.ty.clone();
+            let id = self.new_temp(cond_ty.clone());
+            let place = Place {
+                base: ir::PlaceBase::Temp(id),
+                projections: Vec::new(),
+                ty: cond_ty.clone(),
+            };
+            self.emit_value_into_target(place, condition, false);
+            Value::new(cond_ty, ValueKind::Temp(id))
+        };
+        if self.rests_in_place(&then_value) && self.rests_in_place(&else_value) {
+            return Value::new(ty, ValueKind::Conditional { condition: Box::new(condition), then_value, else_value });
+        }
+        let then_block = self.new_block();
+        let else_block = self.new_block();
+        let join = self.new_block();
+        self.terminate(Terminator::Branch {
+            condition: condition.clone(),
+            on_true: then_block,
+            on_false: else_block,
+            shape: BranchShape::If { join },
+        });
+        self.switch_to(then_block);
+        let then_value = self.settle_chosen_arm(*then_value);
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(else_block);
+        let else_value = self.settle_chosen_arm(*else_value);
+        self.terminate(Terminator::Goto(join));
+        self.switch_to(join);
+        Value::new(
+            ty,
+            ValueKind::Conditional {
+                condition: Box::new(condition),
+                then_value: Box::new(then_value),
+                else_value: Box::new(else_value),
+            },
+        )
+    }
+
+    /// True for a value that names storage with an owner and has no code left
+    /// to run, not even a check.
+    fn rests_in_place(&self, value: &Value) -> bool {
+        if pending_marker_id(value).is_some() || super::checks::value_has_runtime_check(value) {
+            return false;
+        }
+        match &value.kind {
+            ValueKind::Place(_) => true,
+            ValueKind::Temp(id) => {
+                !self.may_own(&value.ty) || self.has_pending_release(*id, &value.ty) || self.is_lent_snapshot_temp(*id)
+            }
+            ValueKind::Member { base, .. } => self.rests_in_place(base),
+            ValueKind::Index { base, index } => {
+                matches!(index.kind, ValueKind::Int(_) | ValueKind::Temp(_)) && self.rests_in_place(base)
+            }
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                matches!(condition.kind, ValueKind::Temp(_) | ValueKind::Bool(_))
+                    && self.rests_in_place(then_value)
+                    && self.rests_in_place(else_value)
+            }
+            _ => false,
+        }
+    }
+
+    /// Settles one arm of a choice that is only read, in the arm's block.
+    fn settle_chosen_arm(&mut self, value: Value) -> Value {
+        if self.chooses_an_owner(&value) {
+            return self.settle_chosen_read(value);
+        }
+        let value = self.own_read_root(value);
+        let value = match value.kind {
+            ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Unary { op: UnaryOp::Deref, .. } => {
+                self.settle_call_operand(value)
+            }
+            _ => value,
+        };
+        if self.roots_in_conditional(&value) {
+            return self.distribute_conditional_projection(&value).unwrap_or(value);
+        }
+        value
+    }
+
+    /// Gives the value a read starts from an owner, when it has none.
+    ///
+    /// The root of a chain of fields and elements is a variable, a pointee, or
+    /// a new value. A new value that owns something is stored in a temporary
+    /// the statement releases, whichever part of it is read.
+    fn own_read_root(&mut self, value: Value) -> Value {
+        let ty = value.ty.clone();
+        if pending_marker_id(&value).is_some() {
+            let settled = self.settle_deferred_value(value);
+            return self.own_read_root(settled);
+        }
+        match value.kind {
+            ValueKind::Member { base, name } => {
+                let base = Box::new(self.own_read_root(*base));
+                Value::new(ty, ValueKind::Member { base, name })
+            }
+            ValueKind::Index { base, index } => {
+                let base = Box::new(self.own_read_root(*base));
+                Value::new(ty, ValueKind::Index { base, index })
+            }
+            ValueKind::Temp(id) => {
+                if self.may_own(&ty) && !self.has_pending_release(id, &ty) && !self.is_lent_snapshot_temp(id) {
+                    self.register_pending_release(id, &ty);
+                }
+                value
+            }
+            ValueKind::Conditional { .. } if self.may_own(&ty) => self.settle_chosen_read(value),
+            ValueKind::Call { .. } | ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }
+                if self.may_own(&ty) && !is_view_like(&ty) && !ty.is_unknown() =>
+            {
+                let settled = self.settle_deferred_value(value);
+                match settled.kind {
+                    ValueKind::Temp(_) => self.own_read_root(settled),
+                    _ => self.materialize_check_result(settled),
+                }
+            }
+            _ => value,
         }
     }
 
@@ -934,26 +1128,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(ty, ValueKind::Temp(temp))
     }
 
-    /// True for a conditional whose arms all name storage that keeps its
-    /// value: such a place, a variable, or a temporary the statement releases.
-    pub(super) fn selects_owner_in_place(&self, value: &Value) -> bool {
-        let ValueKind::Conditional { then_value, else_value, .. } = &value.kind else {
-            return false;
-        };
-        let owned = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
-        owned
-            && pending_marker_id(value).is_none()
-            && [then_value, else_value].into_iter().all(|arm| {
-                self.reads_owner_in_place(arm)
-                    || self.selects_owner_in_place(arm)
-                    || match &arm.kind {
-                        ValueKind::Place(place) => !matches!(place.base, ir::PlaceBase::Temp(_)),
-                        ValueKind::Temp(temp) => {
-                            pending_marker_id(arm).is_none() && self.has_pending_release(*temp, &arm.ty)
-                        }
-                        _ => false,
-                    }
-            })
+    /// True for a conditional with an arm that names storage which keeps its
+    /// value: a variable, or an element, a field or a pointee of anything.
+    pub(super) fn chooses_a_place(&self, value: &Value) -> bool {
+        fn names_a_place(value: &Value) -> bool {
+            match &value.kind {
+                ValueKind::Place(place) => !matches!(place.base, ir::PlaceBase::Temp(_)),
+                ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
+                ValueKind::Conditional { then_value, else_value, .. } => names_a_place(then_value) || names_a_place(else_value),
+                _ => false,
+            }
+        }
+        self.chooses_an_owner(value) && names_a_place(value)
     }
 
     /// True for an element, a field or a pointee that owns something, whose
@@ -966,7 +1152,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     | ValueKind::Member { .. }
                     | ValueKind::Unary { op: UnaryOp::Deref, .. }
             )
-            && (!self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty))
+            && self.may_own(&value.ty)
     }
 
     /// Settles an operand position of an effectful expression and ensures the
@@ -1112,8 +1298,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// its owner: the temporary is a snapshot nothing releases, and the place
     /// keeps what it holds.
     pub(in crate::own) fn materialize_check_result(&mut self, value: Value) -> Value {
-        if self.reads_owner_in_place(&value) || self.selects_owner_in_place(&value) {
+        if self.reads_owner_in_place(&value) {
             return self.materialize_lent_read(value);
+        }
+        if self.chooses_a_place(&value) {
+            let chosen = self.settle_chosen_read(value);
+            return self.materialize_lent_read(chosen);
         }
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());

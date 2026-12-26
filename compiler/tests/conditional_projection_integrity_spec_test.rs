@@ -1993,14 +1993,14 @@ func main(): i32 {
 // ---------------------------------------------------------------------------
 // viewarrayalias: a view array assigned through a `for (borrow e in xs)` alias.
 //
-// The alias's storage is the iterable element, which outlives the iteration,
-// so the derived element stays in place instead of adopting a per-iteration
-// owner that the iterable would outlive.
+// The alias's storage is the iterable element, which outlives the iteration.
+// A value made in the round does not, so a view of it cannot stay there: the
+// store is refused, as the same store without the literal is.
 // ---------------------------------------------------------------------------
 
-/// A view-array element alias stays memory-clean across the iteration.
+/// A view of a new value cannot be stored through an element alias.
 #[test]
-fn should_keep_a_view_array_element_alias_memory_clean() {
+fn should_refuse_a_view_of_a_new_value_stored_through_an_element_alias() {
     let source = r#"module spec.cpi.viewarrayalias;
 
 import { String, stringOf } from std.text;
@@ -2019,9 +2019,11 @@ func main(): i32 {
     return i32(outer[0][0][0]) - 97;
 }
 "#;
-    let output = run_memory("viewarrayalias", source);
-    assert_no_asan("viewarrayalias", &output);
-    assert_exit("viewarrayalias", &output, 0);
+    let (_scratch, output, c_path) = compile_only("viewarrayalias", source);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "viewarrayalias: the program is refused; stderr:\n{stderr}");
+    assert!(stderr.contains("error E10030: "), "viewarrayalias: E10030 is reported; stderr:\n{stderr}");
+    assert!(!c_path.exists(), "viewarrayalias: no C is written");
 }
 
 // ---------------------------------------------------------------------------
