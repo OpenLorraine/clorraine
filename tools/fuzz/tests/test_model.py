@@ -96,6 +96,37 @@ class ModelTests(unittest.TestCase):
         self.check(model.lend_a(model.ARRAYS["a"]), "lendA(a)", ["lendA a0 a1"], 3)
         self.check(model.lend_q(model.make_q(2)), "lendQ(mkQ(2))", ["Q2", "P2", "A2", "lendQ p2 c2 2"], 2)
 
+    def test_a_slice_runs_its_array_before_its_bound(self) -> None:
+        low = model.make_int(2, 1)
+        self.check(
+            model.join(model.slice_from(model.make_a(3), low)),
+            "join(slice(mkA(3), usize(ni(2, 1)), 2))",
+            ["A3", "i2", "- c3"],
+            1,
+        )
+        self.check(model.sum_of(model.slice_from(model.Z, model.constant(0))), "sum(slice(z, usize(0), 2))", ["sum 9"], 9)
+
+    def test_a_literal_keeps_the_numbers_it_read(self) -> None:
+        rows = model.array_literal(model.copied(model.Z), model.array_literal(model.UPDATE_Z, model.constant(1)))
+        self.check(model.element(model.element(rows, 0), 0), "[z, [upZ(borrow z), 1]][0][0]", [], 4)
+        self.check(
+            model.lend_n(model.n_literal(model.Z, model.UPDATE_Z)),
+            "lendN(N { v: z, n: upZ(borrow z) })",
+            ["lendN 4 5 5"],
+            5,
+        )
+        later = model.n_literal(model.Z, model.UPDATE_Z, n_first=True)
+        self.check(model.element(model.part_v(later), 0), "N { n: upZ(borrow z), v: z }.v[0]", [], 5)
+
+    def test_a_new_struct_may_read_the_one_it_replaces(self) -> None:
+        node = model.q_literal(model.make_p(1), model.make_a(2), model.length(model.STRINGS["q.a[1]"]))
+        self.check(
+            node,
+            "Q { p: mkP(1), a: mkA(2), m: i32(len(q.a[1])) }",
+            ["P1", "A2"],
+            model.Q(model.P("p1", 1), ["a2", "c2"], 2),
+        )
+
     def test_a_struct_of_views_shows_them_in_order(self) -> None:
         literal = model.w_literal(model.make_v(1), model.make_int(2, 5))
         self.check(model.lend_w(literal), "lendW(W { v: mkV(1), n: ni(2, 5) })", ["V1", "i2", "lendW v vv 5"], 5)
@@ -350,12 +381,13 @@ class StatementTests(unittest.TestCase):
         before = model.State(True)
         fields = ("x", "s", "t", "p", "a", "q", "z")
         changes = {}
-        for index in range(9):
+        for index in range(10):
             chooser = Fixed(1, index)
             chooser.integer = lambda depth: model.constant(77)  # type: ignore[method-assign]
             chooser.string = lambda depth: model.text("new")  # type: ignore[method-assign]
             chooser.struct = lambda depth: NEW_P  # type: ignore[method-assign]
             chooser.array = lambda depth: NEW_A  # type: ignore[method-assign]
+            chooser.whole = lambda depth: model.make_q(3)  # type: ignore[method-assign]
             node, state = chooser.statement(0), model.State(True)
             node.run(state)
             changed = {name: getattr(state, name) for name in fields if getattr(state, name) != getattr(before, name)}
@@ -370,6 +402,7 @@ class StatementTests(unittest.TestCase):
                 "p.s": {"p": model.P("new", 7)},
                 "a": {"a": ["n0", "n1"]},
                 "q.p": {"q": model.Q(new_p, q.a, 9)},
+                "q": {"q": model.Q(model.P("p3", 3), ["a3", "c3"], 3)},
                 "q.a[1]": {"q": model.Q(q.p, ["q0", "new"], 9)},
                 "z[0]": {"z": [77, 5]},
                 "a[0]": {"a": ["new", "a1"]},
@@ -428,6 +461,7 @@ class StatementTests(unittest.TestCase):
             ("let v1: str[2] = [view(ns(3)), view(ns(4))]; see(v1[1]);", ["s3", "s4", "see t4"]),
             ("let v1: str = mkP(2).s; see(v1);", ["P2", "see p2"]),
             ("for (borrow r in v1) { r = [mkP(2).s]; see(r[0]); }", ["P2", "see p2"]),
+            ("if (nb(1, true)) { v1 = (nb(1, true) ? view(ns(3)) : view(ns(4))); } see(v1);", ["b1", "b1", "s3", "see t3"]),
         ]
         for form, (text, lines) in enumerate(expected):
             chooser = Fixed(form)

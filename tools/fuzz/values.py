@@ -148,6 +148,12 @@ class Values:
                 lambda: model.step_x(self.below(2) == 0),
                 lambda: model.element(self.numbers(depth), self.below(2)),
                 lambda: model.element(self.numbers(depth), self.below(2)),
+                lambda: model.element(self.number_row(depth), self.below(2)),
+                lambda: model.element(model.part_v(self.numbers_and_number(sub)), self.below(2)),
+                lambda: model.lend_n(self.numbers_and_number(sub)),
+                lambda: model.sum_of(model.slice_from(self.numbers(depth), self.an_index())),
+                lambda: model.join(model.slice_from(self.lent_array(sub), self.an_index())),
+                lambda: model.UPDATE_Z,
             ]
         )
 
@@ -185,6 +191,7 @@ class Values:
             lambda: model.make_a(self.name()),
             lambda: model.part_a(self.lent_whole(depth - 1)),
             lambda: model.array_literal(self.string(depth - 1), self.string(depth - 1)),
+            lambda: model.element(model.array_literal(self.array(depth - 1), self.array(depth - 1)), self.below(2)),
         ]
         return self.lent(base, self.lent_array, depth)
 
@@ -229,6 +236,14 @@ class Values:
                 lambda: model.conditional(self.boolean(sub), literal(), literal()),
             ]
         )
+
+    def number_row(self, depth: int) -> Node:
+        """One of the two rows of a literal of arrays of numbers."""
+        rows = [model.copied(self.numbers(depth - 1)) for _ in range(2)]
+        return model.element(model.array_literal(*rows), self.below(2))
+
+    def numbers_and_number(self, depth: int) -> Node:
+        return model.n_literal(self.numbers(depth), self.integer(depth), n_first=self.below(2) == 0)
 
     def string(self, depth: int) -> Node:
         new = lambda: model.make_string(self.name())  # noqa: E731
@@ -310,6 +325,19 @@ class Values:
                 lambda: model.array_literal(self.string(sub), self.string(sub)),
                 lambda: self.choice(self.array, depth),
                 lambda: model.part_a(model.make_q(self.name())),
+            ]
+        )
+
+    def whole(self, depth: int) -> Node:
+        """A new `Q`, whose fields may read the one it replaces."""
+        if depth <= 0:
+            return model.make_q(self.name())
+        sub = depth - 1
+        return self.pick(
+            [
+                lambda: model.q_literal(self.struct(sub), self.array(sub), self.integer(sub)),
+                lambda: model.q_literal(self.struct(sub), self.array(sub), model.length(self.lent_string(sub))),
+                lambda: self.choice(self.whole, depth),
             ]
         )
 
@@ -420,8 +448,14 @@ class Values:
         k, new = self.name(), lambda: model.view(model.make_string(self.name()))
         part = model.part_s(model.make_p(self.name()))
         start, named = f'let v{k}: str = "w{k}";', model.view(model.STRINGS["t"])
-        form = self.below(5)
-        if form == 0:
+        form = self.below(5 if self.loops > 0 else 6)
+        if form == 5:
+            # The variable outlives the block that stores the view.
+            inside = self.boolean(1)
+            stored = model.conditional(self.boolean(1), new(), self.pick([new, lambda: model.view(part), lambda: named]))
+            words = f"{start} if ({inside.text}) {{ v{k} = {stored.text}; }} see(v{k});"
+            value = Node("", lambda state: stored.run(state) if inside.run(state) else f"w{k}")
+        elif form == 0:
             value = new()
             words = f"{start} v{k} = {value.text}; see(v{k});"
         elif form == 1:
@@ -580,6 +614,7 @@ class Values:
             lambda: self.store("p.s", self.string(size), lambda e, v: setattr(e.p, "s", v)),
             lambda: self.store("a", self.array(size), lambda e, v: setattr(e, "a", v)),
             lambda: self.store("q.p", self.struct(size), lambda e, v: setattr(e.q, "p", v)),
+            lambda: self.store("q", self.whole(size), lambda e, v: setattr(e, "q", v)),
             lambda: self.store("q.a[1]", self.string(size), lambda e, v: e.q.a.__setitem__(1, v)),
             lambda: self.store("z[0]", self.integer(size), lambda e, v: e.z.__setitem__(0, v)),
             lambda: self.store_element(size),

@@ -29,10 +29,12 @@ def i32(value: int) -> int:
 
 PRELUDE = """module g;
 import { println } from std.io;
+import { slice } from std.mem;
 import { String, stringOf } from std.text;
 struct P { s: String; n: i32; }
 struct Q { p: P; a: String[2]; m: i32; }
 struct W { v: str[2]; n: i32; }
+struct N { v: i32[2]; n: i32; }
 func nb(k: i32, v: bool): bool { println($"b{k}"); return v; }
 func ni(k: i32, v: i32): i32 { println($"i{k}"); return v; }
 func ns(k: i32): String { println($"s{k}"); return stringOf($"t{k}"); }
@@ -57,6 +59,10 @@ func lendQ(q: Q): i32 { println($"lendQ {q.p.s} {q.a[1]} {q.m}"); return q.m; }
 func mkV(k: i32): str[2] { println($"V{k}"); return ["v", "vv"]; }
 func lendW(w: W): i32 { println($"lendW {w.v[0]} {w.v[1]} {w.n}"); return w.n; }
 func pair(a: i32, b: i32): i32 { return a * 3 + b; }
+func lendN(n: N): i32 { println($"lendN {n.v[0]} {n.v[1]} {n.n}"); return n.n; }
+func upZ(borrow z: i32[2]): i32 { z[0] = z[0] + 1; return z[0]; }
+func sum(v: i32[]): i32 { let n: i32 = 0; for (borrow e in v) { n = n + e; } println($"sum {n}"); return n; }
+func join(v: String[]): i32 { for (borrow e in v) { println($"- {e}"); } return i32(len(v)); }
 """
 
 # The variables every generated function starts with, as `State` has them.
@@ -89,6 +95,14 @@ class W:
     """The prelude's struct `W`: two views and a number."""
 
     v: list[str]
+    n: int
+
+
+@dataclass
+class N:
+    """The prelude's struct `N`: two numbers in an array, and one more."""
+
+    v: list[int]
     n: int
 
 
@@ -249,6 +263,36 @@ def lend_w(node: Node) -> Node:
     return _unary("lendW", node, lambda v: f"lendW {v.v[0]} {v.v[1]} {v.n}", lambda v: v.n)
 
 
+def lend_n(node: Node) -> Node:
+    return _unary("lendN", node, lambda v: f"lendN {v.v[0]} {v.v[1]} {v.n}", lambda v: v.n)
+
+
+def sum_of(node: Node) -> Node:
+    return _unary("sum", node, lambda v: f"sum {i32(sum(v))}", sum)
+
+
+def join(node: Node) -> Node:
+    """Prints each string of a slice on a line of its own."""
+
+    def run(state: State) -> int:
+        elements = node.run(state)
+        for element_ in elements:
+            state.say(f"- {element_}")
+        return len(elements)
+
+    return Node(f"join({node.text})", run)
+
+
+def slice_from(array: Node, low: Node) -> Node:
+    """The elements of an array of two from `low` on: the array runs first."""
+
+    def run(state: State) -> list[Any]:
+        elements = array.run(state)
+        return elements[low.run(state) :]
+
+    return Node(f"slice({array.text}, usize({low.text}), 2)", run)
+
+
 def first(node: Node) -> Node:
     return _unary("first", node, lambda _: None, lambda v: v[0])
 
@@ -284,9 +328,16 @@ def _renew_p(state: State) -> P:
     return P("new", state.p.n + 5)
 
 
-# Writable lends of a struct that owns a string: the caller sees the change.
+def _update_z(state: State) -> int:
+    state.z[0] = i32(state.z[0] + 1)
+    return state.z[0]
+
+
+# Writable lends of a struct that owns a string and of an array: the caller
+# sees the change.
 UPDATE_P = Node("upP(borrow p)", _update_p)
 RENEW_P = Node("reP(borrow p)", _renew_p)
+UPDATE_Z = Node("upZ(borrow z)", _update_z)
 
 
 # ---------------------------------------------------------------------------
@@ -348,6 +399,10 @@ def part_p(node: Node) -> Node:
 
 def part_a(node: Node) -> Node:
     return Node(f"{node.text}.a", lambda state: node.run(state).a)
+
+
+def part_v(node: Node) -> Node:
+    return Node(f"{node.text}.v", lambda state: node.run(state).v)
 
 
 # ---------------------------------------------------------------------------
@@ -422,6 +477,23 @@ def p_literal(s: Node, n: Node, n_first: bool = False) -> Node:
 
 def w_literal(v: Node, n: Node, n_first: bool = False) -> Node:
     return _literal("W", W, ("v", v), n, n_first)
+
+
+def n_literal(v: Node, n: Node, n_first: bool = False) -> Node:
+    return _literal("N", N, ("v", copied(v)), n, n_first)
+
+
+def q_literal(p: Node, a: Node, m: Node) -> Node:
+    def run(state: State) -> Q:
+        part, strings = p.run(state), a.run(state)
+        return Q(part, strings, m.run(state))
+
+    return Node(f"Q {{ p: {p.text}, a: {a.text}, m: {m.text} }}", run)
+
+
+def copied(array: Node) -> Node:
+    """An array of numbers that a literal takes: it keeps what it read."""
+    return Node(array.text, lambda state: list(array.run(state)))
 
 
 def array_literal(one: Node, two: Node) -> Node:
