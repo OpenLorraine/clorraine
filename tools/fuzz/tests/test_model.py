@@ -96,6 +96,12 @@ class ModelTests(unittest.TestCase):
         self.check(model.lend_a(model.ARRAYS["a"]), "lendA(a)", ["lendA a0 a1"], 3)
         self.check(model.lend_q(model.make_q(2)), "lendQ(mkQ(2))", ["Q2", "P2", "A2", "lendQ p2 c2 2"], 2)
 
+    def test_a_struct_of_views_shows_them_in_order(self) -> None:
+        literal = model.w_literal(model.make_v(1), model.make_int(2, 5))
+        self.check(model.lend_w(literal), "lendW(W { v: mkV(1), n: ni(2, 5) })", ["V1", "i2", "lendW v vv 5"], 5)
+        literal = model.w_literal(model.make_v(1), model.make_int(2, 5), n_first=True)
+        self.check(model.lend_w(literal), "lendW(W { n: ni(2, 5), v: mkV(1) })", ["i2", "V1", "lendW v vv 5"], 5)
+
     def test_parts_of_a_value(self) -> None:
         self.check(model.part_s(model.make_p(5)), "mkP(5).s", ["P5"], "p5")
         self.check(model.part_n(model.make_p(5)), "mkP(5).n", ["P5"], 5)

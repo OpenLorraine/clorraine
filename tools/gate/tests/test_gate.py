@@ -46,7 +46,7 @@ class SelectTest(unittest.TestCase):
 
     def test_tool_changes_run_their_own_suites(self):
         self.assertEqual(select(["tools/perf/bench.py"]).legs, ["bench-test"])
-        self.assertEqual(select(["tools/fuzz/fuzz.py"]).legs, ["fuzz-test", "fuzz-smoke"])
+        self.assertEqual(select(["tools/fuzz/fuzz.py"]).legs, ["fuzz-test", "fuzz-smoke", "fuzz-model-smoke"])
         self.assertEqual(select(["tools/setup/install.sh"]).legs, ["setup-check", "dist-check"])
         self.assertEqual(select(["tools/gate/gate.py"]).legs, ["gate-test"])
         self.assertEqual(select(["tools/emission/emission_diff.py"]).legs, ["emission-diff-test"])

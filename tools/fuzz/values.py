@@ -137,8 +137,13 @@ class Values:
                 lambda: model.lend(self.lent_string(sub)),
                 lambda: model.length(self.lent_string(sub)),
                 lambda: model.part_n(self.struct(sub)),
+                lambda: model.part_n(self.lent_struct(sub)),
+                lambda: model.lend_p(self.lent_struct(sub)),
+                lambda: model.lend_a(self.lent_array(sub)),
+                lambda: model.lend_q(self.lent_whole(sub)),
+                lambda: model.lend_w(self.words_and_number(sub)),
+                lambda: model.length(self.measured(sub)),
                 lambda: model.pair(self.integer(sub), self.integer(sub)),
-                lambda: model.lend_q(model.make_q(self.name())),
                 lambda: model.UPDATE_P,
                 lambda: model.step_x(self.below(2) == 0),
                 lambda: model.element(self.numbers(depth), self.below(2)),
@@ -151,7 +156,9 @@ class Values:
         arrays, strings = model.ARRAYS, model.STRINGS
         base = [
             lambda: model.element_at(arrays[self.one_of(["a", "q.a"])], self.an_index()),
-            lambda: model.element_at(model.make_a(self.name()), self.an_index()),
+            lambda: model.element_at(self.lent_array(depth), self.an_index()),
+            lambda: model.element(self.lent_array(depth), self.below(2)),
+            lambda: model.part_s(self.lent_struct(depth)),
             lambda: strings[self.one_of(["s", "p.s", "q.p.s"])],
         ]
         if depth <= 0:
@@ -162,6 +169,49 @@ class Values:
             + [
                 lambda: model.conditional(self.boolean(depth - 1), self.lent_string(depth - 1), other),
                 lambda: model.conditional(self.boolean(depth - 1), other, self.lent_string(depth - 1)),
+            ]
+        )
+
+    def lent(self, base: Sequence[Callable[[], Node]], again: Callable[[int], Node], depth: int) -> Node:
+        """One of `base`, or a choice between two values that are only read."""
+        if depth <= 0:
+            return self.pick(base)
+        return self.pick([*base, lambda: self.choice(again, depth), lambda: self.choice(again, depth)])
+
+    def lent_array(self, depth: int) -> Node:
+        """An array of strings that is read where it is, or a new one."""
+        base = [
+            lambda: model.ARRAYS[self.one_of(["a", "q.a"])],
+            lambda: model.make_a(self.name()),
+            lambda: model.part_a(self.lent_whole(depth - 1)),
+            lambda: model.array_literal(self.string(depth - 1), self.string(depth - 1)),
+        ]
+        return self.lent(base, self.lent_array, depth)
+
+    def lent_struct(self, depth: int) -> Node:
+        """A `P` that is read where it is, or a new one."""
+        base = [
+            lambda: model.STRUCTS[self.one_of(["p", "q.p"])],
+            lambda: model.make_p(self.name()),
+            lambda: model.p_literal(self.string(depth - 1), self.integer(depth - 1)),
+            lambda: model.part_p(self.lent_whole(depth - 1)),
+        ]
+        return self.lent(base, self.lent_struct, depth)
+
+    def lent_whole(self, depth: int) -> Node:
+        """The variable `q`, or a new `Q`."""
+        return self.lent([lambda: model.WHOLE, lambda: model.make_q(self.name())], self.lent_whole, depth)
+
+    def measured(self, depth: int) -> Node:
+        """An array whose length is taken: the length is known, the rest runs."""
+        return self.pick(
+            [
+                lambda: self.lent_array(depth),
+                lambda: self.numbers(depth),
+                lambda: model.array_literal(self.string(depth - 1), self.string(depth - 1)),
+                # The first element gives a literal its type; a constant text
+                # would make it an array of `static str`.
+                lambda: model.array_literal(model.view(self.string(depth - 1)), self.a_view(depth - 1)),
             ]
         )
 
@@ -215,6 +265,23 @@ class Values:
             lambda: model.at(arrays["a"], index()),
         ]
         return self.pick(base if depth <= 0 else base + [lambda: self.choice(self.a_view, depth)])
+
+    def words(self, depth: int) -> Node:
+        """An array of two views, of which some keep a new string alive.
+
+        No view names a variable: the compiler refuses a struct literal with
+        one as an argument (E10033).
+        """
+        sub = depth - 1
+        new = lambda: model.view(self.string(sub))  # noqa: E731
+        base = [
+            lambda: model.make_v(self.name()),
+            lambda: model.array_literal(new(), self.pick([new, lambda: model.text(f"w{self.name()}")])),
+        ]
+        return self.pick(base if depth <= 0 else [*base, lambda: self.choice(self.words, depth)])
+
+    def words_and_number(self, depth: int) -> Node:
+        return model.w_literal(self.words(depth), self.integer(depth), n_first=self.below(2) == 0)
 
     def struct(self, depth: int) -> Node:
         new = lambda: model.make_p(self.name())  # noqa: E731
@@ -537,7 +604,14 @@ class Values:
         return self.pick(options)
 
     def call_statement(self, size: int) -> Node:
-        value = self.pick([lambda: model.see(self.a_view(size)), lambda: model.eat_p(self.struct(size))])
+        value = self.pick(
+            [
+                lambda: model.see(self.a_view(size)),
+                lambda: model.eat_p(self.struct(size)),
+                lambda: self.words_and_number(size),
+                lambda: model.p_literal(self.string(size), self.integer(size), n_first=self.below(2) == 0),
+            ]
+        )
         return self.discard(f"{value.text};", value)
 
     # -- functions ---------------------------------------------------------

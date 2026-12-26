@@ -32,6 +32,7 @@ import { println } from std.io;
 import { String, stringOf } from std.text;
 struct P { s: String; n: i32; }
 struct Q { p: P; a: String[2]; m: i32; }
+struct W { v: str[2]; n: i32; }
 func nb(k: i32, v: bool): bool { println($"b{k}"); return v; }
 func ni(k: i32, v: i32): i32 { println($"i{k}"); return v; }
 func ns(k: i32): String { println($"s{k}"); return stringOf($"t{k}"); }
@@ -53,6 +54,8 @@ func first(a: String[2]): str { return a[0]; }
 func at(a: String[2], i: i32): str { return a[i]; }
 func mkQ(k: i32): Q { println($"Q{k}"); return Q { p: mkP(k), a: mkA(k), m: k }; }
 func lendQ(q: Q): i32 { println($"lendQ {q.p.s} {q.a[1]} {q.m}"); return q.m; }
+func mkV(k: i32): str[2] { println($"V{k}"); return ["v", "vv"]; }
+func lendW(w: W): i32 { println($"lendW {w.v[0]} {w.v[1]} {w.n}"); return w.n; }
 func pair(a: i32, b: i32): i32 { return a * 3 + b; }
 """
 
@@ -79,6 +82,14 @@ class Q:
     p: P
     a: list[str]
     m: int
+
+
+@dataclass
+class W:
+    """The prelude's struct `W`: two views and a number."""
+
+    v: list[str]
+    n: int
 
 
 @dataclass
@@ -169,6 +180,10 @@ def make_q(k: int) -> Node:
     return Node(f"mkQ({k})", lambda state: _new_q(state, k))
 
 
+def make_v(k: int) -> Node:
+    return Node(f"mkV({k})", _said(f"V{k}", ["v", "vv"]))
+
+
 def _unary(name: str, node: Node, line: Callable[[Any], str | None], value: Callable[[Any], Any]) -> Node:
     """A call with one argument: the argument runs, then the callee prints."""
 
@@ -228,6 +243,10 @@ def lend_a(node: Node) -> Node:
 
 def lend_q(node: Node) -> Node:
     return _unary("lendQ", node, lambda v: f"lendQ {v.p.s} {v.a[1]} {v.m}", lambda v: v.m)
+
+
+def lend_w(node: Node) -> Node:
+    return _unary("lendW", node, lambda v: f"lendW {v.v[0]} {v.v[1]} {v.n}", lambda v: v.n)
 
 
 def first(node: Node) -> Node:
@@ -300,6 +319,7 @@ STRINGS = {
     "q.a[1]": Node("q.a[1]", lambda state: state.q.a[1]),
 }
 ARRAYS = {"a": Node("a", lambda state: state.a), "q.a": Node("q.a", lambda state: state.q.a)}
+WHOLE = Node("q", lambda state: state.q)
 STRUCTS = {"p": Node("p", lambda state: state.p), "q.p": Node("q.p", lambda state: state.q.p)}
 
 
@@ -382,18 +402,26 @@ def add(left: Node, right: Node) -> Node:
     return Node(f"({left.text} + {right.text})", run)
 
 
-def p_literal(s: Node, n: Node, n_first: bool = False) -> Node:
-    """A literal of `P`; the fields run in the order they are written in."""
+def _literal(name: str, make: Callable[[Any, int], Any], owned: tuple[str, Node], n: Node, n_first: bool) -> Node:
+    """A struct literal; the fields run in the order they are written in."""
 
-    def run(state: State) -> P:
+    def run(state: State) -> Any:
         if n_first:
             number = n.run(state)
-            return P(s.run(state), number)
-        value = s.run(state)
-        return P(value, n.run(state))
+            return make(owned[1].run(state), number)
+        value = owned[1].run(state)
+        return make(value, n.run(state))
 
-    fields = [f"s: {s.text}", f"n: {n.text}"]
-    return Node(f"P {{ {', '.join(reversed(fields) if n_first else fields)} }}", run)
+    fields = [f"{owned[0]}: {owned[1].text}", f"n: {n.text}"]
+    return Node(f"{name} {{ {', '.join(reversed(fields) if n_first else fields)} }}", run)
+
+
+def p_literal(s: Node, n: Node, n_first: bool = False) -> Node:
+    return _literal("P", P, ("s", s), n, n_first)
+
+
+def w_literal(v: Node, n: Node, n_first: bool = False) -> Node:
+    return _literal("W", W, ("v", v), n, n_first)
 
 
 def array_literal(one: Node, two: Node) -> Node:
