@@ -66,9 +66,7 @@ Programs that ran with a wrong value or freed memory twice:
   (`a = c ? [x, y] : a;` with owned elements) released the old elements twice
   (#389).
 - `volatile` on a pointer (`list: volatile raw u8`) qualified what the pointer
-  points at, so a C compiler could drop a store to the register (#405). A whole
-  array of `volatile` pointers can no longer be copied in one assignment, as an
-  array of other `volatile` values never could; copy its elements.
+  points at, so a C compiler could drop a store to the register (#405).
 - A module that an initializer names only in a qualified call is initialized
   first (#365), also when a lambda in the initializer names it (#367). Two
   modules that name each other in this way are a cycle, `E11100`.
@@ -81,9 +79,27 @@ Programs that ran with a wrong value or freed memory twice:
   arms.
 - A loop in a `defer` block never ended when it stood in another loop or in an
   `if`, and its condition made a value.
+- The fields of a struct literal, the elements of an array literal and the parts
+  of `slice` run in source order wherever the expression stands. A field with a
+  literal, a choice or a part of a call's result in it could run after a later
+  one (#331, #341, #420), and so could the operands of a loop condition.
+- An array in a literal that a later operand changes keeps the elements it had
+  when it was read, and a `volatile` value that fills an array is read once.
+- Reading an element of a chosen array, `(c ? a : b)[i]`, emptied the array, or
+  the program was rejected because it used the array later. The read lends the
+  array now, as a field read does (#434).
+- An array literal with a field of a chosen variable, `[(c ? p : q).s]`, freed
+  the field twice (#429). The part moves out of the variable, so a later use of
+  it is `E10020`, as after a `let`.
+- An element loop over an array field of a literal that a condition chooses made
+  the literal once for every element (#427).
 
 Programs that were accepted and failed the C build:
 
+- A copy of a `volatile` array into a variable, a field, an argument's temporary
+  or a result; the compiler copies it element by element (#150).
+- A conditional with an array literal as an arm, passed to a call that `&&`,
+  `||` or a conditional may skip.
 - Conditionals of two nulls on the Amiga profiles (#332); nulls passed to a
   lambda with captures, and generic functions that only a module initializer
   calls, by their full name (#375); literals with a field
@@ -107,6 +123,9 @@ Programs that get a clear answer now:
 - A view of a temporary that leaves its statement through a local, a struct or
   a call is `E10030`; it read freed memory. The check does not look into a called
   function, so a returned struct that could hold the view is rejected as well.
+- A loop over the rows of an array that stores a view of a value made in the
+  round, `row = [mk().v];`, is `E10030`, as `row = mk().v;` was; it leaked each
+  value (#424).
 - A private function is no longer reached by its full path when a type has the
   path's first name (#378).
 - A `defer` that reads a local is accepted when another local has its name

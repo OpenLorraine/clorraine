@@ -207,3 +207,58 @@ The tests now have 14 cases. The new ones read an element in 15 ways under 7 con
 | `asan` | 361 s; the one failure of #424, expected until phase 3 |
 
 Closed: #312, #371, #391, #421, #425.
+
+## Phase 3: Order, views, roots
+
+### Red record of ST-20 to ST-29 (task 3.1.2)
+
+On `3a2cd17d`, 13 of the 14 cases failed for the reason they were written for. The `slice` program did not compile because of a mistake in the program; it was corrected and then failed for its own reason. Five cases were added while the phase went on, each from a program that failed on `3a2cd17d` or on the work in progress: `should_run_a_chosen_array_before_the_next_field`, `should_read_an_element_of_a_chosen_array_where_it_is`, `should_run_what_a_constant_length_measures`, `should_return_what_a_part_of_a_chosen_value_gives`, `should_run_an_array_literal_arm_on_its_path`.
+
+### Causes and fixes (tasks 3.2.1 to 3.2.6)
+
+| Issue | Cause | Fix |
+|---|---|---|
+| #372 | a `return` stored the element in a temporary of the element's own type, which moves it | the temporary has the type of the returned view (`purify_returned` in `lower/sequence.rs`) |
+| #420, #331 | a list of shapes said which operands of a literal settle early; the rest stayed in the literal and ran after later ones | one rule for every operand: what has an effect is stored before the next operand is lowered (`settle_literal_operand` in `lower/pins.rs`); 330 lines of shape tests are gone |
+| #428, #341 | the index, or the bounds of `slice`, was stored while the base was still waiting | the base settles first, also when it is a choice between new arrays |
+| AR-12 | a loop condition had no order of its own | operands settle into the loop head when one with an effect stands before one that makes a value (`loop_condition_needs_order`) |
+| AR-19, AR-20 | an array was read when the literal was stored; a `volatile` fill was read once per element | the array is copied if a later operand can change it; the fill is stored once |
+| #422, #423, #426, #430 | a new value in an arm had no owner when only a part, or the length, was used | the arm that makes a value gets a temporary the statement releases, a variable stays where it is (`settle_chosen_read` in `lower/cfg_checks.rs`) |
+| #429 | the check did not see that a part of a chosen variable moves into an array literal | the literal's elements use the same list of moved places as a `let` |
+| #427 | a chosen literal was still to be made when the loop read its elements | it is stored before the loop |
+| #424 | the view's value had no owner because the target is an element alias | the value ends with the round, and the store is `E10030` (AR-34) |
+
+### What the wider generator found
+
+The generator could not choose between arrays, read a part of a chosen variable, measure a new array, or build a struct of views. Since it can, it found:
+
+| Finding | Since | Result |
+|---|---|---|
+| `lend((c ? a : b)[0])` empties the chosen array, and a later use is refused (#434) | v1.5.0 | fixed: the element is read in the chosen array. One implementation test asserted the refusal, no specification test did |
+| An array of `str` that a condition chooses, as a field, ran after the next field | work in progress | fixed; a pinned C text showed it first |
+| `while (len(new value) == 2)` ran nothing, or leaked | work in progress | fixed |
+| A pure operand of a constant `len` left an unused variable in the C (#436); a discarded conditional of arrays did too, and vbcc warned (#432) | v1.5.0; after v1.5.0 | fixed in the backend |
+| A struct literal with an array of views of a local is refused as an argument (#437) | v1.5.0 | T-15.3 |
+| An element move out of a conditional of new arrays is accepted (#435; a row of #150 names it) | v1.5.0 | needs a ruling |
+
+The run of task 3.3.3 (seeds 800,000 to 819,999, 240 of them also on m68k) has no finding. The matrix of 641 pairs of arms in 15 positions, which the memory review of phase 2 wrote, is clean: 641 of 641, against 567 at the start of the hardening. `make check` runs 2,000 functions with the debug compiler, which takes about a minute.
+
+A copy out of a `volatile` array failed the strict build in every form (a row of #150). The rule for AR-19 made one more program do so, which a specification test showed, so the backend copies such an array element by element now and the row is gone.
+
+### Programs that check more than their tests do
+
+`build/tmp/wv/allp.py` takes the 5,293 complete programs out of the test sources, builds each with the compiler of phase 2 and with the new one, runs both under ASan and UBSan with leak detection, and compares the results. It found one double free that only a pinned C text had shown (`Holder { row: c ? a.row : mkBox().row, tag: 2 }`). Three programs differ at the end, each on purpose: `built_literal_nested_arrays` runs in source order, the program of #424 is refused, and one that #434 refused runs.
+
+### Changed comparison jobs (task 3.3.4)
+
+41 of 2,331 jobs change, all of five fixtures. No program of `spec/`, `examples/` or `benchmarks/` changes.
+
+| Fixture | Jobs | Change |
+|---|---|---|
+| `deep_array_drops`, `text_array_drops` | 9, 7 | a call fills the temporary the literal takes over directly; 106 lines become 11, and 173 become 25 |
+| `owned_chains` | 9 | nested literals are stored field by field in place, without temporaries of their own |
+| `null_conditionals`, `null_text_and_boxes` | 9, 7 | fewer temporaries for conditions, so the numbers of the others change |
+
+### Tests that changed (AR-05, AR-20, AR-33, AR-34)
+
+One specification test: `should_keep_a_view_array_element_alias_memory_clean` is `should_refuse_a_view_of_a_new_value_stored_through_an_element_alias` (AR-34). The two entries of `KNOWN_DEVIATIONS` are gone, so both programs are held to the output the language gives. 23 implementation tests pin new C text, each compared line by line with the old: other numbers of temporaries, a copy less, `a.v` in the arms instead of `(c ? a : b).v`, and for AR-20 one read of the `volatile` value. Four fixtures of the verifier's tests build the literal that a temporary takes over in the way the compiler does now.

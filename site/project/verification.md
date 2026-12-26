@@ -17,11 +17,12 @@ or complete AmigaOS coverage.
 |---|---|
 | `./spec/check.sh` | Validates the frozen specification, grammar, diagnostic registry, and golden data |
 | `make gate` | Runs the smallest set of the gates below that covers a change: it maps the paths changed since `BASE` (default: the uncommitted work) to the gates that observe them and prints why each was chosen; `DRY=1` only prints the selection |
-| `make check` | The fast gate: spec check, SDK registry, installer tests, Rust workspace tests, benchmark harness tests, fuzzer tests, fuzz smoke, and the `make gate` selector tests |
+| `make check` | The fast gate: spec check, SDK registry, installer tests, Rust workspace tests, benchmark harness tests, fuzzer tests, fuzz smoke, the predicted-output fuzzer, and the `make gate` selector tests |
 | `make asan` | Runs every suite that references `RDC_ASAN` under AddressSanitizer, one suite per process |
 | `make ubsan` | Runs the undefined-behaviour suites under UBSan and proves the leg is active with a known-overflow probe |
 | `make fuzz-test` | Fuzzer unit tests |
 | `make fuzz-smoke` | A bounded deterministic differential fuzzer matrix: committed seeds plus a generated range, on host, sanitizers, and m68k |
+| `make fuzz-model` | Random functions whose output a model of the language predicts, under ASan and UBSan, a few packs also on m68k: it finds a wrong value that every C compiler agrees on. `make fuzz-model-smoke` is the bounded run of `make check` |
 | `make differential` | Compares host and `hosted-amiga` stdout for the portable corpus programs |
 | `make corpus-amiga` | Builds and runs the portable corpus on `hosted-amiga` with m68k GCC and `vamos`; builds the FS-UAE-only programs; vbcc build-only leg |
 | `make corpus-fs-uae` | Boots the FS-UAE-only programs and diffs their captured output |

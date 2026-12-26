@@ -293,22 +293,9 @@ Examples include:
   through an expression lambda, some conditionals, an element of an array of
   views, a call through a function value, a generic parameter, `slice`, a box, or
   a second local in a loop; use an owned `String` (issue #370).
-- A function that returns a view of an element of a fixed array it borrows
-  (`return a[0];` as a `str`) empties that element for the caller (issue #372).
-- A field of a literal that takes a part of a call's result is evaluated after
-  later fields with an effect; bind it to a local first (issue #420).
-- A field read off a struct literal in a conditional whose other arm is a call
-  leaks the literal's other owned fields (issue #422).
-- `len` of a conditional of calls that hand an owned value on leaks it when the
-  condition uses `&&` or `||`; bind the conditional to a local (issue #423).
-- A loop over the rows of an array that stores a view of a new owned value
-  through a literal (`row = [mk().v];`) leaks each value (issue #424).
-- A field taken directly from a conditional of calls (`(g ? mkP(1) : mkP(2)).s`)
-  can be freed twice (issues #426, #429), or leaks in a discarded literal (issue
-  #430); store the conditional in a local first.
-- In `mk()[next()]` the index can run before the call (issue #428), and a loop
-  over a field of a literal in a conditional makes the literal once per element
-  (issue #427).
+- A struct literal with an array of views of a local variable is rejected with
+  `E10033` as an argument (`f(W { v: [view(s), "x"] })`); bind it to a local
+  first (issue #437).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue
   #392), a literal arm that moves parts of the destination through a pointer
   (issue #393), and `*(&x)` of an array parameter (issue #396). `return *p;` of a
