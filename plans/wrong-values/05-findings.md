@@ -264,3 +264,49 @@ A copy out of a `volatile` array failed the strict build in every form (a row of
 ### Tests that changed (AR-05, AR-20, AR-33, AR-34)
 
 One specification test: `should_keep_a_view_array_element_alias_memory_clean` is `should_refuse_a_view_of_a_new_value_stored_through_an_element_alias` (AR-34). The two entries of `KNOWN_DEVIATIONS` are gone, so both programs are held to the output the language gives. 23 implementation tests pin new C text, each compared line by line with the old: other numbers of temporaries, a copy less, `a.v` in the arms instead of `(c ? a : b).v`, and for AR-20 one read of the `volatile` value. Four fixtures of the verifier's tests build the literal that a temporary takes over in the way the compiler does now.
+
+### Reviews (task 3.3.6)
+
+Four read-only reviews looked at `3a2cd17d..de20ad6c`: semantics, correctness, memory safety and emission. All four said the phase was not clean, and they were right: it had added wrong values of its own. The generator had not found them, because it did not build the shapes. The fixes follow the phase commits in one commit of their own.
+
+New in this phase, or wrongly described by it:
+
+| Finding | Severity | Result |
+|---|---|---|
+| Checks of an operand vanished in a loop condition that runs in order (`while (ni(1) + a[i] + …)`) | critical | fixed: an operand that is stored brings its checks (`pin_update_value`); an operand that can stop the program counts as one that needs an order |
+| `lend((c ? mk() : q).a[at(1)])` emptied `q.a`; with a lent `q` the caller read freed memory | critical | fixed: a part of a choice with a variable in it is read in place (`reads_from_a_chosen_place`) |
+| A view of a part of a new value in a literal, `[view(mk().s), view(s)]`, or of a mixed choice, was accepted and dangled | critical | `E10030`: what a stored view reads is noted for every temporary (`note_carried_owners`) |
+| A row or an array field of a chosen variable moved without a judgement, and `[(c ? m : w)[i]]` was freed twice | critical | the move is judged like a field; the row moves out of the arm that ran. Two specification tests demand that `[c ? rows[0] : rows[1]]` moves, so it does, and what held the rows counts as partially moved after it (`E10025`) |
+| An array that is a part of a call's result ran after the next operand (`N { v: mk(k).v, n: ++k }`) | critical | fixed in `settle_literal_operand` |
+| `slice` of a chosen array ran its bounds first, or emptied the variable | critical | fixed: the source settles first and is lent (`settle_view_source`) |
+| A writable lend of a chosen place took no loan of the arms | critical | `E10032`, as for the variable (`lent_targets`) |
+| The condition of a choice was read again after a later operand (`f(flag ? a : b, turn())`) | major | stored when an arm is a variable; a choice between new values needs no copy |
+| A chosen or read array in a literal that may be skipped, returned or tested by a loop was read too late | major | copied where it stands, on the path that runs (`freeze_literal_operand`) |
+| A call in an ordered loop condition leaked its value in every round | major | the value gets its owner when the operand is stored |
+| `c ? a : v` with a `volatile` array still failed the strict build | major | the arms copy element by element too; the changelog said so before it was true |
+| A debug compiler stopped at `(c ? p : q).n` after `p.s` moved | major | the read stands in the arms |
+| An array copy that a quiet call cannot reach | minor | kept: the compiler does not know what a call changes. GCC removes the copy, vbcc pays 83 to 166 instructions for 256 bytes. For the speed batch |
+
+Older, found on the way:
+
+| Finding | Since | Result |
+|---|---|---|
+| `p = T { a: [mk()], n: i32(len(p.a[0])) }` read freed memory | after v1.5.0 | fixed: the number is computed before the target is released |
+| `if (g) { v = c ? view(mk()) : "k"; }` read freed memory after the block | after v1.5.0 (v1.5.0: `E10030`) | accepted now; the owner lives as long as `v`. In a loop it stays `E10030` |
+| The same in a `defer` block, also without a choice | v1.5.0 | `E10030` |
+| `c ? view(same(mk())) : view(same(take s))` freed twice | v1.5.0 | fixed |
+| `slice([mk(), mk()], 0, 2)` failed the C build | v1.5.0 | fixed |
+| `[(c ? p : q).numbers, …]` failed the C build; `c ? b : m[i];` left an unused index | v1.5.0; after v1.5.0 | fixed |
+| The verifier did not follow a condition that stands in a temporary and stopped at right programs in loops | after v1.5.0 | fixed in `verify/reads.rs` |
+| A read-only parameter can be lent for writing | v1.5.0 | #438, needs a ruling on the code |
+| A value moved in both arms is refused | v1.5.0 | #439, T-15.3 |
+| vbcc `-O2` reads zero from an array of views that a call returned | v1.5.0 | #440: a vbcc defect that our C triggers |
+| An array field of a nested choice with a call arm fails the C build | v1.5.0 | #441 |
+| A debug compiler stops at a discarded nested choice of struct arrays | after v1.5.0 | #442 |
+| `let v: str = view(mk().s);` is `E10030` | after v1.5.0 | #443: safe, but v1.5.0 accepted it |
+
+Not every probe of the reviewers was right. Scalars are copied in every mode (chapter 3), so `flip(borrow d)` does not change `d`; one probe expected `a` where it prints `b`; and about a dozen use forms the language refuses, such as a template inside a template.
+
+`operand_order_edges_spec_test.rs` holds the programs in 14 cases; their output was worked out from the specification, not copied from a run. The generator has the missing shapes since then: numbers that change inside an expression, rows of arrays, structs with an array of numbers, `slice`, a struct that reads the one it replaces, and a view that a block stores for later. That is how it found the double free, the verifier's gap and the `slice` of a literal above.
+
+The fixes were checked like the phase itself, and that found four mistakes in them before the commit: a view stored through a raw pointer from a block was accepted (four specification tests), `slice` of an array field of a chosen struct wrote into a copy (a test of phase 2), a chosen array in a skipped array literal was read too late, and the elements of a new array in `slice(c ? [x, a[i]] : …)` lost their checks. The last one shows a gap: the generator builds no program that stops at a check. `should_check_the_elements_of_a_new_array_in_every_position` covers 18 positions with three kinds of check instead.

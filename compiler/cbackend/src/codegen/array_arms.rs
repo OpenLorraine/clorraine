@@ -135,6 +135,11 @@ impl Emitter<'_> {
             _ => {
                 self.refresh_array_save(arm, target, save);
                 let stored = self.store_value(arm, ty);
+                if self.value_storage_volatile(arm) && !self.planned_only(self.store_owned()) {
+                    // `memcpy` would drop the qualifier of what it reads.
+                    self.emit_volatile_array_copy(target, ty, &stored);
+                    return;
+                }
                 let source = self.array_source_address(arm, &stored);
                 self.copy_array(16, target, source);
                 // An owned arm is a move: the bytes travel to the destination

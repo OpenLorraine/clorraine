@@ -473,6 +473,24 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Moves out of a place, applying partial-move and loan rules.
     pub(super) fn move_place(&mut self, id: usize, projections: &[ir::Projection], span: Span) {
+        self.move_place_at(id, projections, span, false);
+    }
+
+    /// Moves a row that a condition chose into an array literal,
+    /// `[c ? rows[0] : rows[1]]`.
+    ///
+    /// The store empties the row it takes. Which one that is shows at run time
+    /// only, so what holds the rows, the variable or its field, counts as
+    /// partially moved until it is assigned again.
+    pub(super) fn move_chosen_row(&mut self, target: PlaceTarget, span: Span) {
+        match target {
+            PlaceTarget::Local(id, projections) => self.move_place_at(id, &projections, span, true),
+            global => self.move_target(global, span),
+        }
+    }
+
+    /// Moves out of a place; `chosen_row` admits a row of an array.
+    fn move_place_at(&mut self, id: usize, projections: &[ir::Projection], span: Span, chosen_row: bool) {
         self.note_opaque_owner_write(id, projections, span, true);
         self.bindings[id].used = true;
         let binding = &self.bindings[id];
@@ -552,7 +570,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let owned = matches!(owner_kind, BindingKind::Local)
             || owner_mode == Mode::Take
             || owns_environment_field;
-        if !top_level || !owned {
+        if !(top_level || chosen_row) || !owned {
             self.error(
                 "E10026",
                 "partial moves are limited to top-level fields in v1",
@@ -563,7 +581,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let field = match &projections[0] {
             ir::Projection::Field(name) => name.clone(),
-            ir::Projection::Element(_) | ir::Projection::ElementTemp(_) => return,
+            // No field has this name, so only a whole use reports the move.
+            ir::Projection::Element(_) | ir::Projection::ElementTemp(_) => String::new(),
         };
         self.with_place(id, |place| {
             place.partial.insert(field.clone());

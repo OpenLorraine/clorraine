@@ -252,8 +252,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// keeps the view past the statement, so the root binds to a scope owner
     /// instead and the statement temporary's release stays a no-op.
     pub(super) fn own_view_arm(&mut self, value: Value) -> Value {
-        if let Some(inner) = self.pending_fill_at(&value).map(|fill| fill.value.clone()) {
-            return self.own_view_arm(inner);
+        if let Some(fill) = self.pending_fill_at(&value) {
+            // A generated owner is no statement temporary: the loans of the
+            // view name it, so the arm fills that one.
+            if matches!(fill.target, PendingTarget::Place(_)) {
+                return self.settle_deferred_value(value);
+            }
+            let (inner, places, values) = (fill.value.clone(), fill.move_outs.clone(), fill.value_move_outs.clone());
+            let owned = self.own_view_arm(inner);
+            if places.is_empty() && values.is_empty() {
+                return owned;
+            }
+            // What the value took is empty once the value is stored.
+            let owned = self.settle_hoisted_branch_arm(owned);
+            for place in places {
+                self.emit(Statement::MoveOut { place });
+            }
+            for value in values {
+                let value = self.settle_deferred_value(value);
+                self.emit(Statement::MoveOutValue { value });
+            }
+            return owned;
         }
         match value.kind {
             ValueKind::Member { base, name } => {
@@ -392,6 +411,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             _ => false,
         }
+    }
+
+    /// True for a conditional with an arm that views a value the arm makes.
+    pub(super) fn an_arm_needs_a_view_owner(&self, value: &Value) -> bool {
+        let ValueKind::Conditional { then_value, else_value, .. } = &value.kind else {
+            return false;
+        };
+        [then_value, else_value].into_iter().any(|arm| {
+            self.view_position_ownerless(arm) || self.aggregate_has_ownerless_view_positions(arm) || self.an_arm_needs_a_view_owner(arm)
+        })
     }
 
     /// True when a view position's chain roots at ownerless storage.

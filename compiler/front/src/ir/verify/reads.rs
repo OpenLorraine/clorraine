@@ -14,7 +14,7 @@ use super::state::{Places, Root, MOVED, RELEASED, TRANSFERRED};
 use super::{Invariant, Violation};
 use crate::ops::{BinaryOp, UnaryOp};
 use crate::ir::concrete::{statement_operands, terminator_operands, value_children, OperandSite, Position};
-use crate::ir::{BlockId, Place, PlaceBase, Projection, Statement, Value, ValueKind};
+use crate::ir::{BlockId, Place, PlaceBase, Projection, Statement, TempId, Value, ValueKind};
 
 /// The most branch facts a path keeps: enough to correlate a guarded read
 /// with the branch that filled its place, while independent branches in
@@ -208,6 +208,7 @@ pub(super) fn condition_fact(condition: &Value) -> Option<(String, bool)> {
         ValueKind::Place(place) if matches!(place.base, PlaceBase::Local(_) | PlaceBase::Param(_) | PlaceBase::Temp(_)) => {
             Some((fact_key(place), true))
         }
+        ValueKind::Temp(temp) => Some((temp_key(*temp), true)),
         ValueKind::Unary { op: UnaryOp::Not, operand } => condition_fact(operand).map(|(key, polarity)| (key, !polarity)),
         _ => None,
     }
@@ -223,13 +224,18 @@ pub(super) fn learn(facts: &mut Vec<(String, bool)>, key: String, value: bool) {
     }
 }
 
+/// The spelling of a temporary a branch fact names.
+fn temp_key(temp: TempId) -> String {
+    format!("t:{temp}")
+}
+
 /// The spelling of a place a branch fact names.
 fn fact_key(place: &Place) -> String {
     let mut text = match &place.base {
         PlaceBase::Local(name) => format!("l:{name}"),
         PlaceBase::Param(name) => format!("p:{name}"),
         PlaceBase::Global(id) => format!("g:{}.{}", id.module, id.name),
-        PlaceBase::Temp(temp) => format!("t:{temp}"),
+        PlaceBase::Temp(temp) => temp_key(*temp),
         PlaceBase::EnvField { field, .. } => format!("e:{field}"),
         PlaceBase::DerefTemp { temp, .. } => format!("d:{temp}"),
     };

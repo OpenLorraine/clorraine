@@ -11068,11 +11068,13 @@ fn should_pin_a_guarded_literal_conditional_field_arm() {
         &emitted,
         "cl_spec_cprimpl_m7l4place_use(bool g, bool flag, ClString x, ClString y)\n{",
     );
-    assert_contains(tag, body, "__cl_tmp0 = g;");
-    assert_follows(tag, body, "__cl_tmp0 = g;", "if (__cl_tmp0) {");
-    assert_follows(tag, body, "__cl_owned0.s = x;", "x = NULL;");
-    assert_follows(tag, body, "__cl_owned0.s = y;", "y = NULL;");
-    assert_contains(tag, body, "__cl_tmp2 = cl_std_text_stringOf(cl_str(\"x\"));");
+    // The chosen string moves before the next field runs, and the literal
+    // takes it over.
+    assert_follows(tag, body, "__cl_tmp2 = g;", "if (__cl_tmp2) {");
+    assert_follows(tag, body, "__cl_tmp0 = x;", "x = NULL;");
+    assert_follows(tag, body, "__cl_tmp0 = y;", "y = NULL;");
+    assert_occurs_before(tag, body, "__cl_tmp0 = y;", "__cl_tmp3 = cl_std_text_stringOf(cl_str(\"x\"));");
+    assert_follows(tag, body, "__cl_owned0.s = __cl_tmp0;", "__cl_tmp0 = NULL;");
     assert_absent(tag, body, "(ClHolder){ (flag ?");
 
     let tag = "m7l4deref";
@@ -11082,16 +11084,16 @@ fn should_pin_a_guarded_literal_conditional_field_arm() {
         &emitted,
         "cl_spec_cprimpl_m7l4deref_use(bool g, bool flag, ClString x, ClString y, ClString f)\n{",
     );
-    assert_contains(tag, body, "__cl_tmp1 = g;");
-    assert_follows(tag, body, "__cl_tmp1 = g;", "if (__cl_tmp1) {");
+    assert_follows(tag, body, "__cl_tmp3 = g;", "if (__cl_tmp3) {");
     assert_contains(
         tag,
         body,
         "__cl_tmp0 = cl_spec_cprimpl_m7l4deref_pickPtr(p, p, flag);",
     );
-    assert_contains(tag, body, "__cl_lit_1.s = *(__cl_tmp0);");
-    assert_occurs_before(tag, body, "__cl_lit_1.s = *(__cl_tmp0);", "*(__cl_tmp0) = NULL;");
-    assert_follows(tag, body, "__cl_lit_1.s = f;", "f = NULL;");
+    assert_occurs_before(tag, body, "ClString __cl_new_1 = *(__cl_tmp0);", "*(__cl_tmp0) = NULL;");
+    assert_follows(tag, body, "__cl_tmp1 = f;", "f = NULL;");
+    assert_occurs_before(tag, body, "*(__cl_tmp0) = NULL;", "__cl_tmp4 = cl_std_text_stringOf(cl_str(\"x\"));");
+    assert_follows(tag, body, "__cl_owned0.s = __cl_tmp1;", "__cl_tmp1 = NULL;");
     assert_eq!(
         body.matches("cl_spec_cprimpl_m7l4deref_pickPtr(p, p, flag)").count(),
         1,
@@ -11111,18 +11113,19 @@ fn should_pin_the_guarded_literal_conditional_field_positions() {
         &emitted,
         "cl_spec_cprimpl_m7l4pos_orUse(bool g, bool flag, ClString x, ClString y)\n{",
     );
-    assert_contains(tag, body, "__cl_tmp0 = g;");
-    assert_follows(tag, body, "__cl_tmp0 = g;", "if (__cl_tmp0) {");
-    assert_follows(tag, body, "__cl_owned0.s = x;", "x = NULL;");
+    assert_follows(tag, body, "__cl_tmp2 = g;", "if (__cl_tmp2) {");
+    assert_occurs_before(tag, body, "__cl_tmp1 = 1;", "__cl_tmp0 = x;");
+    assert_follows(tag, body, "__cl_tmp0 = x;", "x = NULL;");
+    assert_follows(tag, body, "__cl_owned0.s = __cl_tmp0;", "__cl_tmp0 = NULL;");
 
     let body = function_body(
         tag,
         &emitted,
         "cl_spec_cprimpl_m7l4pos_ternaryUse(bool g, bool flag, ClString x, ClString y)\n{",
     );
-    assert_contains(tag, body, "__cl_tmp0 = g;");
-    assert_follows(tag, body, "__cl_tmp0 = g;", "if (__cl_tmp0) {");
-    assert_follows(tag, body, "__cl_owned0.s = x;", "x = NULL;");
+    assert_occurs_before(tag, body, "if (g) {", "__cl_tmp0 = x;");
+    assert_follows(tag, body, "__cl_tmp0 = x;", "x = NULL;");
+    assert_follows(tag, body, "__cl_owned0.s = __cl_tmp0;", "__cl_tmp0 = NULL;");
 }
 
 /// An owning element read from the body-scope read base at index zero.

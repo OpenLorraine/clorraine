@@ -83,14 +83,31 @@ Programs that ran with a wrong value or freed memory twice:
   of `slice` run in source order wherever the expression stands. A field with a
   literal, a choice or a part of a call's result in it could run after a later
   one (#331, #341, #420), and so could the operands of a loop condition.
-- An array in a literal that a later operand changes keeps the elements it had
-  when it was read, and a `volatile` value that fills an array is read once.
-- Reading an element of a chosen array, `(c ? a : b)[i]`, emptied the array, or
-  the program was rejected because it used the array later. The read lends the
-  array now, as a field read does (#434).
+- An operand keeps what it read when a later one changes it: the condition of a
+  choice (`f(flag ? a : b, turn())`), an element that a view in an array literal
+  names (`[a[k], a[++k]]`), and an array in a literal. A `volatile` value that
+  fills an array is read once.
+- What a call in the condition of a loop makes is released in every round;
+  `lend(mk(k).names[0])` before a later operand leaked it.
+- Reading an element of a chosen array, `(c ? a : b)[i]`, or taking a `slice` of
+  one emptied the array, or the program was rejected because it used the array
+  later. Both lend the array now, as a field read does (#434).
 - An array literal with a field of a chosen variable, `[(c ? p : q).s]`, freed
-  the field twice (#429). The part moves out of the variable, so a later use of
-  it is `E10020`, as after a `let`.
+  the field twice (#429). The part moves out of the variable.
+  **Breaking:** what moves out of a chosen variable follows the rules for the
+  variable itself, in a literal, a field and a store. A later use of the part is
+  `E10020`, a part of a lent parameter is `E10034`, and a part of a part is
+  `E10026`. Some of these programs ran; others read an emptied value.
+- A row that a condition chose for an array literal, `[c ? rows[0] : rows[1]]`,
+  left an emptied row behind. **Breaking:** a later use of `rows` is `E10025`
+  until it is assigned again, and a row of a lent parameter is `E10034`.
+- A view chosen from two new values whose calls take a value
+  (`let v: str = c ? view(same(mk(1))) : view(same(take s));`) released the taken
+  value twice.
+- A chosen variable, or a part of it, that is lent for writing
+  (`change(borrow (c ? p : q))`) is lent like the variable itself.
+  **Breaking:** a view of either variable that is read afterwards is `E10032`; it
+  read freed memory.
 - An element loop over an array field of a literal that a condition chooses made
   the literal once for every element (#427).
 
@@ -99,7 +116,8 @@ Programs that were accepted and failed the C build:
 - A copy of a `volatile` array into a variable, a field, an argument's temporary
   or a result; the compiler copies it element by element (#150).
 - A conditional with an array literal as an arm, passed to a call that `&&`,
-  `||` or a conditional may skip.
+  `||` or a conditional may skip, an array literal or such a conditional passed
+  to `slice`, and an array field of a chosen struct in an array literal.
 - Conditionals of two nulls on the Amiga profiles (#332); nulls passed to a
   lambda with captures, and generic functions that only a module initializer
   calls, by their full name (#375); literals with a field
@@ -126,6 +144,13 @@ Programs that get a clear answer now:
 - A loop over the rows of an array that stores a view of a value made in the
   round, `row = [mk().v];`, is `E10030`, as `row = mk().v;` was; it leaked each
   value (#424).
+- A `defer` block that stores a view of a value made in the block into a variable
+  outside it is `E10030`; it read freed memory.
+- A block or a `switch` case that stores a view of a value one of the arms makes
+  (`if (g) { v = c ? view(mk()) : "none"; }`) is accepted; the value lives as
+  long as `v`. It was `E10030`, as it still is in a loop.
+- A field that is left of a partly moved variable can be read through a choice:
+  `(c ? p : q).n` after `p.s` moved was `E10025`.
 - A private function is no longer reached by its full path when a type has the
   path's first name (#378).
 - A `defer` that reads a local is accepted when another local has its name

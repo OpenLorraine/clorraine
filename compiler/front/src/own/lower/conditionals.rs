@@ -412,11 +412,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // projection base is filled and its index stored, before any
             // later operand runs. A guarded operand, and a loop condition
             // that carries no head statements, keep the arm inline, where it
-            // is evaluated after the condition.
+            // is evaluated after the condition. A choice between new values is
+            // stored whole, so its condition is read only once.
             ValueKind::Conditional { .. }
                 if self.defer_move_outs == 0
                     && (!self.in_loop_condition || self.loop_condition_statements)
-                    && arm_reads_run_time_index(&value) =>
+                    && (arm_reads_run_time_index(&value)
+                        || (value.ty.is_fixed_array() || self.may_own(&value.ty)) && Self::chooses_storage(&value)) =>
             {
                 self.pin_conditional_arm_locations(value)
             }
@@ -443,20 +445,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         else {
             return value;
         };
-        let cond_ty = condition.ty.clone();
-        let cond_id = self.new_temp(cond_ty.clone());
-        let cond_place = Place {
-            base: ir::PlaceBase::Temp(cond_id),
-            projections: Vec::new(),
-            ty: cond_ty.clone(),
-        };
-        self.emit_value_into_target(cond_place.clone(), *condition, false);
-        let cond_value = || Value::new(cond_ty.clone(), ValueKind::Place(cond_place.clone()));
+        let cond_value = self.stored_condition(*condition);
+        if !arm_reads_run_time_index(&then_value) && !arm_reads_run_time_index(&else_value) {
+            return Value::new(value.ty, ValueKind::Conditional { condition: Box::new(cond_value), then_value, else_value });
+        }
         let then_block = self.new_block();
         let else_block = self.new_block();
         let join = self.new_block();
         self.terminate(Terminator::Branch {
-            condition: cond_value(),
+            condition: cond_value.clone(),
             on_true: then_block,
             on_false: else_block,
             shape: BranchShape::If { join },
@@ -471,7 +468,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         Value::new(
             value.ty,
             ValueKind::Conditional {
-                condition: Box::new(cond_value()),
+                condition: Box::new(cond_value),
                 then_value: Box::new(then_value),
                 else_value: Box::new(else_value),
             },

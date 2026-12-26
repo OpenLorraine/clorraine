@@ -1651,11 +1651,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for (index, (arg, pin)) in args.iter().zip(pins).enumerate() {
             self.view_source_conditional = name == "slice" && index == 0 && projects_conditional(&arg.value);
             let value = self.lower_value(&arg.value);
-            let value = if name == "slice" && index == 0 { self.bind_view_source(value) } else { value };
+            let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
+            let value = match index {
+                0 if name == "slice" && eager => self.settle_view_source(value),
+                0 if name == "slice" => self.bind_view_source(value),
+                _ => value,
+            };
             // The view's source is lent to the view, not copied: a pin keeps
             // only the location of a fixed array, whose storage the view must
             // point into.
-            let value = if pin && value.ty.is_fixed_array() {
+            // A chosen or literal source of a view that may be skipped keeps its
+            // form: it settles before the bounds, on the path that takes the view.
+            let deferred = name == "slice" && index == 0 && !eager && self.is_built_array(&value);
+            let value = if deferred {
+                self.store_array_literal_arms(value)
+            } else if pin && value.ty.is_fixed_array() {
                 // A part of a fresh value is storage only once its root is
                 // stored.
                 let value = if Self::names_storage(&value) { value } else { self.bind_fixed_array_root(value) };
@@ -1674,6 +1684,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // projection of a fresh owning root binds the root first, so the
             // root's other fields release on the path that evaluates the slice.
             for (index, value) in lowered.iter_mut().enumerate() {
+                if index == 0 && self.is_built_array(value) {
+                    continue;
+                }
                 let pending = std::mem::replace(value, Value::new(Ty::unknown(), ValueKind::Aggregate));
                 let pending = self.bind_member_receiver(pending);
                 let pending = self.materialize_guard_operand(pending);

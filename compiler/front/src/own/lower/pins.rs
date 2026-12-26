@@ -140,6 +140,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             value
         };
+        let mut value = value;
+        if self.in_loop_condition {
+            // The operand is stored in the loop's head, so what its calls make
+            // gets its owners now instead of with the whole condition.
+            self.materialize_owned_calls(&mut value);
+        }
         let ty = value.ty.clone();
         let temp = self.new_temp(ty.clone());
         let target = Place {
@@ -147,7 +153,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             projections: Vec::new(),
             ty: ty.clone(),
         };
-        let value = if Self::value_has_effect_form(&value) {
+        // An operand of a loop condition still carries its checks, which run
+        // where it is stored.
+        let unchecked = self.in_loop_condition && super::checks::value_has_runtime_check(&value);
+        let value = if unchecked || Self::value_has_effect_form(&value) {
             self.settle_branch_expression(value, true, true)
         } else {
             value
@@ -213,10 +222,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// except an arm that takes a part of a new value, whose rest needs an
     /// owner.
     pub(super) fn settle_literal_operand(&mut self, value: Value, target_ty: &Ty, pinned: bool, forced: bool, last: bool) -> Value {
+        // A row or an array field of a chosen variable is chosen itself: the
+        // store reads it in the arm that ran, and moves it out if it owns.
+        let value = if matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. }) && self.is_chosen_array(&value) {
+            self.distribute_conditional_projection(&value).unwrap_or(value)
+        } else {
+            value
+        };
         let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
         if !eager {
             let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
-            return if forced || (pinned && copied && !value.ty.is_fixed_array()) {
+            let chosen = matches!(value.kind, ValueKind::Conditional { .. });
+            return if pinned && !copied && chosen && !is_view_like(target_ty) && pending_marker_id(&value).is_none() {
+                self.adopt_chosen_arm(value)
+            } else if forced || (pinned && copied && !value.ty.is_fixed_array()) {
                 self.pin_literal_operand(value, target_ty)
             } else {
                 value
@@ -227,6 +246,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return value;
         }
         let in_place = last && !pinned && !self.conditional_has_ownerless_projection_arm(&value);
+        // A view of a new value that an arm makes outlives the statement with
+        // the literal, so the arm's owner has the scope of its frame.
+        if effect
+            && is_view_like(target_ty)
+            && is_view_like(&value.ty)
+            && pending_marker_id(&value).is_none()
+            && self.an_arm_needs_a_view_owner(&value)
+        {
+            return self.hoist_view_conditional_arms(value);
+        }
         // The operands of a nested literal settled their effects while it was
         // lowered; only its reads can still be waiting.
         if matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) {
@@ -247,8 +276,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 ValueKind::Call { .. } if self.owns_drop(&value.ty) => self.materialize_adopted_operand(value),
                 ValueKind::Call { .. } => self.materialize_check_result(value),
                 ValueKind::Conditional { .. } if in_place => value,
-                ValueKind::Conditional { .. } if effect && copied => self.materialize_check_result(value),
-                ValueKind::Conditional { .. } if effect && !is_view_like(target_ty) => self.adopt_chosen_arm(value),
+                ValueKind::Conditional { .. } if copied => self.materialize_check_result(value),
+                ValueKind::Conditional { .. } if !is_view_like(target_ty) => self.adopt_chosen_arm(value),
+                ValueKind::Conditional { .. } if pinned => self.pin_operand_location(value),
+                // An array that is a part of a new value: the value runs and is
+                // stored here.
+                ValueKind::Member { .. } | ValueKind::Index { .. } if effect => {
+                    let value = self.bind_fixed_array_root(value);
+                    if pinned { self.pin_operand_location(value) } else { value }
+                }
                 _ => value,
             };
         }
@@ -257,8 +293,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let owning = self.owns_drop(&value.ty) || self.maybe_owns(&value.ty);
         if owning && is_view_like(target_ty) && !matches!(value.kind, ValueKind::Call { .. }) {
-            // The view reads its backing, which a scope owner keeps.
-            return if effect { self.bind_view_projection_root(value) } else { value };
+            // The view reads its backing, which a scope owner keeps. What
+            // chooses or names the backing is read here.
+            let value = if effect { self.bind_view_projection_root(value) } else { value };
+            let value = if self.carries_effect(&value) && self.chooses_a_place(&value) {
+                self.settle_chosen_read(value)
+            } else {
+                value
+            };
+            return if pinned { self.pin_operand_location(value) } else { value };
         }
         if owning && matches!(value.kind, ValueKind::Conditional { .. }) {
             return if in_place { value } else { self.adopt_chosen_arm(value) };
@@ -277,6 +320,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. } => self.materialize_value(value),
             _ => value,
         }
+    }
+
+    /// True when `value` reads a copied handle whose storage another place owns.
+    pub(super) fn reads_a_lent_snapshot(&self, value: &Value) -> bool {
+        matches!(value.kind, ValueKind::Temp(temp) if self.is_lent_snapshot_temp(temp))
+            || crate::ir::concrete::value_children(value).into_iter().any(|child| self.reads_a_lent_snapshot(child))
     }
 
     /// True when evaluating `value` runs code or changes storage, also inside
@@ -343,6 +392,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
         let fill = self.defer_temp_fill(ty.clone(), temp, value, Vec::new(), Vec::new(), true);
+        if self.defer_move_outs > 0 {
+            return fill;
+        }
         self.settle_deferred_value(fill)
     }
 

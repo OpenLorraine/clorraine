@@ -203,6 +203,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         {
             return value;
         }
+        // A part of a choice with a new value in an arm settles here: a view
+        // the call returns then names the temporary that owns the value.
+        let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
+        if eager && self.may_own(&value.ty) && self.reads_a_part_of_a_choice(&value) && self.chooses_a_new_value(&value) {
+            return self.settle_call_operand(value);
+        }
         // A conditional lend argument may mix a place-rooted arm with an
         // ownerless one. Binding the whole conditional would adopt the chosen
         // arm — the store empties a place the callee only borrows — while
@@ -461,6 +467,36 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.defer_place_fill(decl_ty, place, value, Vec::new(), Vec::new(), false)
     }
 
+    /// Keeps the owners a stored view reads for as long as its variable.
+    ///
+    /// A variable declared outside the statement's block outlives an owner made
+    /// inside it, `if (g) { v = c ? view(mk().s) : "k"; }`, so such an owner
+    /// moves to the function's scope. In a loop the next pass replaces the
+    /// owner, and a raw pointer may name storage of any scope, so there the view
+    /// is judged against the block that made it.
+    pub(in crate::own) fn keep_view_owners(&mut self, target: &Place, value: &Value) {
+        if self.scopes.iter().any(|scope| scope.in_loop) {
+            return;
+        }
+        let ir::PlaceBase::Local(name) = &target.base else {
+            return;
+        };
+        let Some(binding) = self.bindings.iter().rfind(|binding| &binding.ir_name == name) else {
+            return;
+        };
+        let (target_scope, ty) = (binding.scope, binding.ty.clone());
+        let through_raw = (0..target.projections.len())
+            .any(|steps| matches!(self.projection_ty(&ty, &target.projections[..steps]).kind, TyKind::Raw(_)));
+        if through_raw {
+            return;
+        }
+        for id in self.lowered_owner_bindings(value) {
+            if self.bindings[id].scope > target_scope {
+                self.move_binding_to_body_scope(id);
+            }
+        }
+    }
+
     /// Moves a just-declared generated local into the function body scope.
     ///
     /// The binding is removed from the innermost scope's drop order and
@@ -472,15 +508,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(super) fn move_binding_to_body_scope(&mut self, id: usize) {
         // A defer body's owner keeps the block's own cleanup: the deferred
         // copy runs from every cleanup edge, so a body-scope release would run
-        // once for the whole program instead of once per execution.
-        if self.defer_body {
+        // once for the whole program instead of once per execution. The checks
+        // on each exit edge judge the body's views by the same scope.
+        if self.defer_body || !self.active_defer_checks.is_empty() {
             return;
         }
-        // A loop iteration replaces the owner on the next pass, and a
-        // deferred block's replay on an exit edge releases it with the block,
-        // so only an owner made outside both lives until the function returns.
-        let in_loop = self.scopes.iter().any(|scope| scope.in_loop);
-        self.bindings[id].kept_owner = !in_loop && self.active_defer_checks.is_empty();
+        // A loop iteration replaces the owner on the next pass, so only an
+        // owner made outside a loop lives until the function returns.
+        self.bindings[id].kept_owner = !self.scopes.iter().any(|scope| scope.in_loop);
         if self.scopes.len() <= 1 {
             return;
         }

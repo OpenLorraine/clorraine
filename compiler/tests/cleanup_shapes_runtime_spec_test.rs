@@ -17,10 +17,7 @@
 //!   `.expected-fault.txt`, an `// expect-fault`, `// expect-error` or
 //!   `// expect-warning` line, the fuzzer generator's expected output), or,
 //!   where none is documented (most examples, some generated families), the
-//!   same output and exit status in both helper modes. Two embedded programs
-//!   whose spec-derived output an open defect changes today keep their
-//!   spec-derived exit status and use the both-modes output check until the
-//!   defect is fixed; their spec-derived output stays written next to them.
+//!   same output and exit status in both helper modes.
 //!
 //! The host group runs the registered inputs (the spec trees, the examples,
 //! the benchmarks and the fuzzer seeds), the generated fuzzer programs, the

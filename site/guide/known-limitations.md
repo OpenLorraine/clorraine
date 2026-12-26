@@ -296,6 +296,15 @@ Examples include:
 - A struct literal with an array of views of a local variable is rejected with
   `E10033` as an argument (`f(W { v: [view(s), "x"] })`); bind it to a local
   first (issue #437).
+- A read-only parameter that a function lends for writing (`change(borrow a)`) is
+  accepted, and the caller can read a freed field; declare the parameter `borrow`
+  (issue #438).
+- A value that both arms of a conditional move is rejected with `E10020`; use `if`
+  (issue #439).
+- `let v: str = view(mk().s);`, a view that a call takes of a field of a new
+  value, is rejected with `E10030`; bind the value to a local first (issue #443).
+- vbcc `-O2` reads zero from an array of views that a call returned; use GCC or
+  `-O1` (issue #440).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue
   #392), a literal arm that moves parts of the destination through a pointer
   (issue #393), and `*(&x)` of an array parameter (issue #396). `return *p;` of a

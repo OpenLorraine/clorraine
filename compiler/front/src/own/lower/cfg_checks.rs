@@ -726,11 +726,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !source.ty.is_fixed_array() {
             return self.settle_check_operand(source);
         }
-        let source = self.settle_call_operand(source);
-        if self.roots_in_conditional(&source) {
-            return self.bind_fixed_array_root(source);
+        if self.is_built_array(&source) {
+            return self.settle_view_source(source);
         }
-        source
+        self.settle_call_operand(source)
     }
 
     /// True when a value names storage: a view of it, or of a part of it, must
@@ -741,6 +740,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => Self::names_storage(base),
             ValueKind::Conditional { condition, then_value, else_value } => {
                 Self::is_check_pure_value(condition) && Self::names_storage(then_value) && Self::names_storage(else_value)
+            }
+            _ => false,
+        }
+    }
+
+    /// True for a choice with an arm that names storage.
+    pub(super) fn chooses_storage(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                [then_value, else_value].into_iter().any(|arm| Self::names_storage(arm) || Self::chooses_storage(arm))
             }
             _ => false,
         }
@@ -787,6 +796,47 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         source
     }
 
+    /// True for a fixed array that a condition chose, or that is a part of such a choice.
+    pub(in crate::own) fn is_chosen_array(&self, value: &Value) -> bool {
+        value.ty.is_fixed_array() && self.roots_in_conditional(value)
+    }
+
+    /// True for a fixed array that has no address in C until it is settled: a
+    /// chosen one, or an array literal.
+    pub(in crate::own) fn is_built_array(&self, value: &Value) -> bool {
+        self.is_chosen_array(value) || value.ty.is_fixed_array() && matches!(value.kind, ValueKind::ArrayLit { .. })
+    }
+
+    /// Settles the source of a view when its array is chosen or written in place,
+    /// `slice(c ? a : mk(), lo, hi)`.
+    ///
+    /// The view reads the array the condition chose: an arm that names storage
+    /// stays where it is, and a new array is stored on its path.
+    pub(in crate::own) fn settle_view_source(&mut self, source: Value) -> Value {
+        if !self.is_built_array(&source) {
+            return source;
+        }
+        match source.kind {
+            ValueKind::ArrayLit { .. } => self.store_new_array(source),
+            ValueKind::Conditional { .. } => self.settle_chosen_read(source),
+            // A part of a choice is chosen itself: `c ? rows[i].xs : other.xs`.
+            _ => match self.distribute_conditional_projection(&source) {
+                Some(chosen) => self.settle_chosen_read(chosen),
+                None => source,
+            },
+        }
+    }
+
+    /// Stores a new array in a temporary, after the calls and the checks of its
+    /// elements ran.
+    fn store_new_array(&mut self, value: Value) -> Value {
+        let settled = self.settle_deferred_value(value);
+        if Self::names_storage(&settled) {
+            return settled;
+        }
+        self.materialize_check_result(settled)
+    }
+
     /// The value the range check of a view reads for its source.
     ///
     /// The check needs only the length, which the type of a fixed array gives,
@@ -817,11 +867,64 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     }
 
     /// True for a field or an element of a choice between owned values.
-    fn reads_a_part_of_a_choice(&self, value: &Value) -> bool {
+    pub(super) fn reads_a_part_of_a_choice(&self, value: &Value) -> bool {
         match &value.kind {
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.chooses_an_owner(base) || self.reads_a_part_of_a_choice(base)
             }
+            _ => false,
+        }
+    }
+
+    /// True for a choice, or a part of one, with an arm that names no storage.
+    pub(super) fn chooses_a_new_value(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => self.chooses_a_new_value(base),
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                [then_value, else_value].into_iter().any(|arm| !Self::names_storage(arm) && (self.chooses_a_new_value(arm) || !self.roots_in_conditional(arm)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Moves the read of a field into the arms of a choice between variables,
+    /// `(c ? p : q).n`.
+    ///
+    /// After a field moved out of one of them, the read has to name one field of
+    /// each variable instead of a whole one.
+    pub(super) fn read_part_in_arms(&self, value: Value) -> Value {
+        fn names_places(value: &Value) -> bool {
+            match &value.kind {
+                ValueKind::Conditional { then_value, else_value, .. } => names_places(then_value) && names_places(else_value),
+                _ => FunctionChecker::names_storage(value),
+            }
+        }
+        let ValueKind::Member { base, name } = &value.kind else {
+            return value;
+        };
+        if !self.chooses_an_owner(base) || !names_places(base) || !self.lost_another_field(base, name) {
+            return value;
+        }
+        self.distribute_conditional_projection(&value).unwrap_or(value)
+    }
+
+    /// True when an arm of a choice names a variable that a field other than
+    /// `read` has moved out of, at least at some instance.
+    fn lost_another_field(&self, value: &Value, read: &str) -> bool {
+        match &value.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                self.lost_another_field(then_value, read) || self.lost_another_field(else_value, read)
+            }
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => self.lost_another_field(base, read),
+            ValueKind::Place(Place { base: ir::PlaceBase::Local(name) | ir::PlaceBase::Param(name), .. }) => self
+                .bindings
+                .iter()
+                .rposition(|binding| &binding.ir_name == name)
+                .is_some_and(|id| {
+                    let state = self.state.place(id);
+                    let other = |step: Option<&ir::Projection>| !matches!(step, Some(ir::Projection::Field(field)) if field == read);
+                    state.partial.iter().any(|field| field != read) || state.moved_if_owning.iter().any(|path| other(path.first()))
+                }),
             _ => false,
         }
     }
@@ -989,19 +1092,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return self.settle_chosen_arm(value);
         };
         let condition = self.settle_operand_effect(*condition);
-        let condition = if matches!(condition.kind, ValueKind::Temp(_) | ValueKind::Bool(_)) {
-            condition
-        } else {
-            let cond_ty = condition.ty.clone();
-            let id = self.new_temp(cond_ty.clone());
-            let place = Place {
-                base: ir::PlaceBase::Temp(id),
-                projections: Vec::new(),
-                ty: cond_ty.clone(),
-            };
-            self.emit_value_into_target(place, condition, false);
-            Value::new(cond_ty, ValueKind::Temp(id))
-        };
+        let condition = self.stored_condition(condition);
         if self.rests_in_place(&then_value) && self.rests_in_place(&else_value) {
             return Value::new(ty, ValueKind::Conditional { condition: Box::new(condition), then_value, else_value });
         }
@@ -1031,6 +1122,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         )
     }
 
+    /// The condition of a choice as a constant or a temporary, which nothing
+    /// after it can change.
+    pub(super) fn stored_condition(&mut self, condition: Value) -> Value {
+        if pending_marker_id(&condition).is_none() && matches!(condition.kind, ValueKind::Temp(_) | ValueKind::Bool(_)) {
+            return condition;
+        }
+        let ty = condition.ty.clone();
+        let temp = self.new_temp(ty.clone());
+        let place = Place { base: ir::PlaceBase::Temp(temp), projections: Vec::new(), ty: ty.clone() };
+        self.emit_value_into_target(place, condition, false);
+        Value::new(ty, ValueKind::Temp(temp))
+    }
+
     /// True for a value that names storage with an owner and has no code left
     /// to run, not even a check.
     fn rests_in_place(&self, value: &Value) -> bool {
@@ -1057,10 +1161,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Settles one arm of a choice that is only read, in the arm's block.
     fn settle_chosen_arm(&mut self, value: Value) -> Value {
-        if self.chooses_an_owner(&value) {
+        let chosen_array = matches!(value.kind, ValueKind::Conditional { .. }) && value.ty.is_fixed_array();
+        if self.chooses_an_owner(&value) || chosen_array && pending_marker_id(&value).is_none() {
             return self.settle_chosen_read(value);
         }
         let value = self.own_read_root(value);
+        if value.ty.is_fixed_array() && !Self::names_storage(&value) {
+            // A new array of numbers owns nothing, but it is read from storage.
+            return self.store_new_array(value);
+        }
         let value = match value.kind {
             ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Unary { op: UnaryOp::Deref, .. } => {
                 self.settle_call_operand(value)
@@ -1140,6 +1249,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
         }
         self.chooses_an_owner(value) && names_a_place(value)
+    }
+
+    /// True for a choice that [`Self::chooses_a_place`] admits, or a part of
+    /// one that may own something, `(c ? q : mk()).a`.
+    pub(super) fn reads_from_a_chosen_place(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+                self.may_own(&value.ty) && self.reads_from_a_chosen_place(base)
+            }
+            _ => self.chooses_a_place(value),
+        }
     }
 
     /// True for an element, a field or a pointee that owns something, whose

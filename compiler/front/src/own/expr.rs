@@ -1070,14 +1070,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // the source stays usable.
                     } else {
                         for source in self.chosen_move_sources(element) {
-                            // A projected arm (an array row) travels through
-                            // the literal's row store, not the partial-move
-                            // rule, so only a whole-binding arm of one is
-                            // marked here.
-                            if let PlaceTarget::Local(_, projections) = &source {
-                                if projections.is_empty() || !element_ty.is_fixed_array() {
-                                    self.move_target(source, element.span);
-                                }
+                            let row = element_ty.is_fixed_array()
+                                && matches!(&source, PlaceTarget::Local(_, path) if path.iter().any(|step| !matches!(step, ir::Projection::Field(_))));
+                            if row {
+                                self.move_chosen_row(source, element.span);
+                            } else {
+                                self.move_target(source, element.span);
                             }
                         }
                         // An element whose arm is rooted at a type parameter

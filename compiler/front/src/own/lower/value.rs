@@ -1,9 +1,15 @@
 //! Expression lowering entry, casts, box allocation, global const folding and projection roots.
 
 use super::*;
-use super::super::initializer_lowering::expr_may_have_effect;
+use super::super::initializer_lowering::{expr_has_runtime_check, expr_may_have_effect};
 use super::super::sequencing::{ConstructWrites, OperandClass};
 use super::stability::{contains_template_placeholder, contains_update, fixed_array_extent, value_initializer_is_stable};
+
+/// True when an array `operand` has to be done before `later` runs: `later`
+/// can change what it read, or can end the program before its calls ran.
+fn comes_first(operand: &Expr, later: &Expr) -> bool {
+    expr_may_have_effect(later) || expr_has_runtime_check(later) && expr_may_have_effect(operand)
+}
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Lowers a call the checker resolved as an enum or handle conversion.
@@ -78,11 +84,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         })
     }
 
-    /// Lowers an indexed read, keeping its guard and access operands aligned.
-    ///
-    /// The helper keeps this arm's temporaries out of `lower_value`'s own stack
-    /// frame so deeply nested calls keep the bounded-stack margin.
-    #[inline(never)]
     /// Lowers the read of an element of a chosen array of owned values,
     /// `(c ? a : b)[i]`.
     ///
@@ -90,7 +91,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// the choice settles first, then the index and its check run once. An
     /// operand that may be skipped keeps its form and settles the same way on
     /// its path.
-    fn lower_chosen_element(&mut self, base: Value, index: &'a Expr, ty: &Ty) -> ValueKind {
+    ///
+    /// `pinned` says that the index could change what the choice reads, such as
+    /// an index in one of its arms.
+    #[inline(never)]
+    fn lower_chosen_element(&mut self, base: Value, index: &'a Expr, pinned: bool, ty: &Ty) -> ValueKind {
         let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
         if !eager {
             let base = self.store_array_literal_arms(base);
@@ -98,11 +103,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return ValueKind::Index { base: Box::new(base), index: Box::new(index) };
         }
         let base = self.settle_chosen_read(base);
+        let base = if pinned { self.pin_operand_location(base) } else { base };
         let index = self.lower_value(index);
         let read = Value::new(ty.clone(), ValueKind::Index { base: Box::new(base), index: Box::new(index) });
         self.settle_operand_in_place(read).kind
     }
 
+    /// Lowers an indexed read, keeping its guard and access operands aligned.
+    ///
+    /// The helper keeps this arm's temporaries out of `lower_value`'s own stack
+    /// frame so deeply nested calls keep the bounded-stack margin.
+    #[inline(never)]
     fn lower_index_value(&mut self, base: &'a Expr, index: &'a Expr, ty: &mut Ty) -> ValueKind {
         // The guard and the access both read these operands. A
         // side-effecting operand (a call such as `a[next()]`) is
@@ -114,8 +125,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         );
         let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
         let base = self.lower_value(base);
-        if fixed_array_base && self.chooses_a_place(&base) {
-            return self.lower_chosen_element(base, index, ty);
+        if fixed_array_base && self.reads_from_a_chosen_place(&base) {
+            return self.lower_chosen_element(base, index, pin_base, ty);
         }
         let base = self.materialize_literal_read_base(base);
         // The base evaluates before the index. When the index could
@@ -125,11 +136,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // elements is evaluated once, here, instead of with the
         // consuming statement's guards.
         let base = if pin_base {
-            if matches!(base.kind, ValueKind::Call { .. })
-                || (base.ty.is_fixed_array() && matches!(base.kind, ValueKind::Conditional { .. }))
-            {
+            if matches!(base.kind, ValueKind::Call { .. }) {
                 let base = self.materialize_guard_operand(base);
                 self.settle_projection_base(base)
+            } else if base.ty.is_fixed_array() && matches!(base.kind, ValueKind::Conditional { .. }) {
+                // A choice that makes an array is stored; one between places
+                // stores what it reads to choose.
+                let base = self.materialize_guard_operand(base);
+                self.pin_operand_location(base)
             } else if pending_marker_id(&base).is_some() {
                 // A new array whose store still waits, such as a choice
                 // between two: it is stored before the index runs.
@@ -324,10 +338,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 let base = self.lower_value(base);
                 let base = self.materialize_literal_read_base(base);
-                ValueKind::Member {
-                    base: Box::new(base),
-                    name: name.clone(),
-                }
+                let part = Value::new(ty.clone(), ValueKind::Member { base: Box::new(base), name: name.clone() });
+                self.read_part_in_arms(part).kind
             }
             ExprKind::Index { base, index } => self.lower_index_value(base, index, &mut ty),
             ExprKind::Call {
@@ -532,7 +544,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let left_effect_before_check = self.defer_move_outs == 0
                     && !self.in_loop_condition
                     && !matches!(op, BinaryOp::LogicalAnd | BinaryOp::LogicalOr)
-                    && crate::own::initializer_lowering::expr_has_runtime_check(right)
+                    && expr_has_runtime_check(right)
                     && expr_may_have_effect(left);
                 // A division guard re-reads both operands, so a
                 // side-effecting one is stored once and the guard and the
@@ -913,19 +925,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } else {
                         self.consume_place(value)
                     };
-                    let last = fields[position + 1..].iter().all(|field| self.runs_no_code(&field.value));
+                    let last = fields[position + 1..]
+                        .iter()
+                        .all(|field| self.runs_no_code(&field.value) && !expr_has_runtime_check(&field.value));
                     // An array is copied element by element in the order it is
                     // read, so only a later operand that can change it asks for
                     // an earlier copy.
                     let changes = !value.ty.is_fixed_array()
-                        || fields[position + 1..].iter().any(|field| expr_may_have_effect(&field.value));
+                        || fields[position + 1..].iter().any(|later| comes_first(&field.value, &later.value));
                     let pinned = pin_fields || (field_pins[position] && changes);
                     let mut value = self.settle_literal_operand(value, &field_ty, pinned, pin_fields, last);
                     if self.defer_move_outs == 0
                         && !self.in_loop_condition
                         && fields[position + 1..]
                             .iter()
-                            .any(|later| crate::own::initializer_lowering::expr_has_runtime_check(&later.value))
+                            .any(|later| expr_has_runtime_check(&later.value))
                         && expr_may_have_effect(&field.value)
                         && self.sema.table.duplicable(&value.ty)
                         && !value.ty.is_fixed_array()
@@ -1093,14 +1107,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             // As for a field: an array waits for its store unless
                             // a later element can change it.
                             let changes = !value.ty.is_fixed_array()
-                                || elements[position + 1..].iter().chain(fill.as_deref()).any(expr_may_have_effect);
+                                || elements[position + 1..].iter().chain(fill.as_deref()).any(|later| comes_first(element, later));
                             let pinned = pin_elements
                                 || ((leaf_pin || element_pins.get(position).copied().unwrap_or(false)) && changes);
                             let mut value = self.settle_literal_operand(value, &element_target_ty, pinned, pin_elements, false);
                             let later_check = elements[position + 1..]
                                 .iter()
                                 .chain(fill.as_deref())
-                                .any(crate::own::initializer_lowering::expr_has_runtime_check);
+                                .any(expr_has_runtime_check);
                             if self.defer_move_outs == 0
                                 && !self.in_loop_condition
                                 && later_check

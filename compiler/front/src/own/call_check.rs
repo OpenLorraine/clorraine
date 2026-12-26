@@ -2341,53 +2341,33 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 // The owner may be a direct place or a view derived from a
                 // call such as `slice(buf, ...)`; both lend the base storage.
-                let owner = match &target {
-                    Some(PlaceTarget::Local(id, _)) => Some(*id),
-                    _ => self.argument_owner(expr),
-                };
-                if let Some(owner) = owner {
-                    if expected.is_some_and(is_view) && self.is_readonly_borrow(owner) {
-                        let name = self.bindings[owner].name.clone();
-                        self.error(
-                            "E10041",
-                            format!("cannot write through a view of read-only borrow '{name}'"),
-                            "take the owner by `borrow`",
-                            span,
-                        );
-                        return;
+                // A lend of a chosen place reaches every place of the choice.
+                let mut owners = BTreeSet::new();
+                match &target {
+                    Some(PlaceTarget::Local(id, _)) => {
+                        owners.insert(*id);
                     }
-                    if !self.sema.table.duplicable(arg_ty) {
-                        // Two lends of one owner in the same call are a
-                        // duplicate; whether the lend conflicts with a
-                        // persistent loan is decided by the liveness post-pass.
-                        if !lent.insert(owner) {
-                            let name = self.bindings[owner].name.clone();
-                            self.error(
-                                "E10032",
-                                format!("'{name}' is already borrowed"),
-                                "end the first borrow first",
-                                span,
-                            );
+                    _ => {
+                        for chosen in self.lent_targets(expr) {
+                            match chosen {
+                                PlaceTarget::Local(id, _) => {
+                                    let root = self.alias_resolved_root(id);
+                                    self.bindings[root].static_view_carrier = false;
+                                    owners.insert(id);
+                                }
+                                PlaceTarget::Global(id, _) if self.global_is_const(&id) => {}
+                                PlaceTarget::Global(id, _) => self.error(
+                                    "E10038",
+                                    format!("cannot borrow global '{}'", id.name),
+                                    "borrow from a local owner",
+                                    span,
+                                ),
+                            }
                         }
-                        self.record_event(
-                            LoanEventKind::Request {
-                                owner: LoanOwner::Binding(owner),
-                                kind: LoanKind::Exclusive,
-                            },
-                            span,
-                        );
                     }
-                    // A writable lend can only invalidate a null narrowing when
-                    // the lent type admits `null`: a `borrow T` of a
-                    // non-nullable `T` cannot write `null` back. Fall back to
-                    // the owner's type when no parameter type is known.
-                    let writes_nullable = match expected {
-                        Some(ty) => ty.nullable,
-                        None => self.bindings[owner].ty.nullable,
-                    };
-                    if writes_nullable {
-                        self.with_place(owner, |place| place.narrowed.clear());
-                    }
+                }
+                for owner in owners {
+                    self.check_writable_owner(owner, expected, arg_ty, lent, span);
                 }
             }
             Mode::None | Mode::Const => {
@@ -2403,6 +2383,75 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
             }
         }
+    }
+
+    /// Records the writable lend of one owner's storage, and reports a second
+    /// lend of it in the same call and a write through a read-only view.
+    fn check_writable_owner(&mut self, owner: usize, expected: Option<&Ty>, arg_ty: &Ty, lent: &mut BTreeSet<usize>, span: Span) {
+        if expected.is_some_and(is_view) && self.is_readonly_borrow(owner) {
+            let name = self.bindings[owner].name.clone();
+            self.error(
+                "E10041",
+                format!("cannot write through a view of read-only borrow '{name}'"),
+                "take the owner by `borrow`",
+                span,
+            );
+            return;
+        }
+        if !self.sema.table.duplicable(arg_ty) {
+            // Two lends of one owner in the same call are a duplicate;
+            // whether the lend conflicts with a persistent loan is decided by
+            // the liveness post-pass.
+            if !lent.insert(owner) {
+                let name = self.bindings[owner].name.clone();
+                self.error("E10032", format!("'{name}' is already borrowed"), "end the first borrow first", span);
+            }
+            self.record_event(
+                LoanEventKind::Request { owner: LoanOwner::Binding(owner), kind: LoanKind::Exclusive },
+                span,
+            );
+        }
+        // A writable lend can only invalidate a null narrowing when the lent
+        // type admits `null`: a `borrow T` of a non-nullable `T` cannot write
+        // `null` back. Fall back to the owner's type when no parameter type is
+        // known.
+        let writes_nullable = match expected {
+            Some(ty) => ty.nullable,
+            None => self.bindings[owner].ty.nullable,
+        };
+        if writes_nullable {
+            self.with_place(owner, |place| place.narrowed.clear());
+        }
+    }
+
+    /// The places a lend of `expr` may reach when it names none itself: the
+    /// place in each arm of a choice, or the owner of a view's storage.
+    fn lent_targets(&self, expr: &Expr) -> Vec<PlaceTarget> {
+        fn chooses(expr: &Expr) -> bool {
+            match &expr.kind {
+                ExprKind::Conditional { .. } => true,
+                ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => chooses(base),
+                ExprKind::Unsafe(inner) => chooses(inner),
+                _ => false,
+            }
+        }
+        if chooses(expr) {
+            return match &expr.kind {
+                ExprKind::Conditional { then_value, else_value, .. } => {
+                    let mut targets = self.lent_targets(then_value);
+                    targets.extend(self.lent_targets(else_value));
+                    targets
+                }
+                ExprKind::Member { base: inner, .. } | ExprKind::Index { base: inner, .. } | ExprKind::Unsafe(inner) => {
+                    self.lent_targets(inner)
+                }
+                _ => Vec::new(),
+            };
+        }
+        self.place_target(expr)
+            .or_else(|| self.argument_owner(expr).map(|owner| PlaceTarget::Local(owner, Vec::new())))
+            .into_iter()
+            .collect()
     }
 
     /// The binding that owns the storage a view value points into.

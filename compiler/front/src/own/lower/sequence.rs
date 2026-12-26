@@ -356,7 +356,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             self.switch_to(join);
             return;
         }
-        let emit_checks = self.force_checks;
+        // An operand of a loop condition is lowered without its checks: they
+        // run here, where a statement of the loop's head stores it.
+        let emit_checks = self.force_checks || self.in_loop_condition;
         let value = self.settle_branch_expression(value, true, emit_checks);
         self.note_initializer_view_backings(&target.ty, &value);
         if adopt {
@@ -796,7 +798,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 element,
                 form,
             } => {
-                let source = self.settle_branch_expression(*source, false, emit_checks);
+                let source = if self.is_built_array(&source) {
+                    self.settle_view_source(*source)
+                } else {
+                    self.settle_branch_expression(*source, false, emit_checks)
+                };
                 let lo = self.settle_branch_expression(*lo, false, emit_checks);
                 let hi = self.settle_branch_expression(*hi, false, emit_checks);
                 let (source, lo, hi) = if emit_checks {
@@ -849,8 +855,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .unwrap_or_else(|| field_value.ty.clone());
                     let consume = !is_view_like(&position);
                     if Self::operand_settlement_emits(&field_value, emit_checks) {
+                        let changes = Self::value_has_effect_form(&field_value);
                         for (_, prior) in settled.iter_mut() {
-                            *prior = self.freeze_literal_read(prior.clone());
+                            *prior = self.freeze_literal_operand(prior.clone(), changes);
                         }
                     }
                     let settled_value =
@@ -865,8 +872,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let mut settled: Vec<Value> = Vec::with_capacity(elements.len() + usize::from(fill.is_some()));
                 for element in elements {
                     if Self::operand_settlement_emits(&element, emit_checks) {
+                        let changes = Self::value_has_effect_form(&element);
                         for prior in settled.iter_mut() {
-                            *prior = self.freeze_literal_read(prior.clone());
+                            *prior = self.freeze_literal_operand(prior.clone(), changes);
                         }
                     }
                     let settled_value =
@@ -875,8 +883,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 let fill = fill.map(|fill| {
                     if Self::operand_settlement_emits(&fill, emit_checks) {
+                        let changes = Self::value_has_effect_form(&fill);
                         for prior in settled.iter_mut() {
-                            *prior = self.freeze_literal_read(prior.clone());
+                            *prior = self.freeze_literal_operand(prior.clone(), changes);
                         }
                     }
                     Box::new(self.settle_branch_literal_operand(*fill, emit_checks, consume))
@@ -1037,7 +1046,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             value
         };
-        self.materialize_effect_operand(value)
+        let value = self.materialize_effect_operand(value);
+        // The store releases what its target held before it writes the literal,
+        // so a number computed from a string there is computed here.
+        if !is_view_like(&value.ty) && self.reads_a_lent_snapshot(&value) {
+            return self.freeze_literal_read(value);
+        }
+        value
     }
 
     /// Binds a fresh owning projection root whose container has owning fields
@@ -1164,6 +1179,45 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     fn operand_settlement_emits(value: &Value, emit_checks: bool) -> bool {
         Self::value_has_effect_form(value)
             || (emit_checks && Self::value_needs_effect_split(value))
+    }
+
+    /// Keeps what an earlier operand of a literal read while a later one runs.
+    ///
+    /// `changes` says that the later operand runs code. An array it could
+    /// change, or a choice that reads what it could change, is then copied
+    /// first, also inside a nested literal.
+    fn freeze_literal_operand(&mut self, value: Value, changes: bool) -> Value {
+        let ty = value.ty.clone();
+        match value.kind {
+            ValueKind::ArrayLit { elements, fill } if ty.is_fixed_array() => {
+                let elements = elements.into_iter().map(|element| self.freeze_literal_operand(element, changes)).collect();
+                let fill = fill.map(|fill| Box::new(self.freeze_literal_operand(*fill, changes)));
+                Value::new(ty, ValueKind::ArrayLit { elements, fill })
+            }
+            kind => {
+                let value = Value::new(ty, kind);
+                let copied = value.ty.is_fixed_array() && self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
+                let chosen = matches!(value.kind, ValueKind::Conditional { .. });
+                if changes && copied && (chosen || Self::names_storage(&value)) && !Self::reads_only_temporaries(&value) {
+                    return self.materialize_check_result(value);
+                }
+                self.freeze_literal_read(value)
+            }
+        }
+    }
+
+    /// True for a temporary, a part of one, or a stored choice between such.
+    fn reads_only_temporaries(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Temp(_) | ValueKind::Int(_) | ValueKind::Bool(_) => true,
+            ValueKind::Place(place) => matches!(place.base, ir::PlaceBase::Temp(_)),
+            ValueKind::Member { base, .. } => Self::reads_only_temporaries(base),
+            ValueKind::Index { base, index } => Self::reads_only_temporaries(base) && Self::reads_only_temporaries(index),
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                [condition, then_value, else_value].into_iter().all(|part| Self::reads_only_temporaries(part))
+            }
+            _ => false,
+        }
     }
 
     /// Copies a pure non-owning sibling read into a temporary before a later
@@ -2200,6 +2254,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             || self.suppress_scalar_settlement > 0
         {
             return value;
+        }
+        let mut value = value;
+        if self.in_loop_condition {
+            // The operand is stored in the loop's head, so what its calls make
+            // gets its owners now instead of with the whole condition.
+            self.materialize_owned_calls(&mut value);
         }
         self.settle_scalar_effects(value)
     }

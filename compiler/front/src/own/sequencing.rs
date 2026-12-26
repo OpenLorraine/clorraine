@@ -42,6 +42,7 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use super::initializer_lowering::expr_has_runtime_check;
 use crate::ast::{Block, ElseBranch, ForInit, IntrinsicArg, LambdaBody, Stmt, SwitchLabel, TemplatePiece};
 
 /// How an operand constrains the order of its siblings.
@@ -512,13 +513,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.classify_operand(expr, &ConstructWrites::of(&[])) != OperandClass::Effect && !self.makes_released_value(expr)
     }
 
-    /// True when an operand with an effect stands before one that makes a
-    /// value something has to release: a statement stores that value, and the
-    /// earlier operand has to run before it.
+    /// True when an operand with an effect or a check stands before one that
+    /// makes a value something has to release: a statement stores that value,
+    /// and the earlier operand has to run before it.
     pub(super) fn loop_condition_needs_order(&self, expr: &Expr) -> bool {
         let operands = self.eager_operands(expr);
-        let first =
-            operands.iter().position(|operand| self.classify_operand(operand, &ConstructWrites::of(&[])) == OperandClass::Effect);
+        let runs = |operand: &&Expr| {
+            self.classify_operand(operand, &ConstructWrites::of(&[])) == OperandClass::Effect || expr_has_runtime_check(operand)
+        };
+        let first = operands.iter().position(runs);
         first.is_some_and(|at| operands[at + 1..].iter().any(|operand| self.makes_released_value(operand)))
             || operands.iter().any(|operand| self.loop_condition_needs_order(operand))
     }

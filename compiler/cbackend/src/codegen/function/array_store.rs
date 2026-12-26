@@ -495,8 +495,10 @@ impl<'a> Emitter<'a> {
                 let read = if array_param { CExpr::prefix(PrefixToken::AddressOf, object) } else { object };
                 self.mark_used(indent, read);
             }
-            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
+            ValueKind::Member { base, .. } => self.emit_place_use_marker_at(base, indent),
+            ValueKind::Index { base, index } => {
                 self.emit_place_use_marker_at(base, indent);
+                self.emit_place_use_marker_at(index, indent);
             }
             ValueKind::Unary {
                 op: UnaryOp::Deref,

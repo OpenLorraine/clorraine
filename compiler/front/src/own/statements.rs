@@ -898,6 +898,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             prepared
         };
         let lowered = prepared.lowered().cloned();
+        if let Some(value) = lowered.as_ref().filter(|_| is_view_like(ty)) {
+            self.keep_view_owners(&target, value);
+        }
         self.emit_prepared_store(target, prepared);
         lowered
     }

@@ -105,6 +105,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.collect_lowered_temp_owners(fill, owners);
                 }
             }
+            // The same holds for a struct's fields that hold a view.
+            ValueKind::StructLit { fields, .. } => {
+                for (_, field) in fields {
+                    if self.sema.table.can_hold_ending_view(&field.ty) {
+                        self.collect_lowered_temp_owners(field, owners);
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -171,6 +179,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let carried = self.carried_view_owners(value, is_view_like(ty));
         if !carried.is_empty() {
             self.temp_carried_owners.entry(temp).or_default().extend(carried);
+        }
+        let lent = self.lowered_temp_owners(value);
+        if !lent.is_empty() {
+            self.temp_loan_owners.entry(temp).or_default().extend(lent);
         }
     }
 
@@ -398,6 +410,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
             }
+            // A view that is already stored still reads the owners it was
+            // taken from.
+            ValueKind::Temp(temp) => {
+                let carried = self.temp_carried_owners.get(temp).into_iter().flatten();
+                owners.extend(carried.filter_map(|owner| match owner {
+                    LoanOwner::Binding(id) if self.bindings[*id].generated && self.bindings[*id].needs_drop => Some(*id),
+                    _ => None,
+                }));
+            }
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 self.collect_lowered_owner_bindings(base, owners);
             }
@@ -437,6 +458,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 if let Some(fill) = fill {
                     self.collect_lowered_owner_bindings(fill, owners);
+                }
+            }
+            ValueKind::StructLit { fields, .. } => {
+                for (_, field) in fields {
+                    if self.sema.table.can_hold_ending_view(&field.ty) {
+                        self.collect_lowered_owner_bindings(field, owners);
+                    }
                 }
             }
             _ => {}
