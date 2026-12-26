@@ -293,7 +293,7 @@ impl<'a> Emitter<'a> {
                 if let ValueKind::StructLit { fields, .. } = &value.kind {
                     if self.fixed_array_field_needs_stores(fields) {
                         let ty = self.substitute(&value.ty);
-                        self.discard_through(&ty, |emitter, dest| emitter.emit_struct_literal_fields(dest, &ty, fields), |_, _| {});
+                        self.discard_through(&ty, |emitter, dest| emitter.emit_struct_literal_fields(dest, &ty, fields), |emitter, dest| emitter.mark_used(8, dest.clone()));
                         return;
                     }
                 }

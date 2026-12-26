@@ -6,7 +6,7 @@
 use super::seeds::{caught, clean, ops};
 use super::tests::seeded;
 use super::Invariant;
-use crate::ir::actions::Operation;
+use crate::ir::actions::{DiscardForm, Operation};
 use crate::ir::concrete::{OperandSite, Position};
 use crate::ir::{Statement, ValueKind};
 
@@ -167,4 +167,22 @@ fn a_discarded_literal_with_conditional_arms_plans_its_written_fills() {
         assert!(written >= 6, "the conditional arms lower their fills: {written}");
     });
     assert!(result.is_ok(), "the unchanged plan verifies clean: {result:?}");
+}
+
+/// A literal that owns nothing and has a chosen array in it is built in a
+/// destination too, and planning it as a plain value is reported.
+#[test]
+fn a_discarded_literal_with_a_chosen_array_names_its_destination() {
+    let text = r#"module t;
+struct X { v: i32[2]; n: i32; }
+func d(c: bool, z: i32[2]): i32 { X { v: c ? [1, 2] : z, n: z[1] }; return z[0]; }
+func main(): i32 { return d(true, [0, 1]); }
+"#;
+    clean(text);
+    let result = seeded(text, |_| {}, |fixture, plan| {
+        let form = plan.bodies_mut()[fixture.index("t::d")].discards_mut().values_mut().next().expect("the discard");
+        assert_eq!(*form, DiscardForm::Destination);
+        *form = DiscardForm::Value;
+    });
+    assert_eq!(caught(result, "t::d"), Invariant::InvalidMove);
 }

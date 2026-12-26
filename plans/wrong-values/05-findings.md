@@ -243,6 +243,8 @@ The generator could not choose between arrays, read a part of a chosen variable,
 
 The run of task 3.3.3 (seeds 800,000 to 819,999, 240 of them also on m68k) has no finding. The matrix of 641 pairs of arms in 15 positions, which the memory review of phase 2 wrote, is clean: 641 of 641, against 567 at the start of the hardening. `make check` runs 2,000 functions with the debug compiler, which takes about a minute.
 
+The first gate failed on that run: 1,000 of the 2,000 functions had only been checked with the release compiler, which has no verifier. The debug compiler stopped with `invalid move` at a discarded literal with a chosen array in it, `W { v: c ? mkV(1) : ["a", "b"], n: z[1] };`. The C was right; the verifier did not expect a destination when the literal owns nothing. The same literal without views left an unused variable in the C, which the strict build refuses (v1.5.0 does not). Both are fixed, and 10,000 functions pass with the debug compiler; it cannot judge 38 of them because of #374 and #416.
+
 A copy out of a `volatile` array failed the strict build in every form (a row of #150). The rule for AR-19 made one more program do so, which a specification test showed, so the backend copies such an array element by element now and the row is gone.
 
 ### Programs that check more than their tests do

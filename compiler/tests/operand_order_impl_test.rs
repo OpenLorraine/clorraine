@@ -106,3 +106,11 @@ fn should_mark_what_only_a_constant_length_reads() {
     let c = emitted("func f(): i32 { let x: i32 = 1; let z: i32[2] = [4, 5]; return i32(len(x > 0 ? [7, 8] : z)); }\n", "f");
     assert!(c.contains("if (sizeof(x)) { }") && c.contains("if (sizeof(z)) { }"), "{c}");
 }
+
+/// A discarded literal that is built by stores is marked used, because
+/// nothing reads it.
+#[test]
+fn should_mark_a_discarded_literal_that_stores_build() {
+    let c = emitted("func f(c: bool, z: i32[2]): i32 { N { v: c ? [1, 2] : z, n: z[1] }; return z[0]; }\n", "f");
+    in_order(&c, &["ClN __cl_discard_1 = {0};", "__cl_discard_1.n = z[1];", "if (sizeof(__cl_discard_1)) { }"]);
+}

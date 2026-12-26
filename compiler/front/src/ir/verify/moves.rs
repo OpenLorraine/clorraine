@@ -325,8 +325,38 @@ fn check_fact(
     Ok(())
 }
 
+/// True for a struct literal with a fixed array in it that a call or a
+/// conditional makes: C can only store such a field, so the literal is built
+/// in a destination, whether or not it owns something to release.
+fn is_built_by_stores(value: &Value, value_type: &impl Fn(&Value) -> crate::types::Ty) -> bool {
+    fn element(value: &Value, value_type: &impl Fn(&Value) -> crate::types::Ty) -> bool {
+        match &value.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                element(then_value, value_type) || element(else_value, value_type)
+            }
+            _ => is_built_by_stores(value, value_type),
+        }
+    }
+    let ValueKind::StructLit { fields, .. } = &value.kind else {
+        return false;
+    };
+    fields.iter().any(|(_, field)| match &field.kind {
+        ValueKind::Call { .. } | ValueKind::Conditional { .. } => value_type(field).is_fixed_array(),
+        ValueKind::ArrayLit { elements, fill } => {
+            elements.iter().chain(fill.as_deref()).any(|value| element(value, value_type))
+        }
+        _ => is_built_by_stores(field, value_type),
+    })
+}
+
 /// The expected discard form of one discarded value.
-fn expected_discard(value: &Value, ty: &crate::types::Ty, plan: &BodyPlan, site: &OperandSite) -> DiscardForm {
+fn expected_discard(
+    value: &Value,
+    ty: &crate::types::Ty,
+    plan: &BodyPlan,
+    site: &OperandSite,
+    value_type: &impl Fn(&Value) -> crate::types::Ty,
+) -> DiscardForm {
     let mut value_site = site.clone();
     value_site.path.push(0);
     let destination_ops = plan.operations(site).is_some_and(|ops| {
@@ -335,7 +365,8 @@ fn expected_discard(value: &Value, ty: &crate::types::Ty, plan: &BodyPlan, site:
             | Operation::Release { target: Target::Pointee(_), .. } => true,
             _ => false,
         })
-    }) || plan.conditional(&value_site).is_some();
+    }) || plan.conditional(&value_site).is_some()
+        || is_built_by_stores(value, value_type);
     let fixed_call = ty.is_fixed_array()
         && matches!(
             value.kind,
@@ -399,7 +430,7 @@ pub(super) fn check_body(
                     return Err(violation(function, &site));
                 };
                 let ty = slots.value_type(value);
-                let expected = expected_discard(value, &ty, plan, &site);
+                let expected = expected_discard(value, &ty, plan, &site, &|value| slots.value_type(value));
                 if form != expected {
                     return Err(violation(function, &site));
                 }

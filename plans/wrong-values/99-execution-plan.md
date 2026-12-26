@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-25 17:37
-> **Progress**: 22/80 tasks (28%)
+> **Last Updated**: 2026-12-26 03:24
+> **Progress**: 36/80 tasks (45%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -107,28 +107,28 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 07 §Order, views, roots · AR-05
 
-- [ ] 3.1.1 [spec-author] Write ST-20 to ST-29 (gh:420, gh:331, gh:341, gh:372, gh:422, gh:423, gh:424) — `compiler/tests/operand_order_spec_test.rs`
-- [ ] 3.1.2 Run them and record the red result — `05-findings.md`
+- [x] 3.1.1 [spec-author] Write ST-20 to ST-29 (gh:420, gh:331, gh:341, gh:372, gh:422, gh:423, gh:424) — `compiler/tests/operand_order_spec_test.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.1.2 Run them and record the red result — `05-findings.md` ✅ (completed: 2026-12-26 03:24)
 
 ### Step 3.2: Implementation
 
 **Reference**: 03-02 §Order, §Views and roots · AR-29
 
-- [ ] 3.2.1 Return a view of an owned place without moving it (gh:372) — `own/lower/sequence.rs`
-- [ ] 3.2.2 Settle each operand of a literal before the next, and the base of an element before its index (gh:420, gh:331, gh:428) — `own/lower/value.rs`, `own/sequencing.rs`
-- [ ] 3.2.3 The same for operands of loop conditions — `own/lower/value.rs`, `own/loops.rs`
-- [ ] 3.2.4 The same for the source of `slice` (gh:341) — `own/call.rs`
-- [ ] 3.2.5 Pin an array read before a later change; read a volatile fill once — `own/lower/value.rs`, `own/lower/pins.rs`
-- [ ] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423), a field of a chosen call, variable or literal (gh:426, gh:429, gh:430); make a chosen literal once for a loop (gh:427); refuse a view of a new value that a loop keeps through a literal (gh:424, AR-34) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`, `borrow/`
-- [ ] 3.2.7 Run ST-20 to ST-29 green — `05-findings.md`
+- [x] 3.2.1 Return a view of an owned place without moving it (gh:372) — `own/lower/sequence.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.2.2 Settle each operand of a literal before the next, and the base of an element before its index (gh:420, gh:331, gh:428) — `own/lower/value.rs`, `own/sequencing.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.2.3 The same for operands of loop conditions — `own/lower/value.rs`, `own/loops.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.2.4 The same for the source of `slice` (gh:341) — `own/call.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.2.5 Pin an array read before a later change; read a volatile fill once — `own/lower/value.rs`, `own/lower/pins.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.2.6 Release what conditional arms make: the root of a projected literal (gh:422), the operand of `len` (gh:423), a field of a chosen call, variable or literal (gh:426, gh:429, gh:430); make a chosen literal once for a loop (gh:427); refuse a view of a new value that a loop keeps through a literal (gh:424, AR-34) — `own/lower/cfg_checks.rs`, `own/lower/value.rs`, `borrow/` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.2.7 Run ST-20 to ST-29 green — `05-findings.md` ✅ (completed: 2026-12-26 03:24)
 
 ### Step 3.3: Hardening
 
-- [ ] 3.3.1 New fixtures for the verifier's unit tests; implementation tests — `ir/verify/seeds_adopt.rs`, `ir/verify/seeds_values.rs`, `compiler/tests/operand_order_impl_test.rs`
-- [ ] 3.3.2 Remove the two entries of `KNOWN_DEVIATIONS` — `compiler/tests/cleanup_shapes_runtime_spec_test.rs`
-- [ ] 3.3.3 Run the generator over 20,000 functions; let `make check` run it; gate selector — `Makefile`, `tools/gate/gate.py`
-- [ ] 3.3.4 List every changed comparison job with its reason — `05-findings.md`
-- [ ] 3.3.5 Limitation pages, changelog, close the issues — `docs/`, `site/`, `CHANGELOG.md`
+- [x] 3.3.1 New fixtures for the verifier's unit tests; implementation tests — `ir/verify/seeds_adopt.rs`, `ir/verify/seeds_values.rs`, `compiler/tests/operand_order_impl_test.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.3.2 Remove the two entries of `KNOWN_DEVIATIONS` — `compiler/tests/cleanup_shapes_runtime_spec_test.rs` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.3.3 Run the generator over 20,000 functions; let `make check` run it; gate selector — `Makefile`, `tools/gate/gate.py` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.3.4 List every changed comparison job with its reason — `05-findings.md` ✅ (completed: 2026-12-26 03:24)
+- [x] 3.3.5 Limitation pages, changelog, close the issues — `docs/`, `site/`, `CHANGELOG.md` ✅ (completed: 2026-12-26 03:24)
 - [ ] 3.3.6 Phase gate; correctness, memory-safety, emission and semantics reviews — `05-findings.md`
 
 **Verify (gate)**: `make gate BASE=<phase start>`
