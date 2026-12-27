@@ -71,8 +71,7 @@ impl Planner<'_, '_, '_> {
                 || value_reads_named_binding(value)
                 || value_reads_alias(value)
                 || value_reads_raw_deref(value)
-                || self.raw_read_may_reach(target, value)
-                || (self.raw_reachable(&target.base) && self.calls_with_module_pointer(value));
+                || self.may_read_exposed(value, Some(target));
             if matches!(value.kind, ValueKind::Call { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });
@@ -96,8 +95,8 @@ impl Planner<'_, '_, '_> {
                 ops.push(Operation::Store { target: place.clone(), transfer: true });
                 self.plan_array_elements(&value_site, Some(target), &place, &ty, elements, &mut ops)?;
             } else if reads_target
-                && (self.raw_read_may_reach(target, value)
-                    || (value_moves_pointee(value) && self.raw_reachable(&target.base)))
+                && (self.exposed(target) && self.follows_pointer(value)
+                    || self.behind_pointer(target) && value_names_storage(value))
             {
                 // A value read through a raw pointer (`*p`, `p.xs`, `(*p).xs`)
                 // may be the destination itself: the comparison comes before the source
@@ -143,13 +142,12 @@ impl Planner<'_, '_, '_> {
         let moves_pointee = value_moves_pointee(value);
         // A value read through an explicit dereference (`*p`, `(*p).s`) may be
         // the destination when a raw pointer can reach that.
-        let raw_projection = moves_pointee && self.raw_reachable(&target.base);
+        let follows = self.exposed(target) && self.follows_pointer(value);
         // The destination behind a pointer may be the variable that the value
         // names.
-        let named_through_raw = value_names_storage(value) && self.reached_through_raw(target);
+        let named_through_raw = value_names_storage(value) && self.behind_pointer(target);
         let reads_target = value_reads_base(value, target)
-            || self.raw_read_may_reach(target, value)
-            || raw_projection
+            || follows
             || named_through_raw
             || (element_target && moves_pointee)
             || (element_target && (value_reads_named_binding(value) || value_reads_alias(value)))
@@ -175,7 +173,7 @@ impl Planner<'_, '_, '_> {
             // duplicate save.
             let names_raw_storage = moves_pointee
                 || named_through_raw
-                || (value_names_storage(value) && self.raw_read_may_reach(target, value));
+                || (value_names_storage(value) && follows);
             ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
             if self.whole_call_may_modify(value, Some(target)) {
                 ops.push(Operation::SaveOld { slot: 0, target: place.clone() });
@@ -254,9 +252,11 @@ impl Planner<'_, '_, '_> {
             return Ok(Vec::new());
         }
         // A source reached through a raw pointer may be the destination
-        // itself: the old value is saved, the source moves in and is emptied,
-        // and the addresses decide whether the save is released or emptied.
-        if let (Some(recipe), true) = (release, owned && self.raw_read_may_reach(target, &Value::new(source_ty.clone(), ValueKind::Place(source.clone())))) {
+        // itself, and so may a variable when the destination is behind one: the
+        // old value is saved, the source moves in and is emptied, and the
+        // addresses decide whether the save is released or emptied.
+        let same = self.exposed(target) && self.behind_pointer(source) || self.behind_pointer(target) && self.exposed(source);
+        if let (Some(recipe), true) = (release, owned && same) {
             return Ok(vec![
                 Operation::SaveOld { slot: 0, target: destination.clone() },
                 Operation::Store { target: destination.clone(), transfer: true },
@@ -554,12 +554,7 @@ impl Planner<'_, '_, '_> {
         if store_value_is_constant(value) {
             return true;
         }
-        if matches!(target.base, PlaceBase::Global(_)) || self.reached_through_raw(target) {
-            return false;
-        }
-        // The value may read the destination through a pointer, or a function
-        // of the program through one that the module holds.
-        if self.raw_reachable(&target.base) && self.calls_with_module_pointer(value) || self.raw_read_may_reach(target, value) {
+        if matches!(target.base, PlaceBase::Global(_)) || self.behind_pointer(target) || self.may_read_exposed(value, Some(target)) {
             return false;
         }
         let views = self.types.viewable(&self.place_type(target));

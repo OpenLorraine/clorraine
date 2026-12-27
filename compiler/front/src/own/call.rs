@@ -664,7 +664,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // value; only a moving `take` keeps its place.
                 let moving_take =
                     (take || keeps_place(0, &value.ty)) && self.lends_in_place(&value.ty);
-                let value = if pin_receiver {
+                let reached = moving_take
+                    && modes.is_some()
+                    && self.callee_may_reach(&value, args.iter().map(|arg| &arg.value));
+                let value = if reached {
+                    self.settle_taken_argument(value)
+                } else if pin_receiver {
                     if moving_take {
                         if eager_binding && modes.is_some() {
                             self.materialize_owned_argument(value, true)
@@ -833,7 +838,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // value; only a moving `take` keeps its place.
             let moving_take =
                 (take || keeps_place(position, &value.ty)) && self.lends_in_place(&value.ty);
-            let value = if pin_argument {
+            let reached = moving_take
+                && modes.is_some()
+                && self.callee_may_reach(&value, args.iter().map(|arg| &arg.value).filter(|other| !std::ptr::eq(*other, &arg.value)));
+            let value = if reached {
+                self.settle_taken_argument(value)
+            } else if pin_argument {
                 if moving_take {
                     // A `take` argument moves to the callee, so the plain pin
                     // would hide the caller's slot; its ownership-safe

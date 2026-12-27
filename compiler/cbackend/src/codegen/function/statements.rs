@@ -219,9 +219,10 @@ impl<'a> Emitter<'a> {
                 // An identical owning source and target is a self-copy: the
                 // move would release the value and then zero the place that
                 // already holds it. A duplicable instance copies instead, so
-                // its plain assignment stays. A runtime element source compares
+                // its plain assignment stays, except an array, which `memcpy`
+                // may not copy onto itself. A runtime element source compares
                 // the addresses; the constant spelling is identical text.
-                if owned
+                if (owned || self.resolved_place_ty(target).is_fixed_array())
                     && same_object(&target_c, &source_c)
                 {
                     return;

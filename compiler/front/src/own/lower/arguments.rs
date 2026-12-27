@@ -620,3 +620,49 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.record_lifetime(owner, ir::origins::Lifetime::Scope(body));
     }
 }
+
+/// `take` arguments whose storage the callee can reach.
+impl<'a, 'd> FunctionChecker<'a, 'd> {
+    /// True when the callee may reach the storage of the owned `value` that a
+    /// `take` argument moves: the storage is behind a pointer, or has its
+    /// address taken, and the callee gets a pointer among the `others` or can
+    /// use one that a module-level binding holds.
+    pub(in crate::own) fn callee_may_reach<'e>(&self, value: &Value, others: impl Iterator<Item = &'e Expr>) -> bool {
+        let reachable = deref_rooted(value)
+            || self.value_place(value).is_some_and(|place| {
+                let named = match &place.base {
+                    ir::PlaceBase::Local(name) | ir::PlaceBase::Param(name) => {
+                        self.bindings.iter().find(|binding| binding.ir_name == *name).is_some_and(|binding| {
+                            self.address_taken.contains(&binding.name)
+                                || matches!(binding.ty.kind, TyKind::Raw(_)) && !place.projections.is_empty()
+                        })
+                    }
+                    ir::PlaceBase::Temp(_) => false,
+                    _ => true,
+                };
+                named
+            });
+        reachable
+            && (self.sema.table.a_module_holds_pointers()
+                || others.into_iter().any(|other| {
+                    let ty = self.ty(other);
+                    ty.is_closure() || self.sema.table.can_hold_pointer(&ty)
+                }))
+    }
+
+    /// Moves the value of a `take` argument into a temporary before the call,
+    /// so the callee finds its storage empty. A guarded argument moves on the
+    /// path that evaluates it.
+    pub(in crate::own) fn settle_taken_argument(&mut self, value: Value) -> Value {
+        let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
+        let value = self.materialize_owning_deref(value);
+        let value = if deref_rooted(&value) {
+            let ty = self.materialized_ty(&value);
+            let temp = self.new_temp(ty.clone());
+            self.defer_temp_fill(ty, temp, value.clone(), Vec::new(), vec![value], true)
+        } else {
+            self.consume_place(value)
+        };
+        if eager { self.settle_deferred_value(value) } else { value }
+    }
+}

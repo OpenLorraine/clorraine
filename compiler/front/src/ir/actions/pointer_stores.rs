@@ -119,10 +119,11 @@ impl Planner<'_, '_, '_> {
             }
             return Ok(ops);
         }
+        let stored = crate::ir::stored_place(pointer);
         if value_reads_named_binding(value)
             || value_reads_alias(value)
             || value_moves_pointee(value)
-            || self.pointee_raw_read(pointer, value)
+            || (self.follows_pointer(value) && stored.as_ref().is_none_or(|place| self.exposed(place)))
             || self.element_store_reads_old_value(pointer, value)
         {
             // The right side may read the element through another base, so
@@ -139,7 +140,7 @@ impl Planner<'_, '_, '_> {
             // second holds what the element has left, and only that one is
             // released.
             let changed = matches!(value.kind, ValueKind::Call { .. })
-                && self.may_modify_stored(value, crate::ir::stored_place(pointer).as_ref());
+                && self.may_modify_stored(value, stored.as_ref());
             if changed {
                 ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
             }
@@ -163,8 +164,7 @@ impl Planner<'_, '_, '_> {
             return false;
         }
         if pointer_targets_local_storage(pointer) {
-            let escapes = crate::ir::stored_place(pointer).is_none_or(|place| self.raw_reachable(&place.base));
-            self.value_reads_reaching_storage(value, true) || (escapes && self.calls_with_module_pointer(value))
+            self.value_reads_reaching_storage(value, true) || self.may_read_exposed(value, crate::ir::stored_place(pointer).as_ref())
         } else {
             true
         }

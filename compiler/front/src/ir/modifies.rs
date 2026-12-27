@@ -308,10 +308,6 @@ fn named_place(value: &Value) -> Option<Place> {
 /// True when two places may name overlapping storage: the same base, and
 /// along their common selections the same fields and elements whose indexes
 /// may be equal (two different constant indexes never are).
-pub(crate) fn places_overlap(one: &Place, two: &Place) -> bool {
-    overlaps(one, two)
-}
-
 fn overlaps(one: &Place, two: &Place) -> bool {
     one.base == two.base
         && one.projections.iter().zip(&two.projections).all(|pair| match pair {

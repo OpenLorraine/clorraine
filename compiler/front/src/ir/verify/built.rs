@@ -43,8 +43,13 @@ impl SiteRun<'_, '_> {
             return Ok(());
         }
         // A field that reads storage (a projection or a dereference) names
-        // that storage, which a literal's own work never releases.
+        // that storage, which a literal's own work never releases. Before a
+        // store into the field, the target is the field itself.
+        let filled_next = step.later.iter().any(|op| matches!(op, Operation::Store { target: stored, .. } if stored == target));
         let Some(key) = key else {
+            if filled_next {
+                return Ok(());
+            }
             return Err(self.violation(Invariant::DoubleRelease));
         };
         let filled = ops.iter().any(|op| match op {

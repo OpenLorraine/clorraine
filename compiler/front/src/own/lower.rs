@@ -25,6 +25,7 @@ mod reads;
 mod roots;
 mod sequence;
 pub(super) mod stability;
+mod target_pointers;
 pub(crate) mod checks;
 mod value;
 mod view_arms;

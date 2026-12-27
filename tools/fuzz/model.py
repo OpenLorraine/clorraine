@@ -55,6 +55,17 @@ func upG(): i32 { return unsafe upP(borrow *gp); }
 func reG(): P { return unsafe reP(borrow *gp); }
 func textG(): String { let r: raw P = gp; return unsafe plus(r.s); }
 func copyG(): P { let r: raw P = gp; return unsafe P { s: plus(r.s), n: r.n }; }
+struct K { p: raw P; }
+func textR(p: raw P): String { return unsafe plus(p.s); }
+func upR(p: raw P): i32 { return unsafe upP(borrow *p); }
+func reR(p: raw P): P { return unsafe reP(borrow *p); }
+func reK(k: K): P { return reR(k.p); }
+func swapR(take s: String, p: raw P): String { unsafe { (*p).s = stringOf("sw"); } return s; }
+func upS(borrow v: String[]): String { v[0] = stringOf("us"); return stringOf("ns"); }
+let aim: raw P = null;
+func aimS(p: raw P): String { aim = p; return stringOf("as"); }
+func aimP(p: raw P): P { aim = p; return P { s: stringOf("ap"), n: 6 }; }
+func aimN(p: raw P): i32 { aim = p; return 3; }
 func backZ(z: i32[2]): i32[2] { unsafe { let p = &z; return *p; } }
 func backA(take q: Q): String[2] { unsafe { let p = &q.a; return *p; } }
 func mkA(k: i32): String[2] { println($"A{k}"); return [stringOf($"a{k}"), stringOf($"c{k}")]; }

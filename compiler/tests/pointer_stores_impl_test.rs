@@ -65,6 +65,15 @@ fn should_compute_a_value_that_may_read_the_destination_first() {
         "f",
     );
     in_order(&module, &["cl_m_hold(&(v));", " = cl_m_text();", "FreeString(v.s);", "v.s = "]);
+    let held = module.find("cl_m_hold(&(v));").expect("the pointer is held");
+    let called = held + module[held..].find(" = cl_m_text();").expect("the value is computed");
+    assert!(!module[held..called].contains("FreeString(v.s)"), "nothing is released before the call:\n{module}");
+    // A lent variable may be what a pointer of the module names.
+    let lent = emitted("let gp: raw P = null;\nfunc f(borrow v: P): void { v.s = text(); }\n", "f");
+    in_order(&lent, &["__cl_new_1 = cl_m_text();", "FreeString((*v).s);", "(*v).s = __cl_new_1;"]);
+    // A hardware address names no storage of the program.
+    let fixed = emitted("const REGS: raw u16 = raw u16(0x00DFF096);\nfunc f(borrow v: P): void { v.s = text(); }\n", "f");
+    assert!(!fixed.contains("__cl_new_"), "no staged value:\n{fixed}");
 }
 
 /// Nothing is saved where the value cannot reach the destination: its address

@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use clc_ir::{concrete, graph};
-use clc_ir::graph::{LenForm, Place, Statement, Terminator, Value, ValueKind};
+use clc_ir::graph::{LenForm, Place, Projection, Statement, Terminator, Value, ValueKind};
+use clc_ir::ops::UnaryOp;
 use clc_ir::types::Ty;
 
 
@@ -31,7 +32,7 @@ pub(in crate::codegen) fn unread_locals(
             match &instr.statement {
                 // An array stored into itself is not written either.
                 Statement::Assign { target, value }
-                    if matches!(&value.kind, ValueKind::Place(source) if source == target) && place_ty(target).is_fixed_array() => {}
+                    if named_place(value).is_some_and(|source| same_place(&source, target)) && place_ty(target).is_fixed_array() => {}
                 Statement::Assign { target, value } => {
                     note_store_value(value, &target.ty, &mut read, &null_shape, &null_capable);
                 }
@@ -49,6 +50,10 @@ pub(in crate::codegen) fn unread_locals(
                         note_place(source, &mut read);
                     }
                 }
+                Statement::StorePointer { pointer, value }
+                    if value.ty.is_fixed_array()
+                        && matches!(&pointer.kind, ValueKind::Unary { op: UnaryOp::AddressOf, operand }
+                            if named_place(operand).zip(named_place(value)).is_some_and(|(one, two)| same_place(&one, &two))) => {}
                 Statement::StorePointer { pointer, value } => {
                     note_value(pointer, &mut read, &null_shape);
                     note_value(value, &mut read, &null_shape);
@@ -114,6 +119,34 @@ pub(in crate::codegen) fn unread_locals(
         .collect()
 }
 
+
+/// The place that a read, or a chain of constant selections over one, names.
+fn named_place(value: &Value) -> Option<Place> {
+    match &value.kind {
+        ValueKind::Place(place) => Some(place.clone()),
+        ValueKind::Member { base, name } => {
+            let mut place = named_place(base)?;
+            place.projections.push(Projection::Field(name.clone()));
+            Some(place)
+        }
+        ValueKind::Index { base, index } => {
+            let step = match index.kind {
+                ValueKind::Int(at) => Projection::Element(Some(usize::try_from(at).ok()?)),
+                ValueKind::Temp(at) => Projection::ElementTemp(at),
+                _ => return None,
+            };
+            let mut place = named_place(base)?;
+            place.projections.push(step);
+            Some(place)
+        }
+        _ => None,
+    }
+}
+
+/// True when two places are one storage by their spelling.
+fn same_place(one: &Place, two: &Place) -> bool {
+    one.base == two.base && one.projections == two.projections
+}
 
 /// Records the local a place names, if any.
 pub(in crate::codegen) fn note_place(place: &Place, read: &mut BTreeSet<String>) {

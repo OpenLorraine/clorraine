@@ -47,6 +47,7 @@ mod recipes;
 mod sites;
 mod staged;
 mod state;
+mod storage;
 mod work;
 #[cfg(test)]
 mod seeds;

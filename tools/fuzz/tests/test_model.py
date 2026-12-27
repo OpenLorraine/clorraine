@@ -494,7 +494,7 @@ class PointerTests(unittest.TestCase):
 
     def test_a_store_through_a_pointer_changes_its_variable(self) -> None:
         changes = {}
-        for index in range(11):
+        for index in range(14):
             chooser = FixedPointers(0, index)
             chooser.integer = lambda depth: model.constant(77)  # type: ignore[method-assign]
             chooser.string = lambda depth: model.text("new")  # type: ignore[method-assign]
@@ -517,6 +517,9 @@ class PointerTests(unittest.TestCase):
                 "*pa": {"a": ["n0", "n1"]},
                 "*a1": {"a": ["a0", "new"]},
                 "(*pz)[0]": {"z": [77, 5]},
+                "pp[0]": {"p": new_p},
+                "kp.p.s": {"p": model.P("new", 7)},
+                "*kp.p": {"p": new_p},
             },
         )
 
@@ -532,6 +535,7 @@ class PointerTests(unittest.TestCase):
                 "pq.p.n": 8,
                 "pq.m": 9,
                 "(*pz)[1]": 5,
+                "kp.p.n": 7,
                 "*ps": "S",
                 "pp.s": "ps",
                 "(*pp).s": "ps",
@@ -539,6 +543,7 @@ class PointerTests(unittest.TestCase):
                 "pq.a[1]": "q1",
                 "*a0": "a0",
                 "(*pa)[1]": "a1",
+                "kp.p.s": "ps",
                 "*pp": model.P("ps", 7),
                 "*gp": model.P("ps", 7),
                 "pq.p": model.P("qp", 8),
@@ -562,8 +567,38 @@ class PointerTests(unittest.TestCase):
             self.assertEqual(self.after(store)[1], {"p": model.P("new", 12)}, node.text)
 
     def test_a_callee_reads_the_variable_the_module_points_to(self) -> None:
-        self.assertEqual(model.evaluate(pointers.TEXT_G), ([], "ps+"))
+        for node in pointers.TEXTS:
+            self.assertEqual(model.evaluate(node), ([], "ps+"), node.text)
         self.assertEqual(model.evaluate(pointers.COPY_G), ([], model.P("ps+", 7)))
+
+    def test_a_callee_changes_an_element_through_a_slice(self) -> None:
+        store = FixedPointers().store("a[0]", pointers.UPDATE_SLICE, lambda e, v: e.a.__setitem__(0, v))
+        self.assertEqual(self.after(store)[1], {"a": ["ns", "a1"]})
+        self.assertEqual(self.after(pointers.UPDATE_SLICE)[1], {"a": ["us", "a1"]})
+
+    def test_a_store_reaches_what_its_pointer_named_first(self) -> None:
+        wanted = [
+            model.P("ap", 6),
+            model.P("ap", 6),
+            model.P("as", 7),
+            model.P("as", 7),
+            model.P("ps", 3),
+            model.P("ps", 10),
+            model.P("as", 4),
+        ]
+        for index, value in enumerate(wanted):
+            node = FixedPointers(index).aimed()
+            self.assertEqual(self.after(node)[1], {"p": value}, node.text)
+
+    def test_a_lambda_stores_into_the_array_it_captured(self) -> None:
+        node = FixedPointers(1, 1).captured_store()
+        self.assertEqual(node.text, "([borrow a] (i: i32) => { a[i] = plus(a[1]); return i; })(1);")
+        self.assertEqual(self.after(node)[1], {"a": ["a0", "a1+"]})
+
+    def test_a_taken_text_leaves_its_place_before_the_call(self) -> None:
+        state = model.State(True)
+        pointers._swapped(state)
+        self.assertEqual((state.t, state.p), ("ps", model.P("sw", 7)))
 
     def test_a_literal_takes_parts_of_the_variable_it_replaces(self) -> None:
         wanted = {

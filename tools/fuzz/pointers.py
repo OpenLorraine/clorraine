@@ -24,7 +24,7 @@ from model import Node, P, Q, State
 # A pointer to an array has no written type, so those are inferred.
 POINTERS = (
     "let pp: raw P = &p; let ps: raw String = &s; let pq: raw Q = &q; let pa = &a; let pz = &z;"
-    " let a0: raw String = &a[0]; let a1: raw String = &a[1]; hold(&p);"
+    " let a0: raw String = &a[0]; let a1: raw String = &a[1]; let kp: K = K { p: &p }; hold(&p);"
 )
 
 NUMBERS = [
@@ -33,6 +33,7 @@ NUMBERS = [
     Node("pq.p.n", lambda e: e.q.p.n),
     Node("pq.m", lambda e: e.q.m),
     Node("(*pz)[1]", lambda e: e.z[1]),
+    Node("kp.p.n", lambda e: e.p.n),
 ]
 STRINGS = [
     Node("*ps", lambda e: e.s),
@@ -42,16 +43,45 @@ STRINGS = [
     Node("pq.a[1]", lambda e: e.q.a[1]),
     Node("*a0", lambda e: e.a[0]),
     Node("(*pa)[1]", lambda e: e.a[1]),
+    Node("kp.p.s", lambda e: e.p.s),
 ]
 STRUCTS = [Node("*pp", lambda e: e.p), Node("pq.p", lambda e: e.q.p), Node("*gp", lambda e: e.p)]
 ARRAYS = [Node("*pa", lambda e: e.a), Node("pq.a", lambda e: e.q.a)]
 
-# Callees that change `p`: through a lend of the pointee, or through the module.
-UPDATES = [Node("upP(borrow *pp)", model.UPDATE_P.run), Node("upG()", model.UPDATE_P.run)]
-RENEWS = [Node("reP(borrow *pp)", model.RENEW_P.run), Node("reG()", model.RENEW_P.run)]
-# Callees that read `p` through the module.
-TEXT_G = Node("textG()", lambda e: e.p.s + "+")
+# Callees that change `p`: through a lend of the pointee, a pointer they get, by
+# itself or in a struct, or the module's pointer.
+UPDATES = [Node(text, model.UPDATE_P.run) for text in ("upP(borrow *pp)", "upG()", "upR(pp)", "upR(kp.p)")]
+RENEWS = [Node(text, model.RENEW_P.run) for text in ("reP(borrow *pp)", "reG()", "reR(pp)", "reK(kp)", "reK(K { p: pp })")]
+# Callees that read `p` through the module or a pointer they get.
+TEXTS = [Node(text, lambda e: e.p.s + "+") for text in ("textG()", "textR(pp)", "textR(kp.p)")]
 COPY_G = Node("copyG()", lambda e: P(e.p.s + "+", e.p.n))
+
+
+
+def _update_slice(state: State) -> str:
+    state.a[0] = "us"
+    return "ns"
+
+
+# A callee that changes an element of `a` through a slice.
+UPDATE_SLICE = Node("upS(borrow slice(a, 0, 2))", _update_slice)
+
+# Statements that begin with a pointer of the module at `p` and whose value
+# points it at `q.p`: the store reaches `p`.
+AIMED = [
+    ("*aim = aimP(&q.p);", lambda e: setattr(e, "p", P("ap", 6))),
+    ("aim[0] = aimP(&q.p);", lambda e: setattr(e, "p", P("ap", 6))),
+    ("aim.s = aimS(&q.p);", lambda e: setattr(e.p, "s", "as")),
+    ("(*aim).s = aimS(&q.p);", lambda e: setattr(e.p, "s", "as")),
+    ("aim.n = aimN(&q.p);", lambda e: setattr(e.p, "n", 3)),
+    ("aim.n += aimN(&q.p);", lambda e: setattr(e.p, "n", model.i32(e.p.n + 3))),
+    ("*aim = P { s: aimS(&q.p), n: 4 };", lambda e: setattr(e, "p", P("as", 4))),
+]
+
+
+def _swapped(state: State) -> None:
+    state.t, state.p.s = state.p.s, "sw"
+
 
 # Each variable stored into itself, by the pointer it goes through: it keeps its
 # value.
@@ -112,7 +142,9 @@ class Pointers(values.Values):
         return self.one_of([*RENEWS, COPY_G]) if depth > 0 and self.below(4) == 0 else super().struct(depth)
 
     def string(self, depth: int) -> Node:
-        return TEXT_G if depth > 0 and self.below(8) == 0 else super().string(depth)
+        if depth <= 0 or self.below(6) > 0:
+            return super().string(depth)
+        return self.one_of([*TEXTS, UPDATE_SLICE])
 
     def array(self, depth: int) -> Node:
         if depth <= 0 or self.below(5) > 0:
@@ -137,6 +169,13 @@ class Pointers(values.Values):
                 lambda: self.store("*pa", self.array(size), lambda e, v: setattr(e, "a", v)),
                 lambda: self.store("*a1", self.string(size), lambda e, v: e.a.__setitem__(1, v)),
                 lambda: self.store("(*pz)[0]", self.integer(size), lambda e, v: e.z.__setitem__(0, v)),
+                lambda: self.store("pp[0]", self.struct(size), lambda e, v: setattr(e, "p", v)),
+                lambda: self.store("kp.p.s", self.string(size), lambda e, v: setattr(e.p, "s", v)),
+                lambda: self.store("*kp.p", self.struct(size), lambda e, v: setattr(e, "p", v)),
+                self.aimed,
+                self.aimed,
+                self.captured_store,
+                lambda: Node("{ let r: raw P = &p; t = swapR((*r).s, r); }", _swapped),
                 self.itself,
                 self.itself,
                 self.rebuilt,
@@ -144,6 +183,19 @@ class Pointers(values.Values):
                 self.rebuilt,
             ]
         )
+
+    def aimed(self) -> Node:
+        store, change = self.one_of(AIMED)
+        return Node(f"{{ aim = &p; {store} }}", change)
+
+    def captured_store(self) -> Node:
+        """A lambda that stores into the array it captured."""
+        index, other = self.an_index(), self.below(2)
+
+        def run(state: State) -> None:
+            state.a[index.run(state)] = state.a[other] + "+"
+
+        return Node(f"([borrow a] (i: i32) => {{ a[i] = plus(a[{other}]); return i; }})({index.text});", run)
 
     def itself(self) -> Node:
         pointer, store = self.one_of(SELF_STORES)

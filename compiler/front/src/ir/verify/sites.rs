@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use super::flow::Checker;
 use super::ops::{saved, Fill, Step};
 use super::recipes::Coverage;
-use super::state::{Key, Places, LIVE, MOVED};
+use super::state::{Key, Places, LIVE, MOVED, TRANSFERRED};
 use super::{Invariant, Violation};
 use crate::ops::BinaryOp;
 use crate::ir::actions::{ArmEntry, ArmPlan, Operation, Target};
@@ -227,7 +227,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         self.check_emptying(path, &all)?;
         if path.is_empty() {
             self.check_release(ops)?;
-            self.check_early_release(ops)?;
+            self.check_store_order(ops)?;
         }
         // A save still holding a live old value was never discharged. One
         // taken again from the same storage before the store never took it
@@ -336,6 +336,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                     // save the rest would release repeats the value in place
                     // and is emptied instead.
                     let mut equal = places.clone();
+                    // The source is the destination, which holds the value.
+                    if let Some((key, false)) = self.checker.target_key(path, source) {
+                        equal.update(&key, |states| if states & TRANSFERRED != 0 { (states & !TRANSFERRED) | LIVE } else { states });
+                    }
                     for later in &ops[index + 1..] {
                         if let Operation::ReleaseSaved { slot, .. }
                         | Operation::Release { target: Target::Saved(slot), .. } = later
@@ -420,6 +424,9 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         mut places: Places,
         recipes: &mut Coverage<'_>,
     ) -> Result<Vec<Places>, Violation> {
+        if let Some(value) = self.checker.value_at(arm.arm.block, arm.arm.position, &arm.arm.path) {
+            self.check_arm_storage(conditional, value, &arm.operations)?;
+        }
         let placed = self.place_arms(nested, &arm.operations);
         for (_, inner, _) in placed.iter().filter(|(at, _, _)| at.is_none()) {
             places = self.arms(inner, places, recipes)?;
@@ -477,6 +484,9 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                 (ArmEntry::RestoreWhenSameAddress, Operation::CompareAddresses { target, source }) => {
                     if self.may_be_equal(&owner, target, source) {
                         let mut equal = places.clone();
+                        if let Some((key, false)) = self.checker.target_key(&owner, source) {
+                            equal.update(&key, |states| if states & TRANSFERRED != 0 { (states & !TRANSFERRED) | LIVE } else { states });
+                        }
                         restore(&mut equal, target);
                         out.push(equal);
                     }
@@ -538,13 +548,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         let value = || self.checker.value_at(arm.arm.block, arm.arm.position, &arm.arm.path);
         match self.checker.stored(conditional.block, conditional.position) {
             Some((place, value_path)) => {
-                conditional.path == value_path
-                    && value().is_some_and(|value| {
-                        self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_module(value)
-                    })
+                conditional.path == value_path && value().is_some_and(|value| self.checker.may_change(value, Some(&place)))
             }
             None => {
-                conditional.path == [1] && self.stores_through_pointer() && value().is_some_and(|value| self.checker.reaches_unnamed(value))
+                conditional.path == [1] && self.stores_through_pointer() && value().is_some_and(|value| self.checker.may_change(value, None))
             }
         }
     }
@@ -568,12 +575,9 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         let value_at = |path: &[u32]| self.checker.value_at(self.root.block, self.root.position, path);
         let calls = |value: &Value| matches!(value.kind, ValueKind::Call { .. });
         match self.checker.stored(self.root.block, self.root.position) {
-            Some((place, path)) => value_at(&path).is_some_and(|value| {
-                calls(value)
-                    && (self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_module(value))
-            }),
+            Some((place, path)) => value_at(&path).is_some_and(|value| calls(value) && self.checker.may_change(value, Some(&place))),
             // A store through a pointer that names no place of the body.
-            None => self.stores_through_pointer() && value_at(&[1]).is_some_and(|value| calls(value) && self.checker.reaches_unnamed(value)),
+            None => self.stores_through_pointer() && value_at(&[1]).is_some_and(|value| calls(value) && self.checker.may_change(value, None)),
         }
     }
 

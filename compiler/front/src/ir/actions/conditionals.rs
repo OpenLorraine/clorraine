@@ -16,7 +16,7 @@
 use super::analysis::{arm_has_storage_root, value_moves_pointee, value_reads_base};
 use super::{ArmEntry, ArmPlan, ConditionalPlan, FieldRange, Operation, Planner, Target};
 use crate::ir::concrete::OperandSite;
-use crate::ir::{Place, PlaceBase, Statement, Value, ValueKind};
+use crate::ir::{Place, PlaceBase, Value, ValueKind};
 use crate::types::TyKind;
 
 /// Where the chosen arm of a conditional goes and what it may restore.
@@ -120,10 +120,13 @@ impl Planner<'_, '_, '_> {
         }
         // With a save, an arm that may be the destination through another
         // spelling compares the two addresses: an element destination and a
-        // projected arm, a fixed-array destination and any storage arm, or a
-        // raw-pointer read, which may point at the destination.
+        // projected arm, a fixed-array destination and any storage arm, a
+        // raw-pointer read, which may point at the destination, or a variable
+        // that the pointer of the destination may name.
+        let behind = destination.refresh.map_or(destination.element, |place| self.behind_pointer(place));
         let may_alias = destination.saved
             && ((destination.element && arm_is_projected_place(arm))
+                || (behind && super::exits::projected_place(arm).is_some_and(|place| self.exposed(&place)))
                 || (destination.fixed_array && arm_has_storage_root(arm))
                 || value_moves_pointee(arm)
                 || (!destination.fixed_array && arm_is_addressable_projection(arm)));
@@ -234,103 +237,12 @@ impl Planner<'_, '_, '_> {
         });
     }
 
-    /// True when evaluating `arm` (a conditional arm, or a whole right side)
-    /// may change storage overlapping `destination` before it is stored, as
-    /// the emitter decides it.
-    pub(super) fn arm_may_modify(&self, arm: &Value, destination: &Place) -> bool {
-        let facts = crate::ir::ModifyFacts {
-            owns: &|value| self.owns(&self.value_type(value)),
-            modes: &|call| crate::ir::call_modes(self.types, Some(self.loaded), self.graph, call),
-            writable_captures: &|site| crate::ir::writable_captures(self.closures, site),
-        };
-        crate::ir::arm_may_modify(arm, destination, &facts)
-            || self.moves_through_pointer(arm)
-            || self.raw_alias_call_modifies(arm, destination)
-            || self.raw_reachable(&destination.base) && self.calls_with_module_pointer(arm)
-    }
-
-    /// [`Self::arm_may_modify`] for the storage of a store: when nothing names
-    /// it, a call may reach it through a pointer or a writable lend it takes.
-    pub(super) fn may_modify_stored(&self, value: &Value, stored: Option<&Place>) -> bool {
-        match stored {
-            Some(place) => self.arm_may_modify(value, place),
-            None => self.calls_with_pointer(value) || self.moves_through_pointer(value) || self.calls_with_module_pointer(value),
-        }
-    }
-
-    /// True when evaluating `value` hands a call a raw pointer, a writable
-    /// lend or a closure.
-    fn calls_with_pointer(&self, value: &Value) -> bool {
-        let reaches = |args: &[Value]| {
-            let modes = crate::ir::call_modes(self.types, Some(self.loaded), self.graph, value).unwrap_or_default();
-            args.iter().enumerate().any(|(index, arg)| {
-                modes.get(index) == Some(&crate::ops::Mode::Borrow)
-                    || matches!(self.value_type(arg).kind, TyKind::Raw(_) | TyKind::Closure(_))
-            })
-        };
-        matches!(&value.kind, ValueKind::Call { args, .. } if reaches(args))
-            || crate::ir::concrete::value_children(value).into_iter().any(|child| self.calls_with_pointer(child))
-    }
-
-    /// True when evaluating `value` runs a function of the program, which may
-    /// hold a pointer in a module-level binding.
-    pub(super) fn calls_with_module_pointer(&self, value: &Value) -> bool {
-        fn calls(planner: &Planner<'_, '_, '_>, value: &Value) -> bool {
-            let runs = matches!(&value.kind, ValueKind::Call { callee, .. }
-                if (!callee.starts_with("$cl_") || callee == "$cl_closure_call__")
-                    && !crate::ir::concrete::names_ffi(planner.loaded, planner.graph.module.as_str(), callee));
-            runs || crate::ir::concrete::value_children(value).into_iter().any(|child| calls(planner, child))
-        }
-        calls(self, value) && self.types.a_module_holds_pointers()
-    }
-
-    /// True when evaluating `value` empties storage it reads through a raw
-    /// pointer, which may be part of the destination.
-    fn moves_through_pointer(&self, value: &Value) -> bool {
-        if super::analysis::value_names_storage(value) {
-            return (value_moves_pointee(value) || self.value_reads_through_raw(value)) && self.owns(&self.value_type(value));
-        }
-        crate::ir::concrete::value_children(value).into_iter().any(|child| self.moves_through_pointer(child))
-    }
-
-    /// True when evaluating `value` calls through a raw pointer that may
-    /// address storage overlapping `destination`.
-    fn raw_alias_call_modifies(&self, value: &Value, destination: &Place) -> bool {
-        let aliases = raw_pointer_aliases(self.graph);
-        if aliases.is_empty() {
-            return false;
-        }
-        fn arg_aliases(value: &Value, destination: &Place, aliases: &[(Place, Place)]) -> bool {
-            raw_alias_targets(value, aliases)
-                .iter()
-                .any(|alias| crate::ir::modifies::places_overlap(alias, destination))
-        }
-        fn walk(
-            value: &Value,
-            destination: &Place,
-            aliases: &[(Place, Place)],
-        ) -> bool {
-            let call_modifies = match &value.kind {
-                ValueKind::Call { args, receiver, .. } => receiver
-                    .as_deref()
-                    .is_some_and(|receiver| arg_aliases(receiver, destination, aliases))
-                    || args.iter().any(|arg| arg_aliases(arg, destination, aliases)),
-                _ => false,
-            };
-            call_modifies
-                || crate::ir::concrete::value_children(value)
-                    .into_iter()
-                    .any(|child| walk(child, destination, aliases))
-        }
-        walk(value, destination, &aliases)
-    }
-
     /// True when a saved store's whole right side is a call that may change
     /// the destination before it is stored (it lends the destination
     /// writably): the call runs before the save is taken anew (#325).
     pub(super) fn whole_call_may_modify(&self, value: &Value, destination: Option<&Place>) -> bool {
         matches!(value.kind, ValueKind::Call { .. })
-            && destination.is_some_and(|place| self.arm_may_modify(value, place))
+            && destination.is_some_and(|place| self.may_modify_stored(value, Some(place)))
     }
 
     /// True when evaluating `value` may consume part of the saved destination
@@ -689,114 +601,4 @@ fn is_addressable(value: &Value) -> bool {
         } => is_addressable(then_value) && is_addressable(else_value),
         _ => false,
     }
-}
-
-/// True when two places name the same storage path (their types may be
-/// unresolved at this stage).
-fn same_pointer_storage(one: &Place, two: &Place) -> bool {
-    one.base == two.base && one.projections == two.projections
-}
-
-/// The storage a raw pointer value may address, following local aliases.
-fn raw_alias_targets(value: &Value, aliases: &[(Place, Place)]) -> Vec<Place> {
-    match &value.kind {
-        ValueKind::Cast { value: inner, .. } => raw_alias_targets(inner, aliases),
-        ValueKind::Conditional {
-            then_value,
-            else_value,
-            ..
-        } => {
-            let mut targets = raw_alias_targets(then_value, aliases);
-            targets.extend(raw_alias_targets(else_value, aliases));
-            targets
-        }
-        ValueKind::Unary {
-            op: crate::ops::UnaryOp::AddressOf,
-            operand,
-        } => {
-            if let Some(place) = super::exits::projected_place(operand) {
-                return vec![place];
-            }
-            if let ValueKind::Unary {
-                op: crate::ops::UnaryOp::Deref,
-                operand: pointer,
-            } = &operand.kind
-            {
-                return raw_alias_targets(pointer, aliases);
-            }
-            Vec::new()
-        }
-        _ => match super::exits::projected_place(value) {
-            Some(place) => aliases
-                .iter()
-                .filter(|(storage, _)| same_pointer_storage(storage, &place))
-                .map(|(_, target)| target.clone())
-                .collect(),
-            None => Vec::new(),
-        },
-    }
-}
-
-/// The raw pointer storage a function initializes from a place address,
-/// including fields, aggregate elements, conditionals, copies and branch
-/// reassignments. The analysis is deliberately conservative: every possible
-/// alias of a pointer storage place is kept.
-fn raw_pointer_aliases(graph: &crate::ir::Function) -> Vec<(Place, Place)> {
-    fn add(aliases: &mut Vec<(Place, Place)>, storage: &Place, target: &Place) {
-        let known = aliases.iter().any(|(known_storage, known_target)| {
-            same_pointer_storage(known_storage, storage) && same_pointer_storage(known_target, target)
-        });
-        if !known {
-            aliases.push((storage.clone(), target.clone()));
-        }
-    }
-    fn collect(target: &Place, value: &Value, aliases: &mut Vec<(Place, Place)>) {
-        let targets = raw_alias_targets(value, aliases);
-        for target_place in targets {
-            add(aliases, target, &target_place);
-        }
-        match &value.kind {
-            ValueKind::StructLit { fields, .. } => {
-                for (name, field) in fields {
-                    let mut child = target.clone();
-                    child.projections.push(crate::ir::Projection::Field(name.clone()));
-                    child.ty = field.ty.clone();
-                    collect(&child, field, aliases);
-                }
-            }
-            ValueKind::ArrayLit { elements, fill } => {
-                for (index, element) in elements.iter().enumerate() {
-                    let mut child = target.clone();
-                    child.projections.push(crate::ir::Projection::Element(Some(index)));
-                    child.ty = element.ty.clone();
-                    collect(&child, element, aliases);
-                }
-                if let Some(fill) = fill {
-                    let mut child = target.clone();
-                    child.projections.push(crate::ir::Projection::Element(None));
-                    child.ty = fill.ty.clone();
-                    collect(&child, fill, aliases);
-                }
-            }
-            _ => {}
-        }
-    }
-    let mut aliases: Vec<(Place, Place)> = Vec::new();
-    loop {
-        let before = aliases.len();
-        for block in &graph.blocks {
-            for instr in &block.statements {
-                match &instr.statement {
-                    Statement::Assign { target, value } | Statement::Adopt { target, value } => {
-                        collect(target, value, &mut aliases);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if aliases.len() == before {
-            break;
-        }
-    }
-    aliases
 }

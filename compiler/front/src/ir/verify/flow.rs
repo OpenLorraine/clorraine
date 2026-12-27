@@ -125,6 +125,8 @@ pub(super) struct Checker<'c> {
     /// The roots of the places whose address the body takes: no branch fact
     /// is kept about them.
     pub(super) escaping: BTreeSet<String>,
+    /// The roots of the places that the body makes a slice of.
+    pub(super) sliced: BTreeSet<String>,
     /// The lambda sites, with how each captures its bindings.
     pub(super) closures: Option<&'c BTreeMap<usize, crate::types::ClosureSite>>,
     /// The places at the entry.
@@ -223,6 +225,7 @@ impl<'c> Checker<'c> {
             snapshots: origins::of(graph).lent_snapshots.clone(),
             out_slots: Vec::new(),
             escaping: Self::address_taken(graph),
+            sliced: Self::sliced_roots(graph),
             fills: BTreeMap::new(),
             closures: None,
             initial: Places::default(),

@@ -517,10 +517,11 @@ impl<'a> Emitter<'a> {
                 self.emit_place_use_marker_at(hi, indent);
             }
             ValueKind::Conditional {
+                condition,
                 then_value,
                 else_value,
-                ..
             } => {
+                self.emit_place_use_marker_at(condition, indent);
                 self.emit_place_use_marker_at(then_value, indent);
                 self.emit_place_use_marker_at(else_value, indent);
             }

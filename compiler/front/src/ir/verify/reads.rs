@@ -106,10 +106,24 @@ impl Checker<'_> {
         (!self.escaping.contains(fact_root(&key))).then_some((key, polarity))
     }
 
-    /// True when a raw pointer may name storage of `place`: a module-level
-    /// binding, or one whose address the body takes.
-    pub(super) fn escapes(&self, place: &Place) -> bool {
-        matches!(place.base, PlaceBase::Global(_)) || self.escaping.contains(fact_root(&fact_key(place)))
+    /// True when the body takes the address of the root of `place`, or a
+    /// slice of it.
+    pub(super) fn root_escapes(&self, place: &Place) -> bool {
+        let root = fact_key(place);
+        self.escaping.contains(fact_root(&root)) || self.sliced.contains(fact_root(&root))
+    }
+
+    /// The roots of the places that the body makes a slice of.
+    pub(super) fn sliced_roots(function: &crate::ir::Function) -> std::collections::BTreeSet<String> {
+        let mut roots = std::collections::BTreeSet::new();
+        crate::ir::concrete::for_each_operand(function, |_, value| {
+            if let ValueKind::SliceView { source, .. } = &value.kind {
+                if let Some(place) = super::changes::place_of(source) {
+                    roots.insert(fact_root(&fact_key(&place)).to_owned());
+                }
+            }
+        });
+        roots
     }
 
     /// The fact a store of a tested condition into another place records: the

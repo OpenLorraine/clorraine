@@ -10,7 +10,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use crate::ast::{CallableBound, Expr, Item, QualifiedName, Type, TypeKind, TypeParam};
+use crate::ast::{CallableBound, Expr, ExprKind, Item, QualifiedName, Type, TypeKind, TypeParam};
 use crate::ops::{Mode, ScalarType};
 use crate::consts::ConstFolder;
 use crate::load::Loaded;
@@ -142,6 +142,10 @@ pub struct TypeTable {
     handles: BTreeSet<String>,
     functions: BTreeMap<String, BTreeMap<String, FuncSig>>,
     globals: BTreeMap<String, BTreeMap<String, Ty>>,
+    /// The module-level constants that are a pointer to a fixed address
+    /// (`raw Regs(0xDFF000)`), by module and name: they name no storage of the
+    /// program.
+    fixed_addresses: BTreeSet<(String, String)>,
     /// The target ABI's layout, for the sizes an extent position must match.
     layout: AbiLayout,
     /// Which type parameters each struct declaration holds by value.
@@ -311,6 +315,9 @@ impl TypeTable {
                     }
                     Item::GlobalConst(decl) => {
                         let ty = resolve_pending(&decl.ty, &[], &table, module);
+                        if is_fixed_address(&decl.value) {
+                            table.fixed_addresses.insert((module.name.clone(), decl.name.clone()));
+                        }
                         if let Some(module_globals) = table.globals.get_mut(&module.name) {
                             module_globals.insert(decl.name.clone(), ty);
                         }
@@ -912,6 +919,15 @@ fn struct_deps(ty: &Ty, out: &mut Vec<Ty>) {
             struct_deps(element, out);
         }
         _ => {}
+    }
+}
+
+/// True for a number cast to a pointer, such as a hardware address.
+fn is_fixed_address(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Unsafe(inner) => is_fixed_address(inner),
+        ExprKind::RawCast { value, .. } => matches!(value.kind, ExprKind::Int(..)),
+        _ => false,
     }
 }
 

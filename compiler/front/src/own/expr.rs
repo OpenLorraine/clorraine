@@ -2085,6 +2085,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // exactly once and every use names the same address. A named
                 // place keeps its spelling.
                 let pointer = self.materialize_operand(pointer);
+                let pointer = self.settled_target_pointer(pointer, pointer_expr, value);
                 let root_ty = self.ty(deref);
                 let mut projected = Value::new(
                     root_ty,
@@ -2119,6 +2120,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A side-effecting value may change an intermediate raw field
                 // before the C lvalue is evaluated. Pin the intermediate
                 // member's address first, then store through that address.
+                let projected = self.settled_target_element(projected, target, value);
                 let projected = if Self::mentions_call(value)
                     || super::lower::contains_update(value)
                 {
@@ -2635,7 +2637,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         self.check_value_into(value, &target_ty, value.span);
                         return;
                     }
-                    let place = self.target_place(&PlaceTarget::Local(id, projections.clone()));
+                    let place = self.settled_target_place(&PlaceTarget::Local(id, projections.clone()), value);
                     self.emit_assigned(target, place, &target_ty, value, compound)
                 };
                 // A caller slot, a global container, and a loop escape were
@@ -2908,7 +2910,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             self.check_value_into(value, &target_ty, value.span);
                             return;
                         }
-                        let place = self.target_place(&PlaceTarget::Global(id, projections));
+                        let place = self.settled_target_place(&PlaceTarget::Global(id, projections), value);
                         let _ = self.emit_assigned(target, place, &target_ty, value, compound);
                     }
                 }
@@ -5834,7 +5836,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // target keeps its existing guarded position.
         let pin = super::lower::contains_update(value);
         if self.is_member_store_target(target) {
-            let (element, place, element_ty) = self.indexed_member_target(target);
+            let (element, _, element_ty) = self.indexed_member_target(target);
+            let element = self.settled_target_element(element, target, value);
+            let place = self.store_target_place(&element, element_ty.clone());
             self.emit_guard_checks(&element);
             if skip_transfer {
                 return None;
@@ -5850,6 +5854,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         else {
             return None;
         };
+        let element = self.settled_target_element(element, target, value);
+        let pointer = Value::new(pointer.ty, ValueKind::Unary { op: UnaryOp::AddressOf, operand: Box::new(element.clone()) });
         if skip_transfer {
             // The no-op transfer still evaluates the target's base and index
             // and runs the bounds guard.
@@ -6081,6 +6087,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         match &value.kind {
             ValueKind::Place(place) => Some(place.clone()),
+            // A pointer that was read before the value runs.
+            ValueKind::Temp(temp) if matches!(value.ty.kind, TyKind::Raw(_)) => {
+                Some(Place { base: ir::PlaceBase::Temp(*temp), projections: Vec::new(), ty: value.ty.clone() })
+            }
             ValueKind::Member { base, name } => {
                 let mut place = self.store_target_place_parts(base)?;
                 place.projections.push(ir::Projection::Field(name.clone()));

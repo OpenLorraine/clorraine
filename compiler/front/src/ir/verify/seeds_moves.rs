@@ -247,6 +247,34 @@ func f(p: raw P): void { unsafe { *p = renew(); } }
 func main(): i32 { return 0; }
 "#;
 
+/// Calls that reach the destination of a store under another name: through a
+/// pointer in a struct, a pointer whose origin nothing names, and a writable
+/// slice.
+const UNNAMED: [&str; 3] = [
+    r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+struct K { p: raw P; }
+func renew(k: K): P { unsafe { (*k.p).s = stringOf("two"); } return P { s: stringOf("three"), n: 3 }; }
+func f(k: K): void { unsafe { *k.p = renew(k); } }
+func main(): i32 { return 0; }
+"#,
+    r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+func renew(p: raw P): P { unsafe { (*p).s = stringOf("two"); } return P { s: stringOf("three"), n: 3 }; }
+func f(borrow a: P[2], i: i32, p: raw P): void { unsafe { a[i] = renew(p); } }
+func main(): i32 { return 0; }
+"#,
+    r#"module t;
+import { String, stringOf } from std.text;
+import { slice } from std.mem;
+func renew(borrow s: String[]): String { s[0] = stringOf("two"); return stringOf("three"); }
+func f(borrow a: String[2], i: i32): void { a[i] = renew(borrow slice(a, 0, 2)); }
+func main(): i32 { return 0; }
+"#,
+];
+
 /// The violation of `source` after `edit` changed the plan of the pointer store
 /// in `t::f`.
 fn with_store(source: &'static str, edit: impl Fn(&mut Vec<Operation>) + Send + 'static) -> Invariant {
@@ -265,7 +293,7 @@ fn with_store(source: &'static str, edit: impl Fn(&mut Vec<Operation>) + Send + 
 /// releases a value the callee has already released.
 #[test]
 fn a_store_that_saves_only_before_its_call_is_reported() {
-    for source in [RENEWED, REACHED] {
+    for source in [RENEWED, REACHED, UNNAMED[0], UNNAMED[1], UNNAMED[2]] {
         let found = with_store(source, |ops| {
             let second = ops.iter().rposition(|op| matches!(op, Operation::SaveOld { .. })).expect("a save");
             let Operation::SaveOld { slot: gone, .. } = ops.remove(second) else { unreachable!() };
@@ -284,6 +312,7 @@ fn a_store_that_saves_only_before_its_call_is_reported() {
 const READS_ITS_TARGET: &str = r#"module t;
 import { String, stringOf } from std.text;
 struct P { s: String; n: i32; }
+struct K { p: raw P; }
 let held: raw P = null;
 func plus(s: String): String { return stringOf($"{s}+"); }
 func size(v: str): String { return stringOf(v); }
@@ -306,6 +335,9 @@ fn a_store_that_releases_what_its_value_reads_is_reported() {
         "f(): void { let v: String = stringOf(\"a\"); let t: str = view(v); v = size(t); }",
         "f(i: i32): void { let v: P[2] = [P { s: stringOf(\"a\"), n: 1 }, P { s: stringOf(\"b\"), n: 1 }]; unsafe { hold(&v[1]); } v[i].s = text(); }",
         "f(p: raw P, q: raw P): void { unsafe { p.s = plus(q.s); } }",
+        "f(borrow v: P): void { v.s = text(); }",
+        "f(borrow a: P[2]): void { for (borrow e in a) { e.s = plus(a[0].s); } }",
+        "f(borrow v: P, k: K): void { unsafe { v.s = plus(k.p.s); } }",
     ] {
         let source: &'static str = Box::leak(READS_ITS_TARGET.replace("STORE", function).into_boxed_str());
         super::seeds::clean(source);
@@ -326,6 +358,30 @@ fn a_store_that_releases_what_its_value_reads_is_reported() {
             *ops = vec![Operation::Release { target: target.clone(), recipe }, Operation::Store { target, transfer: true }];
         });
         assert_eq!(super::seeds::caught(result, "t::f"), Invariant::ReadAfterMove, "{function}");
+    }
+}
+
+/// A move into storage that may be the source empties the source only when the
+/// addresses differ: a plan without the comparison loses the value.
+#[test]
+fn a_move_that_may_be_onto_itself_and_does_not_compare_is_reported() {
+    for function in [
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; let p: raw P = null; unsafe { p = &v; p.s = v.s; } }",
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; let p: raw P = null; unsafe { p = &v; v.s = p.s; } }",
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; let p: raw P = null; unsafe { p = &v; p[0] = v; } }",
+    ] {
+        let source: &'static str = Box::leak(READS_ITS_TARGET.replace("STORE", function).into_boxed_str());
+        super::seeds::clean(source);
+        let result = seeded(source, |_| {}, move |fixture, plan| {
+            let stores = sites(fixture.graph("t::f"), |statement| {
+                matches!(statement, Statement::StorePointer { .. } | Statement::Assign { .. } | Statement::Move { .. })
+            });
+            let compares = |op: &Operation| matches!(op, Operation::CompareAddresses { .. });
+            let site = stores.into_iter().rfind(|site| super::seeds::ops(fixture, plan, "t::f", site).iter().any(compares)).expect("a comparison");
+            let ops = super::seeds::ops(fixture, plan, "t::f", &site);
+            ops.retain(|op| !compares(op));
+        });
+        assert_eq!(super::seeds::caught(result, "t::f"), Invariant::InvalidMove, "{function}");
     }
 }
 

@@ -133,12 +133,21 @@ Programs that ran with a wrong value or freed memory twice:
   `h = H { x: p.x, y: mk() };` with `p = &h`, read them after they were freed
   (#393). `a = *p;` with `p = &a` lost the value (#395).
 - `p.s = f(v.s);` with `p = &v`, and `v.s = f();` where `f` reads `v` through a
-  pointer that a module-level variable holds, gave `f` an empty text: the old
-  value was released first.
+  pointer that it gets in a struct or that a module-level variable holds, gave
+  `f` an empty text: the old value was released first. The same in a lambda that
+  captured the array, `a[i] = f(a[1]);`, and in an element loop.
+- `a[0] = f(borrow slice(a, 0, 2));` released an element that `f` had replaced a
+  second time, in safe code; so did `p[0] = f(p);`, `p.s = f(p);` and a store
+  through a pointer in a struct.
+- A store through a pointer reached the wrong object when its value changed the
+  pointer: `gp.s = f();` where `f` moves `gp` on. The target is read first now.
+- `p.s = v.s;` with `p = &v` lost the text.
+- `f((*p).s, p)` with a `take` parameter released the text that `f` had stored
+  in its place.
 - `return *p;` of a fixed array returned zeros (#394), and `*(&x)` of an array
   parameter read past it (#396).
 - `[borrow s]` of a local that has moved was accepted and read an empty value; it
-  is `E10020` (#373).
+  is `E10020` (#373). One of a local that was never set is `E10021`.
 
 Programs that were accepted and failed the C build:
 

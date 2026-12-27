@@ -83,12 +83,12 @@ pub(super) fn value_reads_raw_deref(value: &Value) -> bool {
     }
 }
 
-/// True when a value reads any named binding: a local, a parameter, or a
-/// module-level binding.
+/// True when a value reads any named binding: a local, a parameter, a
+/// captured one, or a module-level binding.
 pub(super) fn value_reads_named_binding(value: &Value) -> bool {
     value_reads_with(
         value,
-        &|place| matches!(place.base, PlaceBase::Local(_) | PlaceBase::Param(_) | PlaceBase::Global(_)),
+        &|place| matches!(place.base, PlaceBase::Local(_) | PlaceBase::Param(_) | PlaceBase::Global(_) | PlaceBase::EnvField { .. }),
         &|_| false,
     )
 }

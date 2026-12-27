@@ -150,6 +150,7 @@ fn should_release_what_a_module_pointer_left_in_a_named_destination() {
         ("let v: P = mk(1); unsafe { gp = &v; } v = P { s: renew().s, n: 1 }; println(v.s);", "P1|three"),
         ("let v: P[2] = [mk(1), mk(2)]; unsafe { gp = &v[1]; } v[1] = renew(); println($\"{v[0].s} {v[1].s}\");", "P1|P2|p1 three"),
         ("let v: P = mk(1); unsafe { gp = &v; } v = yes() ? renew() : mk(4); println(v.s);", "P1|three"),
+        ("let v: P[2] = [mk(1), mk(2)]; let i: i32 = 1; unsafe { gp = &v[1]; } v[i] = renew(); println($\"{v[0].s} {v[1].s}\");", "P1|P2|p1 three"),
         ("let v: P = mk(1); unsafe { gp = &v; let p: raw P = &v; *p = no() ? mk(4) : renew(); } println(v.s);", "P1|three"),
     ] {
         prints(&format!("{renew}func main(): i32 {{ {body} return 0; }}\n"), expected);

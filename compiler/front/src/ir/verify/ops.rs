@@ -399,6 +399,10 @@ impl SiteRun<'_, '_> {
     /// True when an address comparison's two sides may be the same storage:
     /// two distinct tracked places of the frame never are.
     pub(super) fn may_be_equal(&self, path: &[u32], target: &Target, source: &Target) -> bool {
+        let behind = |target: &Target| matches!(target, Target::Place(place) if self.checker.follows_pointer(place));
+        if behind(target) || behind(source) {
+            return true;
+        }
         match (self.checker.target_key(path, target), self.checker.target_key(path, source)) {
             (Some((one, false)), Some((two, false))) => one == two,
             _ => true,

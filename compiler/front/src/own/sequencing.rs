@@ -125,7 +125,7 @@ impl ConstructWrites {
     }
 
     /// True when some operand writes the named local.
-    fn contains(&self, name: &str) -> bool {
+    pub(super) fn contains(&self, name: &str) -> bool {
         self.names.contains(name)
     }
 }

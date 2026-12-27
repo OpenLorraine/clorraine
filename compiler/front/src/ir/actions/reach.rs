@@ -1,0 +1,153 @@
+//! What else reaches the storage of a store.
+//!
+//! A store releases what its destination held. The value may read that
+//! storage, or change it, under another name: through a raw pointer that the
+//! body holds, that a callee gets, or that a module-level binding holds, or
+//! through a writable view. The questions here decide whether the old value is
+//! released before the value is computed, and whether it is read again after.
+//! They answer yes when the storage may be the same: a needless yes costs a
+//! copy of the value's own words, a wrong no loses a value or releases it
+//! twice.
+
+use super::analysis::{value_moves_pointee, value_names_storage, value_reads_with};
+use super::Planner;
+use crate::ir::concrete::value_children;
+use crate::ir::{Place, PlaceBase, Value, ValueKind};
+use crate::ops::Mode;
+use crate::types::{Ty, TyKind};
+
+impl Planner<'_, '_, '_> {
+    /// True when `place` lies behind a raw pointer (`p.s` with `p: raw P`), so
+    /// that any variable whose address was taken may be the same storage.
+    pub(super) fn behind_pointer(&self, place: &Place) -> bool {
+        (0..place.projections.len()).any(|steps| {
+            let before = Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() };
+            matches!(self.place_type(&before).kind, TyKind::Raw(_))
+        })
+    }
+
+    /// True when something other than the name of `place` may reach its
+    /// storage: it is a module's, it lies behind a pointer, the body takes its
+    /// address or a slice of it, or it belongs to a caller, to the function a
+    /// lambda captured it from, or to the array of an element loop, which may
+    /// have done so.
+    pub(super) fn exposed(&self, place: &Place) -> bool {
+        let shared = match &place.base {
+            PlaceBase::Global(_) | PlaceBase::EnvField { .. } | PlaceBase::DerefTemp { .. } => true,
+            PlaceBase::Param(name) => self.graph.params.iter().any(|param| &param.name == name && param.mode == Mode::Borrow),
+            PlaceBase::Local(_) | PlaceBase::Temp(_) => false,
+        };
+        shared || self.shared_roots.contains(&place.base) || self.behind_pointer(place)
+    }
+
+    /// True when computing `value` may read the storage of `destination`
+    /// through a pointer: one it follows, or one that a function it calls gets
+    /// or finds in a module-level binding.
+    pub(super) fn may_read_exposed(&self, value: &Value, destination: Option<&Place>) -> bool {
+        destination.is_none_or(|place| self.exposed(place))
+            && (self.follows_pointer(value) || self.hands_out_pointer(value) || self.calls_with_module_pointer(value))
+    }
+
+    /// True when computing `value` may change the storage of `destination`
+    /// before the value is stored. Nothing names the storage when
+    /// `destination` is `None`.
+    pub(super) fn may_modify_stored(&self, value: &Value, destination: Option<&Place>) -> bool {
+        let named = destination.is_some_and(|place| self.modifies_by_name(value, place));
+        let exposed = destination.is_none_or(|place| self.exposed(place));
+        let unnamed = destination.is_none_or(|place| self.behind_pointer(place));
+        named
+            || self.lends_writable_view(value)
+            || (exposed && (self.hands_out_pointer(value) || self.calls_with_module_pointer(value) || self.moves_through_pointer(value)))
+            || (unnamed && self.lends_writably(value))
+    }
+
+    /// True when computing `value` lends the destination writably by its name,
+    /// or moves a part of it.
+    fn modifies_by_name(&self, value: &Value, destination: &Place) -> bool {
+        let facts = crate::ir::ModifyFacts {
+            owns: &|value| self.owns(&self.value_type(value)),
+            modes: &|call| crate::ir::call_modes(self.types, Some(self.loaded), self.graph, call),
+            writable_captures: &|site| crate::ir::writable_captures(self.closures, site),
+        };
+        crate::ir::arm_may_modify(value, destination, &facts)
+    }
+
+    /// True when computing `value` reads through a raw pointer (`p.s`,
+    /// `k.p.s`, `*p`).
+    pub(super) fn follows_pointer(&self, value: &Value) -> bool {
+        value_moves_pointee(value) || value_reads_with(value, &|place| self.behind_pointer(place), &|_| false)
+    }
+
+    /// True when some call in `value` satisfies `found`, given its arguments
+    /// with their modes.
+    fn some_call(&self, value: &Value, found: &dyn Fn(&Value, Option<Mode>) -> bool) -> bool {
+        let here = match &value.kind {
+            ValueKind::Call { args, receiver, .. } => {
+                let modes = crate::ir::call_modes(self.types, Some(self.loaded), self.graph, value).unwrap_or_default();
+                receiver.as_deref().is_some_and(|receiver| found(receiver, None))
+                    || args.iter().enumerate().any(|(index, arg)| found(arg, modes.get(index).copied()))
+            }
+            _ => false,
+        };
+        here || value_children(value).into_iter().any(|child| self.some_call(child, found))
+    }
+
+    /// True when computing `value` gives a function a raw pointer, by itself or
+    /// in a struct or an array, or a closure, which may have captured one.
+    fn hands_out_pointer(&self, value: &Value) -> bool {
+        self.some_call(value, &|arg, _| {
+            let ty = self.value_type(arg);
+            matches!(ty.kind, TyKind::Closure(_)) || self.types.can_hold_pointer(&ty)
+        })
+    }
+
+    /// True when computing `value` lends anything writably.
+    fn lends_writably(&self, value: &Value) -> bool {
+        self.some_call(value, &|_, mode| mode == Some(Mode::Borrow))
+    }
+
+    /// True when computing `value` lends a slice that the callee may write
+    /// through: its elements belong to an array that has a name of its own.
+    fn lends_writable_view(&self, value: &Value) -> bool {
+        self.some_call(value, &|arg, mode| {
+            matches!(mode, Some(Mode::Borrow | Mode::Take)) && self.types.can_hold_view(&self.value_type(arg))
+        })
+    }
+
+    /// True when computing `value` runs a function of the program while some
+    /// module-level binding can hold a pointer.
+    pub(super) fn calls_with_module_pointer(&self, value: &Value) -> bool {
+        fn calls(planner: &Planner<'_, '_, '_>, value: &Value) -> bool {
+            let runs = matches!(&value.kind, ValueKind::Call { callee, .. }
+                if (!callee.starts_with("$cl_") || callee == "$cl_closure_call__")
+                    && !crate::ir::concrete::names_ffi(planner.loaded, planner.graph.module.as_str(), callee));
+            runs || value_children(value).into_iter().any(|child| calls(planner, child))
+        }
+        calls(self, value) && self.types.a_module_holds_pointers()
+    }
+
+    /// True when computing `value` empties storage it reads through a raw
+    /// pointer, which may be part of the destination.
+    fn moves_through_pointer(&self, value: &Value) -> bool {
+        if value_names_storage(value) {
+            return self.follows_pointer(value) && self.owns(&self.value_type(value));
+        }
+        value_children(value).into_iter().any(|child| self.moves_through_pointer(child))
+    }
+}
+
+/// The roots of the storage that something other than its name may reach: the
+/// body takes its address or a slice of it.
+pub(super) fn shared_roots(graph: &crate::ir::Function) -> Vec<PlaceBase> {
+    let mut roots = crate::ir::concrete::address_taken_roots(graph);
+    crate::ir::concrete::for_each_operand(graph, |_, value| {
+        if let ValueKind::SliceView { source, .. } = &value.kind {
+            if let Some(base) = super::analysis::root_base(source) {
+                if !roots.contains(&base) {
+                    roots.push(base);
+                }
+            }
+        }
+    });
+    roots
+}

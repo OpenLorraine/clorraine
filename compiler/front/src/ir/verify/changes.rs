@@ -28,52 +28,6 @@ impl Checker<'_> {
         self.changes_in(value, true, destination)
     }
 
-    /// True when a function that evaluating `value` calls may reach the storage
-    /// of a store that names no place of the body: it gets a raw pointer, a
-    /// writable lend or a closure, or it may use a module's pointer.
-    pub(super) fn reaches_unnamed(&self, value: &Value) -> bool {
-        self.reaches_by_module(value) || self.hands_out_pointer(value)
-    }
-
-    /// True when evaluating `value` calls a function of the program while a
-    /// module-level binding can hold a pointer: the function may reach any
-    /// storage whose address was taken.
-    pub(super) fn reaches_by_module(&self, value: &Value) -> bool {
-        fn calls(checker: &Checker<'_>, value: &Value) -> bool {
-            matches!(&value.kind, ValueKind::Call { callee, .. } if checker.runs_program_code(callee))
-                || crate::ir::concrete::value_children(value).into_iter().any(|child| calls(checker, child))
-        }
-        calls(self, value) && self.types.a_module_holds_pointers()
-    }
-
-    /// True when evaluating `value` calls a function with a raw pointer, a
-    /// writable lend or a closure.
-    fn hands_out_pointer(&self, value: &Value) -> bool {
-        let hands = match &value.kind {
-            ValueKind::Call { callee, args, receiver, .. } if !callee.starts_with("$cl_closure__") => {
-                let modes = match (receiver.as_deref(), args.first()) {
-                    (Some(callable), _) => function_modes(callable),
-                    (None, Some(callable)) if callee == "$cl_closure_call__" => {
-                        std::iter::once(Mode::None).chain(function_modes(callable)).collect()
-                    }
-                    _ => self.recorded_modes(callee, args.len()),
-                };
-                args.iter().enumerate().any(|(index, arg)| {
-                    modes.get(index) == Some(&Mode::Borrow)
-                        || matches!(self.slots.value_type(arg).kind, TyKind::Raw(_) | TyKind::Closure(_))
-                })
-            }
-            _ => false,
-        };
-        hands || crate::ir::concrete::value_children(value).into_iter().any(|child| self.hands_out_pointer(child))
-    }
-
-    /// True for a callee that is neither built in nor an `ffi` function.
-    fn runs_program_code(&self, callee: &str) -> bool {
-        let foreign = crate::ir::origins::of(self.graph).calls.iter().any(|call| call.callee == callee && call.ffi);
-        !foreign && (!callee.starts_with("$cl_") || callee == "$cl_closure_call__")
-    }
-
     /// [`Self::changes`] for a value evaluated where it is taken over
     /// (`moving`) or only read.
     fn changes_in(&self, value: &Value, moving: bool, destination: &Place) -> bool {
@@ -166,7 +120,7 @@ impl Checker<'_> {
     /// only a declared function or a func-typed binding counts. Any other
     /// callee is a module-level func-typed global, whose type gives the
     /// modes.
-    fn recorded_modes(&self, callee: &str, count: usize) -> Vec<Mode> {
+    pub(super) fn recorded_modes(&self, callee: &str, count: usize) -> Vec<Mode> {
         let binding = self.graph.locals.iter().any(|local| local.name == callee)
             || self.graph.params.iter().any(|param| param.name == callee);
         let declared = match callee.rsplit_once('.') {
@@ -207,7 +161,7 @@ impl Checker<'_> {
 }
 
 /// The parameter modes of a function value's type.
-fn function_modes(callable: &Value) -> Vec<Mode> {
+pub(super) fn function_modes(callable: &Value) -> Vec<Mode> {
     match &callable.ty.kind {
         TyKind::Func(signature) => signature.params.iter().map(|param| param.mode).collect(),
         _ => Vec::new(),

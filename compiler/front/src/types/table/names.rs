@@ -17,6 +17,10 @@ impl TypeTable {
     /// True when some module-level binding can hold a `raw` pointer, through
     /// which any function may reach storage whose address was taken.
     pub fn a_module_holds_pointers(&self) -> bool {
-        self.globals.values().flat_map(|globals| globals.values()).any(|ty| self.can_hold_pointer(ty))
+        self.globals.iter().any(|(module, globals)| {
+            globals.iter().any(|(name, ty)| {
+                self.can_hold_pointer(ty) && !self.fixed_addresses.contains(&(module.clone(), name.clone()))
+            })
+        })
     }
 }

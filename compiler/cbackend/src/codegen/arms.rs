@@ -10,7 +10,7 @@
 //! does (#324, #325).
 
 use clc_ir::graph::{Value, ValueKind};
-use clc_ir::plan::Operation;
+use clc_ir::plan::{ArmEntry, Operation};
 use clc_ir::types::Ty;
 
 use super::ctree::expr::{names_object, same_c, BinaryToken, CExpr};
@@ -68,7 +68,10 @@ impl Emitter<'_> {
             self.restore_save(12, target_c, ty, save);
             return;
         }
-        if element_target && self.move_is_projected_place(arm) {
+        // A variable that the destination's pointer may name is compared too.
+        let named = matches!(&arm.kind, ValueKind::Place(place) if place.projections.is_empty())
+            && self.arm_plan(arm).is_some_and(|plan| plan.entry == ArmEntry::RestoreWhenSameAddress);
+        if (element_target && self.move_is_projected_place(arm)) || named {
             let addresses = [&arm_c, target_c].map(|side| CExpr::group(address_of(side.clone())));
             let [arm_address, target_address] = addresses;
             self.branch(

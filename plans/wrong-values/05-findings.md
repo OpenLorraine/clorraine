@@ -439,3 +439,26 @@ The emitted C of all 2,331 comparison jobs is identical to `6e120437`. One imple
 The third row was found by a new rule of the verifier (`verify/early.rs`): a plan may release the destination before the value is computed only when the value cannot read it, by name, through a pointer or view, or in a function that can use a module-level pointer. The rule has a test that plants the mistake in seven programs. It reports none of the 5,294 programs in the test files and none of the comparison jobs.
 
 Filed, not fixed here: #451 (a capturing lambda called with a chosen array), #452 (`p.s` through a raw parameter or module pointer is refused, `(*p).s` is not).
+
+### Reviews of `6e120437..c8aaad41` (task 4.3.4)
+
+Three independent reviews (correctness, memory safety, emission) agreed: the shapes of the issues were fixed, their neighbours were not. None of the three verdicts was "ready". What they found, with what a table of 130 programs added:
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| double free: `p[0] = f(p)`, `p.s = f(p)`, `*k.p = f(k)`, `*p = f(arr)`, a pointer from a call, arithmetic or a parameter | yes | one module, `ir/actions/reach.rs`, answers "what else reaches this storage"; the alias analysis over `&name` (about 170 lines) is gone |
+| double free in safe code: `a[0] = f(borrow slice(a, 0, 2))` (found by the table) | yes | a writable slice counts as a lend of its array |
+| **new in this phase:** `*gp = f()` where `f` changes `gp` stored into the new target; `gp.s = f()` always did | partly | `own/lower/target_pointers.rs` reads the last pointer of a target before the value, when the value may change it (chapter 4 §3) |
+| wrong value: `a[i] = f(a[1])` in a `[borrow a]` lambda, an element loop in one, `v.s = f(k.p.s)`, a function that reads a lent variable through the module | yes | the same module: captures, loop elements, lent parameters and pointers at any step count |
+| lost value: `p.s = v.s`, `p[0] = v`, `*p = c ? v : …` with `p = &v` | yes | moves compare the addresses whenever the destination is behind a pointer |
+| use after free: `f((*p).s, p)` with a `take` parameter | yes | the value moves into a temporary before the call when the callee can reach its place |
+| **new in this phase:** the verifier refused `[mk("x"), mk("y")]` for a struct that holds a view | no | a part that is only moved in is not read |
+| the verifier refused `Q { a: (*r).a, m: 9 }` in a `return` | no (phase 3) | a release before a store into the same field is the field's |
+| a discarded literal with a choice, rows and generic arrays stored into themselves (#317) | partly | the use marker covers the condition; `unread.rs` compares places, not spellings |
+| `const REGS: raw T = raw T(0xDFF096)` counted as a pointer into the program | no | a number cast to a pointer names no storage |
+
+The verifier now derives all of this by itself (`verify/storage.rs`, `verify/early.rs`), with one more rule: a store that empties a source which may be its destination compares the addresses first. The planted mistakes cover eighteen programs.
+
+A writable lend is exclusive (chapter 3), so a function that reaches a lent variable through a pointer of the module breaks the caller's promise. It gets the right value anyway: the order costs nothing, because the new value waits in one temporary instead of the old one.
+
+`compiler/tests/pointer_reach_spec_test.rs` holds the programs. The generator's `pointers` family has the new shapes: 400 functions find 28 failures in `c8aaad41`, and 20,000 find none now. The emitted C of all 2,331 comparison jobs is still identical to `6e120437`. Filed: #453 (`memcpy` of an array onto itself through two pointers).

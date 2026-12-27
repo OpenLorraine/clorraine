@@ -25,6 +25,7 @@ mod initializers;
 mod lower;
 mod moves;
 mod pointer_stores;
+mod reach;
 mod recipes;
 mod stores;
 
@@ -117,7 +118,7 @@ pub fn plan(
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
-            address_taken: concrete::address_taken_roots(graph),
+            shared_roots: reach::shared_roots(graph),
             clear_temps: true,
             deferred_error: None,
             field_ranges: Some(Vec::new()),
@@ -172,7 +173,7 @@ pub fn plan(
             results: BTreeMap::new(),
             conditionals: BTreeMap::new(),
             drops: std::collections::BTreeSet::new(),
-            address_taken: concrete::address_taken_roots(graph),
+            shared_roots: reach::shared_roots(graph),
             clear_temps: true,
             deferred_error: None,
             field_ranges: Some(Vec::new()),
@@ -454,8 +455,8 @@ struct Planner<'p, 'a, 'b> {
     results: BTreeMap<OperandSite, ResultContinuation>,
     conditionals: BTreeMap<OperandSite, ConditionalPlan>,
     drops: std::collections::BTreeSet<OperandSite>,
-    /// The roots whose address the body takes.
-    address_taken: Vec<crate::ir::PlaceBase>,
+    /// The roots that something other than their name may reach.
+    shared_roots: Vec<crate::ir::PlaceBase>,
     /// True while every temporary source of a move is emptied, whether or
     /// not the body releases it later: everywhere but a value return without
     /// a result variable, which hands a temporary nothing releases straight
@@ -691,63 +692,6 @@ impl Planner<'_, '_, '_> {
             return Ok(None);
         }
         self.release(site, ty)
-    }
-
-    /// True when a store into `target` may read the destination's old value
-    /// through a raw pointer: `value` reads a projection through a binding of
-    /// raw pointer type (`p.xs` with `p: raw Wrap`), and the destination is
-    /// reachable through one — its root's address is taken in the body, it is
-    /// itself reached through a raw binding, or it is a global, whose address
-    /// any function may hold.
-    fn raw_read_may_reach(&self, target: &Place, value: &crate::ir::Value) -> bool {
-        self.raw_reachable(&target.base) && self.value_reads_through_raw(value)
-    }
-
-    /// True when `target` lies behind a raw pointer (`p.s` with `p: raw P`), so
-    /// that any variable whose address was taken may be the same storage.
-    fn reached_through_raw(&self, target: &Place) -> bool {
-        (0..target.projections.len()).any(|steps| {
-            let before = Place { base: target.base.clone(), projections: target.projections[..steps].to_vec(), ty: Ty::unknown() };
-            matches!(self.place_type(&before).kind, types::TyKind::Raw(_))
-        })
-    }
-
-    /// True when storage rooted at `base` may be reached through a raw
-    /// pointer: a global, a root whose address the body takes, or a root that
-    /// is itself a raw pointer.
-    pub(super) fn raw_reachable(&self, base: &crate::ir::PlaceBase) -> bool {
-        let root = Place {
-            base: base.clone(),
-            projections: Vec::new(),
-            ty: Ty::unknown(),
-        };
-        matches!(base, crate::ir::PlaceBase::Global(_))
-            || self.address_taken.contains(base)
-            || self
-                .place_root_type(&root)
-                .is_some_and(|ty| matches!(self.slots.substitute(ty).kind, types::TyKind::Raw(_)))
-    }
-
-    /// True when a store through `pointer` may read the pointee's old value
-    /// through a raw pointer: the pointer names storage outside this frame,
-    /// or frame storage a raw pointer can reach.
-    fn pointee_raw_read(&self, pointer: &crate::ir::Value, value: &crate::ir::Value) -> bool {
-        let reachable = !analysis::pointer_targets_local_storage(pointer)
-            || analysis::root_base(pointer).is_none_or(|base| self.raw_reachable(&base));
-        reachable && self.value_reads_through_raw(value)
-    }
-
-    /// True when `value` reads a projection through a binding of raw pointer
-    /// type.
-    fn value_reads_through_raw(&self, value: &crate::ir::Value) -> bool {
-        analysis::value_reads_with(
-            value,
-            &|place| {
-                !place.projections.is_empty()
-                    && self.place_root_type(place).is_some_and(|ty| matches!(self.slots.substitute(ty).kind, types::TyKind::Raw(_)))
-            },
-            &|_| false,
-        )
     }
 
     /// The type the declaration gave the binding or temporary a place roots
