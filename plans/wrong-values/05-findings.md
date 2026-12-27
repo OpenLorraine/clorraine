@@ -239,7 +239,7 @@ The generator could not choose between arrays, read a part of a chosen variable,
 | `while (len(new value) == 2)` ran nothing, or leaked | work in progress | fixed |
 | A pure operand of a constant `len` left an unused variable in the C (#436); a discarded conditional of arrays did too, and vbcc warned (#432) | v1.5.0; after v1.5.0 | fixed in the backend |
 | A struct literal with an array of views of a local is refused as an argument (#437) | v1.5.0 | T-15.3 |
-| An element move out of a conditional of new arrays is accepted (#435; a row of #150 names it) | v1.5.0 | needs a ruling |
+| An element move out of a conditional of new arrays is accepted (#435; a row of #150 names it) | v1.5.0 | `E10026` (AR-35) |
 
 The run of task 3.3.3 (seeds 800,000 to 819,999, 240 of them also on m68k) has no finding. The matrix of 641 pairs of arms in 15 positions, which the memory review of phase 2 wrote, is clean: 641 of 641, against 567 at the start of the hardening. `make check` runs 2,000 functions with the debug compiler, which takes about a minute.
 
@@ -276,7 +276,7 @@ New in this phase, or wrongly described by it:
 | Checks of an operand vanished in a loop condition that runs in order (`while (ni(1) + a[i] + …)`) | critical | fixed: an operand that is stored brings its checks (`pin_update_value`); an operand that can stop the program counts as one that needs an order |
 | `lend((c ? mk() : q).a[at(1)])` emptied `q.a`; with a lent `q` the caller read freed memory | critical | fixed: a part of a choice with a variable in it is read in place (`reads_from_a_chosen_place`) |
 | A view of a part of a new value in a literal, `[view(mk().s), view(s)]`, or of a mixed choice, was accepted and dangled | critical | `E10030`: what a stored view reads is noted for every temporary (`note_carried_owners`) |
-| A row or an array field of a chosen variable moved without a judgement, and `[(c ? m : w)[i]]` was freed twice | critical | the move is judged like a field; the row moves out of the arm that ran. Two specification tests demand that `[c ? rows[0] : rows[1]]` moves, so it does, and what held the rows counts as partially moved after it (`E10025`) |
+| A row or an array field of a chosen variable moved without a judgement, and `[(c ? m : w)[i]]` was freed twice | critical | the move is judged like a field; the row moves out of the arm that ran. moving a chosen row out of a variable is `E10026` since the ruling of AR-35 |
 | An array that is a part of a call's result ran after the next operand (`N { v: mk(k).v, n: ++k }`) | critical | fixed in `settle_literal_operand` |
 | `slice` of a chosen array ran its bounds first, or emptied the variable | critical | fixed: the source settles first and is lent (`settle_view_source`) |
 | A writable lend of a chosen place took no loan of the arms | critical | `E10032`, as for the variable (`lent_targets`) |
@@ -298,15 +298,101 @@ Older, found on the way:
 | `slice([mk(), mk()], 0, 2)` failed the C build | v1.5.0 | fixed |
 | `[(c ? p : q).numbers, …]` failed the C build; `c ? b : m[i];` left an unused index | v1.5.0; after v1.5.0 | fixed |
 | The verifier did not follow a condition that stands in a temporary and stopped at right programs in loops | after v1.5.0 | fixed in `verify/reads.rs` |
-| A read-only parameter can be lent for writing | v1.5.0 | #438, needs a ruling on the code |
+| A read-only parameter can be lent for writing | v1.5.0 | `E10024` (AR-38, #438) |
 | A value moved in both arms is refused | v1.5.0 | #439, T-15.3 |
 | vbcc `-O2` reads zero from an array of views that a call returned | v1.5.0 | #440: a vbcc defect that our C triggers |
 | An array field of a nested choice with a call arm fails the C build | v1.5.0 | #441 |
 | A debug compiler stops at a discarded nested choice of struct arrays | after v1.5.0 | #442 |
-| `let v: str = view(mk().s);` is `E10030` | after v1.5.0 | #443: safe, but v1.5.0 accepted it |
+| `let v: str = view(mk().s);` is `E10030` | after v1.5.0 | #443: safe, but v1.5.0 accepted it; fixed after the second review |
+
+### Second review (task 3.3.6)
+
+A correctness review of the fixes found no new wrong value in them, but places the fixes had not reached. All are repaired:
+
+| Finding | Since | Fix |
+|---|---|---|
+| In a literal that may be skipped, `[a[k], b[++k]]` checked `a[1]` and read `a[2]`; `[flag ? a : b, ns(turn())]` moved the other string | after v1.5.0 | `freeze_literal_operand` stores the index and the condition of what a literal views, and moves what it takes |
+| `c && f(flag ? x : y, turn())` read `flag` after `turn()` when `x` and `y` are arrays of numbers | v1.5.0 | the condition is stored; an array of the module is copied, because a call may change it |
+| A debug compiler stopped at `let v: i32 = pick(yes() ? a : b, turn());` in a module | after v1.5.0 | the record of the initializer's order knows arrays and literals that are stored |
+| `clear(borrow slice(c ? x : y, 0, 2))` skipped the checks of a writable lend | v1.5.0 | `lent_targets` looks through calls that return a view |
+| A writable `slice` beside a live view of the same array | v1.5.0 | #445, T-15.4 |
+
+A memory-safety audit of the same range found one new use after free and older ones:
+
+| Finding | Severity | Since | Result |
+|---|---|---|---|
+| A view kept over the rounds of a loop was accepted when a literal in the loop chose a new value | critical | the fixes | fixed: the first pass over a loop makes the same owners as the second, because the loans name them |
+| `V { v: [c ? view(mk().a[1]) : "x"], … }` dangled | critical | phase 3 | fixed: the root of a chain is looked for below every field and index |
+| A struct that keeps a view of a part of a new value, `keep(view(mk().s))`, dangled | critical | after v1.5.0 | fixed at the root, with #443: when a statement hands a view onward, what it reads through a field gets an owner like what it reads whole. What still ends with the statement is `E10030` |
+| The same struct stored by a `defer` block | critical | v1.5.0 | `E10030` |
+| `show(c ? null : o.s)` emptied `o.s` | critical | v1.5.0 | fixed |
+| The compiler panicked on two stores of views in a loop | major | v1.5.0; one of them after it | `E10030` |
+| `[view(q), gone(take q)]` is accepted and dangles | critical | after v1.5.0; v1.5.0 showed an empty string | comment on #307, T-15.4 |
+| `xs.push(view(mk(i)))` in a loop; a struct with a view of an earlier round | critical | v1.5.0 | comment on #370, T-15.4 |
+| The compiler hangs on `z = V { v: [c ? "k" : view(mk()), z.v[0]], n: 1 }` in a loop | major | after v1.5.0 | #446 |
+| A nested literal in an arm leaked the value its view reads | major | v1.5.0 | fixed |
+| `V { s: …, v: [view(mk().s)] }` with an owned field, chosen by a condition, dangled | critical | phase 3 | fixed: a value that a literal takes over notes what its views read |
+| In a literal arm the owners of views were made before earlier calls ran | major | v1.5.0 | fixed (`own_positions` in `lower/view_arms.rs`) |
+| Compile time doubles with every nested `defer` | minor | v1.5.0 | comment on #386 |
+
+The auditor's generator writes functions about how long a stored view's owner lives, with an interpreter as the model. On the state it audited, 12 of its first 800 functions read freed memory. Nearly all held `view(same(mk()))`: the result of a call that takes its argument was a statement temporary. When a statement hands a view onward, such a result is a kept owner now, and a view read from a struct that a call returned is traced to the call's arguments. The first form of that rule was too wide. It also kept what a statement makes that stores a handle, not a view (`let r: Tok = look(TP { … });`), so values were released at the end of the function instead of the end of the statement, and a choice that a generic function lends was released twice. Seven specification tests failed; they were right. The rule now asks whether what is stored can hold a view that ends (`statement_stores_view` in `statement_owners.rs`), and all of them pass unchanged.
+
+For some hours the rule also kept new arrays, and three older expectations of `E10030` were changed to fit: two unit tests and one case of this phase. The full run then failed on the specification test that says a new array ends with its statement. The rule was corrected and the expectations are back as they were.
+
+With the narrower rule the generator ran over 3,500 functions, and a small reducer cut each failure down to one or two statements. What that found:
+
+| Finding | Severity | Since | Result |
+|---|---|---|---|
+| `c ? f((d ? q : view(q)), v) : …` emptied `q`, which the call only reads | critical | phases 1 and 2 | fixed: an arm of a stored view lends its value |
+| `view((c ? mk() : other()))`, `keep((c ? view(mk().s) : mk2()))` | critical or refused | v1.5.0 | accepted; the new value gets a kept owner on its path |
+| A stored view of an element of a new array, behind a condition or a call | critical | v1.5.0 | `E10030`, as without them |
+| A view read through a struct or a view variable that a call hands on, `v = pair(l.v[0], l.v[1]).v[1]` out of a block | critical | v1.5.0 | accepted, or `E10030` |
+| A stored view in a `defer` block that reads a value the block makes | critical | v1.5.0 | `E10030`, which also settles #121 |
+| The same into an element, when a condition chooses a part of a call's result: a second record of the element's loans replaced the first | critical | v1.5.0 | `E10030` (#447) |
+| The debug compiler stopped with "read after move" at `let l: str = c ? z.v[0] : mk();` in a loop | minor, debug only | after v1.5.0 | fixed: the verifier follows the side of a condition it already knows, also through a copy, and checks the other side only when no path reaches it |
+
+Accepted of the 3,500 functions, each compiled alone with a limit of six seconds:
+
+| Compiler | accepted | refused | no answer in time |
+|---|---|---|---|
+| v1.5.0 | 1,401 | 1,866 | 233 |
+| before these fixes (`ab64f52c`) | 1,482 | 2,002 | 16 |
+| now | 1,552 | 1,930 | 18 |
+
+Of the programs v1.5.0 accepted, 52 ran right and are refused now. Twelve were reduced: nine store a struct with a view of a value that ends with the statement or the `defer` block and never read it, one hands such a view on after the block, and two pass it through a call whose result the check cannot tell apart (`w = pair(pair(own(1), mk()[1]).v[1], "k").v[1];`).
+
+What is left are three programs with a view and a `take` of one value in one expression (#307), one with a struct kept over the rounds of a loop (#370), three on which the compiler does not end (#446) and one false alarm of the debug verifier.
+
+The random run after these fixes found that a constant `len` ran nothing of its operand's operators (`len([a() + b()])`, v1.5.0 too). The calls and updates in them run now. An operator that only reads is folded away with its check, as two older specification tests demand.
+
+Of the 134 assertions in `operand_order_edges_spec_test.rs` at the time of the first review, 74 fail with the compiler before the fixes, at least one in every test.
+
+### Rulings on #435 and #438 (AR-35, AR-38)
+
+The owner left both to the best option. The first version of each rule was wider and was measured before it was kept: over the 5,469 programs in the tests and 311 `.clo` files of the specification, examples, benchmarks and fuzzer. Refusing the lend of a handle broke four tests, among them an approved Amiga program (`func run(screen: Screen)`), and refusing an element of a literal broke four specification tests. Both parts were dropped. A third part came out of the matrix of chosen values: `xs.get(i)` on a read-only `Array`, which no program of the tree has, was refused; it is accepted. What remains changes three of the 5,469 programs, the ones #435 names and the pin of their C, and none of the 311.
+
+### About the probes
 
 Not every probe of the reviewers was right. Scalars are copied in every mode (chapter 3), so `flip(borrow d)` does not change `d`; one probe expected `a` where it prints `b`; and about a dozen use forms the language refuses, such as a template inside a template.
 
 `operand_order_edges_spec_test.rs` holds the programs in 14 cases; their output was worked out from the specification, not copied from a run. The generator has the missing shapes since then: numbers that change inside an expression, rows of arrays, structs with an array of numbers, `slice`, a struct that reads the one it replaces, and a view that a block stores for later. That is how it found the double free, the verifier's gap and the `slice` of a literal above.
 
 The fixes were checked like the phase itself, and that found four mistakes in them before the commit: a view stored through a raw pointer from a block was accepted (four specification tests), `slice` of an array field of a chosen struct wrote into a copy (a test of phase 2), a chosen array in a skipped array literal was read too late, and the elements of a new array in `slice(c ? [x, a[i]] : …)` lost their checks. The last one shows a gap: the generator builds no program that stops at a check. `should_check_the_elements_of_a_new_array_in_every_position` covers 18 positions with three kinds of check instead.
+
+### Gate of phase 3 (task 3.3.6)
+
+`make gate BASE=3a2cd17d` selects five legs; run on 2026-12-27 on the state of `c0cb983e`, on a machine with a load of 12 to 19.
+
+| Leg | Result |
+|---|---|
+| `check` | The first run stopped after 2,193 s at `should_empty_the_element_that_moved`, a test of this phase that moved an element out of a chosen array, which AR-35 refuses now. The test uses a legal move since then. All suites were run again without stopping at a failure: 228 groups pass. The remaining parts passed on their own: `cargo check` for Windows, `fuzz-smoke`, `fuzz-model-smoke`, `spec/check.sh` |
+| `ubsan` | passes, 311 s |
+| `asan` | passes, 574 s |
+| `corpus-amiga` | passes, 25 s |
+| `differential` | passes, 11 s |
+| emission comparison with `3a2cd17d` | 41 of 2,331 jobs differ, all in the five fixtures named above; no panic |
+| random functions | 10,000 with the debug compiler, no finding |
+| chosen values | 641 cases with 9,615 functions, all right. Two earlier runs of this matrix had tested nothing, because the compiler was named without its path |
+| programs of the tests | 5,294 against the compiler before the phase: the three expected differences and the program that AR-35 refuses |
+
+Closed: #121, #331, #341, #372, #420, #422, #423, #424, #426 to #430, #432, #434, #435, #436, #438, #443, #447.

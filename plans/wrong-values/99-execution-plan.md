@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-26 03:24
-> **Progress**: 36/80 tasks (45%)
+> **Last Updated**: 2026-12-27 14:14
+> **Progress**: 37/80 tasks (46%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -129,7 +129,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 - [x] 3.3.3 Run the generator over 20,000 functions; let `make check` run it; gate selector — `Makefile`, `tools/gate/gate.py` ✅ (completed: 2026-12-26 03:24)
 - [x] 3.3.4 List every changed comparison job with its reason — `05-findings.md` ✅ (completed: 2026-12-26 03:24)
 - [x] 3.3.5 Limitation pages, changelog, close the issues — `docs/`, `site/`, `CHANGELOG.md` ✅ (completed: 2026-12-26 03:24)
-- [ ] 3.3.6 Phase gate; correctness, memory-safety, emission and semantics reviews — `05-findings.md`
+- [x] 3.3.6 Phase gate; correctness, memory-safety, emission and semantics reviews — `05-findings.md` ✅ (completed: 2026-12-27 14:14)
 
 **Verify (gate)**: `make gate BASE=<phase start>`
 
