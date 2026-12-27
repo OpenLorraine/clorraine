@@ -5,7 +5,7 @@
 use super::seeds::sites;
 use super::tests::seeded;
 use super::Invariant;
-use crate::ir::actions::{DiscardForm, MoveSource, MoveStrategy};
+use crate::ir::actions::{DiscardForm, MoveSource, MoveStrategy, Operation};
 use crate::ir::concrete::{for_each_operand, OperandSite, Position};
 use crate::ir::{Statement, ValueKind};
 
@@ -228,4 +228,69 @@ fn an_initializer_move_fact_removal_or_corruption_is_reported() {
             MoveStrategy::Conditional { form: crate::ir::actions::ConditionalForm::Branch };
     });
     expect_invalid(bad_strategy, "t::width", "initializer ");
+}
+
+const RENEWED: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+func renew(borrow p: P): P { p.s = stringOf("two"); return P { s: stringOf("three"), n: 3 }; }
+func f(p: raw P): void { unsafe { *p = renew(borrow *p); } }
+func main(): i32 { return 0; }
+"#;
+
+const REACHED: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+let held: raw P = null;
+func renew(): P { unsafe { (*held).s = stringOf("two"); } return P { s: stringOf("three"), n: 3 }; }
+func f(p: raw P): void { unsafe { *p = renew(); } }
+func main(): i32 { return 0; }
+"#;
+
+/// The violation of `source` after `edit` changed the plan of the pointer store
+/// in `t::f`.
+fn with_store(source: &'static str, edit: impl Fn(&mut Vec<Operation>) + Send + 'static) -> Invariant {
+    super::seeds::clean(source);
+    let result = seeded(source, |_| {}, move |fixture, plan| {
+        let site = sites(fixture.graph("t::f"), |statement| matches!(statement, Statement::StorePointer { .. })).remove(0);
+        let ops = super::seeds::ops(fixture, plan, "t::f", &site);
+        let saves = ops.iter().filter(|op| matches!(op, Operation::SaveOld { .. })).count();
+        assert_eq!(saves, 2, "the store saves before and after the call: {ops:?}");
+        edit(ops);
+    });
+    super::seeds::caught(result, "t::f")
+}
+
+/// A callee that may change the pointee runs between two saves: a plan with one
+/// releases a value the callee has already released.
+#[test]
+fn a_store_that_saves_only_before_its_call_is_reported() {
+    for source in [RENEWED, REACHED] {
+        let found = with_store(source, |ops| {
+            let second = ops.iter().rposition(|op| matches!(op, Operation::SaveOld { .. })).expect("a save");
+            let Operation::SaveOld { slot: gone, .. } = ops.remove(second) else { unreachable!() };
+            for op in ops.iter_mut() {
+                if let Operation::ReleaseSaved { slot, .. } = op {
+                    if *slot == gone {
+                        *slot = 0;
+                    }
+                }
+            }
+        });
+        assert_eq!(found, Invariant::DoubleRelease);
+    }
+}
+
+/// The first of two saves holds what the second one accounts for, so a plan
+/// that releases both releases it twice.
+#[test]
+fn a_store_that_releases_both_saves_is_reported() {
+    for source in [RENEWED, REACHED] {
+        let found = with_store(source, |ops| {
+            let at = ops.iter().position(|op| matches!(op, Operation::ReleaseSaved { .. })).expect("a release");
+            let Operation::ReleaseSaved { recipe, .. } = ops[at].clone() else { unreachable!() };
+            ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+        });
+        assert_eq!(found, Invariant::DoubleRelease);
+    }
 }

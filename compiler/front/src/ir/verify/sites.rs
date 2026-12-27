@@ -18,8 +18,8 @@ use super::state::{Key, Places, LIVE, MOVED};
 use super::{Invariant, Violation};
 use crate::ops::BinaryOp;
 use crate::ir::actions::{ArmEntry, ArmPlan, Operation, Target};
-use crate::ir::concrete::OperandSite;
-use crate::ir::ValueKind;
+use crate::ir::concrete::{OperandSite, Position};
+use crate::ir::{Value, ValueKind};
 use crate::types::Ty;
 
 /// The planned work of one statement or terminator.
@@ -228,10 +228,18 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         if path.is_empty() {
             self.check_release(ops)?;
         }
-        // A save still holding a live old value was never discharged.
-        for op in ops {
-            if let Operation::SaveOld { slot, .. } = op {
-                if joined.get(&saved(path, *slot)) & LIVE != 0 {
+        // A save still holding a live old value was never discharged. One
+        // taken again from the same storage before the store never took it
+        // over: the storage kept the value, and the later save holds it.
+        let retaken = |at: usize, saved: &Target| {
+            ops[at + 1..]
+                .iter()
+                .take_while(|op| !matches!(op, Operation::Store { .. }))
+                .any(|op| matches!(op, Operation::SaveOld { target, .. } if target == saved))
+        };
+        for (at, op) in ops.iter().enumerate() {
+            if let Operation::SaveOld { slot, target } = op {
+                if !retaken(at, target) && joined.get(&saved(path, *slot)) & LIVE != 0 {
                     return Err(self.violation(Invariant::MissingDrop));
                 }
             }
@@ -305,6 +313,18 @@ impl<'r, 'c> SiteRun<'r, 'c> {
                             if saved_target == target {
                                 self.stale_save(&saved(path, *slot), &mut places);
                             }
+                        }
+                    }
+                }
+            }
+            // Only the last save of a storage holds what it had left; an
+            // earlier one holds a value that the later save, or whoever
+            // changed the storage, has already accounted for.
+            if let Operation::SaveOld { slot, target } = op {
+                for earlier in &ops[..index] {
+                    if let Operation::SaveOld { slot: before, target: saved_target } = earlier {
+                        if saved_target == target && before != slot {
+                            self.stale_save(&saved(path, *before), &mut places);
                         }
                     }
                 }
@@ -514,14 +534,18 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     /// assignment, or a store through the address of a named place) may
     /// change that statement's destination while it is evaluated.
     fn arm_modifies(&self, conditional: &OperandSite, arm: &ArmPlan) -> bool {
-        let Some((place, value_path)) = self.checker.stored(conditional.block, conditional.position) else {
-            return false;
-        };
-        conditional.path == value_path
-            && self
-                .checker
-                .value_at(arm.arm.block, arm.arm.position, &arm.arm.path)
-                .is_some_and(|value| self.checker.changes(value, &place))
+        let value = || self.checker.value_at(arm.arm.block, arm.arm.position, &arm.arm.path);
+        match self.checker.stored(conditional.block, conditional.position) {
+            Some((place, value_path)) => {
+                conditional.path == value_path
+                    && value().is_some_and(|value| {
+                        self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_pointer(value)
+                    })
+            }
+            None => {
+                conditional.path == [1] && self.stores_through_pointer() && value().is_some_and(|value| self.checker.reaches_by_pointer(value))
+            }
+        }
     }
 
     /// True when the arm is a struct literal of a conditional stored whole
@@ -540,15 +564,27 @@ impl<'r, 'c> SiteRun<'r, 'c> {
     /// True when the statement stores a whole call that may change its
     /// destination while it is evaluated.
     fn whole_call_modifies(&self) -> bool {
-        let Some((place, value_path)) = self.checker.stored(self.root.block, self.root.position) else {
+        let value_at = |path: &[u32]| self.checker.value_at(self.root.block, self.root.position, path);
+        let calls = |value: &Value| matches!(value.kind, ValueKind::Call { .. });
+        match self.checker.stored(self.root.block, self.root.position) {
+            Some((place, path)) => value_at(&path).is_some_and(|value| {
+                calls(value)
+                    && (self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_pointer(value))
+            }),
+            // A store through a pointer that names no place of the body.
+            None => self.stores_through_pointer() && value_at(&[1]).is_some_and(|value| calls(value) && self.checker.reaches_by_pointer(value)),
+        }
+    }
+
+    /// True for a store through the address a pointer value holds.
+    fn stores_through_pointer(&self) -> bool {
+        let Position::Statement(index) = self.root.position else {
             return false;
         };
-        self.checker
-            .value_at(self.root.block, self.root.position, &value_path)
-            .is_some_and(|value| {
-                matches!(value.kind, ValueKind::Call { .. })
-                    && self.checker.changes(value, &place)
-            })
+        matches!(
+            self.checker.graph.blocks.get(self.root.block).and_then(|block| block.statements.get(index)).map(|instr| &instr.statement),
+            Some(crate::ir::Statement::StorePointer { .. })
+        )
     }
 
     /// The path of the site whose save slots a conditional's arms name.

@@ -13328,12 +13328,12 @@ func main(): i32 {
 /// `p439plainarm` stores `*p` in the then arm and calls a `take` in the else
 /// arm. The then arm's source is the destination's own pointee, so it records
 /// the save; the else take reads `*q`, which is a different object, so it does
-/// not. The program's value loss comes from the pre-existing self-move of `*p`
-/// into its own storage and is not pinned here.
+/// not. The addresses decide whether the arm is the destination itself, which
+/// then keeps its value.
 #[test]
 fn should_record_a_raw_arm_source_and_ignore_an_unrelated_take() {
     let tag = "p439plainarm";
-    let (_scratch, emitted) = emit_host(
+    let (scratch, emitted) = emit_host(
         tag,
         r#"module spec.cprimpl.p439plainarm;
 
@@ -13361,13 +13361,13 @@ func main(): i32 {
         "cl_spec_cprimpl_p439plainarm_main(void)\n{",
     );
     assert_contains(tag, body, "if (g) {");
-    assert_contains(tag, body, "ClString __cl_new_2 = *(p);");
-    assert_contains(tag, body, "v = __cl_new_2;");
+    assert_contains(tag, body, "v = *(p);");
+    assert_contains(tag, body, "if (((void *)(p)) == ((void *)(&(v)))) {");
     assert_contains(tag, body, "*(p) = NULL;");
     assert_contains(
         tag,
         body,
-        "ClString __cl_new_3 = cl_spec_cprimpl_p439plainarm_takeS(*(q));",
+        "ClString __cl_new_1 = cl_spec_cprimpl_p439plainarm_takeS(*(q));",
     );
     assert_contains(tag, body, "*(q) = NULL;");
     assert_contains(tag, body, "v = __cl_tmp0;");
@@ -13376,6 +13376,7 @@ func main(): i32 {
         1,
         "{tag}: the unrelated take must evaluate once; body:\n{body}"
     );
+    assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the value stored into itself stays");
 }
 
 /// Unrelated and cast-alias takes compare through a `void *` address.

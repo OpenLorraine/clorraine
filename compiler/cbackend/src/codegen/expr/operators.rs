@@ -99,6 +99,11 @@ impl<'a> Emitter<'a> {
                     None => prefix(PrefixToken::Negate, operand_c),
                 }
             }
+            // An array parameter is a pointer in C: its value is the array's
+            // address, and only the type of the address is missing.
+            UnaryOp::AddressOf if matches!(&operand.kind, ValueKind::Place(place) if self.is_array_param_place(place)) => {
+                CExpr::cast(value_type(&Ty::raw(self.resolved_value_ty(operand)), self.types), operand_c)
+            }
             UnaryOp::AddressOf => prefix(PrefixToken::AddressOf, operand_c),
             UnaryOp::Deref => prefix(PrefixToken::Dereference, operand_c),
             UnaryOp::PreIncrement => prefix(PrefixToken::Increment, operand_c),

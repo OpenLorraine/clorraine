@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-27 14:14
-> **Progress**: 37/80 tasks (46%)
+> **Last Updated**: 2026-12-27 15:31
+> **Progress**: 47/80 tasks (59%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -143,21 +143,21 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 07 §Stores and captures
 
-- [ ] 4.1.1 [spec-author] Write ST-30 to ST-36 (gh:392, gh:393, gh:394, gh:395, gh:396, gh:373) — `compiler/tests/pointer_stores_spec_test.rs`
-- [ ] 4.1.2 Write the seeded plans of ST-37; run all and record the red result — `ir/verify/seeds_moves.rs`, `05-findings.md`
+- [x] 4.1.1 [spec-author] Write ST-30 to ST-36 (gh:392, gh:393, gh:394, gh:395, gh:396, gh:373) — `compiler/tests/pointer_stores_spec_test.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.1.2 Write the seeded plans of ST-37; run all and record the red result — `ir/verify/seeds_moves.rs`, `05-findings.md` ✅ (completed: 2026-12-27 15:31)
 
 ### Step 4.2: Implementation
 
 **Reference**: 03-03 · AR-24
 
-- [ ] 4.2.1 Stale saves and the needed second save in the verifier — `ir/verify/{flow,sites,ops}.rs`
-- [ ] 4.2.2 Save again after any call that may reach the storage (gh:392) — `ir/actions/pointer_stores.rs`, `ir/modifies.rs`
-- [ ] 4.2.3 Moves out of the destination through a pointer (gh:393) — `ir/actions/conditionals.rs`, `ir/modifies.rs`
-- [ ] 4.2.4 Compare a whole `*p` before emptying (gh:395) — `ir/actions/stores.rs`
-- [ ] 4.2.5 Return a dereferenced fixed array (gh:394) — `codegen/cleanup/returns.rs`, `ir/actions/exits.rs`
-- [ ] 4.2.6 The address of an array parameter (gh:396) — `codegen/expr/operators.rs`
-- [ ] 4.2.7 Captures are uses (gh:373) — `own/expr.rs`
-- [ ] 4.2.8 Run ST-30 to ST-37 green — `05-findings.md`
+- [x] 4.2.1 Stale saves and the needed second save in the verifier — `ir/verify/{flow,sites,ops}.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.2 Save again after any call that may reach the storage (gh:392) — `ir/actions/pointer_stores.rs`, `ir/modifies.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.3 Moves out of the destination through a pointer (gh:393) — `ir/actions/conditionals.rs`, `ir/modifies.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.4 Compare a whole `*p` before emptying (gh:395) — `ir/actions/stores.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.5 Return a dereferenced fixed array (gh:394) — `codegen/cleanup/returns.rs`, `ir/actions/exits.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.6 The address of an array parameter (gh:396) — `codegen/expr/operators.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.7 Captures are uses (gh:373) — `own/expr.rs` ✅ (completed: 2026-12-27 15:31)
+- [x] 4.2.8 Run ST-30 to ST-37 green — `05-findings.md` ✅ (completed: 2026-12-27 15:31)
 
 ### Step 4.3: Hardening
 

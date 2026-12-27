@@ -328,26 +328,6 @@ impl<'a> Emitter<'a> {
                 let destination = ArrayTarget::parameter(returned_array(), self.array_param_bytes(&returned_array(), &ty));
                 self.emit_array_assign_to(&destination, &ty, elements, fill, true);
             }
-            ValueKind::Place(_)
-            | ValueKind::Member { .. }
-            | ValueKind::Index { .. }
-            | ValueKind::Temp(_) => {
-                // The statement store core already copies every extent by
-                // bytes, releases the (empty) destination first when the type
-                // owns elements, and empties the source once. A projected row
-                // (`m()[i]`) takes the same path: the source address is the
-                // projected element and the arm walk empties exactly that row.
-                // A resolved conditional arm is a temporary (or a deferred
-                // carrier), and C cannot assign an array, so the same copy core
-                // fills the hidden out-parameter from its bytes. The caller's
-                // destination is the hidden out-parameter, never the source, so
-                // `reads_target` is fixed false.
-                let destination = ArrayTarget::parameter(returned_array(), self.array_param_bytes(&returned_array(), &ty));
-                let ops = self.arm_plan(value).map(|arm| arm.operations.as_slice()).or_else(|| self.part_plan(value));
-                let outer = std::mem::replace(&mut self.store_ops, ops);
-                self.emit_fixed_array_assign_to(&destination, &ty, value, false, false);
-                self.store_ops = outer;
-            }
             ValueKind::Call { .. } => {
                 // A returned fixed-array call writes straight into the same
                 // destination the enclosing function returns through. The
@@ -362,12 +342,21 @@ impl<'a> Emitter<'a> {
                 self.zero_array(4, &destination);
             }
             _ => {
-                // A form other than a literal or a place has no C array value
-                // to copy. Keep the generic store, so an unsupported form fails
-                // the C compiler loudly rather than silently leaving the
-                // caller's destination untouched.
-                let stored = self.value(value);
-                self.assign(4, returned_array(), stored);
+                // The statement store core already copies every extent by
+                // bytes, releases the (empty) destination first when the type
+                // owns elements, and empties the source once. A projected row
+                // (`m()[i]`) and the array a raw pointer names take the same path: the source address is the
+                // projected element and the arm walk empties exactly that row.
+                // A resolved conditional arm is a temporary (or a deferred
+                // carrier), and C cannot assign an array, so the same copy core
+                // fills the hidden out-parameter from its bytes. The caller's
+                // destination is the hidden out-parameter, never the source, so
+                // `reads_target` is fixed false.
+                let destination = ArrayTarget::parameter(returned_array(), self.array_param_bytes(&returned_array(), &ty));
+                let ops = self.arm_plan(value).map(|arm| arm.operations.as_slice()).or_else(|| self.part_plan(value));
+                let outer = std::mem::replace(&mut self.store_ops, ops);
+                self.emit_fixed_array_assign_to(&destination, &ty, value, false, false);
+                self.store_ops = outer;
             }
         }
     }

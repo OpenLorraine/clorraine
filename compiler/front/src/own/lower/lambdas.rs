@@ -163,6 +163,20 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Reads every local a lambda captures by `borrow`, so a moved or unset
+    /// one is an error as at any other use.
+    pub(in crate::own) fn read_borrow_captures(&mut self, ty: &Ty, span: Span) {
+        let TyKind::Closure(closure) = &ty.kind else {
+            return;
+        };
+        let captures = self.sema.closures.get(&closure.id).map(|site| site.captures.clone()).unwrap_or_default();
+        for capture in captures.iter().filter(|capture| !matches!(capture.mode, CaptureMode::Copy)) {
+            if let Some(id) = self.lookup(&capture.name) {
+                self.read_place(id, &[], span);
+            }
+        }
+    }
+
     /// Lowers one capture expression per recorded capture, in field order.
     ///
     /// A `Copy` capture reads the enclosing binding's value, so the environment

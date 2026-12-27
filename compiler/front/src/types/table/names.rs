@@ -13,4 +13,10 @@ impl TypeTable {
     pub fn globals_named<'t>(&'t self, name: &'t str) -> impl Iterator<Item = &'t Ty> + 't {
         self.globals.values().filter_map(move |globals| globals.get(name))
     }
+
+    /// True when some module-level binding can hold a `raw` pointer, through
+    /// which any function may reach storage whose address was taken.
+    pub fn a_module_holds_pointers(&self) -> bool {
+        self.globals.values().flat_map(|globals| globals.values()).any(|ty| self.can_hold_pointer(ty))
+    }
 }

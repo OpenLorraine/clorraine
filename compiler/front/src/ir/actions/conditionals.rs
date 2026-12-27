@@ -164,7 +164,7 @@ impl Planner<'_, '_, '_> {
                     ValueKind::Call { .. }
                 )
                 || (destination.fixed_array && matches!(arm.kind, ValueKind::ArrayLit { .. })))
-            && destination.refresh.is_some_and(|place| self.arm_may_modify(arm, place));
+            && self.may_modify_stored(arm, destination.refresh);
         let refresh_save = |ops: &mut Vec<Operation>| {
             if let (true, Some(target)) = (refresh, destination.target) {
                 ops.push(Operation::SaveOld { slot: 0, target: target.clone() });
@@ -245,7 +245,53 @@ impl Planner<'_, '_, '_> {
             writable_captures: &|site| crate::ir::writable_captures(self.closures, site),
         };
         crate::ir::arm_may_modify(arm, destination, &facts)
+            || self.moves_through_pointer(arm)
             || self.raw_alias_call_modifies(arm, destination)
+            || self.raw_reachable(&destination.base) && self.calls_with_module_pointer(arm)
+    }
+
+    /// [`Self::arm_may_modify`] for the storage of a store: when nothing names
+    /// it, a call may reach it through a pointer or a writable lend it takes.
+    pub(super) fn may_modify_stored(&self, value: &Value, stored: Option<&Place>) -> bool {
+        match stored {
+            Some(place) => self.arm_may_modify(value, place),
+            None => self.calls_with_pointer(value) || self.moves_through_pointer(value) || self.calls_with_module_pointer(value),
+        }
+    }
+
+    /// True when evaluating `value` hands a call a raw pointer, a writable
+    /// lend or a closure.
+    fn calls_with_pointer(&self, value: &Value) -> bool {
+        let reaches = |args: &[Value]| {
+            let modes = crate::ir::call_modes(self.types, Some(self.loaded), self.graph, value).unwrap_or_default();
+            args.iter().enumerate().any(|(index, arg)| {
+                modes.get(index) == Some(&crate::ops::Mode::Borrow)
+                    || matches!(self.value_type(arg).kind, TyKind::Raw(_) | TyKind::Closure(_))
+            })
+        };
+        matches!(&value.kind, ValueKind::Call { args, .. } if reaches(args))
+            || crate::ir::concrete::value_children(value).into_iter().any(|child| self.calls_with_pointer(child))
+    }
+
+    /// True when evaluating `value` runs a function of the program, which may
+    /// hold a pointer in a module-level binding.
+    fn calls_with_module_pointer(&self, value: &Value) -> bool {
+        fn calls(planner: &Planner<'_, '_, '_>, value: &Value) -> bool {
+            let runs = matches!(&value.kind, ValueKind::Call { callee, .. }
+                if (!callee.starts_with("$cl_") || callee == "$cl_closure_call__")
+                    && !crate::ir::concrete::names_ffi(planner.loaded, planner.graph.module.as_str(), callee));
+            runs || crate::ir::concrete::value_children(value).into_iter().any(|child| calls(planner, child))
+        }
+        calls(self, value) && self.types.a_module_holds_pointers()
+    }
+
+    /// True when evaluating `value` empties storage it reads through a raw
+    /// pointer, which may be part of the destination.
+    fn moves_through_pointer(&self, value: &Value) -> bool {
+        if super::analysis::value_names_storage(value) {
+            return (value_moves_pointee(value) || self.value_reads_through_raw(value)) && self.owns(&self.value_type(value));
+        }
+        crate::ir::concrete::value_children(value).into_iter().any(|child| self.moves_through_pointer(child))
     }
 
     /// True when evaluating `value` calls through a raw pointer that may

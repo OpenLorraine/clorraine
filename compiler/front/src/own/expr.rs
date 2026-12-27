@@ -770,8 +770,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             | ExprKind::Str(_)
             | ExprKind::Bool(_)
             | ExprKind::Null
-            | ExprKind::Error
-            | ExprKind::Lambda { .. } => {}
+            | ExprKind::Error => {}
+            // A lambda reads what it lends when it is made, so a moved or
+            // unset local is judged here, in the order of evaluation.
+            ExprKind::Lambda { .. } => self.read_borrow_captures(&ty, expr.span),
             ExprKind::Name(name) => {
                 if let Some(id) = self.lookup(name) {
                     self.read_place(id, &[], expr.span);

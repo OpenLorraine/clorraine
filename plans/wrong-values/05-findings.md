@@ -396,3 +396,28 @@ The fixes were checked like the phase itself, and that found four mistakes in th
 | programs of the tests | 5,294 against the compiler before the phase: the three expected differences and the program that AR-35 refuses |
 
 Closed: #121, #331, #341, #372, #420, #422, #423, #424, #426 to #430, #432, #434, #435, #436, #438, #443, #447.
+
+## Phase 4: Stores through pointers, captures
+
+### Red record of ST-30 to ST-37 (task 4.1.2)
+
+`pointer_stores_spec_test.rs` on `6e120437`: all 7 tests fail. ST-30 and ST-31 free the field the callee replaced a second time; ST-32 frees what moved out of the destination; ST-33 empties a value stored into itself; ST-34 and ST-35 do not build as C; ST-36 is accepted. Two programs of the first draft were wrong and were corrected: `[p[1], p[0]]` is `E10026` in every version, and a capturing lambda needs a generic parameter.
+
+The two seeded plans of ST-37 passed the verifier before the phase: it asked only for a second save when the store named its destination.
+
+### Causes and fixes (tasks 4.2.1 to 4.2.7)
+
+| Issue | Cause | Fix |
+|---|---|---|
+| #392 | the old value was saved again only for a store through `&name` | `may_modify_stored` in `actions/conditionals.rs`: any call that gets a pointer, a writable lend or a closure, for a destination without a name |
+| AR-12 | a function without arguments was taken to change nothing | `calls_with_module_pointer`: a function of the program may use a pointer that a module-level binding can hold; it counts when the destination's address was taken |
+| #393 | a move out of `p.x` or `*q` did not count as a move out of the destination | `moves_through_pointer` |
+| #395 | only a part read through a pointer was compared with the destination, not a whole `*p` | the comparison covers every value read through a dereference |
+| #394 | a returned dereference had no array store | `returns.rs` copies it like a place; the planner releases and empties |
+| #396 | `&x` of an array parameter was the address of the C pointer | the parameter's value, cast |
+| #373 | a capture list was not a use | `read_borrow_captures` |
+
+The verifier derives the rule on its own (`reaches_by_pointer` in `verify/changes.rs`): a call that can reach the storage needs a second save, and a second save of one storage makes the first one stale, so releasing both is `double release`. Both seeded plans fail without these lines.
+
+The emitted C of all 2,331 comparison jobs is identical to `6e120437`. One implementation test changed: `should_record_a_raw_arm_source_and_ignore_an_unrelated_take` pinned the C of a value that was lost when it was stored into itself; the value stays now, and the test runs the program.
+

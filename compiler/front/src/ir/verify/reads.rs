@@ -106,6 +106,12 @@ impl Checker<'_> {
         (!self.escaping.contains(fact_root(&key))).then_some((key, polarity))
     }
 
+    /// True when a raw pointer may name storage of `place`: a module-level
+    /// binding, or one whose address the body takes.
+    pub(super) fn escapes(&self, place: &Place) -> bool {
+        matches!(place.base, PlaceBase::Global(_)) || self.escaping.contains(fact_root(&fact_key(place)))
+    }
+
     /// The fact a store of a tested condition into another place records: the
     /// copy holds the same value.
     pub(super) fn copied_condition(&self, statement: &Statement, facts: &[(String, bool)]) -> Option<(String, bool)> {

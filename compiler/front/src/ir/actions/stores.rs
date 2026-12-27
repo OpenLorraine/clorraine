@@ -96,12 +96,10 @@ impl Planner<'_, '_, '_> {
                 self.plan_array_elements(&value_site, Some(target), &place, &ty, elements, &mut ops)?;
             } else if reads_target
                 && (self.raw_read_may_reach(target, value)
-                    || (value_moves_pointee(value)
-                        && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
-                        && self.raw_reachable(&target.base)))
+                    || (value_moves_pointee(value) && self.raw_reachable(&target.base)))
             {
-                // A projection read through a raw pointer (`p.xs`, or the
-                // explicit `(*p).xs`) may be the destination itself: the comparison comes before the source
+                // A value read through a raw pointer (`*p`, `p.xs`, `(*p).xs`)
+                // may be the destination itself: the comparison comes before the source
                 // is emptied, so a source that is the destination keeps its
                 // value and the duplicate save is emptied instead of
                 // released.
@@ -142,12 +140,9 @@ impl Planner<'_, '_, '_> {
         // type whose release has no expression of its own (a struct whose
         // owned storage is a fixed-array field).
         let moves_pointee = value_moves_pointee(value);
-        // A projection read through an explicit dereference (`(*p).s`) is the
-        // same read as `p.s` when the destination is reachable through a raw
-        // pointer.
-        let raw_projection = moves_pointee
-            && matches!(value.kind, ValueKind::Member { .. } | ValueKind::Index { .. })
-            && self.raw_reachable(&target.base);
+        // A value read through an explicit dereference (`*p`, `(*p).s`) may be
+        // the destination when a raw pointer can reach that.
+        let raw_projection = moves_pointee && self.raw_reachable(&target.base);
         let reads_target = value_reads_base(value, target)
             || self.raw_read_may_reach(target, value)
             || raw_projection

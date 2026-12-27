@@ -28,6 +28,37 @@ impl Checker<'_> {
         self.changes_in(value, true, destination)
     }
 
+    /// True when a function that evaluating `value` calls may reach storage
+    /// whose address was taken: it gets a raw pointer, a writable lend or a
+    /// closure, or it is a function of the program while a module-level binding
+    /// can hold a pointer.
+    pub(super) fn reaches_by_pointer(&self, value: &Value) -> bool {
+        let reaches = match &value.kind {
+            ValueKind::Call { callee, args, receiver, .. } if !callee.starts_with("$cl_closure__") => {
+                let modes = match (receiver.as_deref(), args.first()) {
+                    (Some(callable), _) => function_modes(callable),
+                    (None, Some(callable)) if callee == "$cl_closure_call__" => {
+                        std::iter::once(Mode::None).chain(function_modes(callable)).collect()
+                    }
+                    _ => self.recorded_modes(callee, args.len()),
+                };
+                let handed = args.iter().enumerate().any(|(index, arg)| {
+                    modes.get(index) == Some(&Mode::Borrow)
+                        || matches!(self.slots.value_type(arg).kind, TyKind::Raw(_) | TyKind::Closure(_))
+                });
+                handed || self.runs_program_code(callee) && self.types.a_module_holds_pointers()
+            }
+            _ => false,
+        };
+        reaches || crate::ir::concrete::value_children(value).into_iter().any(|child| self.reaches_by_pointer(child))
+    }
+
+    /// True for a callee that is neither built in nor an `ffi` function.
+    fn runs_program_code(&self, callee: &str) -> bool {
+        let foreign = crate::ir::origins::of(self.graph).calls.iter().any(|call| call.callee == callee && call.ffi);
+        !foreign && (!callee.starts_with("$cl_") || callee == "$cl_closure_call__")
+    }
+
     /// [`Self::changes`] for a value evaluated where it is taken over
     /// (`moving`) or only read.
     fn changes_in(&self, value: &Value, moving: bool, destination: &Place) -> bool {

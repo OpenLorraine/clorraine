@@ -421,6 +421,7 @@ impl Planner<'_, '_, '_> {
             ValueKind::Place(_)
             | ValueKind::Member { .. }
             | ValueKind::Index { .. }
+            | ValueKind::Unary { op: crate::ops::UnaryOp::Deref, .. }
             | ValueKind::Temp(_) => {
                 if let Some(recipe) = recipe {
                     ops.push(Operation::Release { target: result.clone(), recipe });

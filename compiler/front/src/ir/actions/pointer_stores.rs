@@ -135,13 +135,19 @@ impl Planner<'_, '_, '_> {
                     source: Target::Pointee(value_site.clone()),
                 });
             }
-            ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
-            if self.whole_call_may_modify(value, crate::ir::stored_place(pointer).as_ref()) {
+            // A call that may change the element runs between two saves; the
+            // second holds what the element has left, and only that one is
+            // released.
+            let changed = matches!(value.kind, ValueKind::Call { .. })
+                && self.may_modify_stored(value, crate::ir::stored_place(pointer).as_ref());
+            if changed {
                 ops.push(Operation::SaveOld { slot: 0, target: pointee.clone() });
             }
+            let slot = super::conditionals::next_slot(&ops);
+            ops.push(Operation::SaveOld { slot, target: pointee.clone() });
             ops.push(Operation::Store { target: pointee, transfer: true });
             self.source_clears(&value_site, value, &mut ops);
-            ops.push(Operation::ReleaseSaved { slot: 0, recipe });
+            ops.push(Operation::ReleaseSaved { slot, recipe });
         } else {
             ops.push(Operation::Release { target: pointee.clone(), recipe });
             ops.push(Operation::Store { target: pointee, transfer: true });
