@@ -268,7 +268,7 @@ FUZZ_MODEL_ARGS ?=
 fuzz-model:
 	$(DOCKER_MAKE) exec CMD="cargo build --release -p clc --bin clc --quiet && python3 tools/fuzz/fuzz.py model --clc target/release/clc --packs 200 --target-packs 4 $(FUZZ_MODEL_ARGS)"
 
-# The bounded run of `make check`: 2,000 functions, 80 of them also on m68k,
+# The bounded run of `make check`: 2,000 functions of every family, 80 of them also on m68k,
 # with the debug compiler, whose verifier runs. A stop on a nested effect
 # (issues #374 and #416) is allowed until it is fixed.
 fuzz-model-smoke:

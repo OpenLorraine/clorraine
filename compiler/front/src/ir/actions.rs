@@ -703,6 +703,15 @@ impl Planner<'_, '_, '_> {
         self.raw_reachable(&target.base) && self.value_reads_through_raw(value)
     }
 
+    /// True when `target` lies behind a raw pointer (`p.s` with `p: raw P`), so
+    /// that any variable whose address was taken may be the same storage.
+    fn reached_through_raw(&self, target: &Place) -> bool {
+        (0..target.projections.len()).any(|steps| {
+            let before = Place { base: target.base.clone(), projections: target.projections[..steps].to_vec(), ty: Ty::unknown() };
+            matches!(self.place_type(&before).kind, types::TyKind::Raw(_))
+        })
+    }
+
     /// True when storage rooted at `base` may be reached through a raw
     /// pointer: a global, a root whose address the body takes, or a root that
     /// is itself a raw pointer.

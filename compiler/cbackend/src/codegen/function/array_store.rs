@@ -1,8 +1,7 @@
 //! Fixed-array stores, conditional stores and place use markers.
 
-use clc_ir::graph::{Place, PlaceBase, Value, ValueKind};
+use clc_ir::graph::{LenForm, Place, PlaceBase, Value, ValueKind};
 use clc_ir::plan::Operation;
-use clc_ir::ops::UnaryOp;
 use clc_ir::types::Ty;
 
 use super::super::ctree::expr::{same_c, CExpr, PrefixToken};
@@ -500,10 +499,23 @@ impl<'a> Emitter<'a> {
                 self.emit_place_use_marker_at(base, indent);
                 self.emit_place_use_marker_at(index, indent);
             }
-            ValueKind::Unary {
-                op: UnaryOp::Deref,
-                operand,
-            } => self.emit_place_use_marker_at(operand, indent),
+            ValueKind::Unary { operand, .. } => self.emit_place_use_marker_at(operand, indent),
+            ValueKind::Binary { left, right, .. } => {
+                self.emit_place_use_marker_at(left, indent);
+                self.emit_place_use_marker_at(right, indent);
+            }
+            // A length the type gives does not name its operand.
+            ValueKind::Len { form: LenForm::Extent(_) | LenForm::Zero, .. } => {}
+            ValueKind::Len { value, .. } | ValueKind::IsNaN(value) => self.emit_place_use_marker_at(value, indent),
+            ValueKind::RawView { pointer, length, .. } => {
+                self.emit_place_use_marker_at(pointer, indent);
+                self.emit_place_use_marker_at(length, indent);
+            }
+            ValueKind::SliceView { source, lo, hi, .. } => {
+                self.emit_place_use_marker_at(source, indent);
+                self.emit_place_use_marker_at(lo, indent);
+                self.emit_place_use_marker_at(hi, indent);
+            }
             ValueKind::Conditional {
                 then_value,
                 else_value,

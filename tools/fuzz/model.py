@@ -49,6 +49,14 @@ func eatP(take p: P): i32 { println($"eatP {p.s} {p.n}"); return p.n; }
 func lendP(p: P): i32 { println($"lendP {p.s} {p.n}"); return p.n; }
 func upP(borrow p: P): i32 { p.s = stringOf("up"); p.n = p.n + 1; return p.n; }
 func reP(borrow p: P): P { p.s = stringOf("re"); return P { s: stringOf("new"), n: p.n + 5 }; }
+let gp: raw P = null;
+func hold(p: raw P): void { gp = p; }
+func upG(): i32 { return unsafe upP(borrow *gp); }
+func reG(): P { return unsafe reP(borrow *gp); }
+func textG(): String { let r: raw P = gp; return unsafe plus(r.s); }
+func copyG(): P { let r: raw P = gp; return unsafe P { s: plus(r.s), n: r.n }; }
+func backZ(z: i32[2]): i32[2] { unsafe { let p = &z; return *p; } }
+func backA(take q: Q): String[2] { unsafe { let p = &q.a; return *p; } }
 func mkA(k: i32): String[2] { println($"A{k}"); return [stringOf($"a{k}"), stringOf($"c{k}")]; }
 func eatA(take a: String[2]): i32 { println($"eatA {a[0]} {a[1]}"); return 2; }
 func lendA(a: String[2]): i32 { println($"lendA {a[0]} {a[1]}"); return 3; }

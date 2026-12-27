@@ -25,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import fuzz  # noqa: E402
 import model  # noqa: E402
 import packs  # noqa: E402
+import pointers  # noqa: E402
 import values  # noqa: E402
 
 
@@ -56,20 +57,25 @@ class DeterminismTests(unittest.TestCase):
     def test_a_seed_gives_one_program_and_one_output(self) -> None:
         script = (
             "import sys; sys.path.insert(0, sys.argv[1]); import packs; "
-            "pack = packs.pack('values', 7, 20); sys.stdout.write(pack.source); "
+            "pack = packs.pack(sys.argv[2], 7, 20); sys.stdout.write(pack.source); "
             "sys.stdout.write(''.join(f.expected for f in pack.functions))"
         )
+        for family in packs.FAMILIES:
+            with self.subTest(family):
+                self.assert_one_output(script, family)
+
+    def assert_one_output(self, script: str, family: str) -> None:
         outputs = set()
         for hash_seed in ("0", "1"):
             env = dict(os.environ, PYTHONHASHSEED=hash_seed)
-            command = [sys.executable, "-c", script, str(Path(model.__file__).parent)]
+            command = [sys.executable, "-c", script, str(Path(model.__file__).parent), family]
             result = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
             outputs.add(result.stdout)
         self.assertEqual(len(outputs), 1)
         self.assertIn("func main(): i32", outputs.pop())
 
     def test_the_only_source_of_choices_is_the_digest(self) -> None:
-        for name in ("model.py", "values.py", "packs.py"):
+        for name in ("model.py", "values.py", "pointers.py", "packs.py"):
             text = (Path(model.__file__).parent / name).read_text(encoding="utf-8")
             self.assertNotIn("import random", text, name)
             self.assertNotIn("import time", text, name)
@@ -472,6 +478,142 @@ class StatementTests(unittest.TestCase):
             self.assertEqual(state.lines, lines, node.text)
 
 
+class FixedPointers(Fixed, pointers.Pointers):
+    """The `pointers` family with choices by hand."""
+
+
+class PointerTests(unittest.TestCase):
+    """A pointer is another name for the variable it points to."""
+
+    def after(self, node: model.Node) -> tuple[model.State, dict[str, object]]:
+        """The variables after `node`, and those it changed."""
+        before, state = model.State(True), model.State(True)
+        node.run(state)
+        names = ("x", "s", "t", "p", "a", "q", "z")
+        return state, {name: getattr(state, name) for name in names if getattr(state, name) != getattr(before, name)}
+
+    def test_a_store_through_a_pointer_changes_its_variable(self) -> None:
+        changes = {}
+        for index in range(11):
+            chooser = FixedPointers(0, index)
+            chooser.integer = lambda depth: model.constant(77)  # type: ignore[method-assign]
+            chooser.string = lambda depth: model.text("new")  # type: ignore[method-assign]
+            chooser.struct = lambda depth: NEW_P  # type: ignore[method-assign]
+            chooser.array = lambda depth: NEW_A  # type: ignore[method-assign]
+            chooser.whole = lambda depth: model.make_q(3)  # type: ignore[method-assign]
+            node = chooser.statement(0)
+            changes[node.text.split(" = ")[0]] = self.after(node)[1]
+        new_p, q = model.P("n", 1), model.State(True).q
+        self.assertEqual(
+            changes,
+            {
+                "*pp": {"p": new_p},
+                "pp.s": {"p": model.P("new", 7)},
+                "(*pp).n": {"p": model.P("ps", 77)},
+                "*ps": {"s": "new"},
+                "pq.p": {"q": model.Q(new_p, q.a, 9)},
+                "pq.a[1]": {"q": model.Q(q.p, ["q0", "new"], 9)},
+                "*pq": {"q": model.Q(model.P("p3", 3), ["a3", "c3"], 3)},
+                "*pa": {"a": ["n0", "n1"]},
+                "*a1": {"a": ["a0", "new"]},
+                "(*pz)[0]": {"z": [77, 5]},
+            },
+        )
+
+    def test_reads_through_a_pointer(self) -> None:
+        groups = [pointers.NUMBERS, pointers.STRINGS, pointers.STRUCTS, pointers.ARRAYS]
+        found = {node.text: model.evaluate(node) for group in groups for node in group}
+        self.assertEqual({text for text, (lines, _) in found.items() if lines}, set())
+        self.assertEqual(
+            {text: value for text, (_, value) in found.items()},
+            {
+                "pp.n": 7,
+                "(*pp).n": 7,
+                "pq.p.n": 8,
+                "pq.m": 9,
+                "(*pz)[1]": 5,
+                "*ps": "S",
+                "pp.s": "ps",
+                "(*pp).s": "ps",
+                "pq.p.s": "qp",
+                "pq.a[1]": "q1",
+                "*a0": "a0",
+                "(*pa)[1]": "a1",
+                "*pp": model.P("ps", 7),
+                "*gp": model.P("ps", 7),
+                "pq.p": model.P("qp", 8),
+                "*pa": ["a0", "a1"],
+                "pq.a": ["q0", "q1"],
+            },
+        )
+
+    def test_a_variable_stored_into_itself_keeps_its_value(self) -> None:
+        for index in range(len(pointers.SELF_STORES)):
+            node = FixedPointers(index).itself()
+            self.assertEqual(self.after(node)[1], {}, node.text)
+
+    def test_a_callee_changes_the_variable_behind_the_pointer(self) -> None:
+        for node in pointers.UPDATES:
+            state, changed = self.after(node)
+            self.assertEqual((state.lines, changed), ([], {"p": model.P("up", 8)}), node.text)
+        # The new value counts after the callee changed the old one.
+        for node in pointers.RENEWS:
+            store = FixedPointers().store("*pp", node, lambda e, v: setattr(e, "p", v))
+            self.assertEqual(self.after(store)[1], {"p": model.P("new", 12)}, node.text)
+
+    def test_a_callee_reads_the_variable_the_module_points_to(self) -> None:
+        self.assertEqual(model.evaluate(pointers.TEXT_G), ([], "ps+"))
+        self.assertEqual(model.evaluate(pointers.COPY_G), ([], model.P("ps+", 7)))
+
+    def test_a_literal_takes_parts_of_the_variable_it_replaces(self) -> None:
+        wanted = {
+            0: ("{ let r: raw P = &p; p = P { s: r.s, n: 1 }; }", {"p": model.P("ps", 1)}),
+            1: ("{ let r: raw P = &p; *r = P { s: (*r).s, n: 1 }; }", {"p": model.P("ps", 1)}),
+            2: (
+                "{ let r: raw Q = &q; q = Q { p: r.p, a: mkA(1), m: 1 }; }",
+                {"q": model.Q(model.P("qp", 8), ["a1", "c1"], 1)},
+            ),
+            3: (
+                "{ let r: raw Q = &q; q = Q { p: mkP(1), a: r.a, m: 1 }; }",
+                {"q": model.Q(model.P("p1", 1), ["q0", "q1"], 1)},
+            ),
+            4: (
+                "{ let r: raw String = &a[1]; let r0: raw String = &a[0]; a = [*r, *r0]; }",
+                {"a": ["a1", "a0"]},
+            ),
+        }
+        with unittest.mock.patch.object(values.Values, "integer", lambda chooser, depth: model.constant(1)):
+            for index, (text, changed) in wanted.items():
+                node = FixedPointers(index, 1).rebuilt()
+                self.assertEqual((node.text, self.after(node)[1]), (text, changed))
+
+    def test_an_arm_may_be_the_literal_or_a_new_value(self) -> None:
+        with unittest.mock.patch.object(values.Values, "integer", lambda chooser, depth: model.constant(1)):
+            with unittest.mock.patch.object(values.Values, "boolean", lambda chooser, depth: CONDITIONS["never"]):
+                fresh, kept = FixedPointers(0, 0, 0).rebuilt(), FixedPointers(0, 0, 1).rebuilt()
+        self.assertIn("p = (nb(1, false) ? P { s: r.s, n: 1 } : mkP(2));", fresh.text)
+        self.assertEqual(self.after(fresh)[1], {"p": model.P("p2", 2)})
+        self.assertIn("p = (nb(1, false) ? mkP(2) : P { s: r.s, n: 1 });", kept.text)
+        self.assertEqual(self.after(kept)[1], {"p": model.P("ps", 1)})
+
+    def test_a_lambda_runs_its_argument_before_its_body(self) -> None:
+        argument = model.make_int(2, 5)
+        with unittest.mock.patch.object(values.Values, "integer", lambda chooser, depth: argument):
+            node = FixedPointers().captured()
+        self.assertEqual(node.text, "([borrow s] (k: i32) => lend(s) + k)(ni(2, 5))")
+        self.assertEqual(model.evaluate(node), (["i2", "lend S"], 6))
+
+    def test_a_callee_returns_through_a_pointer_to_its_parameter(self) -> None:
+        chooser = FixedPointers(0)
+        chooser.whole = lambda depth: model.make_q(3)  # type: ignore[method-assign]
+        array = chooser.array(1)
+        self.assertEqual((array.text, model.evaluate(array)[1]), ("backA(mkQ(3))", ["a3", "c3"]))
+
+    def test_a_function_declares_its_pointers_first(self) -> None:
+        text = packs.function("pointers", 1).text
+        self.assertIn(f"unsafe {{ {pointers.POINTERS}\n", text)
+
+
 def run_model(*arguments: str) -> tuple[int, str]:
     """Runs the `model` subcommand and returns its exit status and output."""
     output = io.StringIO()
@@ -549,7 +691,7 @@ class JudgeTests(unittest.TestCase):
 
     def judge(self, *arguments: str) -> tuple[int, str]:
         clc = str(self.home / "clc")
-        return run_model("--packs", "1", "--size", "2", "--seed-start", "2", "--clc", clc, *arguments)
+        return run_model("--family", "values", "--packs", "1", "--size", "2", "--seed-start", "2", "--clc", clc, *arguments)
 
     def test_a_right_program_passes(self) -> None:
         status, output = self.judge()

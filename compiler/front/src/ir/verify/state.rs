@@ -145,6 +145,11 @@ impl Places {
         self.entries.retain(|key, _| !matches!(key.root, Root::Saved(..) | Root::Built(..)));
     }
 
+    /// Forgets what is known about the parts of `key`.
+    pub(super) fn forget_below(&mut self, key: &Key) {
+        self.entries.retain(|entry, _| !(entry.root == key.root && entry.fields.len() > key.fields.len() && entry.fields.starts_with(&key.fields)));
+    }
+
     /// Joins the states of another path into these, by union. Returns true
     /// when anything changed.
     pub(super) fn join(&mut self, other: &Places) -> bool {

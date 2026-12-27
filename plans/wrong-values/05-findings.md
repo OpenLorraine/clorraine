@@ -417,7 +417,25 @@ The two seeded plans of ST-37 passed the verifier before the phase: it asked onl
 | #396 | `&x` of an array parameter was the address of the C pointer | the parameter's value, cast |
 | #373 | a capture list was not a use | `read_borrow_captures` |
 
-The verifier derives the rule on its own (`reaches_by_pointer` in `verify/changes.rs`): a call that can reach the storage needs a second save, and a second save of one storage makes the first one stale, so releasing both is `double release`. Both seeded plans fail without these lines.
+The verifier derives the rule on its own (`reaches_unnamed` and `reaches_by_module` in `verify/changes.rs`): a call that can reach the storage needs a second save, and a second save of one storage makes the first one stale, so releasing both is `double release`. Both seeded plans fail without these lines.
 
 The emitted C of all 2,331 comparison jobs is identical to `6e120437`. One implementation test changed: `should_record_a_raw_arm_source_and_ignore_an_unrelated_take` pinned the C of a value that was lost when it was stored into itself; the value stays now, and the test runs the program.
 
+
+### What the `pointers` family found (tasks 4.3.1 to 4.3.3)
+
+`tools/fuzz/pointers.py` adds pointers to every variable, stores through them, self-stores, literals that take parts of what they replace, and callees that change or read `p` through a lend of the pointee or a module-level pointer. Its unit tests give the expected values by hand.
+
+| Found | In v1.5.0 | Fix |
+|---|---|---|
+| `p.s = f(v.s)` with `p = &v`: the text is empty when `f` runs | yes | `reached_through_raw`: a destination behind a pointer may be any variable the value names |
+| `v.s = f()` and `v[i].s = f()` where `f` reads `v` through a module-level pointer (found by hand after the family pointed at the case; the family now has such callees) | yes; `v.s = c ? f() : …` was right there and wrong on `develop` | `store_value_is_stable` and `element_store_reads_old_value` count such calls |
+| `q = Q { p: P { s: c ? … }, a: …, m: len(r.p.s) }` with `r = &q` reads the released text | yes (`11`, not `12`) | `store_value_is_stable` counts reads through a pointer |
+| a chosen literal with an array field stored through a pointer | no: debug builds only, "a release in a body names its planned recipe" | the planner builds every such literal in its own storage, as the emitter does |
+| a pointer declared in a loop: the verifier took what one round moved out for the next | no: a false alarm since phase 4 | an assigned pointer forgets what was known about its old target |
+| `p = c ? rebuild(p) : …` (in `cleanup_shapes_runtime_spec_test`) | no: a false alarm since phase 4 | a named destination counts pointer arguments only through `changes` |
+| `r.s = r.s`, `r.xs = r.xs` (#317) and a discarded `W { v: f(), n: len(r.s) }` do not build as strict C | the first two | `unread.rs` does not count a store of a place into itself; the use marker covers lengths and arithmetic |
+
+The third row was found by a new rule of the verifier (`verify/early.rs`): a plan may release the destination before the value is computed only when the value cannot read it, by name, through a pointer or view, or in a function that can use a module-level pointer. The rule has a test that plants the mistake in seven programs. It reports none of the 5,294 programs in the test files and none of the comparison jobs.
+
+Filed, not fixed here: #451 (a capturing lambda called with a chosen array), #452 (`p.s` through a raw parameter or module pointer is refused, `(*p).s` is not).

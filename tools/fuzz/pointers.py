@@ -1,0 +1,212 @@
+"""The `pointers` family: the `values` family with raw pointers to its variables.
+
+Every function starts with pointers to its own variables, and the module holds
+one to `p`. Statements store through them, a value is stored into itself through
+one, a literal takes parts of the variable it replaces, and callees change that
+variable through a pointer, a writable lend or the module. The expected output
+comes from the same model: a pointer is another name for a variable.
+
+A program that reads what it moved out through a pointer is wrong by itself, and
+the compiler refuses a pointer after a part of its target moved. So a value
+leaves a variable only through a pointer of the statement's own, in a store that
+gives the variable a new one, beside operands that read no owned value.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import model
+import values
+from model import Node, P, Q, State
+
+# A pointer to an array has no written type, so those are inferred.
+POINTERS = (
+    "let pp: raw P = &p; let ps: raw String = &s; let pq: raw Q = &q; let pa = &a; let pz = &z;"
+    " let a0: raw String = &a[0]; let a1: raw String = &a[1]; hold(&p);"
+)
+
+NUMBERS = [
+    Node("pp.n", lambda e: e.p.n),
+    Node("(*pp).n", lambda e: e.p.n),
+    Node("pq.p.n", lambda e: e.q.p.n),
+    Node("pq.m", lambda e: e.q.m),
+    Node("(*pz)[1]", lambda e: e.z[1]),
+]
+STRINGS = [
+    Node("*ps", lambda e: e.s),
+    Node("pp.s", lambda e: e.p.s),
+    Node("(*pp).s", lambda e: e.p.s),
+    Node("pq.p.s", lambda e: e.q.p.s),
+    Node("pq.a[1]", lambda e: e.q.a[1]),
+    Node("*a0", lambda e: e.a[0]),
+    Node("(*pa)[1]", lambda e: e.a[1]),
+]
+STRUCTS = [Node("*pp", lambda e: e.p), Node("pq.p", lambda e: e.q.p), Node("*gp", lambda e: e.p)]
+ARRAYS = [Node("*pa", lambda e: e.a), Node("pq.a", lambda e: e.q.a)]
+
+# Callees that change `p`: through a lend of the pointee, or through the module.
+UPDATES = [Node("upP(borrow *pp)", model.UPDATE_P.run), Node("upG()", model.UPDATE_P.run)]
+RENEWS = [Node("reP(borrow *pp)", model.RENEW_P.run), Node("reG()", model.RENEW_P.run)]
+# Callees that read `p` through the module.
+TEXT_G = Node("textG()", lambda e: e.p.s + "+")
+COPY_G = Node("copyG()", lambda e: P(e.p.s + "+", e.p.n))
+
+# Each variable stored into itself, by the pointer it goes through: it keeps its
+# value.
+SELF_STORES = [
+    ("raw P = &p", "p = *r;"),
+    ("raw P = &p", "p.s = r.s;"),
+    ("raw P = &p", "r.s = r.s;"),
+    ("raw String = &s", "s = *r;"),
+    ("raw String = &a[0]", "a[0] = *r;"),
+    ("raw Q = &q", "q = *r;"),
+    ("raw Q = &q", "q.a = r.a;"),
+    ("raw Q = &q", "q.p = r.p;"),
+]
+
+
+class Pointers(values.Values):
+    """Chooses the nodes of one function that also uses pointers."""
+
+    def integer(self, depth: int) -> Node:
+        if depth <= 0 or self.below(4) > 0:
+            return super().integer(depth)
+        sub = depth - 1
+        return self.pick(
+            [
+                lambda: self.one_of(NUMBERS),
+                lambda: model.lend(self.one_of(STRINGS)),
+                lambda: model.length(self.one_of(STRINGS)),
+                lambda: model.see(model.view(self.one_of(STRINGS))),
+                lambda: model.lend_p(self.one_of(STRUCTS)),
+                lambda: model.lend_a(self.one_of(ARRAYS)),
+                lambda: self.one_of(UPDATES),
+                lambda: self.one_of(UPDATES),
+                lambda: self.captured(),
+                lambda: model.element(self.copied_numbers(sub), self.below(2)),
+            ]
+        )
+
+    def captured(self) -> Node:
+        """A lambda that lends `s` and is called at once.
+
+        Its argument is simple: a choice between arrays there is refused (issue #451).
+        """
+        argument = values.Values.integer(self, 0)
+
+        def run(state: State) -> int:
+            added = argument.run(state)
+            state.say(f"lend {state.s}")
+            return model.i32(len(state.s) + added)
+
+        return Node(f"([borrow s] (k: i32) => lend(s) + k)({argument.text})", run)
+
+    def copied_numbers(self, depth: int) -> Node:
+        """An array that a callee returns through a pointer to its parameter."""
+        numbers = self.numbers(depth)
+        return Node(f"backZ({numbers.text})", lambda state: list(numbers.run(state)))
+
+    def struct(self, depth: int) -> Node:
+        return self.one_of([*RENEWS, COPY_G]) if depth > 0 and self.below(4) == 0 else super().struct(depth)
+
+    def string(self, depth: int) -> Node:
+        return TEXT_G if depth > 0 and self.below(8) == 0 else super().string(depth)
+
+    def array(self, depth: int) -> Node:
+        if depth <= 0 or self.below(5) > 0:
+            return super().array(depth)
+        whole = self.whole(depth - 1)
+        return Node(f"backA({whole.text})", lambda state: whole.run(state).a)
+
+    def statement(self, depth: int) -> Node:
+        if depth > 0 and self.below(2) == 0:
+            return super().statement(depth)
+        size = self.one_of([1, 2, 2])
+        return self.pick(
+            [
+                lambda: self.store("*pp", self.struct(size), lambda e, v: setattr(e, "p", v)),
+                lambda: self.store("*pp", self.struct(size), lambda e, v: setattr(e, "p", v)),
+                lambda: self.store("pp.s", self.string(size), lambda e, v: setattr(e.p, "s", v)),
+                lambda: self.store("(*pp).n", self.integer(size), lambda e, v: setattr(e.p, "n", v)),
+                lambda: self.store("*ps", self.string(size), lambda e, v: setattr(e, "s", v)),
+                lambda: self.store("pq.p", self.struct(size), lambda e, v: setattr(e.q, "p", v)),
+                lambda: self.store("pq.a[1]", self.string(size), lambda e, v: e.q.a.__setitem__(1, v)),
+                lambda: self.store("*pq", self.whole(size), lambda e, v: setattr(e, "q", v)),
+                lambda: self.store("*pa", self.array(size), lambda e, v: setattr(e, "a", v)),
+                lambda: self.store("*a1", self.string(size), lambda e, v: e.a.__setitem__(1, v)),
+                lambda: self.store("(*pz)[0]", self.integer(size), lambda e, v: e.z.__setitem__(0, v)),
+                self.itself,
+                self.itself,
+                self.rebuilt,
+                self.rebuilt,
+                self.rebuilt,
+            ]
+        )
+
+    def itself(self) -> Node:
+        pointer, store = self.one_of(SELF_STORES)
+        return Node(f"{{ let r: {pointer}; {store} }}", lambda state: None)
+
+    def rebuilt(self) -> Node:
+        """A store of a literal that takes parts of the variable it replaces."""
+        number, one = values.Values.integer(self, 0), self.name()
+
+        def struct(state: State) -> P:
+            text = state.p.s
+            return P(text, number.run(state))
+
+        def with_struct(state: State) -> Q:
+            part = state.q.p
+            array = model.make_a(one).run(state)
+            return Q(part, array, number.run(state))
+
+        def with_array(state: State) -> Q:
+            part = model.make_p(one).run(state)
+            array = state.q.a
+            return Q(part, array, number.run(state))
+
+        to_p = lambda e, v: setattr(e, "p", v)  # noqa: E731
+        pointer, target, text, run, other, put = self.one_of(
+            [
+                ("raw P = &p", "p", f"P {{ s: r.s, n: {number.text} }}", struct, model.make_p, to_p),
+                ("raw P = &p", "*r", f"P {{ s: (*r).s, n: {number.text} }}", struct, model.make_p, to_p),
+                (
+                    "raw Q = &q",
+                    "q",
+                    f"Q {{ p: r.p, a: mkA({one}), m: {number.text} }}",
+                    with_struct,
+                    model.make_q,
+                    lambda e, v: setattr(e, "q", v),
+                ),
+                (
+                    "raw Q = &q",
+                    "q",
+                    f"Q {{ p: mkP({one}), a: r.a, m: {number.text} }}",
+                    with_array,
+                    model.make_q,
+                    lambda e, v: setattr(e, "q", v),
+                ),
+                (
+                    "raw String = &a[1]; let r0: raw String = &a[0]",
+                    "a",
+                    "[*r, *r0]",
+                    lambda e: [e.a[1], e.a[0]],
+                    model.make_a,
+                    lambda e, v: setattr(e, "a", v),
+                ),
+            ]
+        )
+        value = Node(text, run)
+        if self.below(2) == 0:
+            fresh = other(self.name())
+            condition = values.Values.boolean(self, 0)
+            pair = (value, fresh) if self.below(2) == 0 else (fresh, value)
+            value = model.conditional(condition, *pair)
+        stored = self.store(target, value, put)
+        return Node(f"{{ let r: {pointer}; {stored.text} }}", stored.run)
+
+    def function(self) -> tuple[str, str, Callable[[State], Any]]:
+        result, body, run = super().function()
+        return result, f"unsafe {{ {POINTERS}\n    {body} }}", run

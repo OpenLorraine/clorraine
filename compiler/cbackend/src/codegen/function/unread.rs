@@ -29,6 +29,9 @@ pub(in crate::codegen) fn unread_locals(
     for (block_id, block) in function.blocks.iter().enumerate() {
         for (index, instr) in block.statements.iter().enumerate() {
             match &instr.statement {
+                // An array stored into itself is not written either.
+                Statement::Assign { target, value }
+                    if matches!(&value.kind, ValueKind::Place(source) if source == target) && place_ty(target).is_fixed_array() => {}
                 Statement::Assign { target, value } => {
                     note_store_value(value, &target.ty, &mut read, &null_shape, &null_capable);
                 }
@@ -37,11 +40,12 @@ pub(in crate::codegen) fn unread_locals(
                 }
                 Statement::Move { target, source } => {
                     // A null-shaped source lowers to the target's own empty
-                    // value, so the move does not read it.
-                    if !(null_shape(&place_ty(source))
+                    // value, so the move does not read it. A move of a place
+                    // into itself is not written at all.
+                    let empty = null_shape(&place_ty(source))
                         && !null_shape(&place_ty(target))
-                        && null_capable(&place_ty(target)))
-                    {
+                        && null_capable(&place_ty(target));
+                    if target != source && !empty {
                         note_place(source, &mut read);
                     }
                 }

@@ -126,6 +126,20 @@ Programs that ran with a wrong value or freed memory twice:
 - An element loop over an array field of a literal that a condition chooses made
   the literal once for every element (#427).
 
+- `*p = f(borrow *p)` released a field that `f` had replaced a second time, also
+  when `f` reached it through a pointer that a module-level variable holds
+  (#392).
+- A literal that takes parts of its destination through a pointer,
+  `h = H { x: p.x, y: mk() };` with `p = &h`, read them after they were freed
+  (#393). `a = *p;` with `p = &a` lost the value (#395).
+- `p.s = f(v.s);` with `p = &v`, and `v.s = f();` where `f` reads `v` through a
+  pointer that a module-level variable holds, gave `f` an empty text: the old
+  value was released first.
+- `return *p;` of a fixed array returned zeros (#394), and `*(&x)` of an array
+  parameter read past it (#396).
+- `[borrow s]` of a local that has moved was accepted and read an empty value; it
+  is `E10020` (#373).
+
 Programs that were accepted and failed the C build:
 
 - A copy of a `volatile` array into a variable, a field, an argument's temporary
@@ -139,6 +153,10 @@ Programs that were accepted and failed the C build:
   left out whose zero needs inner braces, up to a limit (#179); `T {}` in a
   generic body (#181); generic structs that only a constant names (#178);
   strings with `??` (#346).
+- The address of a fixed-array parameter as a pointer to the array, in a generic
+  body and in a `[borrow a]` capture (#318).
+- A pointer that only a store of a field into itself reads (`p.xs = p.xs;`,
+  #317), or a literal used as a statement.
 - Modules whose paths differ only in `.` and `_` (#362); a program with a
   function named like a compiler helper of hooks or boxes, or one imported as
   `main` (#349); `ffi` declarations that name a type with `_` or `Q` (#406) or

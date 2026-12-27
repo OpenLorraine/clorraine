@@ -227,6 +227,7 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         self.check_emptying(path, &all)?;
         if path.is_empty() {
             self.check_release(ops)?;
+            self.check_early_release(ops)?;
         }
         // A save still holding a live old value was never discharged. One
         // taken again from the same storage before the store never took it
@@ -539,11 +540,11 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             Some((place, value_path)) => {
                 conditional.path == value_path
                     && value().is_some_and(|value| {
-                        self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_pointer(value)
+                        self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_module(value)
                     })
             }
             None => {
-                conditional.path == [1] && self.stores_through_pointer() && value().is_some_and(|value| self.checker.reaches_by_pointer(value))
+                conditional.path == [1] && self.stores_through_pointer() && value().is_some_and(|value| self.checker.reaches_unnamed(value))
             }
         }
     }
@@ -569,10 +570,10 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         match self.checker.stored(self.root.block, self.root.position) {
             Some((place, path)) => value_at(&path).is_some_and(|value| {
                 calls(value)
-                    && (self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_pointer(value))
+                    && (self.checker.changes(value, &place) || self.checker.escapes(&place) && self.checker.reaches_by_module(value))
             }),
             // A store through a pointer that names no place of the body.
-            None => self.stores_through_pointer() && value_at(&[1]).is_some_and(|value| calls(value) && self.checker.reaches_by_pointer(value)),
+            None => self.stores_through_pointer() && value_at(&[1]).is_some_and(|value| calls(value) && self.checker.reaches_unnamed(value)),
         }
     }
 

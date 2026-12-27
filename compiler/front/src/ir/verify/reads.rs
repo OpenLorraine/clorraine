@@ -131,10 +131,18 @@ impl Checker<'_> {
     }
 
     /// The roots of the places whose address the body takes anywhere: a
-    /// write through the address may change them at any later point.
+    /// write through the address may change them at any later point. The
+    /// address that a store itself writes through ends with the store.
     pub(super) fn address_taken(function: &crate::ir::Function) -> std::collections::BTreeSet<String> {
         let mut roots = std::collections::BTreeSet::new();
-        crate::ir::concrete::for_each_operand(function, |_, value| {
+        crate::ir::concrete::for_each_operand(function, |site, value| {
+            let statement = match site.position {
+                Position::Statement(index) => function.blocks.get(site.block).and_then(|block| block.statements.get(index)),
+                Position::Terminator => None,
+            };
+            if site.path == [0] && matches!(statement.map(|instr| &instr.statement), Some(Statement::StorePointer { .. })) {
+                return;
+            }
             if let ValueKind::Unary { op: UnaryOp::AddressOf, operand } = &value.kind {
                 if let Some(place) = projected_place(operand) {
                     roots.insert(fact_root(&fact_key(&place)).to_owned());

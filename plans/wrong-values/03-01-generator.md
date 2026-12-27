@@ -5,12 +5,13 @@
 
 ## What it is
 
-Three files make programs whose output they know (R1):
+Four files make programs whose output they know (R1):
 
 | File | Contents |
 |---|---|
 | `tools/fuzz/model.py` | the variables of a function and the nodes: each node is source text and a function that evaluates it on the variables |
-| `tools/fuzz/values.py` | the `values` family: which nodes a seed picks; later families get a file each |
+| `tools/fuzz/values.py` | the `values` family: which nodes a seed picks |
+| `tools/fuzz/pointers.py` | the `pointers` family: the choices of `values` plus stores, reads and changes through pointers |
 | `tools/fuzz/packs.py` | packs, build, run, comparison per function, report |
 
 The model follows the rules of the specification and never looks at the compiler. The scratch version that discovery used is `build/tmp/wv/gen2.py`, `gen3.py`, `run3.py`.
@@ -37,7 +38,7 @@ The model follows the rules of the specification and never looks at the compiler
 | Family | Phase | Shapes |
 |---|---|---|
 | `values` | 1 | expressions, literals with fields in any order, templates with one or two placeholders, assignments and `+=`, moves of a variable on one path or on all and a store after them, `if`, `switch` with fall-through, the three loops, `break`, `continue` and `return` in any block of them, `defer`, view returns, views kept in variables and arrays over loop rounds |
-| `pointers` | 4 | `*p = …`, `p.f = …`, `a = *p`, `return *p`, `[borrow s]` captures |
+| `pointers` | 4 | everything of `values`, and: stores through a pointer to a variable, a field, an element and an array; a variable stored into itself through one; a literal that takes parts of the variable it replaces, also as an arm; callees that change the variable through a lend of the pointee or a module-level pointer; `return *p`; a `[borrow s]` lambda called at once |
 | `arrays` | 5 | arrays of `i32` and `u8`, rows, slices of them, all modes, forwarding, function values |
 | `division` | 6 | `/` and `%` over all widths and signs, constants, traps |
 

@@ -144,8 +144,7 @@ impl Planner<'_, '_, '_> {
         // that needs stores.
         let built = match &arm.kind {
             ValueKind::StructLit { name, fields } if entry == ArmEntry::Transfer && destination.target.is_some() => {
-                (destination.saved && destination.place.is_some())
-                    || (destination.literal_local && self.literal_needs_stores(name, fields))
+                destination.saved || (destination.literal_local && self.literal_needs_stores(name, fields))
             }
             _ => false,
         };
@@ -275,7 +274,7 @@ impl Planner<'_, '_, '_> {
 
     /// True when evaluating `value` runs a function of the program, which may
     /// hold a pointer in a module-level binding.
-    fn calls_with_module_pointer(&self, value: &Value) -> bool {
+    pub(super) fn calls_with_module_pointer(&self, value: &Value) -> bool {
         fn calls(planner: &Planner<'_, '_, '_>, value: &Value) -> bool {
             let runs = matches!(&value.kind, ValueKind::Call { callee, .. }
                 if (!callee.starts_with("$cl_") || callee == "$cl_closure_call__")

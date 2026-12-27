@@ -35,6 +35,7 @@ mod body_order;
 mod built;
 mod changes;
 mod cleanup;
+mod early;
 mod flow;
 mod init;
 mod indexes;

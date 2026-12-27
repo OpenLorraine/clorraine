@@ -23,9 +23,10 @@ from pathlib import Path
 
 import fuzz
 import model
+import pointers
 import values
 
-FAMILIES = {"values": values.Values}
+FAMILIES = {"values": values.Values, "pointers": pointers.Pointers}
 
 # Compiler stops a run may allow, and the text that identifies each.
 STOPS = {"nested-effect": "internal compiler error: IR verifier: nested effect in "}

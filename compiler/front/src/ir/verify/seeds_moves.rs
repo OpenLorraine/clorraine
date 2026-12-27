@@ -281,6 +281,54 @@ fn a_store_that_saves_only_before_its_call_is_reported() {
     }
 }
 
+const READS_ITS_TARGET: &str = r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+let held: raw P = null;
+func plus(s: String): String { return stringOf($"{s}+"); }
+func size(v: str): String { return stringOf(v); }
+func view(s: String): str { return s; }
+func text(): String { let p: raw P = held; return unsafe plus(p.s); }
+func hold(p: raw P): void { held = p; }
+func STORE
+func main(): i32 { return 0; }
+"#;
+
+/// A plan that releases the destination before a value that reads it computes
+/// that value from nothing, however the value reaches the storage.
+#[test]
+fn a_store_that_releases_what_its_value_reads_is_reported() {
+    for function in [
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; v.s = plus(v.s); }",
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; let p: raw P = null; unsafe { p = &v; p.s = plus(v.s); } }",
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; let p: raw P = null; unsafe { p = &v; v.s = plus(p.s); } }",
+        "f(): void { let v: P = P { s: stringOf(\"a\"), n: 1 }; unsafe { hold(&v); } v.s = text(); }",
+        "f(): void { let v: String = stringOf(\"a\"); let t: str = view(v); v = size(t); }",
+        "f(i: i32): void { let v: P[2] = [P { s: stringOf(\"a\"), n: 1 }, P { s: stringOf(\"b\"), n: 1 }]; unsafe { hold(&v[1]); } v[i].s = text(); }",
+        "f(p: raw P, q: raw P): void { unsafe { p.s = plus(q.s); } }",
+    ] {
+        let source: &'static str = Box::leak(READS_ITS_TARGET.replace("STORE", function).into_boxed_str());
+        super::seeds::clean(source);
+        let result = seeded(source, |_| {}, move |fixture, plan| {
+            // The last owned store of the function is the one under test.
+            let stores = sites(fixture.graph("t::f"), |statement| matches!(statement, Statement::StorePointer { .. } | Statement::Assign { .. }));
+            let released = |op: &Operation| matches!(op, Operation::ReleaseSaved { .. } | Operation::Release { .. });
+            let site = stores.into_iter().rfind(|site| super::seeds::ops(fixture, plan, "t::f", site).iter().any(released)).expect("an owned store");
+            let ops = super::seeds::ops(fixture, plan, "t::f", &site);
+            let safe = ops.iter().any(|op| matches!(op, Operation::Stage { .. } | Operation::SaveOld { .. }));
+            assert!(safe, "the value is computed first: {ops:?}");
+            let target = ops.iter().find_map(|op| if let Operation::Store { target, .. } = op { Some(target.clone()) } else { None });
+            let recipe = ops.iter().find_map(|op| match op {
+                Operation::ReleaseSaved { recipe, .. } | Operation::Release { recipe, .. } => Some(*recipe),
+                _ => None,
+            });
+            let (target, recipe) = (target.expect("a store"), recipe.expect("a release"));
+            *ops = vec![Operation::Release { target: target.clone(), recipe }, Operation::Store { target, transfer: true }];
+        });
+        assert_eq!(super::seeds::caught(result, "t::f"), Invariant::ReadAfterMove, "{function}");
+    }
+}
+
 /// The first of two saves holds what the second one accounts for, so a plan
 /// that releases both releases it twice.
 #[test]

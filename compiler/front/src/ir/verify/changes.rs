@@ -28,12 +28,28 @@ impl Checker<'_> {
         self.changes_in(value, true, destination)
     }
 
-    /// True when a function that evaluating `value` calls may reach storage
-    /// whose address was taken: it gets a raw pointer, a writable lend or a
-    /// closure, or it is a function of the program while a module-level binding
-    /// can hold a pointer.
-    pub(super) fn reaches_by_pointer(&self, value: &Value) -> bool {
-        let reaches = match &value.kind {
+    /// True when a function that evaluating `value` calls may reach the storage
+    /// of a store that names no place of the body: it gets a raw pointer, a
+    /// writable lend or a closure, or it may use a module's pointer.
+    pub(super) fn reaches_unnamed(&self, value: &Value) -> bool {
+        self.reaches_by_module(value) || self.hands_out_pointer(value)
+    }
+
+    /// True when evaluating `value` calls a function of the program while a
+    /// module-level binding can hold a pointer: the function may reach any
+    /// storage whose address was taken.
+    pub(super) fn reaches_by_module(&self, value: &Value) -> bool {
+        fn calls(checker: &Checker<'_>, value: &Value) -> bool {
+            matches!(&value.kind, ValueKind::Call { callee, .. } if checker.runs_program_code(callee))
+                || crate::ir::concrete::value_children(value).into_iter().any(|child| calls(checker, child))
+        }
+        calls(self, value) && self.types.a_module_holds_pointers()
+    }
+
+    /// True when evaluating `value` calls a function with a raw pointer, a
+    /// writable lend or a closure.
+    fn hands_out_pointer(&self, value: &Value) -> bool {
+        let hands = match &value.kind {
             ValueKind::Call { callee, args, receiver, .. } if !callee.starts_with("$cl_closure__") => {
                 let modes = match (receiver.as_deref(), args.first()) {
                     (Some(callable), _) => function_modes(callable),
@@ -42,15 +58,14 @@ impl Checker<'_> {
                     }
                     _ => self.recorded_modes(callee, args.len()),
                 };
-                let handed = args.iter().enumerate().any(|(index, arg)| {
+                args.iter().enumerate().any(|(index, arg)| {
                     modes.get(index) == Some(&Mode::Borrow)
                         || matches!(self.slots.value_type(arg).kind, TyKind::Raw(_) | TyKind::Closure(_))
-                });
-                handed || self.runs_program_code(callee) && self.types.a_module_holds_pointers()
+                })
             }
             _ => false,
         };
-        reaches || crate::ir::concrete::value_children(value).into_iter().any(|child| self.reaches_by_pointer(child))
+        hands || crate::ir::concrete::value_children(value).into_iter().any(|child| self.hands_out_pointer(child))
     }
 
     /// True for a callee that is neither built in nor an `ffi` function.
@@ -209,7 +224,7 @@ fn filled(value: &Value) -> bool {
 
 /// The place a place read or a chain of field and element selections over
 /// one names; an index that is not a constant may select any element.
-fn place_of(value: &Value) -> Option<Place> {
+pub(super) fn place_of(value: &Value) -> Option<Place> {
     match &value.kind {
         ValueKind::Place(place) => Some(place.clone()),
         ValueKind::Member { base, name } => {
@@ -233,7 +248,7 @@ fn place_of(value: &Value) -> Option<Place> {
 /// True when two places may share storage: one base, and the same field at
 /// each common step, an element of any index matching any other unless
 /// both are different constants.
-fn may_overlap(one: &Place, two: &Place) -> bool {
+pub(super) fn may_overlap(one: &Place, two: &Place) -> bool {
     one.base == two.base
         && one.projections.iter().zip(&two.projections).all(|step| match step {
             (Projection::Field(left), Projection::Field(right)) => left == right,
@@ -244,7 +259,7 @@ fn may_overlap(one: &Place, two: &Place) -> bool {
 }
 
 /// The operands evaluated as part of `value`, base first for a selection.
-fn parts_of(value: &Value) -> Vec<&Value> {
+pub(super) fn parts_of(value: &Value) -> Vec<&Value> {
     match &value.kind {
         ValueKind::Member { base, .. } => vec![base],
         ValueKind::Index { base, index } => vec![base, index],

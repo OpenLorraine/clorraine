@@ -544,7 +544,36 @@ impl<'c> Checker<'c> {
         let run = SiteRun::new(self, &root);
         *places = run.site(&[], std::mem::take(places), recipes)?;
         places.forget_saves();
+        if let Some(pointer) = self.assigned_pointer(block, position) {
+            places.forget_below(&pointer);
+        }
         Ok(())
+    }
+
+    /// The raw pointer that the statement at `position` assigns: what a path
+    /// did to the storage behind it was about another target.
+    fn assigned_pointer(&self, block: BlockId, position: Position) -> Option<Key> {
+        let Position::Statement(index) = position else {
+            return None;
+        };
+        let target = match &self.graph.blocks.get(block)?.statements.get(index)?.statement {
+            Statement::Assign { target, .. } | Statement::Adopt { target, .. } | Statement::Move { target, .. } => target,
+            _ => return None,
+        };
+        if !matches!(self.slots.place_type(target).kind, crate::types::TyKind::Raw(_)) {
+            return None;
+        }
+        let root = match &target.base {
+            PlaceBase::Local(name) => Root::Local(name.clone()),
+            PlaceBase::Param(name) => Root::Param(name.clone()),
+            PlaceBase::Temp(temp) => Root::Temp(*temp),
+            _ => return None,
+        };
+        let fields = target.projections.iter().map(|step| match step {
+            Projection::Field(name) => Some(name.clone()),
+            _ => None,
+        });
+        Some(Key { root, fields: fields.collect::<Option<Vec<_>>>()? })
     }
 
     /// The root operands of a statement or terminator.

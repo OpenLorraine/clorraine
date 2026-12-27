@@ -183,6 +183,100 @@ fn should_keep_a_value_that_is_stored_into_itself() {
     );
 }
 
+/// The right side is computed before the old value is released, also when only
+/// one of the two sides names the storage through a pointer.
+#[test]
+fn should_compute_the_value_before_the_storage_behind_a_pointer_is_released() {
+    let plus = "func plus(s: String): String { return stringOf($\"{s}+\"); }\n";
+    for store in [
+        "let p: raw P = &v; p.s = plus(v.s);",
+        "let p: raw P = &v; (*p).s = plus(v.s);",
+        "let p: raw String = &v.s; *p = plus(v.s);",
+        "let p: raw P = &v; let r: raw P = &v; p.s = plus(r.s);",
+        "let p: raw P = &v; v.s = plus(p.s);",
+        "let p: raw P = &v; *p = P { s: plus(v.s), n: 1 };",
+        "let p: raw P = &v; p.s = yes() ? plus(v.s) : ns(9);",
+    ] {
+        prints(&format!("{plus}func main(): i32 {{ let v: P = mk(1); unsafe {{ {store} }} println($\"{{v.s}} {{v.n}}\"); return 0; }}\n"), "P1|p1+ 1");
+    }
+    prints(
+        &format!("{plus}func main(): i32 {{ let a: String[2] = pair(1); unsafe {{ let p = &a; (*p)[0] = plus(a[0]); let q: raw String = &a[0]; q[1] = plus(a[1]); }} println($\"{{a[0]}} {{a[1]}}\"); return 0; }}\n"),
+        "a1+ b1+",
+    );
+    // A literal that is built by stores reads the variable it replaces.
+    prints(
+        "struct Q { p: P; a: String[2]; m: i32; }\nfunc main(): i32 { let q: Q = Q { p: mk(1), a: pair(2), m: 3 }; unsafe { let r: raw Q = &q; q = Q { p: P { s: yes() ? stringOf(\"new\") : ns(9), n: 1 }, a: pair(5), m: i32(len(r.p.s)) + 10 }; } println($\"{q.p.s} {q.a[0]} {q.m}\"); return 0; }\n",
+        "P1|new a5 12",
+    );
+}
+
+/// The same when a function reads the storage through a pointer that the
+/// module holds, or that it is handed.
+#[test]
+fn should_compute_a_value_that_reads_through_a_module_pointer_first() {
+    let module = "let gp: raw P = null;\nfunc hold(p: raw P): void { gp = p; }\nfunc text(): String { let p: raw P = gp; return unsafe stringOf($\"{p.s}+\"); }\nfunc copy(): P { let p: raw P = gp; return unsafe P { s: stringOf($\"{p.s}+\"), n: p.n }; }\nfunc of(p: raw P): String { return unsafe stringOf($\"{p.s}+\"); }\nfunc run<F: func(): String>(f: F): String { return f(); }\n";
+    for store in [
+        "v.s = text();",
+        "v = copy();",
+        "v = P { s: text(), n: 1 };",
+        "v.s = yes() ? text() : ns(9);",
+        "v.s = of(&v);",
+        "v.s = run(() => text());",
+        "let f: func(): String = text; v.s = f();",
+        "let p: raw P = &v; p.s = text();",
+        "let p: raw P = &v; *p = copy();",
+    ] {
+        prints(&format!("{module}func main(): i32 {{ let v: P = mk(1); unsafe {{ hold(&v); {store} }} println($\"{{v.s}} {{v.n}}\"); return 0; }}\n"), "P1|p1+ 1");
+    }
+    for store in ["a[1] = copy();", "a[1].s = text();", "a[i] = copy();", "a[i].s = text();", "a[i] = P { s: text(), n: 2 };", "a[i].s = no() ? ns(9) : text();"] {
+        prints(
+            &format!("{module}func main(): i32 {{ let a: P[2] = [mk(1), mk(2)]; let i: i32 = 1; unsafe {{ hold(&a[1]); {store} }} println($\"{{a[0].s}} {{a[1].s}} {{a[i].n}}\"); return 0; }}\n"),
+            "P1|P2|p1 p2+ 2",
+        );
+    }
+}
+
+/// A pointer that a loop declares is a new one in every round: what a round
+/// moved out through it says nothing about the next.
+#[test]
+fn should_move_through_a_pointer_of_every_loop_round() {
+    for store in ["v = P { s: p.s, n: i };", "v.s = p.s; v.n = i;", "v = *p; v.n = i;"] {
+        prints(
+            &format!("func main(): i32 {{ let v: P = mk(1); for (let i: i32 = 0; i < 3; i++) {{ unsafe {{ let p: raw P = &v; {store} }} }} println($\"{{v.s}} {{v.n}}\"); return 0; }}\n"),
+            "P1|p1 2",
+        );
+    }
+}
+
+/// A chosen literal with an array field is built in the storage a pointer names.
+#[test]
+fn should_store_a_chosen_literal_through_a_pointer() {
+    prints(
+        "struct Q { p: P; a: String[2]; m: i32; }\nfunc mkQ(k: i32): Q { return Q { p: mk(k), a: pair(k), m: k }; }\nfunc f(c: bool): void { let q: Q = mkQ(1); unsafe { let r: raw Q = &q; *r = c ? Q { p: mk(2), a: pair(3), m: 4 } : mkQ(5); *r = c ? Q { p: r.p, a: pair(6), m: 7 } : mkQ(8); } println($\"{q.p.s} {q.a[0]} {q.m}\"); }\nfunc main(): i32 { f(true); f(false); return 0; }\n",
+        "P1|P2|p2 a6 7|P1|P5|P8|p8 a8 8",
+    );
+}
+
+/// A pointer that only a store into itself or a discarded literal uses still
+/// builds as strict C.
+#[test]
+fn should_build_when_a_pointer_is_not_read() {
+    for body in [
+        "let p: raw P = &v; p.s = p.s;",
+        "let p: raw P = &v; (*p).s = (*p).s;",
+        "let w: R = R { a: [1, 2], r: [[1, 2], [3, 4]] }; let p: raw R = &w; p.a = p.a;",
+        "let p: raw P = &v; W { v: views(), n: i32(len(p.s)) };",
+        "let p: raw String = &v.s; W { v: views(), n: i32(len(*p)) };",
+        "let p: raw P = &v; W { v: views(), n: p.n + 1 };",
+        "let t: str = \"abc\"; W { v: views(), n: -i32(len(t)) };",
+    ] {
+        prints(
+            &format!("struct W {{ v: str[2]; n: i32; }}\nfunc views(): str[2] {{ return [\"a\", \"b\"]; }}\nfunc main(): i32 {{ let v: P = mk(1); unsafe {{ {body} }} println(v.s); return 0; }}\n"),
+            "P1|p1",
+        );
+    }
+}
+
 /// A returned dereference of a fixed array gives the elements, in every
 /// position of a `return`.
 #[test]

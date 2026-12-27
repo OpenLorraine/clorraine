@@ -163,7 +163,8 @@ impl Planner<'_, '_, '_> {
             return false;
         }
         if pointer_targets_local_storage(pointer) {
-            self.value_reads_reaching_storage(value, true)
+            let escapes = crate::ir::stored_place(pointer).is_none_or(|place| self.raw_reachable(&place.base));
+            self.value_reads_reaching_storage(value, true) || (escapes && self.calls_with_module_pointer(value))
         } else {
             true
         }

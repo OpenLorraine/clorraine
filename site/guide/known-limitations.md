@@ -308,13 +308,6 @@ Examples include:
   (issue #439).
 - vbcc `-O2` reads zero from an array of views that a call returned; use GCC or
   `-O1` (issue #440).
-- In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue
-  #392), a literal arm that moves parts of the destination through a pointer
-  (issue #393), and `*(&x)` of an array parameter (issue #396). `return *p;` of a
-  fixed array returns zeros (issue #394), and `a = *p` of the array itself loses
-  it (issue #395).
-- A `[borrow s]` capture of a moved local is accepted and reads an empty value
-  (issue #373).
 - A callable field of a binding whose name a module shares, when that module
   exports a value of the field's name, is accepted but fails the C build
   (issue #368).
