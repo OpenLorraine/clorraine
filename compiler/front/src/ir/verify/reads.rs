@@ -106,6 +106,24 @@ impl Checker<'_> {
         (!self.escaping.contains(fact_root(&key))).then_some((key, polarity))
     }
 
+    /// The fact a store of a tested condition into another place records: the
+    /// copy holds the same value.
+    pub(super) fn copied_condition(&self, statement: &Statement, facts: &[(String, bool)]) -> Option<(String, bool)> {
+        let Statement::Assign { target, value } = statement else {
+            return None;
+        };
+        let holds = self.known_condition(value, facts)?;
+        let (key, polarity) = self.branch_fact(&Value::place(target.clone()))?;
+        Some((key, holds == polarity))
+    }
+
+    /// The value of `condition` on this path, when an earlier branch tested
+    /// the place it reads and nothing wrote the place since.
+    pub(super) fn known_condition(&self, condition: &Value, facts: &[(String, bool)]) -> Option<bool> {
+        let (key, polarity) = self.branch_fact(condition)?;
+        facts.iter().find(|(fact, _)| *fact == key).map(|(_, value)| *value == polarity)
+    }
+
     /// The roots of the places whose address the body takes anywhere: a
     /// write through the address may change them at any later point.
     pub(super) fn address_taken(function: &crate::ir::Function) -> std::collections::BTreeSet<String> {

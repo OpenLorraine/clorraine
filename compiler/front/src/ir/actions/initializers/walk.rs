@@ -675,12 +675,12 @@ impl Walker<'_> {
     }
 
     /// True when the walk can store an operand the order rule pins: not a
-    /// fixed array or a value of unknown type, and, for an owned value the
+    /// value of unknown type or an array of owners, and, for an owned value the
     /// initializer would take over, either a copy that can take over
     /// everything it holds or a run-time index inside it to store instead.
     /// An owned operand left entirely in place is recorded.
     fn pin_applies(&self, value: &V) -> bool {
-        if value.ty.is_fixed_array() || value.ty.is_unknown() {
+        if value.ty.is_unknown() || value.ty.is_fixed_array() && self.owns(&value.ty) {
             return false;
         }
         if self.pin_copies(value) || self.reads_changeable_index(value) {

@@ -209,6 +209,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if eager && self.may_own(&value.ty) && self.reads_a_part_of_a_choice(&value) && self.chooses_a_new_value(&value) {
             return self.settle_call_operand(value);
         }
+        if self.makes_kept_owner(&value) {
+            return self.keep_chosen_owners(value);
+        }
         // A conditional lend argument may mix a place-rooted arm with an
         // ownerless one. Binding the whole conditional would adopt the chosen
         // arm — the store empties a place the callee only borrows — while
@@ -233,6 +236,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 self.own_ownerless_conditional_arms(value)
             };
+        }
+        // A choice between places and `null` has nothing to fill: the callee
+        // reads the chosen place, which keeps its value.
+        if self.chooses_place_or_null(&value) {
+            return if eager && Self::value_has_effect_form(&value) { self.settle_chosen_read(value) } else { value };
         }
         if value.ty.is_closure()
             || (self.sema.table.duplicable(&value.ty)
@@ -337,7 +345,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             value.kind,
             ValueKind::Call { .. }
                 | ValueKind::StructLit { .. }
-        ) && !self.may_carry_view(&value.ty)
+        ) && !self.keeps_owners
+            && !self.may_carry_view(&value.ty)
             && !self.sema.table.viewable(&value.ty)
             && !self.sema.table.reaches_storage(&value.ty, true)
         {
@@ -465,6 +474,83 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.bindings[id].used = true;
         let place = self.binding_place(id);
         self.defer_place_fill(decl_ty, place, value, Vec::new(), Vec::new(), false)
+    }
+
+    /// True for a choice with a new value in an arm, in a statement that may
+    /// store a view of it.
+    pub(super) fn makes_kept_owner(&self, value: &Value) -> bool {
+        if !self.keeps_owners || value.ty.is_unknown() || value.ty.is_fixed_array() || !matches!(value.kind, ValueKind::Conditional { .. }) {
+            return false;
+        }
+        if is_view(&value.ty) {
+            self.an_arm_needs_a_view_owner(value)
+        } else {
+            self.may_own(&value.ty) && self.chooses_a_new_value(value)
+        }
+    }
+
+    /// Gives each new value that an arm of a choice makes a kept owner.
+    pub(super) fn keep_chosen_owners(&mut self, value: Value) -> Value {
+        if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
+            self.hoist_view_conditional_arms(value)
+        } else {
+            self.keep_guarded_arms(value)
+        }
+    }
+
+    /// Gives each new value that an arm of a skippable choice makes a kept
+    /// owner, filled on the arm's path.
+    fn keep_guarded_arms(&mut self, value: Value) -> Value {
+        match value.kind {
+            ValueKind::Conditional { condition, then_value, else_value } => {
+                let then_value = Box::new(self.keep_guarded_arms(*then_value));
+                let else_value = Box::new(self.keep_guarded_arms(*else_value));
+                Value::new(value.ty, ValueKind::Conditional { condition, then_value, else_value })
+            }
+            kind => self.bind_guarded_projection_root(Value::new(value.ty, kind)),
+        }
+    }
+
+    /// True for a choice whose arms are all places or `null`, with both among
+    /// them.
+    fn chooses_place_or_null(&self, value: &Value) -> bool {
+        fn arms(checker: &FunctionChecker<'_, '_>, value: &Value, places: &mut bool, nulls: &mut bool) -> bool {
+            match &value.kind {
+                ValueKind::Conditional { then_value, else_value, .. } => {
+                    arms(checker, then_value, places, nulls) && arms(checker, else_value, places, nulls)
+                }
+                ValueKind::Null => {
+                    *nulls = true;
+                    true
+                }
+                _ => {
+                    *places = true;
+                    checker.projects_from_place(value)
+                }
+            }
+        }
+        let (mut places, mut nulls) = (false, false);
+        arms(self, value, &mut places, &mut nulls) && places && nulls
+    }
+
+    /// Stores the result of a call that takes arguments in a generated owner of
+    /// the function, and empties what the call took.
+    ///
+    /// An operand that may be skipped fills the owner on its path.
+    pub(super) fn keep_call_result(&mut self, value: Value, move_outs: Vec<Place>, value_move_outs: Vec<Value>) -> Value {
+        let ty = self.materialized_ty(&value);
+        let name = format!("__cl_owned{}", self.next_owned_temp);
+        self.next_owned_temp += 1;
+        let id = self.declare_generated_local(&name, ty.clone(), self.current_span);
+        self.move_binding_to_body_scope(id);
+        self.set_place(id, PlaceState { initialized: true, ..PlaceState::default() });
+        self.bindings[id].used = true;
+        let place = self.binding_place(id);
+        let fill = self.defer_place_fill(ty, place, value, move_outs, value_move_outs, false);
+        if self.defer_move_outs > 0 || self.in_loop_condition && !self.loop_condition_statements {
+            return fill;
+        }
+        self.settle_deferred_value(fill)
     }
 
     /// Keeps the owners a stored view reads for as long as its variable.

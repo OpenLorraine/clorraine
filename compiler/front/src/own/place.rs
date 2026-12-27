@@ -473,24 +473,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
     /// Moves out of a place, applying partial-move and loan rules.
     pub(super) fn move_place(&mut self, id: usize, projections: &[ir::Projection], span: Span) {
-        self.move_place_at(id, projections, span, false);
-    }
-
-    /// Moves a row that a condition chose into an array literal,
-    /// `[c ? rows[0] : rows[1]]`.
-    ///
-    /// The store empties the row it takes. Which one that is shows at run time
-    /// only, so what holds the rows, the variable or its field, counts as
-    /// partially moved until it is assigned again.
-    pub(super) fn move_chosen_row(&mut self, target: PlaceTarget, span: Span) {
-        match target {
-            PlaceTarget::Local(id, projections) => self.move_place_at(id, &projections, span, true),
-            global => self.move_target(global, span),
-        }
-    }
-
-    /// Moves out of a place; `chosen_row` admits a row of an array.
-    fn move_place_at(&mut self, id: usize, projections: &[ir::Projection], span: Span, chosen_row: bool) {
         self.note_opaque_owner_write(id, projections, span, true);
         self.bindings[id].used = true;
         let binding = &self.bindings[id];
@@ -570,7 +552,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let owned = matches!(owner_kind, BindingKind::Local)
             || owner_mode == Mode::Take
             || owns_environment_field;
-        if !(top_level || chosen_row) || !owned {
+        if !top_level || !owned {
             self.error(
                 "E10026",
                 "partial moves are limited to top-level fields in v1",
@@ -581,8 +563,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let field = match &projections[0] {
             ir::Projection::Field(name) => name.clone(),
-            // No field has this name, so only a whole use reports the move.
-            ir::Projection::Element(_) | ir::Projection::ElementTemp(_) => String::new(),
+            ir::Projection::Element(_) | ir::Projection::ElementTemp(_) => return,
         };
         self.with_place(id, |place| {
             place.partial.insert(field.clone());
@@ -1325,9 +1306,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// its capture list, so its lifespan is that binding's: a captured local
     /// dies with the enclosing frame, while a captured parameter or global
     /// outlives it. A plain or `borrow` parameter and an out-slot name the
-    /// caller's storage, which outlives the current frame.
+    /// caller's storage, which outlives the current frame. An owner that the
+    /// first pass over a loop made and took back belongs to the loop's body.
     pub(super) fn binding_dies_with_frame(&self, id: usize) -> bool {
-        let binding = &self.bindings[id];
+        let Some(binding) = self.bindings.get(id) else {
+            return true;
+        };
         match binding.kind {
             BindingKind::Local => true,
             BindingKind::Param => {
@@ -2490,6 +2474,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                                 }
                             }
                         }
+                    }
+                }
+                // An argument that makes its own value names no place, so the
+                // lowered call says which owner or temporary holds it.
+                if let Some(lowered) = lowered {
+                    let made: BTreeSet<LoanOwner> = self
+                        .carried_view_owners(lowered, true)
+                        .into_iter()
+                        .filter(|owner| match owner {
+                            LoanOwner::Temp(_) => true,
+                            LoanOwner::Binding(id) => self.bindings.get(*id).is_some_and(|binding| binding.generated && binding.needs_drop),
+                        })
+                        .collect();
+                    if !made.is_empty() {
+                        copied.owners.entry(base.to_vec()).or_default().extend(made);
                     }
                 }
                 if !copied.owners.is_empty() || !copied.recorded.is_empty() {

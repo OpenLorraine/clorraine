@@ -30,8 +30,19 @@
 //! in reverse creation order. *Lend-capable* is
 //! [`crate::types::TypeTable::is_lend_capable`].
 
+use super::lower::stability::mentions_type_param;
 use super::sequencing::for_each_child;
 use super::*;
+
+/// What a full expression may hand past its own end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Onward {
+    /// Any lend: a view, a pointer, or a handle that may keep one.
+    Lend,
+    /// A view itself. A handle does not count, so a value that such a
+    /// statement only reads can still end with it.
+    View,
+}
 
 /// One release waiting for the end of its full expression: the release the
 /// IR carries, and the owner the liveness pass sees released.
@@ -311,9 +322,42 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// as a function of its own. An unresolved callee or parameter mode is
     /// judged cautiously: any lend-capable operand then counts.
     pub(super) fn full_expression_carries_view(&self, expr: &Expr) -> bool {
+        self.expression_hands(expr, Onward::Lend)
+    }
+
+    /// True when the statement stores a view, or a value that holds one, in a
+    /// place that lasts longer. The owned values it makes on the way must then
+    /// last as long as the function.
+    pub(super) fn statement_stores_view(&self, stmt: &Stmt) -> bool {
+        let (declared, value) = match stmt {
+            Stmt::Let(LetStmt { ty, value: Some(value), .. }) => (ty.as_ref(), value),
+            Stmt::Const(ConstStmt { ty, value, .. }) => (ty.as_ref(), value),
+            Stmt::Expr(expr) => return self.expression_hands(expr, Onward::View),
+            _ => return false,
+        };
+        declared.is_some_and(|ty| self.counts_onward(&self.resolve(ty), Onward::View))
+            || self.counts_onward(&self.classified_ty(value), Onward::View)
+            || self.expression_hands(value, Onward::View)
+    }
+
+    /// True when a value of type `ty` can hold what `onward` asks about.
+    fn counts_onward(&self, ty: &Ty, onward: Onward) -> bool {
+        match onward {
+            Onward::Lend => self.is_lend_capable_ty(ty),
+            Onward::View => !ty.is_unknown() && !mentions_type_param(ty) && self.sema.table.can_hold_ending_view(ty),
+        }
+    }
+
+    /// The walk behind [`Self::full_expression_carries_view`].
+    fn expression_hands(&self, expr: &Expr, onward: Onward) -> bool {
         let local = match &expr.kind {
-            ExprKind::Assign { target, .. } => self.is_lend_capable_ty(&self.classified_ty(target)),
-            ExprKind::Call { callee, args, .. } => self.call_carries_view(expr, callee, args),
+            // The written type of an element or a field is not recorded, so the
+            // stored value answers for it.
+            ExprKind::Assign { target, value, .. } => {
+                self.counts_onward(&self.classified_ty(target), onward)
+                    || onward == Onward::View && self.counts_onward(&self.classified_ty(value), onward)
+            }
+            ExprKind::Call { callee, args, .. } => self.call_hands(expr, callee, args, onward),
             // A lambda can store whatever it is handed into a `borrow` capture,
             // a place the statement never names.
             ExprKind::Lambda { captures, .. } => {
@@ -326,7 +370,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         let mut found = false;
         for_each_child(expr, |child| {
-            found = found || self.full_expression_carries_view(child);
+            found = found || self.expression_hands(child, onward);
         });
         found
     }
@@ -338,7 +382,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// form `readVolatile8(p)`) only read their operands. Every other call is
     /// judged by the callee's declared parameter modes, the dot receiver
     /// taking the first mode.
-    fn call_carries_view(&self, call: &Expr, callee: &Expr, args: &[Arg]) -> bool {
+    fn call_hands(&self, call: &Expr, callee: &Expr, args: &[Arg], onward: Onward) -> bool {
         let site = call as *const Expr as usize;
         if self.sema.type_casts.contains(&site)
             || self.sema.volatile_dot_calls.contains(&site)
@@ -375,7 +419,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         let mode_at = |position: usize| modes.as_ref().and_then(|modes| modes.get(position).copied());
         if dot {
             if let Some((ty, lasting)) = self.dot_receiver_operand(callee) {
-                if self.operand_carries_view(&ty, lasting, mode_at(0)) {
+                if self.operand_hands(&ty, lasting, mode_at(0), onward) {
                     return true;
                 }
             }
@@ -384,7 +428,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         args.iter().enumerate().any(|(position, arg)| {
             let ty = self.classified_ty(&arg.value);
             let lasting = lend_root_outlives(&arg.value);
-            self.operand_carries_view(&ty, lasting, mode_at(position + offset))
+            self.operand_hands(&ty, lasting, mode_at(position + offset), onward)
         })
     }
 
@@ -394,16 +438,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// `lasting` is true when the operand names a place that outlives the
     /// statement. Any operand that holds a `raw` pointer counts, at any depth
     /// of fields and elements, because the callee may write through it or
-    /// keep it.
-    fn operand_carries_view(&self, ty: &Ty, lasting: bool, mode: Option<Mode>) -> bool {
-        if self.sema.table.holds_raw_pointer(ty) {
-            return true;
+    /// keep it. For a view, only a pointer to storage that can hold one does.
+    fn operand_hands(&self, ty: &Ty, lasting: bool, mode: Option<Mode>, onward: Onward) -> bool {
+        match (&ty.kind, onward) {
+            (TyKind::Raw(pointee), Onward::View) => return self.counts_onward(pointee, onward),
+            (_, Onward::Lend) if self.sema.table.holds_raw_pointer(ty) => return true,
+            _ => {}
         }
         match mode {
-            Some(Mode::Take) => self.is_lend_capable_ty(ty),
-            Some(Mode::Borrow) => lasting && self.is_lend_capable_ty(ty),
+            Some(Mode::Take) => self.counts_onward(ty, onward),
+            Some(Mode::Borrow) => lasting && self.counts_onward(ty, onward),
             Some(Mode::None | Mode::Const) => false,
-            None => self.is_lend_capable_ty(ty),
+            None => self.counts_onward(ty, onward),
         }
     }
 

@@ -24,7 +24,7 @@ mod pins;
 mod reads;
 mod roots;
 mod sequence;
-mod stability;
+pub(super) mod stability;
 pub(crate) mod checks;
 mod value;
 mod view_arms;

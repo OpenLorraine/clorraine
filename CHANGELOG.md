@@ -99,15 +99,30 @@ Programs that ran with a wrong value or freed memory twice:
   `E10020`, a part of a lent parameter is `E10034`, and a part of a part is
   `E10026`. Some of these programs ran; others read an emptied value.
 - A row that a condition chose for an array literal, `[c ? rows[0] : rows[1]]`,
-  left an emptied row behind. **Breaking:** a later use of `rows` is `E10025`
-  until it is assigned again, and a row of a lent parameter is `E10034`.
+  left an emptied row behind. **Breaking:** it is `E10026`, as `[rows[0]]` was:
+  an element or a row does not move out of an array because a condition chooses
+  it. So is an element of a chosen new array, `(c ? mk(1) : mk(2))[i]`, as
+  `mk(1)[i]` was (#435). Move a whole array, or `clone` the element.
+- A function that lent its read-only parameter for writing, `func f(a: P) {
+  change(borrow a); }`, could leave the caller with a freed field.
+  **Breaking:** it is `E10024`, as writing to the parameter was (#438). It covers
+  what a callee can change: a struct, an array, and a slot that may become
+  `null`; `xs.push(v)` on a read-only `Array` lost the element for the caller.
+  Declare the parameter `borrow`. A handle, a copied value and `xs.get(i)` stay
+  accepted.
+- The length of an array literal is known, but the calls and updates in its
+  operators did not run: `len([a() + b(), k++])` called nothing and left `k` alone.
+- Lending a choice between a field and `null` (`show(c ? null : o.s)`) took the
+  value out of the field.
 - A view chosen from two new values whose calls take a value
   (`let v: str = c ? view(same(mk(1))) : view(same(take s));`) released the taken
   value twice.
 - A chosen variable, or a part of it, that is lent for writing
   (`change(borrow (c ? p : q))`) is lent like the variable itself.
   **Breaking:** a view of either variable that is read afterwards is `E10032`; it
-  read freed memory.
+  read freed memory. A module variable as an arm is `E10038`, and a writable
+  `slice` of a chosen read-only parameter is `E10041`; both were accepted and
+  wrote to the variable.
 - An element loop over an array field of a literal that a condition chooses made
   the literal once for every element (#427).
 
@@ -145,7 +160,18 @@ Programs that get a clear answer now:
   round, `row = [mk().v];`, is `E10030`, as `row = mk().v;` was; it leaked each
   value (#424).
 - A `defer` block that stores a view of a value made in the block into a variable
-  outside it is `E10030`; it read freed memory.
+  outside it, alone or in a struct, is `E10030`; it read freed memory, also when a
+  later `defer` read the variable (#121). So is a
+  struct that keeps a view of a value which ends with its statement.
+  **Breaking:** the store itself is refused, also when nothing reads the view.
+- The compiler no longer panics when a loop stores a view next to one that it
+  read from an earlier round.
+- A variable or a struct that keeps a view of a new value keeps the value too,
+  also when the view reads a part of it, what a call that takes its argument
+  returns, or a choice: `let v: str = view(c ? mk().name : other());`,
+  `let v: str = view(same(take s));`, `let h: Holder = keep(view(mk().name));`.
+  Some were `E10030`, others read freed memory. A view of an element of a new
+  array stays `E10030`, also where a condition or a call hid it.
 - A block or a `switch` case that stores a view of a value one of the arms makes
   (`if (g) { v = c ? view(mk()) : "none"; }`) is accepted; the value lives as
   long as `v`. It was `E10030`, as it still is in a loop.

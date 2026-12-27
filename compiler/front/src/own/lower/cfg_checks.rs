@@ -575,7 +575,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             PendingTarget::Temp(temp) => Place {
                 base: ir::PlaceBase::Temp(temp),
                 projections: Vec::new(),
-                ty: inner.ty.clone(),
+                ty: if is_view(&ty) { ty.clone() } else { inner.ty.clone() },
             },
             PendingTarget::Place(place) => place,
         };
@@ -583,6 +583,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             (ir::PlaceBase::Temp(temp), true) => Some(*temp),
             _ => None,
         };
+        if let Some(temp) = target_temp {
+            self.note_carried_owners(temp, &inner, &ty);
+        }
         let inner_loan_temps = if target_temp.is_some() {
             self.lowered_temp_owners(&inner)
         } else {
@@ -701,11 +704,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         adopting: bool,
     ) {
         let arm = self.settle_branch_expression(arm, true, true);
+        if let Some(temp) = target_temp {
+            self.note_carried_owners(temp, &arm, &target.ty);
+        }
         if adopting && target_temp.is_some_and(|temp| self.is_lent_snapshot_temp(temp)) {
             self.emit(Statement::Adopt {
                 target: target.clone(),
                 value: arm,
             });
+        } else if is_view(&target.ty) && self.may_own(&arm.ty) {
+            // The arm lends its value to the view, so the value stays.
+            self.emit_assigned_into_target(target, arm);
         } else if let Some(temp) = target_temp {
             let _ = self.settle_consumed_arm(arm, Some(temp));
         } else if adopting {
@@ -753,6 +762,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             _ => false,
         }
+    }
+
+    /// True for a choice whose arms are all variables of the function, or
+    /// fields of them.
+    pub(super) fn chooses_own_arrays(value: &Value) -> bool {
+        fn is_own(value: &Value) -> bool {
+            match &value.kind {
+                ValueKind::Place(place) => {
+                    matches!(place.base, ir::PlaceBase::Local(_) | ir::PlaceBase::Param(_))
+                        && place.projections.iter().all(|step| matches!(step, ir::Projection::Field(_)))
+                }
+                ValueKind::Member { base, .. } => is_own(base),
+                _ => false,
+            }
+        }
+        matches!(&value.kind, ValueKind::Conditional { then_value, else_value, .. } if is_own(then_value) && is_own(else_value))
     }
 
     /// True when a fixed-array value names storage.
@@ -1212,6 +1237,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. } | ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }
                 if self.may_own(&ty) && !is_view_like(&ty) && !ty.is_unknown() =>
             {
+                // A new array ends with its statement, also when a stored view
+                // reads an element of it.
+                if self.keeps_owners && !ty.is_fixed_array() {
+                    return self.materialize_scoped_owner(value);
+                }
                 let settled = self.settle_deferred_value(value);
                 match settled.kind {
                     ValueKind::Temp(_) => self.own_read_root(settled),

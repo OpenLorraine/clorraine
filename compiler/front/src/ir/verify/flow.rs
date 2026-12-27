@@ -355,7 +355,15 @@ impl<'c> Checker<'c> {
         let mut work = Work::default();
         work.add(Cursor::at(self.graph.entry), Continuation::default(), self.initial.clone());
         let mut steps = 0usize;
-        while let Some((cursor, continuation, places)) = work.next() {
+        loop {
+            let Some((cursor, continuation, places)) = work.next() else {
+                match work.unreached() {
+                    Some((from, target, continuation, places)) => self.jump(from, target, places, continuation, &mut work)?,
+                    None => break,
+                }
+                continue;
+            };
+            work.reach(cursor.block);
             steps += 1;
             assert!(
                 steps <= self.limit,
@@ -463,8 +471,12 @@ impl<'c> Checker<'c> {
                     Statement::Call { callee, receiver: None, .. } if callee == "panic" => return Ok(()),
                     _ => {
                         let position = Position::Statement(cursor.index);
+                        let copied = self.copied_condition(&block.statements[cursor.index].statement, &continuation.facts);
                         self.forget_written(cursor.block, position, &mut continuation.facts);
                         self.run_statement(cursor.block, position, &mut places, &continuation.facts, recipes)?;
+                        if let Some((key, value)) = copied {
+                            learn(&mut continuation.facts, key, value);
+                        }
                     }
                 }
                 cursor.index += 1;
@@ -479,6 +491,19 @@ impl<'c> Checker<'c> {
                 Terminator::Branch { condition, on_true, on_false, .. } => {
                     self.forget_written(cursor.block, Position::Terminator, &mut continuation.facts);
                     self.run_statement(cursor.block, Position::Terminator, &mut places, &continuation.facts, recipes)?;
+                    // A condition that an earlier branch tested leads the path
+                    // to the same side again. The other side is walked only
+                    // when no path reaches it.
+                    if let Some(holds) = self.known_condition(condition, &continuation.facts) {
+                        let (target, other) = if holds { (*on_true, *on_false) } else { (*on_false, *on_true) };
+                        let mut against = continuation.clone();
+                        if let Some((key, polarity)) = self.branch_fact(condition) {
+                            learn(&mut against.facts, key, polarity != holds);
+                        }
+                        work.skip(cursor.block, other, against, places.clone());
+                        self.jump(cursor.block, target, places, continuation, work)?;
+                        return Ok(());
+                    }
                     let mut taken = continuation.clone();
                     let mut skipped = continuation;
                     if let Some((key, polarity)) = self.branch_fact(condition) {

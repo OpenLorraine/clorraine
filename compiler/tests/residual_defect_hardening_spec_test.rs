@@ -352,9 +352,9 @@ func main(): i32 {
 
 /// A guarded deferred literal moves an owned conditional row exactly once.
 ///
-/// `rows` holds owned strings; with `c` true the literal's first row is
-/// `rows[0]`, whose first string is `"ab"` with length two, so the exit code is
-/// `7`. A double release of any moved string aborts in the C library, so the
+/// `first` and `second` hold owned strings; with `c` true the literal's first
+/// row is `first`, whose first string is `"ab"` with length two, so the exit code
+/// is `7`. A double release of any moved string aborts in the C library, so the
 /// clean exit pins release-once.
 #[test]
 fn should_move_the_then_row_when_a_guarded_owned_literal_holds_a_conditional() {
@@ -365,8 +365,9 @@ import { String, stringOf } from std.text;
 func main(): i32 {
     let ok: bool = true;
     let c: bool = true;
-    let rows: String[2][2] = [[stringOf("ab"), stringOf("c")], [stringOf("d"), stringOf("ef")]];
-    let hit: bool = ok && len([c ? rows[0] : rows[1], [stringOf("gh"), stringOf("i")]][0][0]) == 2;
+    let first: String[2] = [stringOf("ab"), stringOf("c")];
+    let second: String[2] = [stringOf("d"), stringOf("ef")];
+    let hit: bool = ok && len([c ? first : second, [stringOf("gh"), stringOf("i")]][0][0]) == 2;
     return hit ? 7 : 9;
 }
 "#;
@@ -376,7 +377,7 @@ func main(): i32 {
 
 /// A guarded deferred owned literal moves its else-row when the condition is false.
 ///
-/// With `c` false the first row is `rows[1]`, whose first string is `"d"` with
+/// With `c` false the first row is `second`, whose first string is `"d"` with
 /// length one, so the comparison is false and the exit code is `9`. The case
 /// pins that the un-chosen row is not released or emptied on the way.
 #[test]
@@ -388,13 +389,35 @@ import { String, stringOf } from std.text;
 func main(): i32 {
     let ok: bool = true;
     let c: bool = false;
-    let rows: String[2][2] = [[stringOf("ab"), stringOf("c")], [stringOf("d"), stringOf("ef")]];
-    let hit: bool = ok && len([c ? rows[0] : rows[1], [stringOf("gh"), stringOf("i")]][0][0]) == 2;
+    let first: String[2] = [stringOf("ab"), stringOf("c")];
+    let second: String[2] = [stringOf("d"), stringOf("ef")];
+    let hit: bool = ok && len([c ? first : second, [stringOf("gh"), stringOf("i")]][0][0]) == 2;
     return hit ? 7 : 9;
 }
 "#;
     let output = run_host("rdh04f", source);
     assert_exit("rdh04f", &output, 9);
+}
+
+/// A row never moves out of an array, also when a condition chooses it.
+///
+/// Chapter 3, section 4, makes every element move `E10026`: the move would leave
+/// an emptied row behind in `rows`.
+#[test]
+fn should_reject_a_row_of_an_array_when_a_conditional_chooses_it() {
+    let source = r#"module spec.rdh.st4r;
+
+import { String, stringOf } from std.text;
+
+func main(): i32 {
+    let ok: bool = true;
+    let c: bool = true;
+    let rows: String[2][2] = [[stringOf("ab"), stringOf("c")], [stringOf("d"), stringOf("ef")]];
+    let hit: bool = ok && len([c ? rows[0] : rows[1], [stringOf("gh"), stringOf("i")]][0][0]) == 2;
+    return hit ? 7 : 9;
+}
+"#;
+    assert_rejected("rdh04r", source, "E10026");
 }
 
 /// A guarded deferred literal selects a call row.

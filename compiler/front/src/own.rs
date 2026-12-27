@@ -435,6 +435,13 @@ struct FunctionChecker<'a, 'd> {
     /// creation order; each full expression owns the entries above the floor
     /// it opened.
     created_owners: Vec<CreatedOwner>,
+    /// True while the statement being checked stores a view in a place that
+    /// lasts, so the owners it makes stay until the function returns.
+    keeps_owners: bool,
+    /// True while the arguments of the library's `get` are checked. It takes
+    /// its array as a writable lend, because the view it returns can be written,
+    /// but it changes nothing itself.
+    lends_to_get: bool,
     /// Nesting depth of the operands that are evaluated only conditionally.
     ///
     /// Inside a `&&`/`||` right operand or a `?:` arm, a call's `take`

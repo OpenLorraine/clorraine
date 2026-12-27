@@ -99,6 +99,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             rolled_back_generated: BTreeSet::new(),
             pending_releases: Vec::new(),
             created_owners: Vec::new(),
+            keeps_owners: false,
+            lends_to_get: false,
             defer_move_outs: 0,
             address_taken: BTreeSet::new(),
             flat_loops: 0,

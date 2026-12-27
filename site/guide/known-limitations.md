@@ -296,13 +296,16 @@ Examples include:
 - A struct literal with an array of views of a local variable is rejected with
   `E10033` as an argument (`f(W { v: [view(s), "x"] })`); bind it to a local
   first (issue #437).
-- A read-only parameter that a function lends for writing (`change(borrow a)`) is
-  accepted, and the caller can read a freed field; declare the parameter `borrow`
-  (issue #438).
+- A `const` local can be lent for writing and then changes (issue #448), and a
+  read-only array parameter can be written through a loop element or a local
+  slice (issue #449). Declare them `let` and `borrow`.
+- A writable `slice` of an array of strings is accepted while a view of one of
+  them is alive, and the view can read freed memory (issue #445); finish the use
+  of the view first.
+- A loop that stores a struct with a view of a new value beside one of its own old
+  elements makes the compiler run without end (issue #446).
 - A value that both arms of a conditional move is rejected with `E10020`; use `if`
   (issue #439).
-- `let v: str = view(mk().s);`, a view that a call takes of a field of a new
-  value, is rejected with `E10030`; bind the value to a local first (issue #443).
 - vbcc `-O2` reads zero from an array of views that a call returned; use GCC or
   `-O1` (issue #440).
 - In `unsafe` code, these free or read wrong memory: `*p = f(borrow *p)` (issue

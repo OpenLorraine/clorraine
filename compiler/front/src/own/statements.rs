@@ -152,20 +152,27 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         self.current_span = stmt_span(stmt);
         let release_floor = self.pending_releases.len();
         let owner_floor = self.owner_floor();
+        // Only a full expression keeps owners; a compound statement's header
+        // decides for itself.
+        let stores_view = self.statement_stores_view(stmt);
+        let carries = match stmt {
+            Stmt::Let(decl) => self.let_carries_view(decl),
+            Stmt::Const(decl) => self.const_carries_view(decl),
+            Stmt::Expr(expr) => self.full_expression_carries_view(expr),
+            _ => false,
+        };
+        let outer_keeps = std::mem::replace(&mut self.keeps_owners, stores_view);
         match stmt {
             Stmt::Let(decl) => {
                 self.check_let(decl);
-                let carries = self.let_carries_view(decl);
                 self.settle_full_expression(owner_floor, carries);
             }
             Stmt::Const(decl) => {
                 self.check_const(decl);
-                let carries = self.const_carries_view(decl);
                 self.settle_full_expression(owner_floor, carries);
             }
             Stmt::Expr(expr) => {
                 self.check_expr_statement(expr);
-                let carries = self.full_expression_carries_view(expr);
                 self.settle_full_expression(owner_floor, carries);
             }
             Stmt::If(decl) => self.check_if(decl),
@@ -185,6 +192,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             Stmt::Block(block) => self.check_block(block),
         }
+        self.keeps_owners = outer_keeps;
         // A `return` carries every pending release on its own edge, and what
         // it created is reachable only on that edge, so its entries are done:
         // left pending, an enclosing statement would release them again, as
@@ -756,6 +764,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             if !is_view_like(&target) {
                 if let Some(lowered) = prepared.lowered() {
                     let owners = self.carried_view_owners(lowered, false);
+                    self.refuse_ending_owners(id, &owners, decl.span);
                     self.set_binding_carried_owners(id, owners);
                 }
                 // A literal carrier's accepted view positions follow the
@@ -1265,6 +1274,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         if !is_view_like(&target) {
             if let Some(lowered) = prepared.lowered() {
                 let owners = self.carried_view_owners(lowered, false);
+                self.refuse_ending_owners(id, &owners, decl.span);
                 self.set_binding_carried_owners(id, owners);
             }
             // A literal carrier's accepted view positions follow the binding,
@@ -2626,8 +2636,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // binding's recorded provenance describes the value that first
                 // filled it, which a later element store does not update, so a
                 // frame-dying element backing makes the return a local-view
-                // escape even when the provenance names static storage.
-                if local_view_owner.is_none() {
+                // escape even when the provenance names static storage. A
+                // `static str` read from such a carrier is none of its views.
+                if local_view_owner.is_none() && self.sema.table.can_hold_ending_view(&self.ty(value)) {
                     local_view_owner = self.view_frame_loan_owners(value).into_iter().next();
                 }
             }

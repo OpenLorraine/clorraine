@@ -204,3 +204,36 @@ fn an_owning_instance_that_keeps_only_the_emptying_is_reported() {
     });
     caught(result, "t::hold<String>");
 }
+
+const NEVER_TAKEN: &str = r#"module t;
+import { String, stringOf } from std.text;
+import { print } from std.io;
+func f(c: bool): i32 {
+    if (c) {
+        print("a");
+    } else {
+        if (c) {
+            let s: String = stringOf("s");
+            print(s);
+        }
+    }
+    return 0;
+}
+func main(): i32 { return f(true); }
+"#;
+
+/// A release missing on the side of a repeated test that no path takes: a path
+/// follows the side it knows, and the other one is still checked.
+#[test]
+fn a_side_that_no_path_takes_is_checked() {
+    clean(NEVER_TAKEN);
+    let result = seeded(NEVER_TAKEN, |_| {}, |fixture, plan| {
+        let released = drops(fixture.graph("t::f"), "s");
+        assert!(!released.is_empty(), "the block releases its variable");
+        let body = &mut plan.bodies_mut()[fixture.index("t::f")];
+        for site in &released {
+            body.sites_mut().remove(site);
+        }
+    });
+    assert_eq!(caught(result, "t::f"), Invariant::MissingDrop);
+}

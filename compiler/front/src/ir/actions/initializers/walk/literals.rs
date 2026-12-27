@@ -61,6 +61,9 @@ impl Walker<'_> {
             return value.clone();
         };
         let moved = value.moved;
+        if let Some(at) = value.at {
+            self.bound.insert(at.occurrence);
+        }
         self.locals.push(Local {
             slot: None,
             registered: false,

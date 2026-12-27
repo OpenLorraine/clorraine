@@ -86,8 +86,8 @@ fn should_store_the_last_chosen_array_in_place() {
 /// element is emptied.
 #[test]
 fn should_empty_the_element_that_moved() {
-    let c = emitted("func f(c: bool, i: i32): String { let s: String = own(9); s = (c ? mkQ(1) : mkQ(3)).a[i]; return s; }\n", "f");
-    in_order(&c, &["__cl_tmp0 = i;", "s = __cl_owned0.a[__cl_tmp0];", "__cl_owned0.a[__cl_tmp0] = NULL;"]);
+    let c = emitted("func f(i: i32): String { let s: String = own(9); s = Q { a: [own(1), own(2)], n: next(i) }.a[i]; return s; }\n", "f");
+    in_order(&c, &["__cl_tmp4 = i;", "s = __cl_tmp3.a[__cl_tmp4];", "__cl_tmp3.a[__cl_tmp4] = NULL;"]);
 }
 
 /// A copy out of a `volatile` array reads each element through the qualified

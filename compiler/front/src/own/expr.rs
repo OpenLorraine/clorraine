@@ -102,7 +102,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         if let Some(target) = target {
             self.move_target(target, span);
-        } else if self.is_ownerless_element_move(expr) {
+        } else if self.is_ownerless_element_move(expr) || self.conditional_ownerless_element_move(expr) {
             self.report_element_move_limit(span);
         }
     }
@@ -683,20 +683,26 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             })
     }
 
-    /// True when the expression moves an element out of an ownerless call
-    /// result.
+    /// True when the expression moves an element out of an array that has no
+    /// owner: a call's result, or a choice between new arrays.
     ///
     /// The root of an index chain decides ownership: a local, parameter, or
     /// global root is a place whose move is checked at the binding sites and
-    /// at projected-target assignments, while a call root owns its storage
+    /// at projected-target assignments, while a new array owns its storage
     /// only until the statement ends. Moving a non-duplicable element out of
-    /// a call result is the v1 element-move limit; a value with no element
-    /// selection is left to the ordinary field rules.
+    /// it is the v1 element-move limit; a value with no element selection is
+    /// left to the ordinary field rules.
     pub(super) fn is_ownerless_element_move(&self, expr: &Expr) -> bool {
-        fn roots_in_call(expr: &Expr) -> bool {
+        fn roots_in_new(expr: &Expr, chosen: bool) -> bool {
             match &expr.kind {
-                ExprKind::Index { base, .. } | ExprKind::Member { base, .. } => roots_in_call(base),
+                ExprKind::Index { base, .. } | ExprKind::Member { base, .. } => roots_in_new(base, chosen),
+                ExprKind::Unsafe(inner) => roots_in_new(inner, chosen),
                 ExprKind::Call { .. } => true,
+                ExprKind::ArrayLiteral { .. } | ExprKind::StructLiteral { .. } => chosen,
+                // An arm that names a place is judged as a move out of it.
+                ExprKind::Conditional { then_value, else_value, .. } => {
+                    roots_in_new(then_value, true) && roots_in_new(else_value, true)
+                }
                 _ => false,
             }
         }
@@ -707,7 +713,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 _ => false,
             }
         }
-        selects_element(expr) && roots_in_call(expr) && self.place_target(expr).is_none()
+        selects_element(expr) && roots_in_new(expr, false) && self.place_target(expr).is_none()
     }
 
     /// Reports the v1 element-move limit, naming the same remedy as a partial
@@ -1070,13 +1076,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         // the source stays usable.
                     } else {
                         for source in self.chosen_move_sources(element) {
-                            let row = element_ty.is_fixed_array()
-                                && matches!(&source, PlaceTarget::Local(_, path) if path.iter().any(|step| !matches!(step, ir::Projection::Field(_))));
-                            if row {
-                                self.move_chosen_row(source, element.span);
-                            } else {
-                                self.move_target(source, element.span);
-                            }
+                            self.move_target(source, element.span);
                         }
                         // An element whose arm is rooted at a type parameter
                         // owns only at some instances, so the store records the
@@ -2688,7 +2688,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         } else {
                             self.binding_carried_owners(id)
                         };
-                        owners.extend(self.carried_view_owners(lowered, false));
+                        let stored = self.carried_view_owners(lowered, false);
+                        self.refuse_ending_owners(id, &stored, value.span);
+                        owners.extend(stored);
                         self.set_binding_carried_owners(id, owners);
                     }
                 }
@@ -4019,17 +4021,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             let LoanOwner::Binding(owner_id) = owner else {
                 continue;
             };
-            let binding = &self.bindings[owner_id];
-            if !binding.generated || binding.scope <= target_scope {
-                continue;
-            }
-            let Some(scope) = self.scopes.get(binding.scope.saturating_sub(1)) else {
-                continue;
+            // An owner that the first pass over a loop made and took back is
+            // one of an earlier round.
+            let subject = match self.bindings.get(owner_id) {
+                Some(binding) => {
+                    if !binding.generated || binding.scope <= target_scope {
+                        continue;
+                    }
+                    let Some(scope) = self.scopes.get(binding.scope.saturating_sub(1)) else {
+                        continue;
+                    };
+                    if !scope.in_loop {
+                        continue;
+                    }
+                    super::liveness::owner_subject(&binding.name, binding.generated)
+                }
+                None => super::liveness::owner_subject("", true),
             };
-            if !scope.in_loop {
-                continue;
-            }
-            let subject = super::liveness::owner_subject(&binding.name, binding.generated);
             self.error(
                 "E10030",
                 format!("borrow of {subject} does not live long enough"),

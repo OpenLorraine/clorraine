@@ -2,6 +2,7 @@
 
 use super::*;
 use super::stability::is_pure_value;
+use super::super::initializer_lowering::expr_may_have_effect;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Lowers a discarded expression statement, keeping any side effect it has.
@@ -133,6 +134,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Cast { .. } | ExprKind::RawCast { .. } => self.lower_discarded(expr),
             ExprKind::Unsafe(inner) => self.evaluate_len_operand_effects(inner),
             ExprKind::IntrinsicCall { .. } => self.lower_discarded(expr),
+            // An operator runs for the effects of its operands. One that only
+            // reads is folded away with the literal, its checks included.
+            ExprKind::Binary { .. } | ExprKind::Unary { .. } if expr_may_have_effect(expr) => {
+                self.lower_discarded(expr);
+            }
             // Literals and lambda values have no run-time effect; a pure
             // name/member was handled by the first check.
             _ => {}

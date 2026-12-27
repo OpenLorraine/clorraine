@@ -49,7 +49,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
+                    if self.defer_move_outs == 0
+                        && !self.keeps_owners
+                        && (!self.in_loop_condition || self.loop_condition_statements)
+                    {
                         self.materialize_statement_owner(value)
                     } else {
                         self.materialize_owned_argument(value, false)
@@ -65,7 +68,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::StructLit { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
+                    if self.defer_move_outs == 0
+                        && !self.keeps_owners
+                        && (!self.in_loop_condition || self.loop_condition_statements)
+                    {
                         self.materialize_statement_owner(value)
                     } else {
                         self.materialize_owned_argument(value, false)
@@ -409,8 +415,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::Call { .. } => {
                 let owning = !self.sema.table.duplicable(&value.ty) || self.maybe_owns(&value.ty);
                 if owning && !is_view(&value.ty) && !value.ty.is_unknown() {
-                    if self.eager_conditional_arm
-                        && self.guarded_view_destination
+                    if (self.keeps_owners || self.eager_conditional_arm && self.guarded_view_destination)
                         && self.defer_move_outs > 0
                     {
                         self.materialize_guarded_scope_owner(value)

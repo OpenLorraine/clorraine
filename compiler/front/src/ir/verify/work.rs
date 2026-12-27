@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::flow::{Continuation, Cursor};
 use super::state::Places;
+use crate::ir::BlockId;
 
 /// The pending paths of one body.
 ///
@@ -48,12 +49,36 @@ pub(super) struct Work {
     folded: BTreeSet<(Cursor, Continuation)>,
     queue: VecDeque<(Cursor, Continuation, Vec<(String, bool)>)>,
     queued: BTreeSet<(Cursor, Continuation, Vec<(String, bool)>)>,
+    /// The blocks some path walked.
+    reached: BTreeSet<BlockId>,
+    /// The sides of branches that a path cannot take, by their block: where
+    /// the branch stands and what the path held there.
+    skipped: BTreeMap<BlockId, (BlockId, Continuation, Places)>,
 }
 
 /// The most partitions of paths one cursor and continuation keep.
 const PARTITIONS: usize = 16;
 
 impl Work {
+    /// Records that a path walks `block`.
+    pub(super) fn reach(&mut self, block: BlockId) {
+        self.reached.insert(block);
+        self.skipped.remove(&block);
+    }
+
+    /// Records the side of the branch in `from` that a path cannot take.
+    pub(super) fn skip(&mut self, from: BlockId, target: BlockId, continuation: Continuation, places: Places) {
+        if !self.reached.contains(&target) {
+            self.skipped.entry(target).or_insert((from, continuation, places));
+        }
+    }
+
+    /// Takes a side that no path reached, with the branch it belongs to.
+    pub(super) fn unreached(&mut self) -> Option<(BlockId, BlockId, Continuation, Places)> {
+        let (target, (from, continuation, places)) = self.skipped.pop_first()?;
+        Some((from, target, continuation, places))
+    }
+
     /// Adds a path; the partition that holds it is queued when it changed.
     pub(super) fn add(&mut self, cursor: Cursor, mut continuation: Continuation, places: Places) {
         // Facts keep their order (the oldest is forgotten first) and are

@@ -462,6 +462,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .collect();
                     if move_outs.is_empty() && value_move_outs.is_empty() {
                         kind
+                    } else if self.keeps_owners && self.may_own(&ty) && !is_view_like(&ty) && !ty.is_unknown() && !ty.is_fixed_array() {
+                        // A view of the result may outlive the statement.
+                        return self.keep_call_result(Value::new(ty, kind), move_outs, value_move_outs);
                     } else if self.defer_move_outs > 0 {
                         // The operand is evaluated only on its conditional
                         // path, so the consumed places must not be emptied

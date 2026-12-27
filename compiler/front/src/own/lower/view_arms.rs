@@ -437,7 +437,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         match &value.kind {
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
-                if pending_marker_id(base).is_some() {
+                let mut root = base;
+                while let ValueKind::Member { base, .. } | ValueKind::Index { base, .. } = &root.kind {
+                    root = base;
+                }
+                if pending_marker_id(root).is_some() {
                     return self.view_position_ownerless(base);
                 }
                 if self.projects_from_place(value) {
@@ -486,7 +490,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         match kind {
             ValueKind::StructLit { name, fields } => {
                 let declared = self.instance_fields(&ty, &name);
-                let fields = fields
+                let (names, positions): (Vec<String>, Vec<(Value, Ty)>) = fields
                     .into_iter()
                     .map(|(field_name, field_value)| {
                         let position = declared
@@ -494,39 +498,51 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             .find(|(declared, _)| declared == &field_name)
                             .map(|(_, ty)| ty.clone())
                             .unwrap_or_else(|| field_value.ty.clone());
-                        let field_value = if self.may_carry_view(&position) {
-                            self.own_view_position(field_value)
-                        } else {
-                            field_value
-                        };
-                        (field_name, field_value)
+                        (field_name, (field_value, position))
                     })
-                    .collect();
+                    .unzip();
+                let fields = names.into_iter().zip(self.own_positions(positions)).collect();
                 Value::new(ty, ValueKind::StructLit { name, fields })
             }
             ValueKind::ArrayLit { elements, fill } => {
-                let view_like = self.may_carry_view(&ty.iterated_element());
-                let elements = elements
-                    .into_iter()
-                    .map(|element| {
-                        if view_like {
-                            self.own_view_position(element)
-                        } else {
-                            element
-                        }
-                    })
-                    .collect();
-                let fill = fill.map(|fill| {
-                    Box::new(if view_like {
-                        self.own_view_position(*fill)
-                    } else {
-                        *fill
-                    })
-                });
+                let element_ty = ty.iterated_element();
+                let count = elements.len();
+                let positions = elements.into_iter().chain(fill.map(|fill| *fill)).map(|value| (value, element_ty.clone())).collect();
+                let mut elements = self.own_positions(positions);
+                let fill = elements.drain(count..).next().map(Box::new);
                 Value::new(ty, ValueKind::ArrayLit { elements, fill })
             }
             other => self.own_view_arm(Value::new(ty, other)),
         }
+    }
+
+    /// Binds the view positions among the operands of a literal, in the order
+    /// the operands run: what stands before a value that gets its owner here is
+    /// done, or keeps what it read, by then.
+    fn own_positions(&mut self, positions: Vec<(Value, Ty)>) -> Vec<Value> {
+        let binds: Vec<bool> = positions
+            .iter()
+            .map(|(value, ty)| {
+                let runs = matches!(value.kind, ValueKind::Conditional { .. }) && Self::value_has_effect_form(value);
+                self.may_carry_view(ty) && (runs || self.view_position_ownerless(value))
+            })
+            .collect();
+        let last = binds.iter().rposition(|binds| *binds);
+        let mut done: Vec<(Value, bool)> = Vec::with_capacity(positions.len());
+        for (at, (value, ty)) in positions.into_iter().enumerate() {
+            let viewed = is_view_like(&ty);
+            if binds[at] {
+                for (prior, viewed) in done.iter_mut() {
+                    *prior = self.freeze_literal_operand(prior.clone(), *viewed, true);
+                }
+            }
+            let value = if self.may_carry_view(&ty) { self.own_view_position(value) } else { value };
+            let waits = last.is_some_and(|last| at < last);
+            let runs = Self::value_has_effect_form(&value) || super::checks::value_has_runtime_check(&value);
+            let value = if waits && runs { self.settle_branch_literal_operand(value, true, !viewed) } else { value };
+            done.push((value, viewed));
+        }
+        done.into_iter().map(|(value, _)| value).collect()
     }
 
     /// Binds one view position of an aggregate arm.

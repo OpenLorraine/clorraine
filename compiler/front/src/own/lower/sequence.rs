@@ -213,6 +213,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         value: Value,
         adopt: bool,
     ) {
+        if let (ir::PlaceBase::Temp(temp), true) = (&target.base, target.projections.is_empty()) {
+            self.note_carried_owners(*temp, &value, &target.ty);
+        }
         if matches!(
             &value.kind,
             ValueKind::Binary {
@@ -847,6 +850,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ValueKind::StructLit { name, fields } => {
                 let declared = self.instance_fields(&ty, &name);
                 let mut settled: Vec<(String, Value)> = Vec::with_capacity(fields.len());
+                let mut viewed: Vec<bool> = Vec::with_capacity(fields.len());
                 for (field, field_value) in fields {
                     let position = declared
                         .iter()
@@ -856,13 +860,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     let consume = !is_view_like(&position);
                     if Self::operand_settlement_emits(&field_value, emit_checks) {
                         let changes = Self::value_has_effect_form(&field_value);
-                        for (_, prior) in settled.iter_mut() {
-                            *prior = self.freeze_literal_operand(prior.clone(), changes);
+                        for ((_, prior), viewed) in settled.iter_mut().zip(&viewed) {
+                            *prior = self.freeze_literal_operand(prior.clone(), *viewed, changes);
                         }
                     }
                     let settled_value =
                         self.settle_branch_literal_operand(field_value, emit_checks, consume);
                     settled.push((field, settled_value));
+                    viewed.push(!consume);
                 }
                 Value::new(ty, ValueKind::StructLit { name, fields: settled })
             }
@@ -874,7 +879,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if Self::operand_settlement_emits(&element, emit_checks) {
                         let changes = Self::value_has_effect_form(&element);
                         for prior in settled.iter_mut() {
-                            *prior = self.freeze_literal_operand(prior.clone(), changes);
+                            *prior = self.freeze_literal_operand(prior.clone(), !consume, changes);
                         }
                     }
                     let settled_value =
@@ -885,7 +890,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     if Self::operand_settlement_emits(&fill, emit_checks) {
                         let changes = Self::value_has_effect_form(&fill);
                         for prior in settled.iter_mut() {
-                            *prior = self.freeze_literal_operand(prior.clone(), changes);
+                            *prior = self.freeze_literal_operand(prior.clone(), !consume, changes);
                         }
                     }
                     Box::new(self.settle_branch_literal_operand(*fill, emit_checks, consume))
@@ -1027,7 +1032,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// chosen arm moves it. Once the branch is explicit and eager, the field
     /// moves out here, exactly as an eager literal field lowers, before the
     /// enclosing literal or store releases its saved old value.
-    fn settle_branch_literal_operand(
+    pub(super) fn settle_branch_literal_operand(
         &mut self,
         value: Value,
         emit_checks: bool,
@@ -1185,17 +1190,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// `changes` says that the later operand runs code. An array it could
     /// change, or a choice that reads what it could change, is then copied
-    /// first, also inside a nested literal.
-    fn freeze_literal_operand(&mut self, value: Value, changes: bool) -> Value {
+    /// first, also inside a nested literal. A value with an owner is not
+    /// copied: one that the literal takes over moves here, and one that it only
+    /// views, as `viewed` says, stays where it is while its index and its
+    /// condition are stored.
+    pub(super) fn freeze_literal_operand(&mut self, value: Value, viewed: bool, changes: bool) -> Value {
         let ty = value.ty.clone();
         match value.kind {
             ValueKind::ArrayLit { elements, fill } if ty.is_fixed_array() => {
-                let elements = elements.into_iter().map(|element| self.freeze_literal_operand(element, changes)).collect();
-                let fill = fill.map(|fill| Box::new(self.freeze_literal_operand(*fill, changes)));
+                let viewed = is_view_like(&ty.iterated_element());
+                let elements = elements.into_iter().map(|element| self.freeze_literal_operand(element, viewed, changes)).collect();
+                let fill = fill.map(|fill| Box::new(self.freeze_literal_operand(*fill, viewed, changes)));
                 Value::new(ty, ValueKind::ArrayLit { elements, fill })
             }
             kind => {
                 let value = Value::new(ty, kind);
+                let waits = pending_marker_id(&value).is_none() && !Self::reads_only_temporaries(&value);
+                if changes && waits && self.may_own(&value.ty) {
+                    if viewed {
+                        return self.pin_operand_location(value);
+                    }
+                    if matches!(value.kind, ValueKind::Conditional { .. }) {
+                        return self.adopt_chosen_arm(value);
+                    }
+                }
                 let copied = value.ty.is_fixed_array() && self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
                 let chosen = matches!(value.kind, ValueKind::Conditional { .. });
                 if changes && copied && (chosen || Self::names_storage(&value)) && !Self::reads_only_temporaries(&value) {

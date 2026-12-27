@@ -242,9 +242,10 @@ func main(): i32 {
     );
 }
 
-/// An owned conditional row empties the row it moved.
+/// An owned conditional row empties the array it moved, before the later element
+/// of the literal runs.
 #[test]
-fn should_empty_the_moved_row_when_the_row_is_owned() {
+fn should_empty_the_moved_array_when_the_row_is_owned() {
     let source = r#"module impl.rdh.owned;
 
 import { String, stringOf } from std.text;
@@ -252,37 +253,31 @@ import { String, stringOf } from std.text;
 func main(): i32 {
     let ok: bool = true;
     let c: bool = true;
-    let rows: String[2][2] = [[stringOf("ab"), stringOf("c")], [stringOf("d"), stringOf("ef")]];
-    let hit: bool = ok && len([c ? rows[0] : rows[1], [stringOf("gh"), stringOf("i")]][0][0]) == 2;
+    let first: String[2] = [stringOf("ab"), stringOf("c")];
+    let second: String[2] = [stringOf("d"), stringOf("ef")];
+    let hit: bool = ok && len([c ? first : second, [stringOf("gh"), stringOf("i")]][0][0]) == 2;
     return hit ? 7 : 9;
 }
 "#;
     let emitted = emit_host("rdhimpl-owned", source);
-    assert_contains(
-        "rdhimpl-owned",
-        &emitted,
-        "memcpy(&(__cl_rhs_1[0]), &(rows[0]), sizeof(__cl_rhs_1[0]));",
-    );
-    assert_contains(
-        "rdhimpl-owned",
-        &emitted,
-        "cl_zero(&rows[0]);",
-    );
-    assert_contains(
-        "rdhimpl-owned",
-        &emitted,
-        "memcpy(&(__cl_rhs_1[0]), &(rows[1]), sizeof(__cl_rhs_1[0]));",
-    );
-    assert_contains(
-        "rdhimpl-owned",
-        &emitted,
-        "cl_zero(&rows[1]);",
-    );
+    let first = "memcpy(&(__cl_tmp7), &(first), sizeof(__cl_tmp7));";
+    let second = "memcpy(&(__cl_tmp7), &(second), sizeof(__cl_tmp7));";
     // The fresh literal row stores its constructor results into the row temp.
-    assert_contains("rdhimpl-owned", &emitted, "__cl_tmp8 = cl_std_text_stringOf(cl_str(\"gh\"));");
-    assert_contains("rdhimpl-owned", &emitted, "__cl_tmp9 = cl_std_text_stringOf(cl_str(\"i\"));");
-    assert_contains("rdhimpl-owned", &emitted, "__cl_rhs_1[1][0] = __cl_tmp8;");
-    assert_contains("rdhimpl-owned", &emitted, "__cl_rhs_1[1][1] = __cl_tmp9;");
+    let later = "__cl_tmp8 = cl_std_text_stringOf(cl_str(\"gh\"));";
+    for text in [
+        first,
+        "cl_zero(&first);",
+        second,
+        "cl_zero(&second);",
+        later,
+        "__cl_tmp9 = cl_std_text_stringOf(cl_str(\"i\"));",
+        "[1][0] = __cl_tmp8;",
+        "[1][1] = __cl_tmp9;",
+    ] {
+        assert_contains("rdhimpl-owned", &emitted, text);
+    }
+    let at = |text: &str| emitted.find(text).expect("the text is there");
+    assert!(at(first) < at(later) && at(second) < at(later), "the chosen row moves before the later element runs:\n{emitted}");
 }
 
 /// A row moved from an array parameter is addressed by its name and walked.

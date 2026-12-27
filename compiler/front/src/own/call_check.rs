@@ -5,6 +5,7 @@
 //! checked like an argument at index zero, so a receiver-only read counts as a
 //! use and a live view of the receiver blocks a reallocating call.
 
+use super::place::ViewCallSource;
 use super::*;
 
 impl<'a, 'd> FunctionChecker<'a, 'd> {
@@ -286,6 +287,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 };
                 self.check_marker_matches(&self.shown_callee(callee).unwrap_or_default(), args, written_params);
                 let mut lent: BTreeSet<usize> = BTreeSet::new();
+                let identity = super::function_identity(self.loaded, decl);
+                let outer_get = std::mem::replace(&mut self.lends_to_get, identity == "std.mem.get");
                 if is_dot {
                     self.check_dot_receiver(
                         callee,
@@ -308,7 +311,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                     callee_stores_whole_out_slot,
                 );
-                let identity = super::function_identity(self.loaded, decl);
+                self.lends_to_get = outer_get;
                 for (index, arg) in args.iter().enumerate() {
                     self.take_call_arguments.push(super::TakeCallArgument {
                         function: identity.clone(),
@@ -2342,18 +2345,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // The owner may be a direct place or a view derived from a
                 // call such as `slice(buf, ...)`; both lend the base storage.
                 // A lend of a chosen place reaches every place of the choice.
-                let mut owners = BTreeSet::new();
+                let mut owners: BTreeMap<usize, Vec<ir::Projection>> = BTreeMap::new();
                 match &target {
-                    Some(PlaceTarget::Local(id, _)) => {
-                        owners.insert(*id);
+                    Some(PlaceTarget::Local(id, projections)) => {
+                        owners.insert(*id, projections.clone());
                     }
                     _ => {
                         for chosen in self.lent_targets(expr) {
                             match chosen {
-                                PlaceTarget::Local(id, _) => {
+                                PlaceTarget::Local(id, projections) => {
                                     let root = self.alias_resolved_root(id);
                                     self.bindings[root].static_view_carrier = false;
-                                    owners.insert(id);
+                                    owners.entry(id).or_insert(projections);
                                 }
                                 PlaceTarget::Global(id, _) if self.global_is_const(&id) => {}
                                 PlaceTarget::Global(id, _) => self.error(
@@ -2366,8 +2369,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                     }
                 }
-                for owner in owners {
-                    self.check_writable_owner(owner, expected, arg_ty, lent, span);
+                for (owner, path) in owners {
+                    self.check_writable_owner(owner, &path, expected, arg_ty, lent, span);
                 }
             }
             Mode::None | Mode::Const => {
@@ -2385,9 +2388,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// Records the writable lend of one owner's storage, and reports a second
-    /// lend of it in the same call and a write through a read-only view.
-    fn check_writable_owner(&mut self, owner: usize, expected: Option<&Ty>, arg_ty: &Ty, lent: &mut BTreeSet<usize>, span: Span) {
+    /// Records the writable lend of one owner's storage, at `path` inside it,
+    /// and reports a second lend of it in the same call and a write through a
+    /// read-only parameter or view.
+    fn check_writable_owner(
+        &mut self,
+        owner: usize,
+        path: &[ir::Projection],
+        expected: Option<&Ty>,
+        arg_ty: &Ty,
+        lent: &mut BTreeSet<usize>,
+        span: Span,
+    ) {
         if expected.is_some_and(is_view) && self.is_readonly_borrow(owner) {
             let name = self.bindings[owner].name.clone();
             self.error(
@@ -2399,6 +2411,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return;
         }
         if !self.sema.table.duplicable(arg_ty) {
+            // The callee may write what it is lent, so the lend is a write
+            // through the parameter. The library's `get` only reads.
+            let changes = !self.lends_to_get && (expected.is_some_and(|ty| ty.nullable) || Self::callee_may_change(arg_ty));
+            if changes && self.is_readonly_param(owner) && !self.writes_through_raw_binding(owner, path) {
+                let name = self.bindings[owner].name.clone();
+                self.error(
+                    "E10024",
+                    format!("cannot write through read-only parameter '{name}'"),
+                    "declare the parameter `borrow`",
+                    span,
+                );
+                return;
+            }
             // Two lends of one owner in the same call are a duplicate;
             // whether the lend conflicts with a persistent loan is decided by
             // the liveness post-pass.
@@ -2424,19 +2449,42 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// True when a callee can change a value of this type that it is lent for
+    /// writing: a field, an element, or a slot that may become `null`.
+    ///
+    /// A handle has no part to write and the callee may not replace it, so the
+    /// lend only gives access to what the handle stands for.
+    fn callee_may_change(ty: &Ty) -> bool {
+        ty.nullable || matches!(ty.kind, TyKind::Struct(..) | TyKind::Array { .. })
+    }
+
+    /// True for a choice, a part of one, or a view that a call takes of one.
+    fn lends_a_choice(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Conditional { .. } => true,
+            ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => self.lends_a_choice(base),
+            ExprKind::Unsafe(inner) => self.lends_a_choice(inner),
+            ExprKind::Call { callee, args, .. } => self
+                .call_view_sources(callee, args)
+                .iter()
+                .any(|source| matches!(source, ViewCallSource::Expr(source) if self.lends_a_choice(source))),
+            _ => false,
+        }
+    }
+
     /// The places a lend of `expr` may reach when it names none itself: the
     /// place in each arm of a choice, or the owner of a view's storage.
     fn lent_targets(&self, expr: &Expr) -> Vec<PlaceTarget> {
-        fn chooses(expr: &Expr) -> bool {
-            match &expr.kind {
-                ExprKind::Conditional { .. } => true,
-                ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => chooses(base),
-                ExprKind::Unsafe(inner) => chooses(inner),
-                _ => false,
-            }
-        }
-        if chooses(expr) {
+        if self.lends_a_choice(expr) {
             return match &expr.kind {
+                ExprKind::Call { callee, args, .. } => self
+                    .call_view_sources(callee, args)
+                    .iter()
+                    .flat_map(|source| match source {
+                        ViewCallSource::Expr(source) => self.lent_targets(source),
+                        _ => Vec::new(),
+                    })
+                    .collect(),
                 ExprKind::Conditional { then_value, else_value, .. } => {
                     let mut targets = self.lent_targets(then_value);
                     targets.extend(self.lent_targets(else_value));

@@ -31,6 +31,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 return value;
             }
+            // So does a new value that fills a kept owner there.
+            if self.keeps_owners && self.pending_fill_at(&value).is_some_and(|fill| matches!(fill.target, PendingTarget::Place(_))) {
+                return value;
+            }
             // A read of owned storage (an element, a member, a dereference)
             // is lent, not owned: copying it into a temporary that the
             // statement releases would free the value the container still
@@ -64,6 +68,21 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // moving either source.
                 return self.lent_snapshot(value);
             }
+            // A choice between arrays of numbers or views reads its condition
+            // here. The arrays of this function keep their elements until the
+            // call; one of the module may change, so the chosen one is copied.
+            let value = if self.is_chosen_array(&value) && !self.may_own(&value.ty) {
+                self.distribute_conditional_projection(&value).unwrap_or(value)
+            } else {
+                value
+            };
+            if value.ty.is_fixed_array() && !self.may_own(&value.ty) && Self::chooses_storage(&value) {
+                return if Self::chooses_own_arrays(&value) {
+                    self.pin_selection_condition(value)
+                } else {
+                    self.materialize_forced(value, false)
+                };
+            }
             // A pure scalar read keeps its position too: a later operand on
             // the same path may change what it reads (`c && i + i++ == 2`),
             // so it is copied by a forced deferred fill. A constant and a
@@ -84,7 +103,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             {
                 return self.materialize_forced(value, false);
             }
-            return self.materialize_guard_operand(value);
+            // A new value that the statement may store a view of keeps its owner.
+            let keeps = self.keeps_owners
+                && matches!(value.kind, ValueKind::Call { .. })
+                && self.may_own(&value.ty)
+                && !is_view_like(&value.ty)
+                && !value.ty.is_fixed_array()
+                && !value.ty.is_unknown();
+            return if keeps { self.materialize_guarded_scope_owner(value) } else { self.materialize_guard_operand(value) };
         }
         if self.in_loop_condition && !self.loop_condition_statements {
             return self.materialize_loop_condition_operand(value);
@@ -241,21 +267,23 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value
             };
         }
-        let effect = !self.speculative_lowering && self.carries_effect(&value);
-        if !(pinned || effect) || value.ty.is_unknown() {
-            return value;
-        }
-        let in_place = last && !pinned && !self.conditional_has_ownerless_projection_arm(&value);
+        let carries = self.carries_effect(&value);
         // A view of a new value that an arm makes outlives the statement with
-        // the literal, so the arm's owner has the scope of its frame.
-        if effect
-            && is_view_like(target_ty)
-            && is_view_like(&value.ty)
+        // the literal, so the arm's owner has the scope of its frame. The first
+        // pass over a loop makes the same owners, because its loans name them.
+        let keeps_view = is_view_like(target_ty) && is_view_like(&value.ty) || self.may_carry_view(target_ty) && !self.may_own(&value.ty);
+        if carries
+            && keeps_view
             && pending_marker_id(&value).is_none()
             && self.an_arm_needs_a_view_owner(&value)
         {
             return self.hoist_view_conditional_arms(value);
         }
+        let effect = !self.speculative_lowering && carries;
+        if !(pinned || effect) || value.ty.is_unknown() {
+            return value;
+        }
+        let in_place = last && !pinned && !self.conditional_has_ownerless_projection_arm(&value);
         // The operands of a nested literal settled their effects while it was
         // lowered; only its reads can still be waiting.
         if matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) {
@@ -388,9 +416,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// Stores the arm an owned conditional chooses in one temporary the
     /// literal adopts, so the condition and the arm run here and an arm that
     /// names storage moves out of it on its own path.
-    fn adopt_chosen_arm(&mut self, value: Value) -> Value {
+    pub(super) fn adopt_chosen_arm(&mut self, value: Value) -> Value {
         let ty = self.materialized_ty(&value);
         let temp = self.new_temp(ty.clone());
+        self.note_carried_owners(temp, &value, &ty);
         let fill = self.defer_temp_fill(ty.clone(), temp, value, Vec::new(), Vec::new(), true);
         if self.defer_move_outs > 0 {
             return fill;
@@ -576,6 +605,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// branch at this position, where the statement's cleanup releases it, so
     /// only lent reads and released temporaries remain to select from.
     pub(in crate::own) fn pin_lent_argument(&mut self, value: Value) -> Value {
+        let value = if self.makes_kept_owner(&value) { self.keep_chosen_owners(value) } else { value };
         let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
         let value = if eager
             && matches!(value.kind, ValueKind::Conditional { .. })
