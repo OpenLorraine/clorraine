@@ -4,6 +4,17 @@
 
 ### Changed
 
+- A fixed array of numbers, or of other values that copy, is copied when a
+  function gets it, as chapters 3 and 6 say (#123). What the function writes to
+  its parameter, in any mode, stays in the function, and the parameter keeps the
+  values of the call when something else changes the caller's array.
+  **Breaking:** a function that filled its caller's array through `borrow a:
+  u8[4]` fills its own copy now. Take a slice instead: `func fill(borrow a:
+  u8[])`, called as `fill(borrow slice(a, 0, 4))`. `W10001` marks such calls that
+  say `borrow`. A function that changes its parameter and returns a view of it is
+  `E10030`. The copy is made only in a function that changes the parameter, or
+  that writes other memory and names the parameter; `W10004` counts it. An array
+  of owners (`String[4]`) is lent as before.
 - The C backend builds a typed tree of the C it writes, and one printer turns
   the tree into text. Names, casts, literals and `#line` rules each have one
   place. The backend is a crate that depends on the new crate `clc-ir`

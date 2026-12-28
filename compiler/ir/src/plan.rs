@@ -282,6 +282,7 @@ pub struct BodyPlan {
     pub(crate) unreached: std::collections::BTreeSet<crate::graph::BlockId>,
     pub(crate) cleanups: Vec<ExitCleanup>,
     pub(crate) parameters: Vec<ParameterForm>,
+    pub(crate) copied: std::collections::BTreeSet<usize>,
     pub(crate) hidden_result: bool,
     pub(crate) field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
     pub(crate) parts: BTreeMap<OperandSite, PartRange>,
@@ -463,6 +464,13 @@ impl BodyPlan {
         &self.parameters
     }
 
+    /// The positions of the fixed-array parameters that the body copies when it
+    /// is entered. C passes the address of the caller's array for every one;
+    /// the body reads the caller's storage for those that are not here.
+    pub fn copied_parameters(&self) -> &std::collections::BTreeSet<usize> {
+        &self.copied
+    }
+
     /// True when the body returns a fixed array through a hidden destination
     /// the caller supplies.
     pub fn hidden_result(&self) -> bool {
@@ -609,6 +617,12 @@ impl BodyPlan {
     #[doc(hidden)]
     pub fn check_conditions(&self) -> impl Iterator<Item = &crate::graph::Value> {
         self.checks.values().filter_map(|check| check.condition.as_ref())
+    }
+
+    /// Records the positions of the parameters that the body copies.
+    #[doc(hidden)]
+    pub fn set_copied_parameters(&mut self, copied: std::collections::BTreeSet<usize>) {
+        self.copied = copied;
     }
 
     /// Records the element type of the box allocation at `site`.

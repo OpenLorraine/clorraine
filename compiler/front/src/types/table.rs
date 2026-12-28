@@ -608,10 +608,10 @@ impl TypeTable {
     /// True when a call passes the whole container by value.
     ///
     /// A duplicable struct is copied, so a view store fills only the callee's
-    /// copy. A duplicable array or slice is not the same thing: a fixed array
-    /// decays to a pointer and a slice copies only its pointer and length, so
-    /// either spelling still reaches the caller's storage. A view-like root is
-    /// shared storage by definition, not a copy of its backing.
+    /// copy. A slice copies only its pointer and length, so it still reaches the
+    /// caller's storage; a view-like root is shared storage by definition, not a
+    /// copy of its backing. C passes a fixed array by address and the function
+    /// that changes one makes the copy, so the call itself copies nothing.
     pub fn copies_whole_value(&self, ty: &Ty) -> bool {
         self.duplicable(ty)
             && !matches!(

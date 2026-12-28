@@ -391,6 +391,7 @@ plan BodyPlan::fn closure_form(&self, site: &OperandSite) -> Option<&ClosureForm
 plan BodyPlan::fn conditional(&self, site: &OperandSite) -> Option<&ConditionalPlan>
 plan BodyPlan::fn conditional_sites(&self) -> Vec<&OperandSite>
 plan BodyPlan::fn conditionals_mut(&mut self) -> &mut BTreeMap<OperandSite, ConditionalPlan>
+plan BodyPlan::fn copied_parameters(&self) -> &std::collections::BTreeSet<usize>
 plan BodyPlan::fn discard_form(&self, site: &OperandSite) -> Option<DiscardForm>
 plan BodyPlan::fn discards_mut(&mut self) -> &mut BTreeMap<OperandSite, DiscardForm>
 plan BodyPlan::fn empty_part(&mut self, site: &OperandSite)
@@ -424,6 +425,7 @@ plan BodyPlan::fn self_reads_target(&self, site: &OperandSite) -> bool
 plan BodyPlan::fn set_box_element(&mut self, site: OperandSite, element: Ty)
 plan BodyPlan::fn set_call_form(&mut self, site: OperandSite, form: CallForm)
 plan BodyPlan::fn set_closure_form(&mut self, site: OperandSite, form: ClosureForm)
+plan BodyPlan::fn set_copied_parameters(&mut self, copied: std::collections::BTreeSet<usize>)
 plan BodyPlan::fn set_len_form(&mut self, site: OperandSite, form: crate::graph::LenForm)
 plan BodyPlan::fn set_panic_form(&mut self, site: OperandSite, form: PanicForm)
 plan BodyPlan::fn set_slice_form(&mut self, site: OperandSite, form: crate::graph::SliceForm)

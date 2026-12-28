@@ -351,7 +351,7 @@ pub fn check(
     instance_check::check(
         loaded, &program, &functions, sema, &monomorphization, &intrinsic_message_narrowing, diagnostics,
     );
-    OwnershipOutput {
+    let output = OwnershipOutput {
         functions,
         monomorphization,
         initializer_functions,
@@ -359,7 +359,9 @@ pub fn check(
         deleter_identities,
         hook_wrappers,
         launders_view_pointers: program.launders_view_pointers,
-    }
+    };
+    array_views::check(loaded, sema, &output, diagnostics);
+    output
 }
 
 /// A synthetic declaration naming one module's initializer context.

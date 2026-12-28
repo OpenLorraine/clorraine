@@ -285,6 +285,27 @@ pub(crate) fn names_ffi(loaded: &Loaded, current: &str, name: &str) -> bool {
     !function && (module.declares_ffi(name) || module.import(name).is_some_and(|binding| declares(&binding.module, &binding.original)))
 }
 
+/// The `ffi` function a call's callee names, seen from `current`, when
+/// [`names_ffi`] says that it names one.
+pub(crate) fn resolve_ffi<'l>(loaded: &'l Loaded, current: &str, name: &str) -> Option<&'l crate::ast::FuncSignature> {
+    if !names_ffi(loaded, current, name) {
+        return None;
+    }
+    let find = |module: &str, simple: &str| {
+        loaded.module(module)?.items.iter().find_map(|item| match item {
+            Item::Ffi(block) => block.decls.iter().find(|decl| decl.name == simple),
+            _ => None,
+        })
+    };
+    if let Some((module, simple)) = name.rsplit_once('.') {
+        return find(module, simple);
+    }
+    find(current, name).or_else(|| {
+        let binding = loaded.module(current)?.import(name)?;
+        find(&binding.module, &binding.original)
+    })
+}
+
 /// The declared function a call's callee names, seen from `current`.
 ///
 /// A qualified name resolves in its module only. A simple name resolves in

@@ -714,7 +714,7 @@ func main(): i32 {
         "static i32 cl_eachB__arr4_i32(i32 xs[4])",
     );
     assert_contains("iterborrow", &emitted, "i32 *__cl_tmp1 = 0;");
-    assert_contains("iterborrow", &emitted, "__cl_tmp1 = &(xs[__cl_tmp0]);");
+    assert_contains("iterborrow", &emitted, "__cl_tmp1 = &(__cl_own_xs[__cl_tmp0]);");
 }
 
 /// A struct-element instance binds the concrete element type.
@@ -6270,7 +6270,7 @@ func set<T>(borrow a: T, n: usize): void {
 func main(): i32 {
     let a: S[1] = [S { x: 1 }];
     set<S[1]>(borrow a, 0);
-    return a[0].x - 9;
+    return a[0].x - 1;
 }
 "#;
     let emitted = emit_host("genericlitpin", accepted);

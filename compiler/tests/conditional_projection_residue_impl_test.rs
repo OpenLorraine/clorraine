@@ -7520,9 +7520,9 @@ func main(): i32 {
     assert_contains(
         tag,
         body,
-        "memcpy(&((*(&((*g).rows[__cl_tmp0])))), v, sizeof((*(&((*g).rows[__cl_tmp0])))));",
+        "memcpy(&((*(&((*g).rows[__cl_tmp0])))), &(__cl_own_v), sizeof((*(&((*g).rows[__cl_tmp0])))));",
     );
-    assert_absent(tag, body, "*(&((*g).rows[__cl_tmp0])) = v;");
+    assert_absent(tag, body, "*(&((*g).rows[__cl_tmp0])) = __cl_own_v;");
     let body = function_body(
         tag,
         &emitted,

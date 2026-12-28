@@ -435,10 +435,13 @@ func main(): i32 {
     assert_eq!(output.status.code(), Some(9), "c9: expected 9");
 }
 
-/// An element loop copies each element, and a `borrow` element writes through.
+/// An element loop copies each element, and a `borrow` element writes through:
+/// over a slice, into the array that the caller sliced.
 #[test]
 fn element_loops_copy_and_write_through() {
     let source = r#"module codegen.c4;
+
+import { slice } from std.mem;
 
 func sum(xs: u32[4]): u32 {
     let total: u32 = 0;
@@ -448,7 +451,7 @@ func sum(xs: u32[4]): u32 {
     return total;
 }
 
-func doubleAll(borrow xs: u32[4]): void {
+func doubleAll(borrow xs: u32[]): void {
     for (borrow e in xs) {
         e = e * 2;
     }
@@ -456,7 +459,7 @@ func doubleAll(borrow xs: u32[4]): void {
 
 func main(): i32 {
     let xs: u32[4] = [1, 2, 3, 4];
-    doubleAll(borrow xs);
+    doubleAll(borrow slice(xs, 0, 4));
     return i32(sum(xs));
 }
 "#;
@@ -730,7 +733,9 @@ func main(): i32 {
 fn element_loop_write_back_survives_break_and_continue() {
     let source = r#"module codegen.rv432;
 
-func doubleUntil(borrow xs: u32[4]): void {
+import { slice } from std.mem;
+
+func doubleUntil(borrow xs: u32[]): void {
     for (borrow e in xs) {
         e = e * 2;
         if (e > 4) {
@@ -739,7 +744,7 @@ func doubleUntil(borrow xs: u32[4]): void {
     }
 }
 
-func doubleAllContinue(borrow xs: u32[4]): void {
+func doubleAllContinue(borrow xs: u32[]): void {
     for (borrow e in xs) {
         e = e * 2;
         if (e > 3) {
@@ -758,10 +763,10 @@ func sum(xs: u32[4]): u32 {
 
 func main(): i32 {
     let xs: u32[4] = [1, 2, 3, 4];
-    doubleUntil(borrow xs);
+    doubleUntil(borrow slice(xs, 0, 4));
     let a: i32 = i32(sum(xs));
     let ys: u32[4] = [1, 2, 3, 4];
-    doubleAllContinue(borrow ys);
+    doubleAllContinue(borrow slice(ys, 0, 4));
     let b: i32 = i32(sum(ys));
     return a + b * 10;
 }

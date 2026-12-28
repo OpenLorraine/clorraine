@@ -182,6 +182,9 @@ pub(super) struct Emitter<'a> {
     /// Parameters rendered as a pointer because they are a writable lend of a
     /// non-duplicable struct; a member access on one dereferences first.
     pub(super) pointer_params: BTreeSet<String>,
+    /// The C name under which each array parameter that the body copies is
+    /// passed; its own name stands for the copy.
+    pub(super) copied_params: BTreeMap<String, CIdent>,
     /// Cleanup actions of every scope of the open function, keyed by scope id.
     ///
     /// Each entry pairs an action with its registration order so a scope's

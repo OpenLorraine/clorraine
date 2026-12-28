@@ -73,6 +73,17 @@ impl CIdent {
         CIdent(first_free_spelling(sanitize_identifier(name), taken, false))
     }
 
+    /// The function's own copy of the array parameter `name`.
+    ///
+    /// # Example
+    ///
+    /// ```ignore
+    /// assert_eq!(CIdent::own_parameter("xs", |_| false).as_str(), "__cl_own_xs");
+    /// ```
+    pub fn own_parameter(name: &str, taken: impl Fn(&str) -> bool) -> Self {
+        Self::generated(&format!("__cl_own_{name}"), taken)
+    }
+
     /// A struct field or capture field after `.`, `->` or in `offsetof`.
     ///
     /// Member names take the source escape and never a counter: they are

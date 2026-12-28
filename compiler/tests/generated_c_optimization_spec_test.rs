@@ -484,27 +484,27 @@ fn should_fill_an_adjusted_parameter_and_a_return_slot() {
         r#"
 module bench.FillTargets;
 import { println } from std.io;
-func fill(borrow a: u8[4096]): void {
+func total(a: u8[4096]): u32 {
+    let sum: u32 = 0;
+    for (e in a) { sum = sum + u32(e); }
+    return sum;
+}
+func fill(borrow a: u8[4096]): u32 {
     a = [; 1];
+    return total(a);
 }
 func make(): u8[4096] {
     return [; 1];
 }
 func main(): i32 {
     let a: u8[4096] = [; 0];
-    fill(a);
+    let filled: u32 = fill(a);
     let b: u8[4096] = make();
-    let sum: u32 = 0;
-    let i: usize = 0;
-    while (i < 4096) {
-        sum = sum + u32(a[i]) + u32(b[i]);
-        i = i + 1;
-    }
-    println($"targets: {sum}");
+    println($"targets: {filled + total(b)} {total(a)}");
     return 0;
 }
 "#,
-        "targets: 8192\n",
+        "targets: 8192 0\n",
     );
 }
 

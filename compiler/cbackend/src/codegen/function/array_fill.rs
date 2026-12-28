@@ -613,7 +613,7 @@ impl<'a> Emitter<'a> {
     /// adjustment, so only the bare root counts.
     pub(in crate::codegen) fn is_array_param_place(&self, place: &Place) -> bool {
         place.projections.is_empty()
-            && matches!(place.base, graph::PlaceBase::Param(_))
+            && matches!(&place.base, graph::PlaceBase::Param(name) if !self.copied_params.contains_key(name))
             && self.substitute(&place.ty).is_fixed_array()
     }
 

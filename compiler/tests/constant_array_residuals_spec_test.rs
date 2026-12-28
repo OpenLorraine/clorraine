@@ -483,21 +483,21 @@ fn should_run_an_adjusted_array_parameter_table() {
             r#"
 module spec.ConstArrayLocalParam;
 import {{ println }} from std.io;
-func fill(borrow a: i32[32]): void {{
+func fill(borrow a: i32[32]): i32 {{
     a = [{list}];
+    let total: i32 = 0;
+    let i: i32 = 0;
+    while (i < 32) {{ total = total + a[i]; i = i + 1; }}
+    return total;
 }}
 func main(): i32 {{
     let t: i32[32] = [; 0];
-    fill(t);
-    let total: i32 = 0;
-    let i: i32 = 0;
-    while (i < 32) {{ total = total + t[i]; i = i + 1; }}
-    println($"param: {{total}}");
+    println($"param: {{fill(t)}} {{t[31]}}");
     return 0;
 }}
 "#,
             list = seq(1, 32)
         ),
-        "param: 528\n",
+        "param: 528 0\n",
     );
 }

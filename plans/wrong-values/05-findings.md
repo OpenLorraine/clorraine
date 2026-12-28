@@ -498,3 +498,28 @@ A writable lend is exclusive (chapter 3), so a function that reaches a lent vari
 On `498908c0`, base `6e120437`: `make gate` selects `check`, `ubsan`, `asan`, `corpus-amiga` and `differential`; all five pass (2,498 s, 277 s, 542 s, 23 s, 9 s; 27 and 58 sanitizer suites). Three rounds of correctness, memory-safety and emission reviews; the last two reviewers asked for no further round once their programs and tools ran clean, which they do. After the last review the two rules of `9df60a1b` were narrowed, because pinned C showed temporaries that nothing needs; three implementation tests changed on purpose (two number their temporaries differently, one copies a row less), and `should_evaluate_the_duplicable_self_read_into_a_temporary` reads a fill once.
 
 Known limitations read again: the rows of #307, #374, #384, #441, #442, #445 and #446 still hold. New: #450 to #454.
+
+## Phase 5: arrays are copied
+
+Base: `cb06d928` (`q4-clc`).
+
+### Red result (task 5.1.3)
+
+`array_copies_spec_test.rs`: 6 of 9 tests fail on the base for the reason they name (the caller's array changes, or a view of a changed parameter is accepted); the three that pin existing behavior pass (`W10001`, a lend of owners and of a slice, an `ffi` call). The eight corrected tests of AR-07 and AR-33 fail on the base where they expect the caller's values to stay.
+
+### What was built
+
+- `ir/array_params.rs` answers for one body which parameters it changes and which ones a returned view may name. It follows views and pointers through variables, containers, calls and lambdas, without regard to order. Both users ask it: `ir/actions/array_copies.rs` (the plan) and `own/array_views.rs` (`E10030`).
+- `ir/actions/array_copies.rs` adds whether the body, or one that it calls, writes memory outside itself. A number in a module variable or in a lent struct is no part of an array and does not count. A lambda that a generic function gets is followed by its type; a function value, an `ffi` function and a hook count as writing.
+- `ir/verify/array_copies.rs` derives the need on its own, along each path and in order: `uncopied array`. Four groups of seeded defects.
+- Differences from the design: a `slice` of the parameter is no change by itself, only a write through it; a returned text does not name an array without bytes.
+
+AR-09 says "as for a view of any local array". A view of a local is in fact `E10035`; the ruling names `E10030`, so that is what the compiler reports.
+
+### Existing programs
+
+4 of 2,331 comparison jobs differ, all of `examples/amiga/prism.clo`, which copies 7 bytes in one function. Of 5,294 programs in the tests, 8 give another result: the corrected tests, and four implementation tests that filled the caller's array.
+
+### The generator
+
+A third family, `arrays`: a function with a random body gets an array, a pointer to the caller's array, a writable slice of it and a pointer of the module. The base gets 97 of 200 functions wrong; 11,000 functions find nothing now, beside 8 stops on a nested effect (#416). `upZ` of the `values` family takes a slice, so that it still changes its caller's array.

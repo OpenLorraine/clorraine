@@ -7,6 +7,7 @@
 //! the types of each emitted body, the planner, and the verifier.
 
 pub mod actions;
+pub(crate) mod array_params;
 pub mod concrete;
 pub mod declarations;
 mod initializer_structs;

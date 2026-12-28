@@ -299,6 +299,9 @@ Examples include:
 - A `const` local can be lent for writing and then changes (issue #448), and a
   read-only array parameter can be written through a loop element or a local
   slice (issue #449). Declare them `let` and `borrow`.
+- A function that changes a fixed-array parameter copies the array to its stack,
+  and so does one that writes other memory and names the parameter. Pass a slice
+  for a large array on an Amiga with a 4 KB stack.
 - A writable `slice` of an array of strings is accepted while a view of one of
   them is alive, and the view can read freed memory (issue #445); finish the use
   of the view first.

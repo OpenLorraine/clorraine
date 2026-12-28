@@ -354,7 +354,14 @@ func main(): i32 {
         &emitted,
         "&(a[0])",
         "8 * sizeof(a[0])",
-        2,
+        1,
+    );
+    assert_whole_array_memset_count(
+        "parameter",
+        &emitted,
+        "&(__cl_own_a[0])",
+        "8 * sizeof(__cl_own_a[0])",
+        1,
     );
     assert_absent("parameter", &emitted, "8 * sizeof(a)");
 }

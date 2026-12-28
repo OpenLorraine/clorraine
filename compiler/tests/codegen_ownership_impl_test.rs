@@ -249,22 +249,22 @@ fn build_m68k(tag: &str, scratch: &ScratchDir, emitted: &str) -> Option<PathBuf>
 /// The emitted C must refresh `__cl_tmpN` with the element's address each
 /// iteration and write through `(*__cl_tmpN)`. A copy-in local (`u32 p`) or a
 /// store-back through a computed address (`*(&(...))`) would mean the element
-/// view is not an alias. The program writes four into both elements, so exit
-/// eight proves the writes reached the array.
+/// view is not an alias. The program writes four into both elements of the
+/// function's copy, so exit eight proves the writes reached the array.
 #[test]
 fn the_borrow_element_aliases_through_an_address_temporary() {
     let source = r#"module codegen.ownimpl.structure;
 
-func fill(borrow ps: u32[2]): void {
+func fill(borrow ps: u32[2]): u32 {
     for (borrow p in ps) {
         p = 4;
     }
+    return ps[0] + ps[1];
 }
 
 func main(): i32 {
     let xs: u32[2] = [1, 2];
-    fill(borrow xs);
-    return i32(xs[0] + xs[1]);
+    return i32(fill(borrow xs));
 }
 "#;
     let emitted = run_host_case("structure", source, 8);
@@ -273,7 +273,7 @@ func main(): i32 {
         "structure: the element must render as a dereferenced temporary"
     );
     assert!(
-        emitted.contains("= &(ps["),
+        emitted.contains("= &(__cl_own_ps["),
         "structure: the temporary must be refreshed with the element address"
     );
     assert!(
@@ -351,7 +351,8 @@ func main(): i32 {
 ///
 /// The loop binding `p` shadows the local `p`; the alias declares no C local,
 /// so the outer `p` keeps its value (100) and the loop accumulates the
-/// incremented elements (2 + 3). The program exits `100 + 5 + 2 + 3 = 110`.
+/// incremented elements (2 + 3) of the function's copy; the caller's elements
+/// stay. The program exits `100 + 5 + 1 + 2 = 108`.
 #[test]
 fn a_borrow_element_may_shadow_a_same_named_local() {
     let source = r#"module codegen.ownimpl.collide;
@@ -372,15 +373,16 @@ func main(): i32 {
     return total + i32(xs[0]) + i32(xs[1]);
 }
 "#;
-    run_host_case("collide", source, 110);
+    run_host_case("collide", source, 108);
 }
 
 /// A borrow element may be named after a C keyword.
 ///
 /// The source name `int` is a valid Clorraine identifier but a C keyword, so
 /// the outer local is emitted as `int_0` and the alias renders through its
-/// temporary. The loop doubles the elements (3, 4 become 6, 8), the outer
-/// local keeps seven, and the program exits `7 + 14 + 6 + 8 = 35`.
+/// temporary. The loop doubles the elements of the function's copy (3, 4 become
+/// 6, 8), the outer local keeps seven, the caller's elements stay, and the
+/// program exits `7 + 14 + 3 + 4 = 28`.
 #[test]
 fn a_borrow_element_may_spell_a_c_keyword() {
     let source = r#"module codegen.ownimpl.keyword;
@@ -401,7 +403,7 @@ func main(): i32 {
     return total + i32(xs[0]) + i32(xs[1]);
 }
 "#;
-    run_host_case("keyword", source, 35);
+    run_host_case("keyword", source, 28);
 }
 
 /// A by-value lambda capture stays rooted in the environment field.

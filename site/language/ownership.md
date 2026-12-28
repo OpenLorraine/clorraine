@@ -121,6 +121,37 @@ func fill(borrow buffer: Buffer, value: u8): void {
 The caller keeps the buffer and releases it. A writable lend is exclusive: the
 compiler rejects overlapping writable access that could invalidate the borrow.
 
+## Arrays as parameters
+
+A fixed array of numbers is a duplicable value, so a function gets a copy: what
+it writes to its parameter never reaches the caller. A slice is a view, so a
+function that gets one writes the caller's array:
+
+```clorraine
+import { slice } from std.mem;
+
+func copyOnly(borrow row: u8[4]): void {
+    row[0] = 9;                  // the function's own copy
+}
+
+func inPlace(borrow row: u8[]): void {
+    row[0] = 9;                  // the caller's array
+}
+
+func example(): u8 {
+    let row: u8[4] = [1, 2, 3, 4];
+    copyOnly(row);
+    inPlace(borrow slice(row, 0, 4));
+    return row[0];               // 9, from inPlace
+}
+```
+
+The copy is made only where a program can tell the difference: in a function that
+changes the parameter, or that writes other memory while it can still read the
+parameter. A function that changes the parameter cannot return a view of it
+(`E10030`). An array of owners, such as `String[4]`, is not duplicable: `borrow`
+lends the caller's array.
+
 ## Safety at the boundary
 
 The ownership rules stop at an explicit boundary:

@@ -104,12 +104,15 @@ fn should_mark_a_pointer_that_the_c_does_not_read() {
     assert!(discarded.contains("if (sizeof(p") && !discarded.contains("cl_string_len(p->s)"), "{discarded}");
 }
 
-/// The address of an array parameter is the pointer that C passes, and a
-/// returned array is copied from what the pointer names.
+/// The address of an array parameter is the address of the function's copy, and
+/// a returned array is copied from what the pointer names.
 #[test]
 fn should_name_the_array_behind_a_pointer() {
     let parameter = emitted("func f(x: i32[4]): i32 { unsafe { let p = &x; return (*p)[2]; } }\n", "f");
-    assert!(parameter.contains("p = (i32 (*)[4])x;"), "{parameter}");
+    assert!(parameter.contains("p = &(__cl_own_x);"), "{parameter}");
+    // An array that owns its elements is lent, so its name is already the address.
+    let lent = emitted("func f(borrow x: String[2]): i32 { unsafe { let p = &x; return i32(len((*p)[1])); } }\n", "f");
+    assert!(lent.contains("p = (ClString (*)[2])x;"), "{lent}");
     let returned = emitted("func f(): i32[2] { let a: i32[2] = [7, 8]; unsafe { let p = &a; return *p; } }\n", "f");
     assert!(returned.contains("memcpy(__cl_ret, &(*(p)), "), "{returned}");
 }

@@ -365,7 +365,7 @@ func main(): i32 {{ return 0; }}
     );
     let emitted = emit("impl-local-param", &source);
     assert_contains("impl-local-param", &emitted, "static const i32 __cl_ctmpl_");
-    assert_contains("impl-local-param", &emitted, "memcpy(a, __cl_ctmpl_");
+    assert_contains("impl-local-param", &emitted, "memcpy(&(__cl_own_a), __cl_ctmpl_");
 }
 
 #[test]

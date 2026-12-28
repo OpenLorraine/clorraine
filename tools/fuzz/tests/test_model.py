@@ -22,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import arrays  # noqa: E402
 import fuzz  # noqa: E402
 import model  # noqa: E402
 import packs  # noqa: E402
@@ -75,7 +76,7 @@ class DeterminismTests(unittest.TestCase):
         self.assertIn("func main(): i32", outputs.pop())
 
     def test_the_only_source_of_choices_is_the_digest(self) -> None:
-        for name in ("model.py", "values.py", "pointers.py", "packs.py"):
+        for name in ("model.py", "values.py", "pointers.py", "arrays.py", "packs.py"):
             text = (Path(model.__file__).parent / name).read_text(encoding="utf-8")
             self.assertNotIn("import random", text, name)
             self.assertNotIn("import time", text, name)
@@ -114,15 +115,15 @@ class ModelTests(unittest.TestCase):
 
     def test_a_literal_keeps_the_numbers_it_read(self) -> None:
         rows = model.array_literal(model.copied(model.Z), model.array_literal(model.UPDATE_Z, model.constant(1)))
-        self.check(model.element(model.element(rows, 0), 0), "[z, [upZ(borrow z), 1]][0][0]", [], 4)
+        self.check(model.element(model.element(rows, 0), 0), "[z, [upZ(borrow slice(z, 0, 2)), 1]][0][0]", [], 4)
         self.check(
             model.lend_n(model.n_literal(model.Z, model.UPDATE_Z)),
-            "lendN(N { v: z, n: upZ(borrow z) })",
+            "lendN(N { v: z, n: upZ(borrow slice(z, 0, 2)) })",
             ["lendN 4 5 5"],
             5,
         )
         later = model.n_literal(model.Z, model.UPDATE_Z, n_first=True)
-        self.check(model.element(model.part_v(later), 0), "N { n: upZ(borrow z), v: z }.v[0]", [], 5)
+        self.check(model.element(model.part_v(later), 0), "N { n: upZ(borrow slice(z, 0, 2)), v: z }.v[0]", [], 5)
 
     def test_a_new_struct_may_read_the_one_it_replaces(self) -> None:
         node = model.q_literal(model.make_p(1), model.make_a(2), model.length(model.STRINGS["q.a[1]"]))
@@ -723,6 +724,68 @@ def c_program(output: str, extra: str = "", status: int = 0) -> str:
 
 def predicted(pack: packs.Pack) -> str:
     return "\n".join(f"#{f.name}\n{f.expected}" for f in pack.functions)
+
+
+class FixedArrays(Fixed, arrays.Arrays):
+    """The `arrays` family with choices by hand."""
+
+
+class ArrayTests(unittest.TestCase):
+    """The parameter is a copy, and a returned view shows the caller's array."""
+
+    def after(self, chosen: int, own: bool) -> tuple[str, arrays.Frame]:
+        """A statement whose stored value is 7, and the memory after it."""
+        node = FixedArrays(0, 0, 0, 7, 0, 0, 0, 0, chosen).step(0, own)
+        frame = arrays.Frame([4, 5, 6], [4, 5, 6], 2)
+        node.run(frame, model.State(True))
+        return node.text, frame
+
+    def test_a_store_elsewhere_leaves_the_parameter(self) -> None:
+        homes = [[4, 5, 6], [7, 5, 6], [7, 5, 6], [7, 5, 6], [4, 7, 6], [6, 7, 8], [4, 5, 6]]
+        for chosen, home in enumerate(homes):
+            text, frame = self.after(chosen, own=False)
+            self.assertEqual((frame.b, frame.home), ([4, 5, 6], home), text)
+
+    def test_a_change_of_the_parameter_leaves_the_callers_array(self) -> None:
+        owns = [
+            [7, 5, 6],
+            [4, 5, 7],
+            [11, 5, 6],
+            [5, 5, 6],
+            [7, 4, 1],
+            [7, 7, 7],
+            [6, 7, 8],
+            [4, 7, 6],
+            [7, 5, 6],
+            [4, 7, 6],
+            [6, 5, 6],
+            [6, 4, 5],
+        ]
+        for chosen, own in enumerate(owns):
+            text, frame = self.after(7 + chosen, own=True)
+            self.assertEqual((frame.b, frame.home), (own, [4, 5, 6]), text)
+
+    def test_an_operand_reads_the_copy_after_the_array_changed(self) -> None:
+        # (poke(0, 0) + b[0])
+        node = FixedArrays(0, 0, 6, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 2).number(2)
+        self.assertEqual(node.text, "(poke(0, 0) + b[0])")
+        frame = arrays.Frame([4, 5, 6], [4, 5, 6], 2)
+        self.assertEqual(node.run(frame, model.State(True)), 4)
+        self.assertEqual(frame.home, [0, 5, 6])
+
+    def test_a_view_begins_where_the_function_says(self) -> None:
+        found = {FixedArrays(1, chosen).viewer("v", i)[1].indices(3)[:2] for chosen in range(5) for i in range(3)}
+        self.assertEqual(found, {(1, 3), (0, 2)})
+
+    def test_a_function_prints_what_its_caller_keeps(self) -> None:
+        chooser = arrays.Arrays(1)
+        _, body, run = chooser.function()
+        self.assertIn("func cb1(", chooser.declarations)
+        self.assertIn("func vw1(b: i32[3], i: i32): i32[]", chooser.declarations)
+        self.assertIn("cb1(", body)
+        state = model.State(True)
+        run(state)
+        self.assertTrue(state.lines[-1].startswith("m "))
 
 
 class JudgeTests(unittest.TestCase):

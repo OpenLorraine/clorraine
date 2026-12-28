@@ -31,6 +31,7 @@
 //! not tracked, and an array's elements are not split into places.
 
 mod anf;
+mod array_copies;
 mod body_order;
 mod built;
 mod changes;
@@ -53,6 +54,8 @@ mod work;
 mod seeds;
 #[cfg(test)]
 mod seeds_anf;
+#[cfg(test)]
+mod seeds_arrays;
 #[cfg(test)]
 mod seeds_more;
 #[cfg(test)]
@@ -123,6 +126,10 @@ pub enum Invariant {
     /// A move, alias or discard fact is missing or contradicts the planned
     /// ownership work and the body graph.
     InvalidMove,
+    /// An array parameter that the body changes, or reads after memory outside
+    /// the body was written, is not copied, or a view of a copied one is
+    /// returned.
+    UncopiedArray,
 }
 
 impl Invariant {
@@ -137,6 +144,7 @@ impl Invariant {
             Invariant::InvalidCleanupContinuation => "invalid cleanup continuation",
             Invariant::NestedEffect => "nested effect",
             Invariant::InvalidMove => "invalid move",
+            Invariant::UncopiedArray => "uncopied array",
         }
     }
 }
@@ -275,7 +283,8 @@ pub fn verify_program(
     plan: &ActionPlan,
 ) -> Result<(), Violation> {
     init_exprs::check(loaded, sema, plan)?;
-    verify_in(ownership, program, plan, &sema.table, Some(sema), nested_effect_enabled())
+    verify_in(ownership, program, plan, &sema.table, Some(sema), nested_effect_enabled())?;
+    array_copies::check(loaded, sema, ownership, program, plan)
 }
 
 /// [`verify_program`] with the deterministic fault of [`verify_with_fault`]

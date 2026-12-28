@@ -9524,14 +9524,14 @@ fn should_context_type_a_literal_at_a_generic_concrete_parameter() {
 
 struct S { x: i32; }
 
-func setS(borrow a: S[1], n: usize): void {
+func setS(borrow a: S[1], n: usize): i32 {
     a[n] = S { x: 9 };
+    return a[n].x;
 }
 
 func main(): i32 {
     let a: S[1] = [S { x: 1 }];
-    setS(borrow a, 0);
-    return a[0].x - 9;
+    return setS(borrow a, 0) - 8 - a[0].x;
 }
 "#;
     let output = run_host("p3litconcrete", concrete);
@@ -9541,14 +9541,14 @@ func main(): i32 {
 
 struct S { x: i32; }
 
-func set<T>(borrow a: T, n: usize): void {
+func set<T>(borrow a: T, n: usize): usize {
     a[n] = S { x: 9 };
+    return n;
 }
 
 func main(): i32 {
     let a: S[1] = [S { x: 1 }];
-    set<S[1]>(borrow a, 0);
-    return a[0].x - 9;
+    return i32(set<S[1]>(borrow a, 0)) + a[0].x - 1;
 }
 "#;
     let output = run_host("p3litgeneric", generic);

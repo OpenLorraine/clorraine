@@ -278,6 +278,33 @@ func demo(): void {
 }
 ```
 
+### Arrays as arguments
+
+A C function that gets an array gets a pointer to the caller's array. A fixed
+array in Clorraine is a value: a function that changes its array parameter
+changes its own copy, in every mode. Pass a slice to change the caller's array:
+
+```clorraine
+import { slice } from std.mem;
+
+func fill(borrow pixels: u8[], value: u8): void {
+    for (borrow pixel in pixels) {
+        pixel = value;
+    }
+}
+
+func clearRow(): u8 {
+    let row: u8[40] = [; 7];
+    fill(borrow slice(row, 0, 40), 0);
+    return row[0];               // 0
+}
+```
+
+The compiler makes the copy only in a function that needs it. A function that
+reads its parameter and writes nothing but its own variables reads the caller's
+array in place. A slice is never copied, so it is also the way to pass a large
+array on a machine with a small stack.
+
 ## 9. Error handling
 
 C returns `LONG` sentinels, sets `errno`, or writes through an out-parameter.

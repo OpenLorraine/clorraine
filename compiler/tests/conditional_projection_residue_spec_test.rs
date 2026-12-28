@@ -3376,11 +3376,13 @@ func main(): i32 {
 
     let slot = r#"module spec.cpr.staticout;
 
-func fill(borrow slot: str[1]): void { slot = ["xyz"]; }
+import { slice } from std.mem;
+
+func fill(borrow slot: str[]): void { slot[0] = "xyz"; }
 
 func main(): i32 {
     let out: str[1] = ["AA"];
-    fill(borrow out);
+    fill(borrow slice(out, 0, 1));
     return i32(out[0][0]) - 120;
 }
 "#;

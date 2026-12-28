@@ -86,6 +86,7 @@ impl<'a> Emitter<'a> {
             local_names: BTreeMap::new(),
             init_templates: 0,
             pointer_params: BTreeSet::new(),
+            copied_params: BTreeMap::new(),
             scope_actions: BTreeMap::new(),
             raw_alias_order: false,
             cleanup_at: None,

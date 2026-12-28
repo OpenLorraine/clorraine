@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-28 09:58
-> **Progress**: 51/80 tasks (64%)
+> **Last Updated**: 2026-12-28 13:00
+> **Progress**: 60/80 tasks (75%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -178,20 +178,20 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 **Reference**: 07 §Arrays, §Specification tests that change · AR-07 to AR-09, AR-13
 
-- [ ] 5.1.1 [spec-author] Write ST-40 to ST-48 (gh:123) — `compiler/tests/array_copies_spec_test.rs`
-- [ ] 5.1.2 [spec-author] Correct the tests the owner named (AR-07, AR-33) — the files in 07
-- [ ] 5.1.3 Run them and record the red result — `05-findings.md`
+- [x] 5.1.1 [spec-author] Write ST-40 to ST-48 (gh:123) — `compiler/tests/array_copies_spec_test.rs` ✅ (completed: 2026-12-28 13:00)
+- [x] 5.1.2 [spec-author] Correct the tests the owner named (AR-07, AR-33) — the files in 07 ✅ (completed: 2026-12-28 13:00)
+- [x] 5.1.3 Run them and record the red result — `05-findings.md` ✅ (completed: 2026-12-28 13:00)
 
 ### Step 5.2: Implementation
 
 **Reference**: 03-04
 
-- [ ] 5.2.1 The answer per function: what changes the parameter, what writes other memory — `ir/actions/array_copies.rs`
-- [ ] 5.2.2 The record in the plan and the boundary lists — `clc-ir` `plan.rs`, `build/plan.rs`, `offered.txt`, `refused.rs`
-- [ ] 5.2.3 The copy at entry — `codegen/function/entry.rs`
-- [ ] 5.2.4 `E10030` for a returned view of a changed parameter — `own/` (the view return check)
-- [ ] 5.2.5 The verifier's own derivation, with seeded defects — `ir/verify/`
-- [ ] 5.2.6 Run ST-40 to ST-48 green — `05-findings.md`
+- [x] 5.2.1 The answer per function: what changes the parameter, what writes other memory — `ir/actions/array_copies.rs` ✅ (completed: 2026-12-28 13:00)
+- [x] 5.2.2 The record in the plan and the boundary lists — `clc-ir` `plan.rs`, `build/plan.rs`, `offered.txt`, `refused.rs` ✅ (completed: 2026-12-28 13:00)
+- [x] 5.2.3 The copy at entry — `codegen/function/entry.rs` ✅ (completed: 2026-12-28 13:00)
+- [x] 5.2.4 `E10030` for a returned view of a changed parameter — `own/` (the view return check) ✅ (completed: 2026-12-28 13:00)
+- [x] 5.2.5 The verifier's own derivation, with seeded defects — `ir/verify/` ✅ (completed: 2026-12-28 13:00)
+- [x] 5.2.6 Run ST-40 to ST-48 green — `05-findings.md` ✅ (completed: 2026-12-28 13:00)
 
 ### Step 5.3: Hardening
 

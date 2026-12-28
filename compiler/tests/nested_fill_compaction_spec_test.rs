@@ -280,12 +280,8 @@ fn should_zero_an_array_parameter() {
         r#"
 module spec.NestedParameter;
 import { println } from std.io;
-func fill(borrow a: i32[8][9]): void {
+func fill(borrow a: i32[8][9]): i32 {
     a = [; [; 0]];
-}
-func main(): i32 {
-    let a: i32[8][9] = [; [; 1]];
-    fill(a);
     let total: i32 = 0;
     let i: i32 = 0;
     while (i < 8) {
@@ -296,11 +292,15 @@ func main(): i32 {
         }
         i = i + 1;
     }
-    println($"sum: {total}");
+    return total;
+}
+func main(): i32 {
+    let a: i32[8][9] = [; [; 1]];
+    println($"sum: {fill(a)} {a[7][8]}");
     return 0;
 }
 "#,
-        "sum: 0\n",
+        "sum: 0 1\n",
     );
 }
 

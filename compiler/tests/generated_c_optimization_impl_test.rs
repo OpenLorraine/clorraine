@@ -228,8 +228,8 @@ func main(): i32 { return 0; }
         )],
         "main.clo",
     );
-    assert_contains("fill-param", &parameter, "memset(&(a[0]), 1, 4096);");
-    assert_absent("fill-param", &parameter, "memset(&(a[0]), 1, sizeof");
+    assert_contains("fill-param", &parameter, "memset(&(__cl_own_a[0]), 1, 4096);");
+    assert_absent("fill-param", &parameter, "memset(&(__cl_own_a[0]), 1, sizeof");
 
     let returns = emit(
         "fill-return",

@@ -10,6 +10,7 @@ use clc_ir::types::{Ty, TyKind};
 use super::super::ctree::expr::{CExpr, PrefixToken};
 use super::super::ctree::ident::CIdent;
 use super::super::ctree::item::Storage;
+use super::super::ctree::stmt::CStmt;
 use super::super::ctree::ty::CDeclarator;
 use super::super::plan::releases_place;
 use super::super::types::{declared_type, environment_parameter, function_type};
@@ -118,6 +119,12 @@ impl<'a> Emitter<'a> {
             self.local_names.insert(param.name.clone(), c_name);
         }
         self.name_locals(function);
+        for param in plan.copied_parameters().iter().map(|&at| &function.params[at]) {
+            let copy = self.unique_own_parameter(&param.name);
+            if let Some(passed) = self.local_names.insert(param.name.clone(), copy) {
+                self.copied_params.insert(param.name.clone(), passed);
+            }
+        }
 
         self.collect_cleanup(function);
         let has_cleanup = self.has_cleanup();
@@ -134,6 +141,7 @@ impl<'a> Emitter<'a> {
         self.seed_generated_names(function.temps.len());
         self.local_names.clear();
         self.pointer_params.clear();
+        self.copied_params.clear();
         self.stmt_site = None;
         self.store_ops = None;
         self.scope_actions.clear();
@@ -247,6 +255,14 @@ impl<'a> Emitter<'a> {
             |ty| self.carries_null_value(ty),
             |place| self.resolved_place_ty(place),
         );
+        for (param, ty) in function.params.iter().zip(body.param_types()) {
+            if let Some(passed) = self.copied_params.get(&param.name).cloned() {
+                let own = CExpr::name(self.local_ident(&param.name));
+                let declared = CDeclarator::named(declared_type(ty, self.types), self.local_ident(&param.name));
+                self.statement(CStmt::declaration(4, declared, None));
+                self.call_runtime(4, "memcpy", vec![own.clone(), CExpr::name(passed), CExpr::size_of(own)]);
+            }
+        }
         let mut written: BTreeSet<String> = BTreeSet::new();
         for (local, ty) in function.locals.iter().zip(body.local_types()) {
             if !written.insert(local.name.clone()) {

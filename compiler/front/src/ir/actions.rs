@@ -17,6 +17,7 @@
 //! is still unresolved — is a [`PlanningError`] in every build mode.
 
 mod analysis;
+mod array_copies;
 mod checks;
 mod conditionals;
 mod discards;
@@ -146,6 +147,8 @@ pub fn plan(
             }
         }
     }
+    let uses = super::array_params::Program { functions: &ownership.functions, closures: &sema.closures };
+    array_copies::plan(loaded, &context, &uses, program, &mut bodies);
     let mut initializer_bodies = BTreeMap::new();
     for (module, graph) in &ownership.initializer_functions {
         let body = concrete::prepare_body(types, graph, &BTreeMap::new(), None).map_err(|error| PlanningError {

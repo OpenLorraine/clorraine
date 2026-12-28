@@ -313,6 +313,13 @@ impl<'a> Emitter<'a> {
         local
     }
 
+    /// Picks a unique C name for the function's copy of an array parameter.
+    pub(crate) fn unique_own_parameter(&mut self, name: &str) -> CIdent {
+        let own = CIdent::own_parameter(name, |candidate| self.used_names.contains(candidate));
+        self.used_names.insert(own.as_str().to_owned());
+        own
+    }
+
     /// Picks a unique C name for a local the program declared.
     ///
     /// The source name is escaped first, so a name C or the unit's headers

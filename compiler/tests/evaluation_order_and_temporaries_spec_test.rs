@@ -3737,6 +3737,7 @@ func main(): i32 {
             r#"module Probe.Main;
 
 import { println } from std.io;
+import { slice } from std.mem;
 import { String, stringOf } from std.text;
 
 let gp: raw str = unsafe raw str(0);
@@ -3745,7 +3746,7 @@ func view(s: String): str {
     return s;
 }
 
-func addrOf(borrow a: str[2]): raw str {
+func addrOf(borrow a: str[]): raw str {
     return unsafe &a[1];
 }
 
@@ -3757,7 +3758,7 @@ func st(v: str): void {
 
 func main(): i32 {
     let arr: str[2] = ["a", "b"];
-    gp = addrOf(borrow arr);
+    gp = addrOf(borrow slice(arr, 0, 2));
     st(view(stringOf("hello")));
     println(arr[1]);
     return 0;

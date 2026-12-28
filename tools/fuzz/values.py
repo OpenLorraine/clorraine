@@ -47,6 +47,8 @@ class Values:
         self.seed = seed
         self.choices = 0
         self.names = 0
+        # Functions that the generated one calls.
+        self.declarations = ""
         self.in_template = False
         # What `break` and `continue` may leave here: how many loops and how
         # many loops or switches enclose the statement being chosen.

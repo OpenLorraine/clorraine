@@ -88,7 +88,7 @@ func mkV(k: i32): str[2] { println($"V{k}"); return ["v", "vv"]; }
 func lendW(w: W): i32 { println($"lendW {w.v[0]} {w.v[1]} {w.n}"); return w.n; }
 func pair(a: i32, b: i32): i32 { return a * 3 + b; }
 func lendN(n: N): i32 { println($"lendN {n.v[0]} {n.v[1]} {n.n}"); return n.n; }
-func upZ(borrow z: i32[2]): i32 { z[0] = z[0] + 1; return z[0]; }
+func upZ(borrow z: i32[]): i32 { z[0] = z[0] + 1; return z[0]; }
 func sum(v: i32[]): i32 { let n: i32 = 0; for (borrow e in v) { n = n + e; } println($"sum {n}"); return n; }
 func join(v: String[]): i32 { for (borrow e in v) { println($"- {e}"); } return i32(len(v)); }
 """
@@ -361,11 +361,11 @@ def _update_z(state: State) -> int:
     return state.z[0]
 
 
-# Writable lends of a struct that owns a string and of an array: the caller
-# sees the change.
+# Writable lends of a struct that owns a string and of a slice: the caller sees
+# the change.
 UPDATE_P = Node("upP(borrow p)", _update_p)
 RENEW_P = Node("reP(borrow p)", _renew_p)
-UPDATE_Z = Node("upZ(borrow z)", _update_z)
+UPDATE_Z = Node("upZ(borrow slice(z, 0, 2))", _update_z)
 
 
 # ---------------------------------------------------------------------------

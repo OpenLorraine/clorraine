@@ -21,12 +21,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+import arrays
 import fuzz
 import model
 import pointers
 import values
 
-FAMILIES = {"values": values.Values, "pointers": pointers.Pointers}
+FAMILIES = {"values": values.Values, "pointers": pointers.Pointers, "arrays": arrays.Arrays}
 
 # Compiler stops a run may allow, and the text that identifies each.
 STOPS = {"nested-effect": "internal compiler error: IR verifier: nested effect in "}
@@ -81,20 +82,21 @@ def of_functions(functions: Sequence[Function]) -> Pack:
         f'    println("#{f.name}"); println($"> {{{f.name}(true)}}"); println($"> {{{f.name}(false)}}");\n'
         for f in functions
     )
-    source = model.PRELUDE + "".join(f"{f.text}\n" for f in functions)
+    source = model.PRELUDE + arrays.PRELUDE + "".join(f"{f.text}\n" for f in functions)
     return Pack(f"{source}func main(): i32 {{\n{calls}    return 0;\n}}\n", tuple(functions))
 
 
 def function(family: str, seed: int) -> Function:
     """The function that a seed names in a family."""
-    result, body, run = FAMILIES[family](seed).function()
+    chosen = FAMILIES[family](seed)
+    result, body, run = chosen.function()
     name = f"fn{seed}"
     lines: list[str] = []
     for flag in (True, False):
         state = model.State(flag)
         value = run(state)
         lines += [*state.lines, f"> {value}"]
-    text = f"func {name}(f: bool): {result} {{\n{model.VARIABLES}    {body}\n}}"
+    text = f"{chosen.declarations}func {name}(f: bool): {result} {{\n{model.VARIABLES}    {body}\n}}"
     return Function(name, text, "\n".join(lines))
 
 
