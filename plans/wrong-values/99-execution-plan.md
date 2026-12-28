@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-27 20:10
-> **Progress**: 50/80 tasks (62%)
+> **Last Updated**: 2026-12-28 09:58
+> **Progress**: 51/80 tasks (64%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -164,7 +164,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 - [x] 4.3.1 The generator's `pointers` family — `tools/fuzz/model.py` ✅ (completed: 2026-12-27 20:10)
 - [x] 4.3.2 Implementation tests; limitation pages (also the rows of #129 and #318), changelog, close the issues — `compiler/tests/pointer_stores_impl_test.rs`, `docs/`, `site/` ✅ (completed: 2026-12-27 20:10)
 - [x] 4.3.3 Run the generator; list changed comparison jobs — `05-findings.md` ✅ (completed: 2026-12-27 20:10)
-- [ ] 4.3.4 Phase gate; correctness, memory-safety and emission reviews — `05-findings.md`
+- [x] 4.3.4 Phase gate; correctness, memory-safety and emission reviews — `05-findings.md` ✅ (completed: 2026-12-28 09:58)
 
 **Verify (gate)**: `make gate BASE=<phase start>`
 

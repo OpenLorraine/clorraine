@@ -492,3 +492,9 @@ The reviewers' own tools ran on the result of the second round: 1,214 combinatio
 A writable lend is exclusive (chapter 3), so a function that reaches a lent variable through a pointer of the module breaks the caller's promise. It gets the right value anyway: the order costs nothing, because the new value waits in one temporary instead of the old one.
 
 `compiler/tests/pointer_reach_spec_test.rs` and `storage_order_spec_test.rs` hold the programs. The generator's `pointers` family has the new shapes: 400 functions find 28 failures in `c8aaad41` 16 in `9568ae75` and 12 in `c01d5ed4`, and 20,000 find none now. The emitted C of all 2,331 comparison jobs is still identical to `6e120437`. Filed: #453 (`memcpy` of an array onto itself through two pointers).
+
+### Gate of phase 4 (task 4.3.4)
+
+On `498908c0`, base `6e120437`: `make gate` selects `check`, `ubsan`, `asan`, `corpus-amiga` and `differential`; all five pass (2,498 s, 277 s, 542 s, 23 s, 9 s; 27 and 58 sanitizer suites). Three rounds of correctness, memory-safety and emission reviews; the last two reviewers asked for no further round once their programs and tools ran clean, which they do. After the last review the two rules of `9df60a1b` were narrowed, because pinned C showed temporaries that nothing needs; three implementation tests changed on purpose (two number their temporaries differently, one copies a row less), and `should_evaluate_the_duplicable_self_read_into_a_temporary` reads a fill once.
+
+Known limitations read again: the rows of #307, #374, #384, #441, #442, #445 and #446 still hold. New: #450 to #454.
