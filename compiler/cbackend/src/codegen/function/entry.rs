@@ -281,7 +281,8 @@ impl<'a> Emitter<'a> {
                 self.mark_used(4, CExpr::name(c_name));
             }
         }
-        for (index, ty) in body.temp_types().iter().enumerate() {
+        // A temporary that was given up is `void`: nothing names it.
+        for (index, ty) in body.temp_types().iter().enumerate().filter(|(_, ty)| !ty.is_void()) {
             // A pointer-like temporary starts at the null pointer constant
             // `0`, so every temporary declaration is one uniform `= 0;` shape;
             // the value is the same null state as `NULL`.

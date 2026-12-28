@@ -404,10 +404,44 @@ fn should_keep_the_values_whatever_writes() {
     }
 }
 
+/// Only the called function says whether a view or an address of the array that it
+/// gets outlives the call. Then it gets the array itself, wherever it lies;
+/// otherwise the values that the array had at the argument's position, whatever
+/// types the call has.
+#[test]
+fn should_give_the_array_itself_only_to_a_function_that_hands_it_out() {
+    let start = "struct Cell { px: i32[2]; n: i32; }\nstruct Out { p: raw Array<i32[]>; n: i32; }\nlet gp: raw i32 = null;\nlet sink: raw Array<i32[]> = null;\nlet cnt: i32 = 0;\nfunc bump(): i32 { cnt += 1; return cnt; }\nfunc noise(n: i32): i32 { let x: i32[16] = [; n]; return x[3]; }\nfunc poke(): void { unsafe { gp[0] = 7; } }\nfunc all(borrow x: i32[2], k: i32): i32[] { return slice(x, 0, 2); }\n";
+    for (declarations, body, expected) in [
+        // An array in a container, behind a slice, and a chosen one.
+        ("", "let c: Array<Cell> = arrayNew<Cell>(); let o: Array<i32[]> = arrayNew<i32[]>(); let j: usize = 0; while (j < 3) { c.push(Cell { px: [0, 10 + i32(j)], n: 1 }); j++; } j = 0; while (j < 3) { o.push(all(borrow c.get(j)[0].px, bump())); j++; } noise(5); println($\"{o.get(0)[0][1]} {o.get(1)[0][1]} {o.get(2)[0][1]}\");", "10 11 12"),
+        ("func row(borrow m: i32[][2]): i32[] { return all(borrow m[0], bump()); }\nfunc some(borrow m: i32[][2], c: bool): i32[] { return c ? all(borrow m[1], bump()) : slice(m[0], 0, 1); }\n", "let m: i32[2][2] = [[1, 2], [3, 4]]; let v: i32[] = row(borrow slice(m, 0, 2)); let w: i32[] = some(borrow slice(m, 0, 2), true); noise(5); println($\"{v[1]} {w[1]}\");", "2 4"),
+        ("func part(x: i32[2], k: i32): i32[] { return slice(x, 0, 2); }\nfunc f(borrow o: Array<i32[]>, b: i32[2], d: i32[2], c: bool): void { o.push(part(c ? b : d, bump())); }\n", "let o: Array<i32[]> = arrayNew<i32[]>(); let e: i32[2] = [3, 4]; f(borrow o, e, a, false); noise(5); println($\"{o.get(0)[0][1]}\");", "2"),
+        // The address is returned, stored by a called function, or kept in a container.
+        ("func at(borrow x: i32[2]): raw i32 { poke(); return unsafe &x[1]; }\n", "let z: i32 = 0; unsafe { gp = &z; let p: raw i32 = at(borrow a); noise(5); println($\"{*p}\"); }", "2"),
+        ("func keep(borrow x: i32[2], n: i32): void { gp = unsafe &x[1]; }\nfunc g(borrow x: i32[2]): void { keep(borrow x, bump()); }\n", "g(borrow a); noise(5); unsafe { println($\"{*gp}\"); }", "2"),
+        ("func keep(borrow o: Array<raw i32>, borrow x: i32[2], n: i32): void { o.push(unsafe &x[1]); }\nfunc g(borrow o: Array<raw i32>, borrow x: i32[2]): void { keep(borrow o, borrow x, bump()); }\n", "let o: Array<raw i32> = arrayNew<raw i32>(); g(borrow o, borrow a); noise(5); unsafe { println($\"{*(o.get(0)[0])}\"); }", "2"),
+        // A pointer in a struct, in the module or in a lambda leads to the container.
+        ("func keep(h: Out, borrow x: i32[2], n: i32): void { unsafe { (*h.p).push(slice(x, 0, 2)); } }\nfunc g(h: Out, borrow x: i32[2]): void { keep(h, borrow x, bump()); }\n", "let o: Array<i32[]> = arrayNew<i32[]>(); unsafe { g(Out { p: &o, n: 1 }, borrow a); } noise(5); println($\"{o.get(0)[0][1]}\");", "2"),
+        ("func keep(borrow x: i32[2], n: i32): void { unsafe { (*sink).push(slice(x, 0, 2)); } }\nfunc g(borrow x: i32[2]): void { keep(borrow x, bump()); }\n", "let o: Array<i32[]> = arrayNew<i32[]>(); unsafe { sink = &o; } g(borrow a); noise(5); println($\"{o.get(0)[0][1]}\");", "2"),
+        ("func keep<F: func(i32[]): i32>(borrow x: i32[2], n: i32, f: F): i32 { return f(slice(x, 0, 2)); }\nfunc g(p: raw Array<i32[]>, borrow x: i32[2]): i32 { return keep(borrow x, bump(), [p] (v: i32[]) => { unsafe { (*p).push(v); } return 1; }); }\n", "let o: Array<i32[]> = arrayNew<i32[]>(); unsafe { g(&o, borrow a); } noise(5); println($\"{o.get(0)[0][1]}\");", "2"),
+        // Types that could name the array, and a function that lets nothing out.
+        ("func fill<T>(borrow v: T[], w: T): i32 { v[0] = w; return 1; }\nfunc pick<T>(x: T[2], n: i32): T { return x[0]; }\nfunc g<T>(borrow x: T[2], w: T): T { return pick<T>(x, fill<T>(borrow slice(x, 0, 2), w)); }\nfunc h<T>(borrow x: T[2], w: T, c: bool): T { return c ? pick<T>(x, fill<T>(borrow slice(x, 0, 2), w)) : w; }\n", "println($\"{g<i32>(borrow a, 7)} {h<i32>(borrow a, 7, true)}\");", "1 1"),
+        ("func f(x: i32[2], n: i32, borrow c: Array<i32[]>): i32 { return x[0]; }\n", "let c: Array<i32[]> = arrayNew<i32[]>(); println($\"{f(a, a[0]++, borrow c)} {a[0]}\");", "1 2"),
+        ("func f(x: i32[2], n: i32): i32 { return x[0]; }\n", "unsafe { sink = null; } println($\"{f(a, a[0]++)} {a[0]}\");", "1 2"),
+        ("func f(x: i32[2], n: i32): i32 { return x[0]; }\n", "let b: i32[2] = [5, 6]; let on: bool = a[0] == 1; println($\"{on ? f(on ? a : b, a[0]++) : 0} {f(on ? a : b, a[0]++)} {a[0]}\");", "1 2 3"),
+    ] {
+        prints(&format!("{start}{declarations}func main(): i32 {{ let a: i32[2] = [1, 2]; {body} return 0; }}\n"), expected);
+    }
+}
+
 /// Functions that call each other with their slices swapped are followed to the
 /// end, whatever types the elements have.
 #[test]
 fn should_follow_functions_that_call_each_other() {
+    prints(
+        "struct M { x: i32; y: u32; }\nfunc turn(borrow a: M[], borrow b: M[], n: i32): void { if (n > 0) { turn(borrow b, borrow a, n - 1); } a[0].x = n; b[0].y = 7; }\nfunc f(borrow x: M[2]): u32 { turn(borrow slice(x, 0, 1), borrow slice(x, 1, 2), 2); return x[0].y; }\nfunc main(): i32 { let a: M[2] = [M { x: 1, y: 2 }, M { x: 3, y: 4 }]; println($\"{f(borrow a)} {a[0].y}\"); return 0; }\n",
+        "7 2",
+    );
     prints(
         "func swap(borrow a: D[], borrow b: D[], n: i32): void { if (n > 0) { swap(borrow b, borrow a, n - 1); } a[0].x = n + 5; b[0].y = 7; }\nfunc f(borrow x: D[2]): i32 { swap(borrow slice(x, 0, 1), borrow slice(x, 1, 2), 2); return x[0].x * 10 + x[1].y; }\nfunc main(): i32 { let a: D[2] = [D { x: 1, y: 2 }, D { x: 3, y: 4 }]; println($\"{f(borrow a)} {a[0].x} {a[1].y}\"); return 0; }\n",
         "77 1 4",

@@ -301,7 +301,7 @@ Examples include:
   slice (issue #449). Declare them `let` and `borrow`.
 - A function that changes a fixed-array parameter copies the array to its stack,
   and so does one that writes other memory and names the parameter. Pass a slice
-  for a large array on an Amiga with a 4 KB stack. A function that lets a view of
+  for a large array on an Amiga with a 4 KB stack. A function that lets a view or the address of
   the parameter out makes no copy, so it sees what others write to the caller's
   array. A pointer that the hardware or the system keeps must come from a slice
   parameter, a module variable or `allocChip`, not from an array parameter.

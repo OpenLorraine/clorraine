@@ -584,3 +584,23 @@ Left as they are:
 - A view of a fresh array: `return h(y ? x : [5, 6], 1);`, `h(borrow c, mk(3), use());`. They dangle in v1.5.0 as well (#120, #338).
 
 Result: the reviewer's 24 programs and the auditor's 213 and 76 programs; its argument matrix, 3,404 of 3,404 accepted programs clean; its call chains, 1,660 of 1,660 accepted chains clean (418 of them dangle on the base). The generator has a function that returns a text beside a later effect, alone, in an arm and behind `&&`: 54 of 120 functions of `d6efa1a6` are wrong, none of 5,600 now. The emission audit found nothing in the copy itself: names, sizes, warnings at every optimization level, both m68k compilers and the freestanding profile. Comparison with `cb06d928`: the same 4 jobs of `prism.clo`.
+
+### Third review: `060a6335`
+
+Correctness (RV-017 to RV-023). The caller decided by the types of the call whether an array argument keeps its place. That was wrong in both directions:
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| **new:** a view of an array behind a slice, a pointer or a container named a temporary: `views.push(all(borrow c.get(j)[0].px, bump()))` gave `12 12 12` | right | AR-40: the called function's body decides, after every body is lowered |
+| a later argument still changed the array where the types could name it: a type parameter as result, a lent `Array<i32[]>` that the function does not use, a module pointer to a container anywhere in the program | right | the same |
+| **new:** the address of a parameter that is returned, or kept in an `Array<raw i32>`, named the function's copy; with a later argument also one that is stored | right | both count as an address that leaves, and the body decides |
+| **new:** a view that leaves through a pointer in a struct, in the module or in a lambda | right | the same |
+| `on ? f(on ? a : b, a[0]++) : 0`, and a guarded call in a generic body, read the array late | wrong | the chosen array and an array of a type parameter are copied too |
+| the test for functions that call each other passed without the fix | | two element types, as in the finding |
+| the row about late reads did not name functions that hand out the address | | added |
+
+An array inside a container that a later argument grows or ends stays copied when a view of it leaves: the program breaks its own view, but v1.5.0 reads the right values, because the temporary lives as long as the statement's block.
+
+The dropped copies leave no variable in the C. Asking the bodies costs time only in programs that have such calls: 3,000 functions that all hand an array on beside a later effect take 2.6 s instead of 1.8 s; the corpus, the examples and the benchmarks have none.
+
+Result: all 18 programs of the review, its matrix of 324 programs (254 of 254 accepted ones right; v1.5.0 has 151, `060a6335` 112), the argument matrix (3,404 of 3,404), the call chains (472 of 472), 5,600 random functions, 5,294 programs of the tests without a new difference, and the comparison with `cb06d928` (the same 4 jobs).

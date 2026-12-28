@@ -368,7 +368,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .chain(args.iter().map(|arg| (&arg.value, None)))
                         .collect();
                     let pins = self.operand_pins(&operands);
-                    let types: Vec<(Ty, bool)> = operands.iter().map(|(operand, _)| (self.ty(operand), false)).collect();
                     // A closure's parameters are unmarked, so they are
                     // read-only lends exactly like a module function's: an
                     // owned temporary argument binds to a scope owner the
@@ -382,11 +381,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let value = self.lower_value(&arg.value);
                             let value = if *pin {
                                 let value = self.pin_operand_location(value);
-                                if self.names_a_copied_array(&value) && self.lets_out_a_view_of(&value.ty, &ty, &types) {
-                                    value
-                                } else {
-                                    self.pin_update_value(value)
-                                }
+                                self.pin_update_value(value)
                             } else {
                                 value
                             };
@@ -420,7 +415,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     let builtin_text = self.is_builtin_text_call(callee);
                     let sema = self.sema;
                     let hook = sema.hook_calls.get(&(expr as *const Expr as usize));
-                    let lowered = self.lower_call(callee, type_args, args, &ty, hook);
+                    let lowered = self.lower_call(callee, type_args, args, hook);
                     // A capturing callback call is forwarded through one
                     // generated wrapper per call site. The wrapper receives
                     // the original arguments plus one environment pointer per

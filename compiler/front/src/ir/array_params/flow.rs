@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::{add, can_name, holds, leaves, passes_storage, ArrayUse, Outer, Program, Root};
+use super::{add, arguments, can_name, holds, holds_pointers, leaves, passes_storage, ArrayUse, Outer, Program, Root};
 use crate::ir::concrete::{self, for_each_operand, value_children, OperandSite, Position, Slots};
 use crate::ir::{Function, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind};
 use crate::ops::{Mode, UnaryOp};
@@ -25,11 +25,21 @@ pub(super) struct Flow<'f, 'p, 'a> {
     addressed: Vec<PlaceBase>,
     /// The site of each call inside a value, by the value's address.
     sites: BTreeMap<usize, OperandSite>,
+    /// The copies of arrays that calls get, when the question is whether they
+    /// need them: each stands for its array.
+    pub(super) copied: BTreeMap<u32, &'f Value>,
     pub(super) found: ArrayUse,
 }
 
 /// Asks one body, with the present answers of those that it calls.
 pub(super) fn of(program: &Program<'_, '_>, at: usize) -> ArrayUse {
+    let mut flow = followed(program, at);
+    flow.write();
+    flow.found
+}
+
+/// The body with everything that its views and pointers name.
+pub(super) fn followed<'f, 'p, 'a>(program: &'f Program<'p, 'a>, at: usize) -> Flow<'f, 'p, 'a> {
     let graph = program.graph(at);
     let mut flow = Flow {
         program,
@@ -40,6 +50,7 @@ pub(super) fn of(program: &Program<'_, '_>, at: usize) -> ArrayUse {
         through: Vec::new(),
         addressed: shared_variables(graph),
         sites: BTreeMap::new(),
+        copied: if program.undecided { arguments::copied(graph) } else { BTreeMap::new() },
         found: ArrayUse::default(),
     };
     for_each_operand(graph, |site, value| {
@@ -48,8 +59,7 @@ pub(super) fn of(program: &Program<'_, '_>, at: usize) -> ArrayUse {
         }
     });
     while flow.follow() {}
-    flow.write();
-    flow.found
+    flow
 }
 
 /// The place that an expression names; an index may select any element.
@@ -141,25 +151,44 @@ impl<'f> Flow<'f, '_, '_> {
             }
             if let Terminator::Return { value: Some(value), .. } = &node.terminator {
                 let names = self.names(value);
-                grew |= self.leave(&names, &self.slots.value_type(value), node.terminator_span);
+                let ty = self.slots.value_type(value);
+                grew |= self.leave(&names, &ty, node.terminator_span);
+                if holds_pointers(self.types(), &ty) {
+                    grew |= add(&mut self.found.exposed, names.clone());
+                }
                 grew |= add(&mut self.found.returned, names);
             }
         }
-        for call in self.nested_calls() {
+        for (call, _) in self.nested_calls() {
             grew |= self.pass(&call);
         }
         grew
     }
 
-    /// The calls inside values.
-    pub(super) fn nested_calls(&self) -> Vec<Call<'f>> {
+    /// The calls inside values, each with the value that it is.
+    pub(super) fn nested_calls(&self) -> Vec<(Call<'f>, &'f Value)> {
         let graph = self.graph;
         let mut calls = Vec::new();
         for_each_operand(graph, |site, value| {
             if let ValueKind::Call { callee, args, receiver, .. } = &value.kind {
-                calls.push(Call { callee, args, receiver: receiver.as_deref(), site: site.clone(), span: span_of(graph, site) });
+                calls.push((Call { callee, args, receiver: receiver.as_deref(), site: site.clone(), span: span_of(graph, site) }, value));
             }
         });
+        calls
+    }
+
+    /// Every call, each with the type of its result when it has one.
+    pub(super) fn calls(&self) -> Vec<(Call<'f>, Option<Ty>)> {
+        let mut calls = Vec::new();
+        for (block, node) in self.graph.blocks.iter().enumerate() {
+            for (at, instr) in node.statements.iter().enumerate() {
+                if let Statement::Call { callee, args, receiver, result, .. } = &instr.statement {
+                    let site = OperandSite { block, position: Position::Statement(at), path: Vec::new() };
+                    calls.push((Call { callee, args, receiver: receiver.as_deref(), site, span: instr.span }, result.as_ref().map(|result| self.slots.place_type(result))));
+                }
+            }
+        }
+        calls.extend(self.nested_calls().into_iter().map(|(call, value)| (call, Some(self.slots.value_type(value)))));
         calls
     }
 
@@ -195,7 +224,7 @@ impl<'f> Flow<'f, '_, '_> {
             return false;
         }
         let mut grew = self.leave(&names, ty, span);
-        if holds(self.types(), ty, &|ty| matches!(ty.kind, TyKind::Raw(_))) {
+        if holds_pointers(self.types(), ty) {
             grew |= add(&mut self.found.exposed, names.clone());
         }
         add(if lent { &mut self.found.stored } else { &mut self.found.hidden }, names) || grew
@@ -404,6 +433,9 @@ impl<'f> Flow<'f, '_, '_> {
         if matches!(place.base, PlaceBase::DerefTemp { .. }) || self.crosses(place) {
             return self.held_by(&place.base);
         }
+        if let PlaceBase::Temp(temp) = &place.base {
+            return self.copied.get(temp).map(|array| self.object(array)).unwrap_or_default();
+        }
         self.array(&place.base).into_iter().collect()
     }
 
@@ -411,6 +443,7 @@ impl<'f> Flow<'f, '_, '_> {
     fn object(&self, value: &Value) -> Vec<Root> {
         match &value.kind {
             ValueKind::Place(place) => self.place_object(place),
+            ValueKind::Temp(temp) => self.copied.get(temp).map(|array| self.object(array)).unwrap_or_default(),
             ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => {
                 if leaves(&self.slots.value_type(base)) {
                     self.names(base)

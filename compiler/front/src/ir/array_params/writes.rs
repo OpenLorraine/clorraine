@@ -48,7 +48,7 @@ impl Flow<'_, '_, '_> {
             }
             _ => {}
         });
-        for call in self.nested_calls() {
+        for (call, _) in self.nested_calls() {
             self.write_call(&call);
         }
     }

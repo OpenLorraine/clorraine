@@ -407,13 +407,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// field as its callable value and passes no receiver. An inferred generic
     /// call gets its concrete type arguments from the argument types so the
     /// emitter can name the instance symbol; an explicit list is used as
-    /// written. `result` is the type of the whole call.
+    /// written.
     pub(super) fn lower_call(
         &mut self,
         callee: &'a Expr,
         type_args: &'a [crate::ast::Type],
         args: &'a [Arg],
-        result: &Ty,
         hook: Option<&crate::sema::HookCallSite>,
     ) -> LoweredCall {
         // A name that resolves to a func-typed local or parameter is called
@@ -602,15 +601,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             );
         }
         let foreign = receiver.is_none() && !local_callee && crate::ir::concrete::names_ffi(self.loaded, &self.module.name, &name);
-        // A view that the call lets out may name an array that it gets, so the
-        // array keeps its place: a view of a copy made here would name a
-        // temporary of this function.
-        let operands: Vec<(Ty, bool)> = {
-            let dot = (receiver.is_none() && self.is_dot_call(callee)).then(|| self.dot_receiver_type(callee));
-            let types = dot.into_iter().chain(args.iter().map(|arg| self.ty(&arg.value)));
-            let lent = |at: usize| modes.as_ref().and_then(|modes| modes.get(at)).is_none_or(|mode| *mode == Mode::Borrow);
-            types.enumerate().map(|(at, ty)| (ty, lent(at))).collect()
-        };
         // Strict left-to-right order: the callable value, the dot receiver,
         // and each argument is pinned where a later operand could observe or
         // change it (see `operand_pins`). The positions line up with the
@@ -680,8 +670,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     && self.taken_before_the_call(&value, modes.as_ref().is_some_and(|modes| modes[1..].contains(&Mode::Borrow)), args.iter().map(|arg| &arg.value));
                 let value = if reached {
                     self.settle_taken_argument(value)
-                } else if self.names_a_copied_array(&value) && self.lets_out_a_view_of(&value.ty, result, &operands) {
-                    value
                 } else if pin_receiver {
                     if moving_take {
                         if eager_binding && modes.is_some() {
@@ -867,8 +855,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 );
             let value = if reached {
                 self.settle_taken_argument(value)
-            } else if self.names_a_copied_array(&value) && self.lets_out_a_view_of(&value.ty, result, &operands) {
-                value
             } else if pin_argument {
                 if moving_take {
                     // A `take` argument moves to the callee, so the plain pin
@@ -1057,60 +1043,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .collect(),
         });
         call
-    }
-
-    /// True when a view of an argument of type `array` may outlive the call: in
-    /// the result, in a container that the call gets, lent or behind a pointer, in
-    /// what a lambda captured, or behind a pointer of a module. `operands` has the
-    /// type of each operand and whether it is lent for writing.
-    pub(super) fn lets_out_a_view_of(&self, array: &Ty, result: &Ty, operands: &[(Ty, bool)]) -> bool {
-        let table = &self.sema.table;
-        let holds = |ty: &Ty| table.can_hold_ending_view(ty) && crate::ir::array_params::can_name(table, ty, array);
-        let captured = |closure: &crate::types::ClosureTy| {
-            let captures = self.sema.closures.get(&closure.id).map(|site| site.captures.as_slice());
-            captures.is_none_or(|captures| captures.iter().any(|capture| capture.mode == crate::types::CaptureMode::WriteBorrow && holds(&capture.ty)))
-        };
-        holds(result)
-            || operands.iter().any(|(ty, lent)| match &ty.kind {
-                TyKind::Closure(closure) => captured(closure),
-                TyKind::Raw(inner) => holds(inner),
-                _ => *lent && !is_view(ty) && holds(ty),
-            })
-            || table.module_pointers().any(|ty| holds(ty))
-    }
-
-    /// True for an array whose lend binds a copy and that is a variable of this
-    /// function or a part of one. Another call can release what lies behind a view
-    /// or a pointer.
-    pub(super) fn names_a_copied_array(&self, value: &Value) -> bool {
-        value.ty.is_fixed_array() && self.sema.table.duplicable(&value.ty) && self.lies_in_a_variable(value)
-    }
-
-    /// True when `value` names a variable of the function, or a part of one that
-    /// no view or pointer leads to.
-    fn lies_in_a_variable(&self, value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::Place(place) => {
-                let named = |binding: &super::flow::Binding| match (&place.base, &binding.base) {
-                    (ir::PlaceBase::Local(name) | ir::PlaceBase::Param(name), None) => binding.ir_name == *name,
-                    (base, Some(other)) => base == other,
-                    _ => false,
-                };
-                self.bindings.iter().rposition(named).is_some_and(|id| self.stays_inside(id, &place.projections))
-            }
-            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => !crate::ir::array_params::leaves(&base.ty) && self.lies_in_a_variable(base),
-            _ => false,
-        }
-    }
-
-    /// True when `path` from the binding `id` goes through no view or pointer. The
-    /// element that a loop names lies where the loop's array does.
-    fn stays_inside(&self, id: usize, path: &[ir::Projection]) -> bool {
-        (0..path.len()).all(|steps| !crate::ir::array_params::leaves(&self.projected_type(id, &path[..steps])))
-            && match &self.bindings[id].alias_root {
-                Some(PlaceTarget::Local(root, path)) => self.stays_inside(*root, path),
-                _ => true,
-            }
     }
 
     /// True when a `take` or writable-lend operand of type `ty` keeps its

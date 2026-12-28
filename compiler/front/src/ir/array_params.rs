@@ -11,6 +11,7 @@
 //! the statements. A needless yes costs a copy or refuses an odd program; a
 //! wrong no lets a write reach the caller or a view outlive its storage.
 
+pub(crate) mod arguments;
 mod flow;
 mod writes;
 
@@ -136,6 +137,9 @@ pub(crate) struct Program<'p, 'a> {
     index: BTreeMap<(String, String, String), usize>,
     /// The bodies of each lambda.
     lambdas: BTreeMap<usize, Vec<usize>>,
+    /// True while it is open which calls get the copy of an array that they were
+    /// lowered with, and which the array itself.
+    undecided: bool,
     answers: RefCell<Answers>,
 }
 
@@ -164,7 +168,12 @@ impl<'p, 'a> Program<'p, 'a> {
                 Origin::Lifted { site, .. } => lambdas.entry(*site).or_default().push(at),
             }
         }
-        Self { context, functions, bodies, closures, deleters, index, lambdas, answers: RefCell::default() }
+        Self { context, functions, bodies, closures, deleters, index, lambdas, undecided: false, answers: RefCell::default() }
+    }
+
+    /// The program before [`arguments::pass_arrays`] ran.
+    pub(crate) fn undecided(self) -> Self {
+        Self { undecided: true, ..self }
     }
 
     pub(crate) fn body(&self, at: usize) -> &'p ConcreteBody {
@@ -305,38 +314,37 @@ fn shares(types: &TypeTable, part: &Ty, whole: &Ty) -> bool {
 /// type `array` or a part of it. A text lies in bytes, a slice in elements of its
 /// type; a pointer may have been cast.
 pub(crate) fn can_name(types: &TypeTable, ty: &Ty, array: &Ty) -> bool {
+    contains(types, ty, &|ty| match &ty.kind {
+        TyKind::Str | TyKind::CString => holds(types, array, &|ty| matches!(ty.kind, TyKind::Scalar(_)) && types.size_of(ty) == Some(1)),
+        TyKind::Raw(_) | TyKind::Closure(_) | TyKind::Param(_) | TyKind::Unknown => true,
+        TyKind::Array { element, .. } => ty.is_slice() && shares(types, element, array),
+        _ => false,
+    })
+}
+
+/// True when a value of type `ty`, or what it owns, has a pointer.
+pub(crate) fn holds_pointers(types: &TypeTable, ty: &Ty) -> bool {
+    contains(types, ty, &|ty| matches!(ty.kind, TyKind::Raw(_)))
+}
+
+/// True when a value of type `ty` satisfies `found`, or something in it, in a
+/// view of it, in its box or in its growable array.
+fn contains(types: &TypeTable, ty: &Ty, found: &dyn Fn(&Ty) -> bool) -> bool {
     let mut seen: HashSet<Ty> = HashSet::new();
     let mut open = vec![ty.clone()];
     while let Some(ty) = open.pop() {
-        let names = match &ty.kind {
-            TyKind::Str | TyKind::CString => holds(types, array, &|ty| matches!(ty.kind, TyKind::Scalar(_)) && types.size_of(ty) == Some(1)),
-            TyKind::Raw(_) | TyKind::Closure(_) | TyKind::Param(_) | TyKind::Unknown => true,
-            TyKind::Array { element, .. } if ty.is_slice() => {
-                open.push((**element).clone());
-                shares(types, element, array)
-            }
-            TyKind::Array { element, .. } => {
-                open.push((**element).clone());
-                false
-            }
-            TyKind::Box(inner) => {
-                open.push((**inner).clone());
-                false
-            }
+        if found(&ty) {
+            return true;
+        }
+        match &ty.kind {
+            TyKind::Array { element: inner, .. } | TyKind::Box(inner) => open.push((**inner).clone()),
             // The growable array keeps its elements behind a handle.
-            TyKind::Struct(name, args) if name == "Array" => {
-                open.extend(args.iter().cloned());
-                false
-            }
+            TyKind::Struct(name, args) if name == "Array" => open.extend(args.iter().cloned()),
             TyKind::Struct(name, _) if seen.insert(ty.clone()) => {
                 let fields = types.struct_fields(name).unwrap_or_default();
                 open.extend(fields.iter().filter_map(|(field, _)| types.instance_field(&ty, field)));
-                false
             }
-            _ => false,
-        };
-        if names {
-            return true;
+            _ => {}
         }
     }
     false

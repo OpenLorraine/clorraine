@@ -51,7 +51,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                 )
             {
-                return value;
+                // An array of a type parameter is copied as an eager pin does.
+                let copied = self.pin_lends && value.ty.is_fixed_array() && !self.owns_drop(&value.ty);
+                return if copied { self.lent_snapshot(value) } else { value };
             }
             let value = self.wrap_mixed_lent_conditional(value);
             // A lent selection (`run ? a : b` of reads whose type may own,
@@ -69,19 +71,15 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 return self.lent_snapshot(value);
             }
             // A choice between arrays of numbers or views reads its condition
-            // here. The arrays of this function keep their elements until the
-            // call; one of the module may change, so the chosen one is copied.
+            // here, and the chosen array is copied, as one array is.
             let value = if self.is_chosen_array(&value) && !self.may_own(&value.ty) {
                 self.distribute_conditional_projection(&value).unwrap_or(value)
             } else {
                 value
             };
             if value.ty.is_fixed_array() && !self.may_own(&value.ty) && Self::chooses_storage(&value) {
-                return if Self::chooses_own_arrays(&value) {
-                    self.pin_selection_condition(value)
-                } else {
-                    self.materialize_forced(value, false)
-                };
+                let value = self.pin_selection_condition(value);
+                return self.materialize_forced(value, false);
             }
             // A pure read keeps its position too: a later operand on the same
             // path may change what it reads (`c && i + i++ == 2`,

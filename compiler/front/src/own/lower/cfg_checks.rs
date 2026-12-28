@@ -772,22 +772,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// True for a choice whose arms are all variables of the function, or
-    /// fields of them.
-    pub(super) fn chooses_own_arrays(value: &Value) -> bool {
-        fn is_own(value: &Value) -> bool {
-            match &value.kind {
-                ValueKind::Place(place) => {
-                    matches!(place.base, ir::PlaceBase::Local(_) | ir::PlaceBase::Param(_))
-                        && place.projections.iter().all(|step| matches!(step, ir::Projection::Field(_)))
-                }
-                ValueKind::Member { base, .. } => is_own(base),
-                _ => false,
-            }
-        }
-        matches!(&value.kind, ValueKind::Conditional { then_value, else_value, .. } if is_own(then_value) && is_own(else_value))
-    }
-
     /// True when a fixed-array value names storage.
     pub(in crate::own) fn names_array_storage(value: &Value) -> bool {
         value.ty.is_fixed_array() && Self::names_storage(value)

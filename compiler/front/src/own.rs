@@ -40,6 +40,7 @@ use crate::types::{
 
 pub mod program;
 
+mod argument_copies;
 mod array_views;
 mod bindings;
 mod checker;

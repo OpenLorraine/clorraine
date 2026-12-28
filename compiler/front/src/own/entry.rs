@@ -351,7 +351,7 @@ pub fn check(
     instance_check::check(
         loaded, &program, &functions, sema, &monomorphization, &intrinsic_message_narrowing, diagnostics,
     );
-    let output = OwnershipOutput {
+    let mut output = OwnershipOutput {
         functions,
         monomorphization,
         initializer_functions,
@@ -360,6 +360,9 @@ pub fn check(
         hook_wrappers,
         launders_view_pointers: program.launders_view_pointers,
     };
+    if diagnostics.error_count() == 0 {
+        argument_copies::settle(loaded, sema, &mut output);
+    }
     array_views::check(loaded, sema, &output, diagnostics);
     output
 }

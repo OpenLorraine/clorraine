@@ -102,3 +102,18 @@ fn should_copy_one_parameter_of_two() {
     assert!(!f.contains("__cl_own_y"), "{f}");
     assert!(function(&c, "g").contains("cl_m_f(a, a)"), "{}", function(&c, "g"));
 }
+
+/// A caller copies an array before a later argument with an effect, unless the
+/// function hands out a view of it. The copy that is given up leaves no variable.
+#[test]
+fn should_copy_an_argument_only_for_a_function_that_keeps_nothing() {
+    let next = "func next(): i32 { total += 1; return total; }\n";
+    let c = emitted(&format!("{next}func first(x: i32[2], n: i32): i32 {{ return x[0]; }}\nfunc f(a: i32[2]): i32 {{ return first(a, next()); }}\n"));
+    let f = function(&c, "f");
+    assert_eq!(f.matches("[2] = {0};").count(), 1, "one copy in\n{f}");
+    assert!(!f.contains("cl_m_first(a,"), "{f}");
+    let c = emitted(&format!("{next}func head(x: i32[2], n: i32): i32[] {{ return slice(x, 0, 1); }}\nfunc f(a: i32[2]): i32[] {{ return head(a, next()); }}\n"));
+    let f = function(&c, "f");
+    assert!(!f.contains("[2] = {0};"), "no copy in\n{f}");
+    assert!(f.contains("cl_m_head(a,"), "{f}");
+}
