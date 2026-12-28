@@ -305,9 +305,22 @@ reads its parameter and writes nothing but its own variables reads the caller's
 array in place. A slice is never copied, so it is also the way to pass a large
 array on a machine with a small stack.
 
-`&a[0]` of such a parameter is the address of the function's own copy. A pointer
-that has to stay valid after the call comes from the caller, or from a slice
-(`a.ptr`). An `ffi` function gets the address of the array itself, as in C.
+The copper, the blitter, Paula and the system keep addresses after a call. Data
+for them comes from a slice parameter (`data.ptr`), a module variable or
+`allocChip`, not from an array parameter: `&a[0]` can be the address of the
+function's own copy.
+
+An `ffi` function gets the address of the array that its caller names. A wrapper
+that fills an array for its own caller therefore takes a slice too:
+
+```clorraine
+import { File, readFile } from std.io;
+import { slice } from std.mem;
+
+func readHeader(borrow f: File, borrow head: u8[]): i32 {
+    return readFile(f, borrow slice(head, 0, 8));
+}
+```
 
 ## 9. Error handling
 

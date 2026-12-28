@@ -14,6 +14,14 @@ impl TypeTable {
         self.globals.values().filter_map(move |globals| globals.get(name))
     }
 
+    /// The types that the `raw` pointers of the modules point at.
+    pub(crate) fn module_pointers(&self) -> impl Iterator<Item = &Ty> {
+        self.globals.values().flat_map(|globals| globals.values()).filter_map(|ty| match &ty.kind {
+            super::TyKind::Raw(inner) => Some(&**inner),
+            _ => None,
+        })
+    }
+
     /// True when some module-level binding can hold a `raw` pointer, through
     /// which any function may reach storage whose address was taken.
     pub fn a_module_holds_pointers(&self) -> bool {

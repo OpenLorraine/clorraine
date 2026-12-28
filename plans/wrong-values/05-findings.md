@@ -553,4 +553,34 @@ Correctness, memory safety and semantics (the last by reading only). They found 
 | found while fixing: a generic function that only copies an element out (`let t: T = x[0];`) did not name its parameter | wrong | a move names what it reads |
 | three corrected specification tests had lost what they were about | | restored |
 
-Their programs are in `array_copies_spec_test.rs`, and the generator makes later arguments with effects, containers of views and lambdas that keep one. The 213 programs of the memory-safety audit and 1,200 functions of its generator run clean, beside a raw pointer to a parameter that is stored (the ruling makes it the address of the copy) and a view of a local array in a lent container, which is as old as #120.
+Their programs are in `array_copies_spec_test.rs`, and the generator makes later arguments with effects, containers of views and lambdas that keep one. The 213 programs of the memory-safety audit and 1,200 functions of its generator run clean, beside a raw pointer to a parameter that is stored (changed in the next round, AR-39) and a view of a local array in a lent container, which is as old as #120.
+
+### Second review: `d6efa1a6`, and the Amiga review
+
+Correctness (RV-010 to RV-016), memory safety (N1 to N6), emission (4 findings) and the platform (SR-001 to SR-006). The first three found the same causes in the fixes above:
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| **new:** an array whose view "may leave" kept its place by the type of the result alone, so `name(a, a[0]++)` with a `str` result read the changed array | right | the array keeps its place only when something that leaves can name its bytes: a text can only name an array of bytes |
+| **new:** the same rule kept `c.get(0)[0].v` in place, and a later argument that grows or ends the container freed it | right | only an array in a variable of the function keeps its place; one behind a view or pointer is copied |
+| **new:** the receiver of a dot call, a `raw` pointer to a container and a module pointer were no way out: `c.keep(borrow x, use())` | right for `borrow` and `take` | all operands are looked at |
+| **new:** a view that a lambda returns to a generic function (`c.push(g())`) was lost | right | a call by the name of a parameter adds what the lambda captured |
+| **new:** `for (borrow r in m) { c.push(slice(r, 0, 2)); }` with a changed `m` was not refused | dangling | the address of a row counts as a view |
+| **new:** functions that call each other with their slices swapped: an answer could shrink, and callers kept an old one | right | answers only grow, and whoever used one is asked again |
+| **new:** the verifier stopped the debug compiler on correct programs that read a parameter after a view of it had left | right | it judges only parameters that no view can name |
+| **new:** `gp = &x[0]` and `u32(&x[0])` of an unchanged parameter named a copy that ends with the call | right | AR-39: the caller's array |
+| the pages did not say that a wrapper around an `ffi` function, a file read or a register block needs a slice, nor what an interrupt handler or a small stack has to expect | | written down |
+| no gate leg builds the shape fixture when the lowering changes | | `make gate` selects `bench-shape` |
+| `c ? f(a, a[0]++) : 0`, `c && f(a, a[0]++)`: the array was read after the later argument when the call runs on one path only (emission audit) | wrong | copied at its position, as a number or a struct is |
+| `fill(borrow a, i++)` with an `ffi` function got a copy, so what it wrote was lost (emission audit) | wrong | the array keeps its place |
+| `return &x[0]` in a generic function was the address of a temporary (emission audit); new since v1.5.0, by `ecd5d394` | right | an address is stored as it is |
+
+Left as they are:
+
+- A `func` value that keeps a slice through a pointer of a module (N3 of the correctness review). It breaks the lend of the slice, and treating every function value as a keeper would give wrong values in safe programs.
+- `c.push(slice(x, 0, 2))` in a loop over a container that another argument replaces (N6a) belongs to #449.
+- vbcc misreads an array that a lambda copies out of a captured struct (#455, new; the C is valid and v1.5.0 does the same). An `ffi` function as a value is #418, vbcc's limits on large units #50.
+- A debug compiler stops at `c ? f(g[1][1], g[1][1]++) : 0` (nested effect, #416), as the base does.
+- A view of a fresh array: `return h(y ? x : [5, 6], 1);`, `h(borrow c, mk(3), use());`. They dangle in v1.5.0 as well (#120, #338).
+
+Result: the reviewer's 24 programs and the auditor's 213 and 76 programs; its argument matrix, 3,404 of 3,404 accepted programs clean; its call chains, 1,660 of 1,660 accepted chains clean (418 of them dangle on the base). The generator has a function that returns a text beside a later effect, alone, in an arm and behind `&&`: 54 of 120 functions of `d6efa1a6` are wrong, none of 5,600 now. The emission audit found nothing in the copy itself: names, sizes, warnings at every optimization level, both m68k compilers and the freestanding profile. Comparison with `cb06d928`: the same 4 jobs of `prism.clo`.

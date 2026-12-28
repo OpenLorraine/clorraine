@@ -115,6 +115,35 @@ func main(): i32 {
     );
 }
 
+/// The address that a generic function returns, alone or in a struct, is the
+/// address of the element.
+#[test]
+fn should_return_the_address_of_the_element_from_a_generic_function() {
+    prints(
+        r#"struct P<T> { p: raw T; }
+func first<T>(x: T[]): raw T { unsafe { return &x[0]; } }
+func item<T>(x: T[], i: i32): raw T { unsafe { return &x[i]; } }
+func next<T>(p: raw T): raw T { unsafe { return &p[1]; } }
+func boxed<T>(x: T[]): P<T> { unsafe { return P<T> { p: &x[0] }; } }
+func either<T>(x: T[], c: bool): raw T { unsafe { return c ? &x[0] : &x[1]; } }
+func main(): i32 {
+    let xs: i32[2] = [1, 2];
+    let texts: Array<String> = arrayNew<String>();
+    texts.push(stringOf("one"));
+    texts.push(stringOf("two"));
+    unsafe {
+        println($"{first<i32>(slice(xs, 0, 2)) == &xs[0]} {item<i32>(slice(xs, 0, 2), 1) == &xs[1]} {next<i32>(&xs[0]) == &xs[1]} {boxed<i32>(slice(xs, 0, 2)).p == &xs[0]} {either<i32>(slice(xs, 0, 2), false) == &xs[1]}");
+        println($"{*item<String>(texts.get(0), 0)} {*next<String>(&texts.get(0)[0])}");
+        *first<i32>(slice(xs, 0, 2)) = 9;
+    }
+    println($"{xs[0]} {texts.get(0)[0]} {texts.get(1)[0]}");
+    return 0;
+}
+"#,
+        "true true true true true\none two\n9 one two\n",
+    );
+}
+
 /// A view of a row that is chosen at run time lends the row: as an argument,
 /// in a condition, behind a pointer, for numbers and for owned values.
 #[test]

@@ -33,8 +33,10 @@ pub(super) fn plan(program: &Program<'_, '_>, plans: &mut [BodyPlan]) {
             let named = named_parameters(graph);
             let copies = |position: &usize| {
                 let name = &graph.params[*position].name;
-                // A view that leaves the body names the caller's storage.
-                !used.lets_out(name) && (used.changes(name) || (named.contains(name) && effects.write(at)))
+                // A view or an address that leaves a body which does not change
+                // the parameter names the caller's storage.
+                let handed_out = used.lets_out(name) || used.exposes(name);
+                !used.lets_out(name) && used.changes(name) || (!handed_out && named.contains(name) && effects.write(at))
             };
             let found: BTreeSet<usize> = arrays.into_iter().filter(copies).collect();
             if !found.is_empty() {

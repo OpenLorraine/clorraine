@@ -10,14 +10,14 @@
 //! parameter without a copy that is read after a write to other memory, and a
 //! parameter with a copy whose view the body returns.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{label, Invariant, Violation};
 use crate::ir::actions::ActionPlan;
 use crate::ir::concrete::{self, statement_operands, terminator_operands, value_children, ConcreteProgram, OperandSite, Origin, Position, Slots};
 use crate::ir::{Function, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind};
 use crate::load::Loaded;
-use crate::ops::{Mode, UnaryOp};
+use crate::ops::UnaryOp;
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
 use crate::types::{is_view, CaptureMode, Ty, TyKind};
@@ -46,7 +46,9 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, ownership: &OwnershipOut
             continue;
         }
         let mut walk = Walk { loaded, sema, ownership, program, context: &context, index: &index, writers: &mut writers };
-        let body = Body { at, graph, slots: concrete::slots_of(body, &context, graph), arrays };
+        let slots = concrete::slots_of(body, &context, graph);
+        let elementwise = elementwise(graph, &slots);
+        let body = Body { at, graph, slots, arrays, elementwise };
         walk.body(&body)?;
     }
     Ok(())
@@ -59,6 +61,9 @@ struct Body<'b, 'a> {
     slots: Slots<'a, 'b>,
     /// Each array parameter, with whether the plan copies it.
     arrays: BTreeMap<&'b str, bool>,
+    /// The parameters that the body only reads by the element. No view can name
+    /// one of them, so nothing but a copy keeps its values.
+    elementwise: BTreeSet<String>,
 }
 
 /// What is known where a path stands.
@@ -259,8 +264,8 @@ impl<'w, 'a> Walk<'w, 'a> {
 
     /// Reports the read of an uncopied parameter after a write elsewhere.
     fn read(&self, body: &Body<'_, '_>, place: &Place, known: &Known) -> Result<(), ()> {
-        let uncopied = matches!(&place.base, PlaceBase::Param(name) if body.arrays.get(name.as_str()) == Some(&false));
-        if known.written && uncopied && !self.lets_views_out(body) {
+        let uncopied = matches!(&place.base, PlaceBase::Param(name) if body.arrays.get(name.as_str()) == Some(&false) && body.elementwise.contains(name));
+        if known.written && uncopied {
             return Err(());
         }
         Ok(())
@@ -360,16 +365,6 @@ impl<'w, 'a> Walk<'w, 'a> {
             }
         }
         names
-    }
-
-    /// True for a function that can hand out a view of a parameter, in its
-    /// result or in something that it is lent: the plan keeps the caller's array
-    /// where the view needs it.
-    fn lets_views_out(&self, body: &Body<'_, '_>) -> bool {
-        let holds = |ty: &Ty| self.sema.table.can_hold_ending_view(ty);
-        let concrete = &self.program.bodies()[body.at];
-        let lent = |(param, ty): (&crate::ir::Param, &Ty)| param.mode == Mode::Borrow && !is_view(ty) && holds(ty);
-        holds(concrete.return_type()) || body.graph.params.iter().zip(concrete.param_types()).any(lent)
     }
 
     /// The body that a call reaches when the name is a declared function's.
@@ -497,6 +492,28 @@ fn writes_outside(slots: &Slots<'_, '_>, target: &Place) -> bool {
             }),
             _ => false,
         }
+}
+
+/// The parameters that `graph` only names to read one element.
+fn elementwise(graph: &Function, slots: &Slots<'_, '_>) -> BTreeSet<String> {
+    let mut names: BTreeSet<String> = graph.params.iter().map(|param| param.name.clone()).collect();
+    // A place whose element is read or checked is not read as a whole.
+    let checks = graph.blocks.iter().flat_map(|block| &block.statements).filter(|instr| matches!(instr.statement, Statement::Check { .. }));
+    let mut bases: HashSet<*const Value> = checks.flat_map(|instr| statement_operands(&instr.statement)).map(|value| value as *const Value).collect();
+    concrete::for_each_operand(graph, |_, value| {
+        if let ValueKind::Member { base, .. } | ValueKind::Index { base, .. } | ValueKind::Len { value: base, .. } = &value.kind {
+            bases.insert(&**base);
+        }
+        let named = match &value.kind {
+            ValueKind::SliceView { source, .. } => Some(&**source),
+            ValueKind::Unary { op: UnaryOp::AddressOf, operand } => Some(&**operand),
+            _ => (!bases.contains(&(value as *const Value)) && slots.value_type(value).is_fixed_array()).then_some(value),
+        };
+        if let Some(PlaceBase::Param(name)) = named.and_then(place).map(|place| place.base) {
+            names.remove(&name);
+        }
+    });
+    names
 }
 
 /// True when a statement of `graph` stores to a place that satisfies `found`.

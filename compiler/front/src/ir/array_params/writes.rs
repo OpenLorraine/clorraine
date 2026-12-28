@@ -1,8 +1,8 @@
 //! What a body writes of its caller's storage, by itself and through the
 //! functions that it calls.
 
-use super::flow::{add, Call, Flow};
-use super::{holds, leaves, Outer, Root, READERS};
+use super::flow::{Call, Flow};
+use super::{add, holds, leaves, shares, Outer, Root, READERS};
 use crate::ir::concrete::{self, for_each_operand, OperandSite, Position};
 use crate::ir::{call_modes, Place, PlaceBase, Statement, Value, ValueKind};
 use crate::ops::{Mode, UnaryOp};
@@ -40,10 +40,11 @@ impl Flow<'_, '_, '_> {
             ValueKind::Unary { op: UnaryOp::PreIncrement | UnaryOp::PreDecrement | UnaryOp::PostIncrement | UnaryOp::PostDecrement, operand } => {
                 self.write_object(operand);
             }
-            // The address leaves as a number.
-            ValueKind::Cast { value: inner, .. } if matches!(self.slots.value_type(inner).kind, TyKind::Raw(_)) && !self.can_name(&self.slots.value_type(value)) => {
+            // The address leaves as a number, for a register of the hardware.
+            ValueKind::Cast { value: inner, .. } if matches!(self.slots.value_type(inner).kind, TyKind::Raw(_)) && !self.names_things(&self.slots.value_type(value)) => {
                 let names = self.names(inner);
-                self.written(&names, &Ty::unknown());
+                add(&mut self.found.exposed, names.clone());
+                add(&mut self.found.hidden, names);
             }
             _ => {}
         });
@@ -55,36 +56,11 @@ impl Flow<'_, '_, '_> {
     /// Records a write of an object of type `ty` to what `names` name.
     pub(super) fn written(&mut self, names: &[Root], ty: &Ty) -> bool {
         let writes = names.iter().filter(|root| match root {
-            Root::Array(outer) => self.outer_type(outer).is_none_or(|array| self.overlaps(&array, ty)),
+            Root::Array(outer) => self.outer_type(outer).is_none_or(|array| shares(self.types(), ty, &array)),
             Root::Behind(_) => true,
         });
         let writes = writes.map(|root| (root.clone(), ty.clone())).collect();
         add(&mut self.found.written, writes)
-    }
-
-    fn outer_type(&self, outer: &Outer) -> Option<Ty> {
-        match outer {
-            Outer::Param(name) => {
-                let position = self.graph.params.iter().position(|param| param.name == *name)?;
-                Some(self.program.body(self.at).param_types()[position].clone())
-            }
-            Outer::Captured(_) => None,
-        }
-    }
-
-    /// True when an object of type `written` can be a part of an array of type
-    /// `array`, or hold one. A byte can be a part of anything.
-    fn overlaps(&self, array: &Ty, written: &Ty) -> bool {
-        let types = self.types();
-        let inner = |ty: &Ty| match &ty.kind {
-            TyKind::Array { element, .. } if ty.is_fixed_array() => (**element).clone(),
-            _ => ty.clone(),
-        };
-        let element = inner(array);
-        self.is_byte(written)
-            || holds(types, array, &|part| part.kind == written.kind)
-            || holds(types, &element, &|part| part.kind == inner(written).kind)
-            || holds(types, written, &|part| part.kind == element.kind)
     }
 
     fn write_place(&mut self, place: &Place) {

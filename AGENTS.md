@@ -128,7 +128,7 @@ path needs a different leg.
 
 | Command | Purpose |
 |---------|---------|
-| `make gate [BASE=…] [DRY=1]` | Smallest covering gate: maps the paths changed since `BASE` (default `HEAD`) to legs (`check`, `ubsan`, `asan`, `corpus-amiga`, `differential`, tool suites, docs links, `site-check`, one FS-UAE gate's `sdk-*` target for its own script or fixture, or `verify` for Amiga-platform paths, the shared FS-UAE helpers, and the verify-only runner scripts), prints the reason for each, and runs them; `DRY=1` prints only |
+| `make gate [BASE=…] [DRY=1]` | Smallest covering gate: maps the paths changed since `BASE` (default `HEAD`) to legs (`check`, `ubsan`, `asan`, `bench-shape`, `corpus-amiga`, `differential`, tool suites, docs links, `site-check`, one FS-UAE gate's `sdk-*` target for its own script or fixture, or `verify` for Amiga-platform paths and the shared FS-UAE helpers), prints the reason for each, and runs them; `DRY=1` prints only |
 | `make gate-test` | Unit tests of the gate selector; part of `make check` |
 | `make emission-diff BASE=<commit> [ARGS=…]` | Build `clc` at the commit in a scratch worktree and compare its emitted C, exit status and stderr with the working tree's `clc` for every spec, example, benchmark and fuzzer-seed program and the fixtures in `compiler/tests/fixtures/typed_c_emission/` on all four profiles, also with `CLORRAINE_FORCE_DROP_HELPERS=1` and (host) `--diagnostics=json`; fails on any difference or compiler panic; `ARGS=--ignore-line-directives` leaves `#line` lines out. The proof for behavior-preserving compiler changes |
 | `make emission-diff-test` | Unit tests of the emission diff (fake compilers); part of `make check` |

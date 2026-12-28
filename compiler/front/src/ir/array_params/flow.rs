@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::{holds, leaves, passes_storage, ArrayUse, Outer, Program, Root};
+use super::{add, can_name, holds, leaves, passes_storage, ArrayUse, Outer, Program, Root};
 use crate::ir::concrete::{self, for_each_operand, value_children, OperandSite, Position, Slots};
 use crate::ir::{Function, Place, PlaceBase, Projection, Statement, Terminator, Value, ValueKind};
 use crate::ops::{Mode, UnaryOp};
@@ -50,17 +50,6 @@ pub(super) fn of(program: &Program<'_, '_>, at: usize) -> ArrayUse {
     while flow.follow() {}
     flow.write();
     flow.found
-}
-
-/// Adds `more` to `roots`; true when one of them is new.
-pub(super) fn add<T: PartialEq>(roots: &mut Vec<T>, more: Vec<T>) -> bool {
-    let before = roots.len();
-    for root in more {
-        if !roots.contains(&root) {
-            roots.push(root);
-        }
-    }
-    roots.len() > before
 }
 
 /// The place that an expression names; an index may select any element.
@@ -206,9 +195,8 @@ impl<'f> Flow<'f, '_, '_> {
             return false;
         }
         let mut grew = self.leave(&names, ty, span);
-        // Whoever finds a pointer may write through it.
         if holds(self.types(), ty, &|ty| matches!(ty.kind, TyKind::Raw(_))) {
-            grew |= self.written(&names, &Ty::unknown());
+            grew |= add(&mut self.found.exposed, names.clone());
         }
         add(if lent { &mut self.found.stored } else { &mut self.found.hidden }, names) || grew
     }
@@ -249,7 +237,7 @@ impl<'f> Flow<'f, '_, '_> {
         if self.runs(call).is_some() {
             for (at, root) in self.reached(call, &|used| &used.hidden) {
                 let pointer = matches!(self.slots.value_type(&args[at]).kind, TyKind::Raw(_));
-                grew |= !pointer && self.leave_as_view(std::slice::from_ref(&root), call.span);
+                grew |= if pointer { add(&mut self.found.exposed, vec![root.clone()]) } else { self.leave_as_view(std::slice::from_ref(&root), call.span) };
                 grew |= add(&mut self.found.hidden, vec![root]);
             }
         }
@@ -257,9 +245,9 @@ impl<'f> Flow<'f, '_, '_> {
             let ty = self.slots.value_type(arg);
             let holder = match &ty.kind {
                 TyKind::Closure(_) => false,
-                TyKind::Raw(inner) => self.can_name(inner),
-                TyKind::Array { element, .. } if ty.is_slice() => self.can_name(element),
-                _ => !crate::types::is_view(&ty) && self.can_name(&ty),
+                TyKind::Raw(inner) => self.names_things(inner),
+                TyKind::Array { element, .. } if ty.is_slice() => self.names_things(element),
+                _ => !crate::types::is_view(&ty) && self.names_things(&ty),
             };
             holder.then(|| (place(arg), ty))
         };
@@ -315,7 +303,7 @@ impl<'f> Flow<'f, '_, '_> {
                     // The address of a captured array is no pointer that the
                     // program made.
                     let pointer = matches!(ty.kind, TyKind::Raw(_)) && !matches!(arg.kind, ValueKind::Unary { op: UnaryOp::AddressOf, .. });
-                    grew |= !pointer && self.leave_as_view(&names, call.span);
+                    grew |= if pointer { add(&mut self.found.exposed, names.clone()) } else { self.leave_as_view(&names, call.span) };
                     grew |= add(&mut self.found.hidden, names.clone());
                 }
             }
@@ -442,10 +430,33 @@ impl<'f> Flow<'f, '_, '_> {
 
     /// What the value read from `place` names.
     fn place_names(&self, place: &Place) -> Vec<Root> {
-        if self.can_name(&self.slots.place_type(place)) {
-            self.held_by(&place.base)
-        } else {
-            Vec::new()
+        let ty = self.slots.place_type(place);
+        if !self.names_things(&ty) {
+            return Vec::new();
+        }
+        self.nameable(self.held_by(&place.base), &ty)
+    }
+
+    /// Those of `names` that a value of type `ty` can name.
+    fn nameable(&self, mut names: Vec<Root>, ty: &Ty) -> Vec<Root> {
+        names.retain(|root| match root {
+            Root::Array(outer) => self.outer_type(outer).is_none_or(|array| can_name(self.types(), ty, &array)),
+            Root::Behind(_) => true,
+        });
+        names
+    }
+
+    /// The type of a variable that the body got from outside.
+    pub(super) fn outer_type(&self, outer: &Outer) -> Option<Ty> {
+        match outer {
+            Outer::Param(name) => {
+                let position = self.graph.params.iter().position(|param| param.name == *name)?;
+                Some(self.program.body(self.at).param_types()[position].clone())
+            }
+            Outer::Captured(name) => {
+                let captures = &self.program.closures.get(&self.graph.lambda_site?)?.captures;
+                captures.iter().find(|capture| capture.name == *name).map(|capture| self.slots.substitute(&capture.ty))
+            }
         }
     }
 
@@ -454,16 +465,17 @@ impl<'f> Flow<'f, '_, '_> {
         if let ValueKind::Unary { op: UnaryOp::AddressOf, operand } = &value.kind {
             return self.object(operand);
         }
-        if !self.can_name(&self.slots.value_type(value)) {
+        let ty = self.slots.value_type(value);
+        if !self.names_things(&ty) {
             return Vec::new();
         }
-        match &value.kind {
+        let names = match &value.kind {
             ValueKind::Place(place) => self.place_names(place),
             ValueKind::Temp(temp) => self.held_by(&PlaceBase::Temp(*temp)),
             ValueKind::SliceView { source, .. } if !leaves(&self.slots.value_type(source)) => self.object(source),
             ValueKind::Call { callee, args, receiver, .. } => {
                 let site = self.sites.get(&(std::ptr::from_ref(value) as usize)).cloned().unwrap_or_else(|| OperandSite { block: 0, position: Position::Terminator, path: Vec::new() });
-                self.result_names(&Call { callee, args, receiver: receiver.as_deref(), site, span: Span::default() }, &self.slots.value_type(value))
+                self.result_names(&Call { callee, args, receiver: receiver.as_deref(), site, span: Span::default() }, &ty)
             }
             ValueKind::Unary { op: UnaryOp::Deref, operand } => {
                 let mut roots = self.names(operand);
@@ -477,12 +489,13 @@ impl<'f> Flow<'f, '_, '_> {
                 }
                 roots
             }
-        }
+        };
+        self.nameable(names, &ty)
     }
 
     /// True when a value of `ty` can name storage that is not its own. A handle
     /// other than a text can hold anything.
-    pub(super) fn can_name(&self, ty: &Ty) -> bool {
+    pub(super) fn names_things(&self, ty: &Ty) -> bool {
         holds(self.types(), ty, &|ty| match &ty.kind {
             TyKind::Str | TyKind::CString | TyKind::Raw(_) | TyKind::Closure(_) | TyKind::Box(_) => true,
             TyKind::Handle(name) => name != "String",
@@ -507,9 +520,7 @@ impl<'f> Flow<'f, '_, '_> {
         let closure = if call.callee == "$cl_closure_call__" {
             call.args.first().map(|callable| self.slots.value_type(callable))
         } else {
-            let params = self.graph.params.iter().map(|param| (&param.name, &param.ty));
-            let mut bound = params.chain(self.graph.locals.iter().map(|local| (&local.name, &local.ty)));
-            bound.find(|(name, _)| *name == call.callee).map(|(_, ty)| self.slots.substitute(ty))
+            self.bound(call.callee).map(|(_, ty)| ty)
         };
         if let Some(ty) = closure {
             let bodies = self.program.lambda_bodies(&ty);
@@ -553,7 +564,7 @@ impl<'f> Flow<'f, '_, '_> {
 
     /// What the result of a call, of type `ty`, names.
     fn result_names(&self, call: &Call<'_>, ty: &Ty) -> Vec<Root> {
-        if !self.can_name(ty) {
+        if !self.names_things(ty) {
             return Vec::new();
         }
         let mut roots = Vec::new();
@@ -563,31 +574,25 @@ impl<'f> Flow<'f, '_, '_> {
             }
             return roots;
         }
+        // What a lambda returns may name what it captured.
         if call.callee == "$cl_closure_call__" {
-            // What a lambda returns may name what it captured.
             add(&mut roots, call.args.first().map(|callable| self.names(callable)).unwrap_or_default());
+        } else if let Some((base, _)) = self.bound(call.callee) {
+            add(&mut roots, self.held_by(&base));
         }
         if let Some(receiver) = call.receiver {
             add(&mut roots, self.names(receiver));
         }
-        let text = matches!(ty.kind, TyKind::Str | TyKind::CString);
-        for (at, root) in self.reached(call, &|used| &used.returned) {
-            // A text can only lie in an array of bytes.
-            let array = self.slots.value_type(&call.arguments()[at]);
-            if !(text && array.is_fixed_array() && matches!(root, Root::Array(_)) && !self.holds_bytes(&array)) {
-                add(&mut roots, vec![root]);
-            }
-        }
-        roots
+        add(&mut roots, self.reached(call, &|used| &used.returned).into_iter().map(|(_, root)| root).collect());
+        self.nameable(roots, ty)
     }
 
-    /// True when an object of type `ty` holds a byte.
-    fn holds_bytes(&self, ty: &Ty) -> bool {
-        holds(self.types(), ty, &|ty| self.is_byte(ty))
-    }
-
-    pub(super) fn is_byte(&self, ty: &Ty) -> bool {
-        matches!(ty.kind, TyKind::Scalar(_)) && self.types().size_of(ty) == Some(1)
+    /// The parameter or the variable of the body that `callee` names, with its
+    /// type.
+    fn bound(&self, callee: &str) -> Option<(PlaceBase, Ty)> {
+        let params = self.graph.params.iter().map(|param| (PlaceBase::Param(param.name.clone()), &param.name, &param.ty));
+        let locals = self.graph.locals.iter().map(|local| (PlaceBase::Local(local.name.clone()), &local.name, &local.ty));
+        params.chain(locals).find(|(_, name, _)| *name == callee).map(|(base, _, ty)| (base, self.slots.substitute(ty)))
     }
 }
 

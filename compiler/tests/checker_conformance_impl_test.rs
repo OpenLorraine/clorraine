@@ -714,7 +714,7 @@ func main(): i32 {
         "static i32 cl_eachB__arr4_i32(i32 xs[4])",
     );
     assert_contains("iterborrow", &emitted, "i32 *__cl_tmp1 = 0;");
-    assert_contains("iterborrow", &emitted, "__cl_tmp1 = &(__cl_own_xs[__cl_tmp0]);");
+    assert_contains("iterborrow", &emitted, "__cl_tmp1 = &(xs[__cl_tmp0]);");
 }
 
 /// A struct-element instance binds the concrete element type.

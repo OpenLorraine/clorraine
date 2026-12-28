@@ -12,6 +12,7 @@ use crate::ir::array_params::Program;
 use crate::ir::concrete::{self, for_each_operand};
 use crate::ir::{Function, PlaceBase, Statement, Value, ValueKind};
 use crate::load::Loaded;
+use crate::ops::UnaryOp;
 use crate::sema::SemaOutput;
 
 /// Reports every view of an array parameter that leaves a function which
@@ -46,8 +47,8 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, output: &OwnershipOutput
     }
 }
 
-/// True for a function that makes a slice of a parameter or passes one on: a
-/// view can only leave it then.
+/// True for a function that makes a slice of a parameter, takes the address of a
+/// part of it, or passes one on: a view can only leave it then.
 fn hands_on(function: &Function) -> bool {
     fn parameter(value: &Value) -> bool {
         match &value.kind {
@@ -63,6 +64,8 @@ fn hands_on(function: &Function) -> bool {
     for_each_operand(function, |_, value| {
         found |= match &value.kind {
             ValueKind::SliceView { source, .. } => parameter(source),
+            // A loop names the rows of the parameter by their address.
+            ValueKind::Unary { op: UnaryOp::AddressOf, operand } => parameter(operand),
             ValueKind::Call { args, .. } => args.iter().any(parameter),
             _ => false,
         };

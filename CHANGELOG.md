@@ -13,12 +13,13 @@
   u8[])`, called as `fill(borrow slice(a, 0, 4))`. `W10001` marks a call of a
   function that declares such a parameter `borrow`. A function that changes its
   parameter and lets a view of it out, in its result, in a container that it was
-  lent or through a lambda, is `E10030`. The address of the parameter is the
-  address of the copy, so a pointer to it that is stored or passed on ends with
-  the function. The copy is made only in a function that changes the parameter,
-  or that writes other memory and names the parameter; `W10004` counts it. An
-  array of owners (`String[4]`) is lent as before, and an `ffi` function still
-  gets the address of the array itself.
+  lent or through a lambda, is `E10030`. In such a function, and
+  in one that passes the address of the parameter to an `ffi` function, the
+  address is that of the copy, which ends with the call. The copy is made only in
+  a function that changes the parameter, or that writes other memory and names
+  the parameter; `W10004` counts it. A wrapper that fills an array for its caller
+  through an `ffi` function, a file read or a register block has to take a slice
+  as well. An array of owners (`String[4]`) is lent as before.
 - The C backend builds a typed tree of the C it writes, and one printer turns
   the tree into text. Names, casts, literals and `#line` rules each have one
   place. The backend is a crate that depends on the new crate `clc-ir`
@@ -169,7 +170,9 @@ Programs that ran with a wrong value or freed memory twice:
 - `gp.a[f()]`, read or stored, went through the pointer that `f` left in `gp`. The
   base is read before the index now.
 - `f(borrow a, change(…))` and `f(a, a[0]++)` with a `take` parameter saw the
-  array after the later argument had changed it.
+  array after the later argument had changed it; in an arm of `?:` and on the
+  right of `&&` and `||` every parameter did. An `ffi` function that fills an
+  array (`fill(borrow a, i++)`) got a copy.
 - A view that a function returned or stored of its array parameter named a
   temporary of the caller when a later argument had an effect
   (`return head(a, next());`), and was read after the caller had returned.

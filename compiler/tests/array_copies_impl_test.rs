@@ -54,6 +54,7 @@ fn should_not_copy_an_array_that_is_only_read() {
     for text in [
         "func f(x: i32[2]): i32 { let n: i32 = 0; for (e in x) { n += e; } return n + x[0]; }\n",
         "func f(borrow x: i32[2]): i32 { return plain(x) + x[1]; }\n",
+        "func f(x: i32[2]): void { unsafe { gp = &x[0]; } }\n",
         "func f(take x: i32[2]): i32 { let own: i32[2] = x; own[0] = 3; own[1]++; return own[0] + x[0]; }\n",
         "func f(x: i32[2]): i32 { let v: i32[] = slice(x, 0, 2); return v[0] + x[1]; }\n",
         "func f(x: i32[2]): i32 { count(); total = 4; println($\"{x[0]}\"); return x[1]; }\n",

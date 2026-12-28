@@ -39,6 +39,7 @@ func turn(b: i32[3]): i32[3] { return [b[2], b[0], b[1]]; }
 func same3<T>(borrow b: T, v: T): T { b = v; return b; }
 func part(b: i32[3], n: i32): i32[] { return n % 2 == 0 ? slice(b, 0, 2) : slice(b, 1, 3); }
 func readV(borrow v: i32[]): i32 { return v[1]; }
+func said(b: i32[3], k: i32): str { return b[1] % 2 == 0 ? "even" : "odd"; }
 """
 
 
@@ -336,11 +337,17 @@ class Arrays(values.Values):
         called = "k" if by_value else name
         kept = f"let k: func({mode}i32[3], raw i32, borrow i32[], i32): i32 = {name}; " if by_value else ""
         swapped = self.below(3) == 0
+        # The result cannot name the array, so the later argument comes too late.
+        said = self.one_of([None, None, "{}", 'f ? {} : "none"', '!f && len({}) == 3 ? "yes" : "no"'])
+        if said and home == "g[1]":
+            # A debug compiler stops on an update of a row's element in an arm.
+            said = "{}"
         body = (
             f"unsafe {{ {setup} aimF(&{home}[0]); {kept}"
             f"let o: i32 = {called}({argument}, &{home}[0], borrow slice({home}, 0, 3), {i if moved is None else f'poke({moved}, {i})'});"
             f' println($"m {{{home}[0]}} {{{home}[1]}} {{{home}[2]}}");'
-            f" {looked.replace('{}', home)} poke({value % 3}, {value}); println($\"v {{v[0]}} {{v[1]}} {{len(v)}}\");"
+            + (f" println({said.format(f'said({home}, {home}[1]++)')});" if said else "")
+            + f" {looked.replace('{}', home)} poke({value % 3}, {value}); println($\"v {{v[0]}} {{v[1]}} {{len(v)}}\");"
             + (f" {home} = turn({home});" if swapped else "")
             + f' println($"m {{{home}[0]}} {{{home}[1]}} {{{home}[2]}} {{same3<i32[3]>(borrow {home}, mk3(o))[0]}}");'
             " return o; }"
@@ -353,6 +360,15 @@ class Arrays(values.Values):
                 array[moved] = i
             result = call(Frame(own, array, i), state)
             state.say(f"m {array[0]} {array[1]} {array[2]}")
+            if said:
+                word = "even" if array[1] % 2 == 0 else "odd"
+                called = said == "{}" or state.f == said.startswith("f")
+                if not said.startswith("!"):
+                    state.say(word if called else "none")
+                else:
+                    state.say("yes" if called and word == "odd" else "no")
+                if called:
+                    array[1] = model.i32(array[1] + 1)
             array[value % 3] = value
             part = array[seen]
             state.say(f"v {part[0]} {part[1]} {len(part)}")

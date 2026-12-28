@@ -237,6 +237,73 @@ fn should_read_an_array_argument_before_a_later_one_changes_it() {
     );
 }
 
+/// The same where the call runs on one path only: in an arm of a choice, on the
+/// right of `&&` and `||`, and in the condition of a loop.
+#[test]
+fn should_read_an_array_argument_first_on_a_path_of_its_own() {
+    let declarations = "struct S { v: i32[2]; n: i32; }\nfunc f(x: i32[2], n: i32): i32 { return x[0]; }\nfunc lent(borrow x: i32[2], n: i32): i32 { return x[0]; }\nfunc taken(take x: i32[2], n: i32): i32 { return x[0]; }\nfunc any<T>(x: T[2], n: i32): T { return x[0]; }\nfunc one(x: i32[2], n: i32): bool { return x[0] == 1; }\nfunc text(x: str[2], n: i32): str { return x[0]; }\nfunc set(borrow x: str[]): i32 { x[0] = \"z\"; return 1; }\nfunc more(borrow c: Array<S>): i32 { let i: i32 = 0; while (i < 60) { c.push(S { v: [7, 8], n: 1 }); i++; } return 1; }\n";
+    for (body, expected) in [
+        ("let r: i32 = on ? f(a, a[0]++) : 0; println($\"{r} {a[0]}\");", "1 2"),
+        ("let r: i32 = on ? lent(borrow a, a[0]++) : 0; println($\"{r} {a[0]}\");", "1 2"),
+        ("let r: i32 = on ? taken(a, a[0]++) : 0; println($\"{r} {a[0]}\");", "1 2"),
+        ("let r: i32 = on ? any<i32>(a, a[0]++) : 0; println($\"{r} {a[0]}\");", "1 2"),
+        ("let r: i32 = on ? a.f(a[0]++) : 0; println($\"{r} {a[0]}\");", "1 2"),
+        ("let g: func(i32[2], i32): i32 = f; let r: i32 = on ? g(a, a[0]++) : 0; println($\"{r} {a[0]}\");", "1 2"),
+        ("println($\"{on && one(a, a[0]++)} {!on || one(a, a[0]++)} {a[0]}\");", "true false 3"),
+        ("let n: i32 = 0; while (n < 3 && one(a, a[0]++)) { n++; } println($\"{n} {a[0]}\");", "1 3"),
+        ("let s: S = S { v: [1, 2], n: 1 }; let r: i32 = on ? f(s.v, s.v[0]++) : 0; println($\"{r} {s.v[0]}\");", "1 2"),
+        ("let s: str[2] = [\"a\", \"b\"]; println(on ? text(s, set(borrow slice(s, 0, 2))) : \"no\");", "a"),
+        // The later argument moves the container's storage.
+        ("let c: Array<S> = arrayNew<S>(); c.push(S { v: [1, 2], n: 1 }); println($\"{on ? f(c.get(0)[0].v, more(borrow c)) : 0}\");", "1"),
+    ] {
+        prints(&format!("{declarations}func main(): i32 {{ let a: i32[2] = [1, 2]; let on: bool = a[1] == 2; {body} return 0; }}\n"), expected);
+    }
+}
+
+/// The same beside a result, a container or a lambda that cannot name the array.
+#[test]
+fn should_read_the_array_first_when_no_view_of_it_can_leave_the_call() {
+    for (declarations, call) in [
+        ("func f(x: i32[2], n: i32): str { return x[0] == 1 ? \"one\" : \"other\"; }\n", "f(a, a[0]++)"),
+        ("func g(x: i32[2], n: i32): str[2] { return x[0] == 1 ? [\"one\", \"\"] : [\"other\", \"\"]; }\nfunc f(v: str[2]): str { return v[0]; }\n", "f(g(a, a[0]++))"),
+        ("func f(x: i32[2], n: i32, borrow c: Array<str>): i32 { c.push(\"s\"); return x[0]; }\n", "f(a, a[0]++, borrow c) == 1 ? \"one\" : \"other\""),
+        ("func f<F: func(i32): i32>(x: i32[2], n: i32, g: F): str { return g(x[0]) == 11 ? \"one\" : \"other\"; }\n", "f(a, a[0]++, [k] (e: i32) => e + k)"),
+    ] {
+        prints(&format!("{declarations}func main(): i32 {{ let a: i32[2] = [1, 2]; let k: i32 = 10; let c: Array<str> = arrayNew<str>(); println({call}); println($\"{{a[0]}} {{k}} {{c.count > 9}}\"); return 0; }}\n"), "one|2 10 false");
+    }
+}
+
+/// An array inside a container can go away with a later argument, or in the
+/// function itself.
+#[test]
+fn should_keep_an_array_whose_container_changes() {
+    let declarations = "struct E { v: i32[2]; }\nstruct H { c: Array<E>; k: i32; }\nfunc made(): Array<E> { let c: Array<E> = arrayNew<E>(); c.push(E { v: [1, 2] }); return c; }\nfunc grow(borrow c: Array<E>): i32 { let i: i32 = 0; while (i < 60) { c.push(E { v: [7, 8] }); i++; } return 1; }\nfunc end(take c: Array<E>): i32 { return 1; }\nfunc name(x: i32[2], k: i32): str { return x[0] == 1 ? \"one\" : \"other\"; }\nfunc last(x: i32[2], take c: Array<E>): str { { let u: Array<E> = c; } return x[0] == 1 ? \"one\" : \"other\"; }\nfunc renew(x: i32[2], borrow q: H): str { q.c = arrayNew<E>(); return x[0] == 1 ? \"one\" : \"other\"; }\n";
+    for body in [
+        "let c: Array<E> = made(); println(name(c.get(0)[0].v, grow(borrow c)));",
+        "let c: Array<E> = made(); let w: E[] = c.get(0); println(name(w[0].v, grow(borrow c)));",
+        "let c: Array<E> = made(); println(name(c.get(0)[0].v, end(take c)));",
+        "let c: Array<E> = made(); println(last(c.get(0)[0].v, take c));",
+        "let q: H = H { c: made(), k: 1 }; println(renew(q.c.get(0)[0].v, borrow q));",
+    ] {
+        prints(&format!("{declarations}func main(): i32 {{ {body} return 0; }}\n"), "one");
+    }
+}
+
+/// The address of a parameter that the function leaves alone is the address of
+/// the caller's array, so a pointer that is kept stays valid. The address of a
+/// changed one is the copy's.
+#[test]
+fn should_hand_out_the_address_of_the_callers_array() {
+    prints(
+        "let gp: raw i32 = null;\nlet at: usize = 0;\nfunc noise(n: i32): i32 { let x: i32[16] = [; n]; return x[3]; }\nfunc hold(x: i32[2]): void { unsafe { gp = &x[1]; } }\nfunc keep(p: raw i32): void { gp = p; }\nfunc pass(x: i32[2]): void { unsafe { keep(&x[0]); } }\nfunc number(x: i32[2]): void { unsafe { at = usize(&x[0]); } }\nfunc main(): i32 { let a: i32[2] = [1, 2]; hold(a); noise(7); unsafe { println($\"{gp[0]}\"); } pass(a); noise(7); unsafe { println($\"{gp[0]}\"); } number(a); unsafe { println($\"{at == usize(&a[0])}\"); } return 0; }\n",
+        "2|1|true",
+    );
+    prints(
+        "let gp: raw i32 = null;\nfunc hold(borrow x: i32[2]): bool { x[0] = 9; unsafe { gp = &x[0]; } return true; }\nfunc main(): i32 { let a: i32[2] = [1, 2]; hold(borrow a); unsafe { println($\"{gp == &a[0]} {a[0]}\"); } return 0; }\n",
+        "false 1",
+    );
+}
+
 /// The declarations of the programs that let a view of a parameter out.
 const VIEWS: &str = "let n: i32 = 0;\nfunc bump(): i32 { n += 1; return n; }\nfunc noise(k: i32): i32 { let x: i32[16] = [; k]; return x[3]; }\n";
 
@@ -253,6 +320,10 @@ fn should_let_a_view_of_an_unchanged_parameter_out() {
         ("func f(p: raw Array<i32[]>, x: i32[2]): void { unsafe { (*p).push(slice(x, 0, 2)); } }\n", format!("let c: Array<i32[]> = arrayNew<i32[]>(); unsafe {{ f(&c, a); }} noise(7); {shown}")),
         ("func put<T>(w: T[], take v: T): void { let u: T[] = w; u[0] = v; }\nfunc f(borrow c: Array<i32[]>, x: i32[2]): void { put<i32[]>(c.get(0), slice(x, 0, 2)); }\n", format!("let z: i32[2] = [3, 4]; let c: Array<i32[]> = arrayNew<i32[]>(); c.push(slice(z, 0, 2)); f(borrow c, a); noise(7); {shown}")),
         ("func f<F: func(i32[]): void>(x: i32[2], g: F): void { g(slice(x, 0, 2)); }\n", "let r: i32[] = slice(a, 0, 1); f(a, [borrow r] (v: i32[]) => { r = v; }); noise(7); println($\"{r[1]}\");".to_owned()),
+        // A lambda returns the view, or the container is the receiver.
+        ("func keep<F: func(): i32[]>(borrow c: Array<i32[]>, g: F): void { c.push(g()); }\nfunc f(borrow c: Array<i32[]>, x: i32[2]): void { let s: i32[] = slice(x, 0, 2); keep(borrow c, [s] () => s); }\n", format!("let c: Array<i32[]> = arrayNew<i32[]>(); f(borrow c, a); noise(7); {shown}")),
+        ("func keep(borrow c: Array<i32[]>, borrow x: i32[2], k: i32): void { c.push(slice(x, 0, 2)); }\nfunc f(borrow c: Array<i32[]>, borrow x: i32[2]): void { c.keep(borrow x, noise(7)); }\n", format!("let c: Array<i32[]> = arrayNew<i32[]>(); f(borrow c, borrow a); noise(7); {shown}")),
+        ("func keep(p: raw Array<i32[]>, x: i32[2], k: i32): void { unsafe { (*p).push(slice(x, 0, 2)); } }\nfunc f(borrow c: Array<i32[]>, x: i32[2]): void { unsafe { keep(&c, x, noise(7)); } }\n", format!("let c: Array<i32[]> = arrayNew<i32[]>(); f(borrow c, a); noise(7); {shown}")),
         // The caller keeps the array in place when a later argument has effects.
         ("func h(x: i32[2], k: i32): i32[] { return slice(x, 0, 2); }\nfunc f(x: i32[2]): i32[] { return h(x, bump()); }\n", "let r: i32[] = f(a); noise(7); println($\"{r[1]}\");".to_owned()),
         ("func h(borrow x: i32[2], k: i32): i32[] { return slice(x, 0, 2); }\nfunc f(borrow x: i32[2]): i32[] { return h(borrow x, bump()); }\n", "let r: i32[] = f(borrow a); noise(7); println($\"{r[1]}\");".to_owned()),
@@ -275,6 +346,10 @@ fn should_refuse_a_view_of_a_changed_parameter_wherever_it_goes() {
         // The change is made by a function that got a slice, whatever its mode.
         "func g(v: i32[]): void { for (borrow e in v) { e = 9; } }\nfunc f(x: i32[2]): i32[] { g(slice(x, 0, 2)); return slice(x, 0, 1); }\n",
         "func g(take v: i32[]): void { let w: i32[] = v; w[0] = 9; }\nfunc f(borrow x: i32[2]): i32[] { g(slice(x, 0, 2)); return slice(x, 0, 1); }\n",
+        "func g<F: func(): i32[]>(h: F): void { let v: i32[] = h(); v[0] = 9; }\nfunc f(borrow x: i32[2]): i32[] { let v: i32[] = slice(x, 0, 2); g([v] () => v); return slice(x, 0, 1); }\n",
+        "func f(borrow x: i32[2]): i32[] { unsafe { let p: raw u32 = raw u32(&x[0]); *p = 9; } return slice(x, 0, 1); }\n",
+        "func keep<F: func(): i32[]>(borrow c: Array<i32[]>, g: F): void { c.push(g()); }\nfunc f(borrow c: Array<i32[]>, borrow x: i32[2]): void { x[0] = 9; let s: i32[] = slice(x, 0, 2); keep(borrow c, [s] () => s); }\n",
+        "func f(borrow m: i32[2][2]): Array<i32[]> { let c: Array<i32[]> = arrayNew<i32[]>(); m[0][0] = 9; for (borrow r in m) { c.push(slice(r, 0, 2)); } return c; }\n",
         "func g(borrow v: i32[], k: i32): void { if (k > 0) { g(borrow v, k - 1); } v[0] = 9; }\nfunc f(borrow x: i32[2]): i32[] { g(borrow slice(x, 0, 2), 2); return slice(x, 0, 1); }\n",
     ] {
         refused(&format!("{declarations}func main(): i32 {{ return 0; }}\n"), "E10030");
@@ -287,6 +362,8 @@ fn should_refuse_a_view_of_a_changed_parameter_wherever_it_goes() {
 fn should_accept_a_result_that_does_not_name_the_changed_parameter() {
     for (declarations, body, expected) in [
         ("func swap(t: str[2]): str[2] { return [t[1], t[0]]; }\nfunc f(borrow t: str[2]): str[2] { t[0] = \"x\"; return swap(t); }\n", "let s: str[2] = [\"a\", \"b\"]; let r: str[2] = f(borrow s); println($\"{r[0]} {r[1]} {s[0]}\");", "b x a"),
+        ("func f(borrow x: str[2]): str { x[0] = \"n\"; let v: str[] = slice(x, 0, 2); return v[0]; }\n", "let s: str[2] = [\"a\", \"b\"]; println($\"{f(borrow s)} {s[0]}\");", "n a"),
+        ("func f(borrow c: Array<str>, borrow x: str[2]): void { x[0] = \"n\"; for (borrow e in x) { c.push(e); } }\n", "let s: str[2] = [\"a\", \"b\"]; let c: Array<str> = arrayNew<str>(); f(borrow c, borrow s); println($\"{c.get(0)[0]} {c.get(1)[0]} {s[0]}\");", "n b a"),
         ("func pick(take k: i32[2], v: i32[]): i32[] { return slice(v, 0, usize(k[1])); }\nfunc f(take k: i32[2], v: i32[]): i32[] { k[0] = 0; return pick(k, v); }\n", "let k: i32[2] = [1, 2]; let w: i32[3] = [5, 6, 7]; println($\"{len(f(k, slice(w, 0, 3)))} {k[0]}\");", "2 1"),
         ("func total(take v: i32[]): i32 { let t: i32 = 0; for (borrow e in v) { t += e; } return t; }\nfunc f(x: i32[2]): i32[] { let t: i32 = total(slice(x, 0, 2)); return slice(x, 0, usize(t - 1)); }\n", "let a: i32[2] = [1, 2]; println($\"{len(f(a))}\");", "2"),
         ("struct V { name: str[2]; k: i32; }\nfunc make(x: i32[2]): V { return V { name: [\"a\", \"b\"], k: x[0] }; }\nfunc f(borrow x: i32[2]): V { x[0] = 7; return make(x); }\n", "let a: i32[2] = [1, 2]; let r: V = f(borrow a); println($\"{r.name[1]} {r.k} {a[0]}\");", "b 7 1"),
@@ -327,6 +404,34 @@ fn should_keep_the_values_whatever_writes() {
     }
 }
 
+/// Functions that call each other with their slices swapped are followed to the
+/// end, whatever types the elements have.
+#[test]
+fn should_follow_functions_that_call_each_other() {
+    prints(
+        "func swap(borrow a: D[], borrow b: D[], n: i32): void { if (n > 0) { swap(borrow b, borrow a, n - 1); } a[0].x = n + 5; b[0].y = 7; }\nfunc f(borrow x: D[2]): i32 { swap(borrow slice(x, 0, 1), borrow slice(x, 1, 2), 2); return x[0].x * 10 + x[1].y; }\nfunc main(): i32 { let a: D[2] = [D { x: 1, y: 2 }, D { x: 3, y: 4 }]; println($\"{f(borrow a)} {a[0].x} {a[1].y}\"); return 0; }\n",
+        "77 1 4",
+    );
+    prints(
+        "func one(v: i32[], n: i32): void { if (n > 0) { two(v, n - 1); } }\nfunc two(v: i32[], n: i32): void { if (n > 0) { three(v, n - 1); } }\nfunc three(v: i32[], n: i32): void { let w: i32[] = v; w[0] = 9; if (n > 0) { one(v, n - 1); } }\nfunc f(x: i32[2]): i32 { one(slice(x, 0, 2), 5); return x[0]; }\nfunc main(): i32 { let a: i32[2] = [1, 2]; println($\"{f(a)} {a[0]}\"); return 0; }\n",
+        "9 1",
+    );
+}
+
+/// A view of a parameter that a lambda keeps in what it captured, read again
+/// afterwards.
+#[test]
+fn should_read_a_parameter_after_a_view_of_it_left() {
+    prints(
+        "func main(): i32 { let a: i32[2] = [1, 2]; let c: Array<i32[]> = arrayNew<i32[]>(); let r: i32 = ([borrow c] (x: i32[2]) => { c.push(slice(x, 0, 2)); return x[1]; })(a); println($\"{r} {c.get(0)[0][1]}\"); return 0; }\n",
+        "2 2",
+    );
+    prints(
+        "func f(p: raw Array<i32[]>, x: i32[2]): void { unsafe { (*p).push(slice(x, 0, 1)); (*p).push(slice(x, 1, 2)); } }\nfunc main(): i32 { let a: i32[2] = [1, 2]; let c: Array<i32[]> = arrayNew<i32[]>(); unsafe { f(&c, a); } println($\"{c.get(0)[0][0]} {c.get(1)[0][0]}\"); return 0; }\n",
+        "1 2",
+    );
+}
+
 /// Rows, an array handed on, function values, lambdas and generic functions.
 #[test]
 fn should_copy_however_the_function_is_reached() {
@@ -365,4 +470,10 @@ fn should_pass_an_array_to_a_foreign_function_by_address() {
     std::fs::write(scratch.0.join("lib.c"), "void fill2(int b[2]);\nvoid fill2(int b[2]) { b[0] = 7; b[1] = 8; }\n").expect("write the library");
     let output = run_with(&scratch, body, &["lib.c"]);
     assert_eq!(shown(&output), "7 8", "{}", String::from_utf8_lossy(&output.stderr));
+    // A later argument with an effect does not put a copy in its place.
+    let scratch = ScratchDir::new();
+    let body = "ffi lib { func fill(borrow b: i32[2], n: i32): bool; }\nfunc main(): i32 { let a: i32[2] = [1, 2]; let i: i32 = 5; unsafe { fill(borrow a, i++); println($\"{a[0]}\"); fill(borrow a, a[1]++); println($\"{a[0]} {a[1]}\"); let done: bool = a[1] == 3 && fill(borrow a, i++); println($\"{a[0]} {done}\"); } return 0; }\n";
+    std::fs::write(scratch.0.join("lib.c"), "#include <stdbool.h>\nbool fill(int b[2], int n);\nbool fill(int b[2], int n) { b[0] = n; return true; }\n").expect("write the library");
+    let output = run_with(&scratch, body, &["lib.c"]);
+    assert_eq!(shown(&output), "5|2 3|6 true", "{}", String::from_utf8_lossy(&output.stderr));
 }

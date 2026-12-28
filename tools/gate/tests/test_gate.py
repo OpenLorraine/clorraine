@@ -24,7 +24,7 @@ class SelectTest(unittest.TestCase):
     def test_codegen_change_adds_the_target_legs(self):
         self.assertEqual(
             select(["compiler/cbackend/src/codegen/expr.rs"]).legs,
-            ["check", "ubsan", "asan", "corpus-amiga", "differential"],
+            ["check", "ubsan", "asan", "bench-shape", "corpus-amiga", "differential"],
         )
 
     def test_amiga_platform_change_runs_verify_and_keeps_asan(self):
@@ -67,10 +67,12 @@ class SelectTest(unittest.TestCase):
     def test_empty_change_needs_no_leg(self):
         self.assertEqual(select([]).legs, [])
 
-    def test_front_end_ownership_and_ir_add_asan(self):
+    def test_front_end_ownership_adds_asan(self):
+        self.assertEqual(select(["compiler/front/src/own.rs"]).legs, ["check", "ubsan", "asan"])
+
+    def test_ir_adds_asan_and_the_generated_c_shape(self):
         for path in [
             "compiler/front/src/ir/mono.rs",
-            "compiler/front/src/own.rs",
             "compiler/front/src/ir.rs",
             "compiler/ir/src/build/plan.rs",
             "compiler/ir/src/diag/registry.rs",
@@ -78,7 +80,7 @@ class SelectTest(unittest.TestCase):
             "compiler/ir/src/plan/recipes.rs",
             "compiler/ir/src/types/ty.rs",
         ]:
-            self.assertEqual(select([path]).legs, ["check", "ubsan", "asan"], path)
+            self.assertEqual(select([path]).legs, ["check", "ubsan", "asan", "bench-shape"], path)
 
     def test_backend_member_and_its_input_add_the_target_legs(self):
         for path in [
@@ -92,7 +94,7 @@ class SelectTest(unittest.TestCase):
         ]:
             self.assertEqual(
                 select([path]).legs,
-                ["check", "ubsan", "asan", "corpus-amiga", "differential"],
+                ["check", "ubsan", "asan", "bench-shape", "corpus-amiga", "differential"],
                 path,
             )
 
@@ -185,8 +187,9 @@ class GateScriptTest(unittest.TestCase):
         self.assertEqual(self.legs("drop-helpers.sh"), {"drop-helpers"})
         self.assertEqual(self.legs("sanitizer-common.sh"), {"asan", "ubsan", "drop-helpers"})
         both = [f"docker/scripts/{name}" for name in ("drop-helpers.sh", "bench-shape.sh")]
-        self.assertEqual(select(both).legs, ["verify"])
-        self.assertEqual(self.legs("bench-shape.sh"), {"verify"})
+        self.assertEqual(select(both).legs, ["drop-helpers", "bench-shape"])
+        self.assertEqual(self.legs("bench-shape.sh"), {"bench-shape"})
+        self.assertEqual(select(["tools/perf/fixtures/shapes.clo"]).legs, ["bench-test", "bench-shape"])
         self.assertEqual(self.legs("run-fault-amiga.sh"), {"corpus-amiga", "differential", "run-fault-amiga"})
 
     def test_the_other_host_tools_keep_their_selection(self):

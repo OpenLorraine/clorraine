@@ -57,7 +57,7 @@ pub(crate) enum Root {
 }
 
 /// What one body does with storage of its caller.
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default)]
 pub(crate) struct ArrayUse {
     /// The arrays that the body may write, and what it may write behind the
     /// views and pointers that it got: objects of these types.
@@ -72,9 +72,24 @@ pub(crate) struct ArrayUse {
     /// Each parameter that a view names which leaves the body, with the place
     /// where it does.
     leaving: Vec<(String, Span)>,
+    /// The arrays whose address the body stores or turns into a number.
+    exposed: Vec<Root>,
 }
 
 impl ArrayUse {
+    /// Adds what `other` knows; true when something is new.
+    fn add(&mut self, other: ArrayUse) -> bool {
+        let grew = [
+            add(&mut self.written, other.written),
+            add(&mut self.returned, other.returned),
+            add(&mut self.stored, other.stored),
+            add(&mut self.hidden, other.hidden),
+            add(&mut self.leaving, other.leaving),
+            add(&mut self.exposed, other.exposed),
+        ];
+        grew.contains(&true)
+    }
+
     /// True when the body changes its array parameter `name`.
     pub(crate) fn changes(&self, name: &str) -> bool {
         self.written.iter().any(|(root, _)| matches!(root, Root::Array(Outer::Param(param)) if param == name))
@@ -90,6 +105,23 @@ impl ArrayUse {
     pub(crate) fn lets_out(&self, name: &str) -> bool {
         self.leaving.iter().any(|(param, _)| param == name)
     }
+
+    /// True when the address of the array parameter `name` leaves the body as a
+    /// pointer or a number.
+    pub(crate) fn exposes(&self, name: &str) -> bool {
+        self.exposed.iter().any(|root| matches!(root, Root::Array(Outer::Param(param)) if param == name))
+    }
+}
+
+/// Adds `more` to `known`; true when one of them is new.
+fn add<T: PartialEq>(known: &mut Vec<T>, more: Vec<T>) -> bool {
+    let before = known.len();
+    for one in more {
+        if !known.contains(&one) {
+            known.push(one);
+        }
+    }
+    known.len() > before
 }
 
 /// The bodies of a program, asked one at a time.
@@ -110,16 +142,14 @@ pub(crate) struct Program<'p, 'a> {
 /// What is known about the bodies.
 #[derive(Default)]
 struct Answers {
-    /// The answers so far. Those of the bodies in `open` can still grow.
+    /// The answers so far. Between two questions each one is final.
     uses: BTreeMap<usize, Rc<ArrayUse>>,
-    /// The bodies that the present round has asked.
-    open: BTreeSet<usize>,
-    /// The bodies whose answers an earlier round of this question used.
-    again: BTreeSet<usize>,
-    /// True while a round runs.
-    running: bool,
-    /// True when an answer grew in this round.
-    grew: bool,
+    /// The bodies that used the answer of a body.
+    users: BTreeMap<usize, BTreeSet<usize>>,
+    /// The bodies to ask again, because an answer that they used has grown.
+    stale: BTreeSet<usize>,
+    /// The bodies that are being asked, the innermost last.
+    asking: Vec<usize>,
 }
 
 impl<'p, 'a> Program<'p, 'a> {
@@ -208,56 +238,108 @@ impl<'p, 'a> Program<'p, 'a> {
 
     /// The use that a body makes of its caller's storage.
     ///
-    /// Functions that call each other start with no use at all and are asked in
-    /// rounds, each body once in a round, until no answer grows.
+    /// A body that is asked while it is being asked, because functions call each
+    /// other, answers with what is known so far. When its answer grows, those
+    /// that used it are asked again, until no answer grows.
     pub(crate) fn of(&self, at: usize) -> Rc<ArrayUse> {
-        if self.answers.borrow().running {
-            return self.ask(at);
+        let known = self.answers.borrow().uses.contains_key(&at);
+        if !known {
+            self.ask(at);
         }
-        if let Some(known) = self.answers.borrow().uses.get(&at) {
-            return known.clone();
-        }
-        self.answers.borrow_mut().running = true;
-        let mut asked = BTreeSet::new();
-        let found = loop {
-            let found = self.ask(at);
-            let mut answers = self.answers.borrow_mut();
-            asked.extend(std::mem::take(&mut answers.open));
-            if !std::mem::take(&mut answers.grew) {
-                break found;
+        if self.answers.borrow().asking.is_empty() {
+            loop {
+                let next = self.answers.borrow_mut().stale.pop_first();
+                match next {
+                    Some(stale) => self.ask(stale),
+                    None => break,
+                }
             }
-            // The next round asks each of them again.
-            answers.again = asked.clone();
-        };
+        }
         let mut answers = self.answers.borrow_mut();
-        answers.running = false;
-        answers.again.clear();
-        found
+        if let Some(&user) = answers.asking.last() {
+            answers.users.entry(at).or_default().insert(user);
+        }
+        answers.uses.get(&at).cloned().unwrap_or_default()
     }
 
-    /// The answer of a body in the present round.
-    fn ask(&self, at: usize) -> Rc<ArrayUse> {
-        let (known, asked) = {
+    /// Asks a body, with the present answers of those that it calls, and adds
+    /// what is new to its answer.
+    fn ask(&self, at: usize) {
+        {
             let mut answers = self.answers.borrow_mut();
-            let known = answers.uses.get(&at).cloned();
-            // An answer of an earlier question is final.
-            let last = known.is_some() && !answers.again.contains(&at);
-            (known, last || !answers.open.insert(at))
-        };
-        if let (Some(known), true) = (&known, asked) {
-            return known.clone();
+            answers.uses.entry(at).or_default();
+            answers.asking.push(at);
         }
-        if known.is_none() {
-            self.answers.borrow_mut().uses.insert(at, Rc::default());
-        }
-        let found = Rc::new(flow::of(self, at));
+        let found = flow::of(self, at);
         let mut answers = self.answers.borrow_mut();
-        if answers.uses.get(&at) != Some(&found) {
-            answers.grew = true;
-            answers.uses.insert(at, found.clone());
+        answers.asking.pop();
+        let mut answer = (*answers.uses.get(&at).cloned().unwrap_or_default()).clone();
+        if answer.add(found) {
+            answers.uses.insert(at, Rc::new(answer));
+            let users = answers.users.get(&at).cloned().unwrap_or_default();
+            answers.stale.extend(users);
         }
-        found
     }
+}
+
+/// The element of a fixed array, or the type itself.
+fn innermost(ty: &Ty) -> Ty {
+    match &ty.kind {
+        TyKind::Array { element, .. } if ty.is_fixed_array() => (**element).clone(),
+        _ => ty.clone(),
+    }
+}
+
+/// True when an object of type `part` can be a part of an object of type
+/// `whole`, or hold one. Numbers of one size are the same to a pointer that was
+/// cast, and a byte can be a part of anything.
+fn shares(types: &TypeTable, part: &Ty, whole: &Ty) -> bool {
+    let number = |ty: &Ty| matches!(ty.kind, TyKind::Scalar(_) | TyKind::Enum(_));
+    let size = |ty: &Ty| types.size_of(ty);
+    let same = |one: &Ty, other: &Ty| one.kind == other.kind || (number(one) && number(other) && (size(one) == size(other) || size(one) == Some(1) || size(other) == Some(1)));
+    let (part, whole) = (innermost(part), innermost(whole));
+    holds(types, &whole, &|ty| same(ty, &part)) || holds(types, &part, &|ty| same(ty, &whole))
+}
+
+/// True when a view or a pointer in a value of type `ty` can name an array of
+/// type `array` or a part of it. A text lies in bytes, a slice in elements of its
+/// type; a pointer may have been cast.
+pub(crate) fn can_name(types: &TypeTable, ty: &Ty, array: &Ty) -> bool {
+    let mut seen: HashSet<Ty> = HashSet::new();
+    let mut open = vec![ty.clone()];
+    while let Some(ty) = open.pop() {
+        let names = match &ty.kind {
+            TyKind::Str | TyKind::CString => holds(types, array, &|ty| matches!(ty.kind, TyKind::Scalar(_)) && types.size_of(ty) == Some(1)),
+            TyKind::Raw(_) | TyKind::Closure(_) | TyKind::Param(_) | TyKind::Unknown => true,
+            TyKind::Array { element, .. } if ty.is_slice() => {
+                open.push((**element).clone());
+                shares(types, element, array)
+            }
+            TyKind::Array { element, .. } => {
+                open.push((**element).clone());
+                false
+            }
+            TyKind::Box(inner) => {
+                open.push((**inner).clone());
+                false
+            }
+            // The growable array keeps its elements behind a handle.
+            TyKind::Struct(name, args) if name == "Array" => {
+                open.extend(args.iter().cloned());
+                false
+            }
+            TyKind::Struct(name, _) if seen.insert(ty.clone()) => {
+                let fields = types.struct_fields(name).unwrap_or_default();
+                open.extend(fields.iter().filter_map(|(field, _)| types.instance_field(&ty, field)));
+                false
+            }
+            _ => false,
+        };
+        if names {
+            return true;
+        }
+    }
+    false
 }
 
 /// True when an object of type `ty`, or a part of it, satisfies `found`.

@@ -19,9 +19,8 @@ running it.
 The full `make verify` is selected only for a change that reaches the Amiga
 platform (`std.amiga.*`, the hosted-Amiga shims, the helpers several FS-UAE
 legs share, the Amiga examples), because only its emulator legs observe those
-paths, and for a runner script only `make verify` runs (`bench-shape.sh`). A
-change to one FS-UAE gate's script or fixture selects that gate's own `sdk-*`
-target instead (the gates that use a fixture, through their recipe,
+paths. A change to one FS-UAE gate's script or fixture selects that gate's own
+`sdk-*` target instead (the gates that use a fixture, through their recipe,
 their script, or a make prerequisite). Run `make verify` directly before a
 release.
 
@@ -53,6 +52,7 @@ LEG_ORDER = [
     "ubsan",
     "asan",
     "drop-helpers",
+    "bench-shape",
     "corpus-amiga",
     "differential",
     "run-fault-amiga",
@@ -83,7 +83,7 @@ LEG_ORDER = [
 # Legs that a broader leg already runs, so selecting the broader one drops
 # them. `check` runs the spec check, the docs-guide test (inside the
 # workspace tests), and the tool suites; `verify` runs `check`, `ubsan`, the
-# forced drop helpers, the Amiga corpus, the differential, the runtime faults, and every FS-UAE gate.
+# forced drop helpers, the generated-C shapes, the Amiga corpus, the differential, the runtime faults, and every FS-UAE gate.
 SUBSUMED_BY = {
     "check": {
         "spec-check",
@@ -111,6 +111,7 @@ SUBSUMED_BY = {
         "dist-check",
         "ubsan",
         "drop-helpers",
+        "bench-shape",
         "corpus-amiga",
         "differential",
         "run-fault-amiga",
@@ -258,8 +259,20 @@ RULES = [
         ("docker/scripts/sanitizer-common.sh",),
         ("asan", "ubsan", "drop-helpers"),
     ),
-    # Only `make verify` runs the generated-C shape leg.
-    Rule("verify-only runner", ("docker/scripts/bench-shape.sh",), ("verify",)),
+    # The shape fixture is C that a change of the lowering or of a pass over the
+    # program can make too large, or that vbcc does not take.
+    Rule(
+        "generated-C shape",
+        (
+            "docker/scripts/bench-shape.sh",
+            "tools/perf/fixtures/shapes.clo",
+            "compiler/cbackend/src/*",
+            "compiler/front/src/ir*",
+            "compiler/ir/src/*",
+            "compiler/runtime/*",
+        ),
+        ("bench-shape",),
+    ),
     Rule("runtime-fault runner", ("docker/scripts/run-fault-amiga.sh",), ("run-fault-amiga",)),
     Rule(
         "emission, ownership, IR, or runtime",

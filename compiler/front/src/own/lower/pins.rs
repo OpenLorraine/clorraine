@@ -83,13 +83,18 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.materialize_forced(value, false)
                 };
             }
-            // A pure scalar read keeps its position too: a later operand on
-            // the same path may change what it reads (`c && i + i++ == 2`),
-            // so it is copied by a forced deferred fill. A constant and a
-            // filled temporary have no position to lose.
-            if is_pure_value(&value)
+            // A pure read keeps its position too: a later operand on the same
+            // path may change what it reads (`c && i + i++ == 2`,
+            // `c ? f(a, a[0]++) : 0`), so it is copied by a forced deferred
+            // fill. A constant and a filled temporary have no position to lose.
+            // An array is copied from any place, also from one in a container.
+            let reads = if value.ty.is_fixed_array() {
+                matches!(value.kind, ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Unary { op: UnaryOp::Deref, .. })
+            } else {
+                is_pure_value(&value)
+            };
+            if reads
                 && self.sema.table.duplicable(&value.ty)
-                && !value.ty.is_fixed_array()
                 && !matches!(
                     value.kind,
                     ValueKind::Int(_)

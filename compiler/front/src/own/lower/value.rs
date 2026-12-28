@@ -368,6 +368,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .chain(args.iter().map(|arg| (&arg.value, None)))
                         .collect();
                     let pins = self.operand_pins(&operands);
+                    let types: Vec<(Ty, bool)> = operands.iter().map(|(operand, _)| (self.ty(operand), false)).collect();
                     // A closure's parameters are unmarked, so they are
                     // read-only lends exactly like a module function's: an
                     // owned temporary argument binds to a scope owner the
@@ -381,7 +382,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             let value = self.lower_value(&arg.value);
                             let value = if *pin {
                                 let value = self.pin_operand_location(value);
-                                self.pin_update_value(value)
+                                if self.names_a_copied_array(&value) && self.lets_out_a_view_of(&value.ty, &ty, &types) {
+                                    value
+                                } else {
+                                    self.pin_update_value(value)
+                                }
                             } else {
                                 value
                             };

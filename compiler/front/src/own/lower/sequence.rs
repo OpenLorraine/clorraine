@@ -1630,12 +1630,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     },
                 )
             }
-            ValueKind::Unary {
-                op: UnaryOp::AddressOf,
-                ..
-            } if self.can_temp_return(&ty) => {
-                self.store_return_temp(Value::new(ty, value.kind))
-            }
+            // An address is stored as it is, whatever it points at: a copy of
+            // the operand would have an address of its own.
+            ValueKind::Unary { op: UnaryOp::AddressOf, .. } => self.store_return_temp(Value::new(ty, value.kind)),
             ValueKind::Unary { op, operand } if !op.is_update() => {
                 let operand = self.purify_return_value(*operand);
                 Value::new(
