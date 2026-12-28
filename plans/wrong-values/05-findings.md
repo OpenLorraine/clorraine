@@ -523,3 +523,18 @@ AR-09 says "as for a view of any local array". A view of a local is in fact `E10
 ### The generator
 
 A third family, `arrays`: a function with a random body gets an array, a pointer to the caller's array, a writable slice of it and a pointer of the module. The base gets 97 of 200 functions wrong; 11,000 functions find nothing now, beside 8 stops on a nested effect (#416). `upZ` of the `values` family takes a slice, so that it still changes its caller's array.
+
+### Cost (task 5.3.2, AR-26 and AR-27)
+
+One call of a function on the 68000 (`vamos`, the shipped GCC flags with `-fno-inline`), in instructions. *Read* uses the caller's array, *copy* writes one element of its copy, *slice* writes the caller's array through a slice.
+
+| Array | Read | Slice | Copy |
+|---|---|---|---|
+| 16 bytes, `i32` / `u8` | 23 / 22 | 32 / 29 | 33 / 42 |
+| 64 bytes | 23 / 22 | 32 / 29 | 46 / 95 |
+| 256 bytes | 23 / 22 | 35 / 32 | 101 / 303 |
+| 1 KB | 23 / 22 | 35 / 32 | 305 / 1,119 |
+
+A copied parameter adds about 60 bytes of code with GCC and 100 with vbcc. The freestanding `memcpy` copies byte by byte. Each function of a call chain that copies has its own array on the stack: three functions with 1 KB arrays need 3 KB where they needed none, and `W10004` names each one, as it did before.
+
+Compile time, release compilers of `cb06d928` and `ec1d0aaa`, smallest CPU time of 12 alternating runs on a loaded machine: corpus 15.9 and 14.2 ms, benchmarks 130.3 and 121.3 ms, the 30 Amiga examples 74.8 and 73.6 ms, 1,500 functions with array parameters 50.7 and 50.9 ms. No increase can be measured.
