@@ -268,12 +268,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             return self.settle_taken_argument(value);
         }
         if !eager {
+            let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
             // An operand after this one runs code: what a literal in the literal
-            // reads is read here.
-            if pinned && matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) && !is_view_like(target_ty) {
+            // reads is read here. One that is copied whole waits in one piece.
+            if pinned
+                && (!copied || value.ty.is_fixed_array())
+                && matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. })
+                && !is_view_like(target_ty)
+            {
                 return self.settle_nested_literal(value, target_ty);
             }
-            let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
             let chosen = matches!(value.kind, ValueKind::Conditional { .. });
             return if pinned && !copied && chosen && !is_view_like(target_ty) && pending_marker_id(&value).is_none() {
                 self.adopt_chosen_arm(value)

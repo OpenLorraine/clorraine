@@ -402,11 +402,11 @@ func main(): i32 {
     let body = function_body(tag, &emitted, "cl_spec_condval_mixedbase475_main(void)\n{");
     // The literal arm evaluates its fields into temporaries and stores them in
     // the literal temporary; the selected row is copied from that temporary.
-    assert_contains(tag, body, "__cl_tmp3 = cl_std_text_stringOf(cl_str(\"aa\"));");
+    assert_contains(tag, body, "__cl_tmp4 = cl_std_text_stringOf(cl_str(\"aa\"));");
     assert_contains(
         tag,
         body,
-        "__cl_tmp6.name = __cl_tmp3;",
+        "__cl_tmp6.name = __cl_tmp4;",
     );
     assert_contains(
         tag,

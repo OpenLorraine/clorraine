@@ -1049,7 +1049,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 &value.kind,
                 ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. }
             );
-        let value = if consume && deref_rooted(&value) {
+        let value = if consume && deref_rooted(&value) && Self::selects_an_element(&value) {
             self.settle_taken_argument(value)
         } else if consume {
             let consumed = self.consume_place(value);

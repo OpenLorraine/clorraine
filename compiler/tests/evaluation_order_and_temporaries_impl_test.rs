@@ -2176,7 +2176,7 @@ fn should_check_a_field_inside_its_branch_when_an_initializer_arm_stores_a_liter
     assert_contains(
         tag,
         &body,
-        &format!("    __cl_tmp2 = cl_spec_eotimpl_initarms_flag;\n    if (__cl_tmp2) {{\n    __cl_tmp3 = cl_spec_eotimpl_initarms_say(1);\n{check}\n    }} else {{\n    }}\n    if (__cl_tmp2) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = __cl_tmp3;\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
+        &format!("    __cl_tmp3 = cl_spec_eotimpl_initarms_flag;\n    if (__cl_tmp3) {{\n    __cl_tmp2 = cl_spec_eotimpl_initarms_say(1);\n{check}\n    }} else {{\n    }}\n    if (__cl_tmp3) {{\n    cl_spec_eotimpl_initarms_q.xs[0] = __cl_tmp2;\n    cl_spec_eotimpl_initarms_q.xs[1] = cl_spec_eotimpl_initarms_arr[cl_spec_eotimpl_initarms_kk];"),
     );
     assert_eq!(body.matches("cl_trap(\"E11211\"").count(), 2, "{tag}: check count:\n{body}");
 }

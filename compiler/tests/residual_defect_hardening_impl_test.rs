@@ -260,19 +260,19 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("rdhimpl-owned", source);
-    let first = "memcpy(&(__cl_tmp7), &(first), sizeof(__cl_tmp7));";
-    let second = "memcpy(&(__cl_tmp7), &(second), sizeof(__cl_tmp7));";
+    let first = "memcpy(&(__cl_tmp4), &(first), sizeof(__cl_tmp4));";
+    let second = "memcpy(&(__cl_tmp4), &(second), sizeof(__cl_tmp4));";
     // The fresh literal row stores its constructor results into the row temp.
-    let later = "__cl_tmp8 = cl_std_text_stringOf(cl_str(\"gh\"));";
+    let later = "__cl_tmp7 = cl_std_text_stringOf(cl_str(\"gh\"));";
     for text in [
         first,
         "cl_zero(&first);",
         second,
         "cl_zero(&second);",
         later,
-        "__cl_tmp9 = cl_std_text_stringOf(cl_str(\"i\"));",
-        "[1][0] = __cl_tmp8;",
-        "[1][1] = __cl_tmp9;",
+        "__cl_tmp8 = cl_std_text_stringOf(cl_str(\"i\"));",
+        "[1][0] = __cl_tmp7;",
+        "[1][1] = __cl_tmp8;",
     ] {
         assert_contains("rdhimpl-owned", &emitted, text);
     }
