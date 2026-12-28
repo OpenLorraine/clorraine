@@ -66,6 +66,14 @@ let aim: raw P = null;
 func aimS(p: raw P): String { aim = p; return stringOf("as"); }
 func aimP(p: raw P): P { aim = p; return P { s: stringOf("ap"), n: 6 }; }
 func aimN(p: raw P): i32 { aim = p; return 3; }
+let aimz: raw i32 = null;
+func aimZ(p: raw i32): i32 { aimz = p; return 0; }
+func renT(p: raw String): String { unsafe { *p = stringOf("rt"); } return stringOf("nt"); }
+func putS(take w: String[], i: i32, p: raw String): void { w[i] = renT(p); }
+func backS(v: i32[]): i32[] { return v; }
+func fromF<F: func(): String>(borrow p: P, f: F): void { p.s = f(); }
+func swapD(p: raw P, take s: String): String { unsafe { (*p).s = stringOf("sd"); } return s; }
+func putL(take s: String, borrow p: P): void { p.s = plus(s); }
 func backZ(z: i32[2]): i32[2] { unsafe { let p = &z; return *p; } }
 func backA(take q: Q): String[2] { unsafe { let p = &q.a; return *p; } }
 func mkA(k: i32): String[2] { println($"A{k}"); return [stringOf($"a{k}"), stringOf($"c{k}")]; }

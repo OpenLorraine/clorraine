@@ -267,6 +267,17 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value
             };
         }
+        // A part read through a pointer moves here when a later operand may
+        // change it, or when it is an element, whose check copies it out: the
+        // pointee is emptied where the value is read.
+        if deref_rooted(&value)
+            && (self.owns_drop(&value.ty) || self.maybe_owns(&value.ty))
+            && !is_view_like(target_ty)
+            && !value.ty.is_fixed_array()
+            && (pinned || Self::selects_an_element(&value))
+        {
+            return self.settle_taken_argument(value);
+        }
         let carries = self.carries_effect(&value);
         // A view of a new value that an arm makes outlives the statement with
         // the literal, so the arm's owner has the scope of its frame. The first

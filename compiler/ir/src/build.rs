@@ -11,7 +11,7 @@ mod graph;
 mod plan;
 
 pub use crate::graph::origins::{
-    CallOrigin, DeferRun, Drain, DrainKind, Lifetime, LifetimeChange, Origins, Owner, Registration, RetroactiveReleases, Role, ScopeExit,
+    CallOrigin, DeferRun, Drain, DrainKind, Initializer, Lifetime, LifetimeChange, Origins, Owner, Registration, RetroactiveReleases, Role, ScopeExit,
 };
 pub use crate::plan::parts::{part_group, PartEntry, PartGroup, PartOwner, PartRange};
 pub use concrete::{concrete_body, concrete_program, BodyParts};

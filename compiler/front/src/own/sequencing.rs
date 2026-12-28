@@ -134,6 +134,7 @@ impl ConstructWrites {
 fn root_name(expr: &Expr) -> Option<&str> {
     match &expr.kind {
         ExprKind::Name(name) => Some(name),
+        ExprKind::Qualified(path) => path.segments.first().map(String::as_str),
         ExprKind::Member { base, .. } | ExprKind::Index { base, .. } => root_name(base),
         ExprKind::Unsafe(inner) => root_name(inner),
         _ => None,

@@ -459,6 +459,23 @@ Three independent reviews (correctness, memory safety, emission) agreed: the sha
 
 The verifier now derives all of this by itself (`verify/storage.rs`, `verify/early.rs`), with one more rule: a store that empties a source which may be its destination compares the addresses first. The planted mistakes cover eighteen programs.
 
+A second round of the same three reviews on `9568ae75` confirmed the answers above and found the next layer. All of it is in the emitted C of v1.5.0 as well, unless noted:
+
+| Finding | Change |
+|---|---|
+| safe code: `a = [5, w[0]]` with `w` a slice of `a`; `a = [P { s: …, n: i32(vw(a[0].s)[0]) }]` read freed text (`a = [5, f(slice(a, 0, 2))[0]]` was right in v1.5.0) | an array literal that reads through a slice, a view or a pointer is computed first, except for the first value of a local, which the lowering now records (`origins.initializers`) |
+| **new in phase 2:** `P { s: (*p).xs[1], n: 1 }` released the element twice | a part behind a pointer moves where it is read |
+| `P { s: (*p).s, n: f(p) }` read `s` after `f` had run | the same |
+| `x = gp.a[f()]`, `gp.a[f()] = x`, `w[0] = f()` where `f` moves `gp` or `w` | the last pointer or slice of a path is read before the index and before the value (`target_pointers.rs`) |
+| `*p = h()` with a lambda parameter `h` that holds `p` | calling a closure counts as handing out a pointer |
+| `w[i] = f(p)` with `w` a slice of the array that `p` points into | an element of a slice counts as storage with another name |
+| `p.f((*p).s)`, `f((*p).s, borrow *p)`, `f((*p).s, g(p))`, `xs.push(*p)` | a `take` argument leaves its place when anything beside it can reach it |
+| `&v.s` did not mark `v` as shared | `root_name` knows a qualified path |
+| the verifier refused `[P { s: …, n: i32(len(vw(s))) }]` | only an element or a field selected through a view reads what it names |
+| needless saves for `f(borrow slice(ks, 0, 2))` with numbers, `gp.n = i++` | only a slice of owners, and only code, count |
+
+The reviewers' own tools ran on the result: 1,214 combinations of targets and values (four differ: they write through `&s` of a lent text, which chapter 3 forbids) and 2,400 random functions (nothing but refusals of invalid programs).
+
 A writable lend is exclusive (chapter 3), so a function that reaches a lent variable through a pointer of the module breaks the caller's promise. It gets the right value anyway: the order costs nothing, because the new value waits in one temporary instead of the old one.
 
-`compiler/tests/pointer_reach_spec_test.rs` holds the programs. The generator's `pointers` family has the new shapes: 400 functions find 28 failures in `c8aaad41`, and 20,000 find none now. The emitted C of all 2,331 comparison jobs is still identical to `6e120437`. Filed: #453 (`memcpy` of an array onto itself through two pointers).
+`compiler/tests/pointer_reach_spec_test.rs` and `storage_order_spec_test.rs` hold the programs. The generator's `pointers` family has the new shapes: 400 functions find 28 failures in `c8aaad41` and 16 in `9568ae75`, and 20,000 find none now. The emitted C of all 2,331 comparison jobs is still identical to `6e120437`. Filed: #453 (`memcpy` of an array onto itself through two pointers).

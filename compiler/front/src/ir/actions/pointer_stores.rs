@@ -8,13 +8,13 @@
 
 use super::analysis::{
     pointer_targets_local_storage, store_value_is_constant, value_is_stable_alias_source, value_moves_pointee,
-    value_names_storage, value_reads_alias, value_reads_named_binding,
+    value_names_storage, value_reads_alias, value_reads_capture, value_reads_named_binding,
 };
 use super::conditionals::ArmDestination;
 use super::stores::value_storage;
 use super::{Operation, Planner, PlanningError, Target};
 use crate::ir::concrete::OperandSite;
-use crate::ir::{Place, Value, ValueKind};
+use crate::ir::{Place, PlaceBase, Value, ValueKind};
 
 impl Planner<'_, '_, '_> {
     /// A store through a pointer-derived address.
@@ -120,7 +120,9 @@ impl Planner<'_, '_, '_> {
             return Ok(ops);
         }
         let stored = crate::ir::stored_place(pointer);
+        let captured = stored.as_ref().is_none_or(|place| matches!(place.base, PlaceBase::EnvField { .. } | PlaceBase::DerefTemp { .. }));
         if value_reads_named_binding(value)
+            || (captured && value_reads_capture(value))
             || value_reads_alias(value)
             || value_moves_pointee(value)
             || (self.follows_pointer(value) && stored.as_ref().is_none_or(|place| self.exposed(place)))

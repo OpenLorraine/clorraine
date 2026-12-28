@@ -623,31 +623,44 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
 
 /// `take` arguments whose storage the callee can reach.
 impl<'a, 'd> FunctionChecker<'a, 'd> {
-    /// True when the callee may reach the storage of the owned `value` that a
-    /// `take` argument moves: the storage is behind a pointer, or has its
-    /// address taken, and the callee gets a pointer among the `others` or can
-    /// use one that a module-level binding holds.
-    pub(in crate::own) fn callee_may_reach<'e>(&self, value: &Value, others: impl Iterator<Item = &'e Expr>) -> bool {
-        let reachable = deref_rooted(value)
-            || self.value_place(value).is_some_and(|place| {
-                let named = match &place.base {
-                    ir::PlaceBase::Local(name) | ir::PlaceBase::Param(name) => {
-                        self.bindings.iter().find(|binding| binding.ir_name == *name).is_some_and(|binding| {
-                            self.address_taken.contains(&binding.name)
-                                || matches!(binding.ty.kind, TyKind::Raw(_)) && !place.projections.is_empty()
-                        })
-                    }
-                    ir::PlaceBase::Temp(_) => false,
-                    _ => true,
-                };
-                named
-            });
-        reachable
-            && (self.sema.table.a_module_holds_pointers()
+    /// True when the owned `value` of a `take` argument must leave its place
+    /// before the call: it is an element behind a pointer, whose check copies
+    /// it, or its storage is behind a pointer or has its address taken, and
+    /// something may reach it there: a
+    /// pointer among the `others`, code that computes them, a writable lend or a
+    /// receiver that points somewhere (`lent`), or a pointer that a
+    /// module-level binding holds.
+    pub(in crate::own) fn taken_before_the_call<'e>(&self, value: &Value, lent: bool, others: impl Iterator<Item = &'e Expr>) -> bool {
+        if deref_rooted(value) && Self::selects_an_element(value) {
+            return true;
+        }
+        let place = self.value_place(value);
+        let shared = place.is_some_and(|place| match &place.base {
+            ir::PlaceBase::Local(name) | ir::PlaceBase::Param(name) => {
+                self.bindings.iter().find(|binding| binding.ir_name == *name).is_some_and(|binding| {
+                    self.address_taken.contains(&binding.name)
+                        || matches!(binding.ty.kind, TyKind::Raw(_)) && !place.projections.is_empty()
+                })
+            }
+            ir::PlaceBase::Temp(_) => false,
+            _ => true,
+        });
+        (shared || deref_rooted(value))
+            && (lent
+                || self.sema.table.a_module_holds_pointers()
                 || others.into_iter().any(|other| {
                     let ty = self.ty(other);
-                    ty.is_closure() || self.sema.table.can_hold_pointer(&ty)
+                    ty.is_closure() || self.sema.table.can_hold_pointer(&ty) || self.runs_code(other)
                 }))
+    }
+
+    /// True when `value` is an element of an array, or a part of one.
+    pub(super) fn selects_an_element(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Index { .. } => true,
+            ValueKind::Member { base, .. } => Self::selects_an_element(base),
+            _ => false,
+        }
     }
 
     /// Moves the value of a `take` argument into a temporary before the call,
@@ -656,6 +669,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     pub(in crate::own) fn settle_taken_argument(&mut self, value: Value) -> Value {
         let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
         let value = self.materialize_owning_deref(value);
+        if eager && deref_rooted(&value) {
+            // The store empties the pointee it reads.
+            let ty = self.materialized_ty(&value);
+            return self.materialize_value_type(value, ty);
+        }
         let value = if deref_rooted(&value) {
             let ty = self.materialized_ty(&value);
             let temp = self.new_temp(ty.clone());

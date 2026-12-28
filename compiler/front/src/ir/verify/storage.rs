@@ -13,11 +13,17 @@ use crate::ops::Mode;
 use crate::types::{Ty, TyKind};
 
 impl Checker<'_> {
-    /// True when `place` lies behind a raw pointer (`p.s` with `p: raw P`).
+    /// True when `place` lies behind a raw pointer or a slice (`p.s` with
+    /// `p: raw P`), whose storage has a name of its own.
     pub(super) fn follows_pointer(&self, place: &Place) -> bool {
+        self.steps_through(place, &|ty| matches!(ty.kind, TyKind::Raw(_)) || ty.is_slice())
+    }
+
+    /// True when `place` selects from a value whose type `matches` accepts.
+    pub(super) fn steps_through(&self, place: &Place, matches: &dyn Fn(&Ty) -> bool) -> bool {
         (0..place.projections.len()).any(|steps| {
             let before = Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() };
-            matches!(self.slots.place_type(&before).kind, TyKind::Raw(_))
+            matches(&self.slots.place_type(&before))
         })
     }
 
@@ -40,16 +46,38 @@ impl Checker<'_> {
             return self.calls_reach_pointers(value) || self.lends(value, &|_| true);
         };
         self.changes(value, place)
-            || self.lends(value, &|ty| self.types.can_hold_view(ty))
+            || self.lends(value, &|ty| self.slices_owners(ty))
             || (self.escapes(place) && self.calls_reach_pointers(value))
             || (self.follows_pointer(place) && self.lends(value, &|_| true))
     }
 
+    /// True when a callee could replace an owned element through a value of
+    /// `ty`: a slice of owners, or a struct that can hold one.
+    fn slices_owners(&self, ty: &Ty) -> bool {
+        match &ty.kind {
+            TyKind::Array { element, .. } if ty.is_slice() => super::recipes::owns(self.types, element),
+            TyKind::Array { element, .. } => self.slices_owners(element),
+            TyKind::Struct(..) => self.types.can_hold_view(ty),
+            _ => false,
+        }
+    }
+
+    /// The type of the parameter or local that `callee` names.
+    fn callable(&self, callee: &str) -> Option<Ty> {
+        let param = self.graph.params.iter().find(|param| param.name == callee).map(|param| &param.ty);
+        let local = self.graph.locals.iter().find(|local| local.name == callee).map(|local| &local.ty);
+        param.or(local).map(|ty| self.slots.substitute(ty))
+    }
+
     /// True when computing `value` calls a function that can follow a pointer:
-    /// one it gets, by itself, in a struct or an array, or in a closure, or one
-    /// that a module-level binding holds.
+    /// one it gets, by itself, in a struct or an array, or in a closure, one
+    /// that the called closure captured, or one that a module-level binding
+    /// holds.
     pub(super) fn calls_reach_pointers(&self, value: &Value) -> bool {
         self.any_call(value, &|callee, args| {
+            if self.callable(callee).is_some_and(|ty| matches!(ty.kind, TyKind::Closure(_))) {
+                return true;
+            }
             let handed = args.iter().any(|(arg, _)| {
                 let ty = self.slots.value_type(arg);
                 matches!(ty.kind, TyKind::Closure(_)) || self.types.can_hold_pointer(&ty)
@@ -64,7 +92,7 @@ impl Checker<'_> {
         self.any_call(value, &|_, args| {
             args.iter().any(|(arg, mode)| match mode {
                 Some(Mode::Borrow) => matches(&self.slots.value_type(arg)),
-                Some(Mode::Take) => self.types.can_hold_view(&self.slots.value_type(arg)),
+                Some(Mode::Take) => self.slices_owners(&self.slots.value_type(arg)),
                 _ => false,
             })
         })

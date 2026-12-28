@@ -2085,7 +2085,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // exactly once and every use names the same address. A named
                 // place keeps its spelling.
                 let pointer = self.materialize_operand(pointer);
-                let pointer = self.settled_target_pointer(pointer, pointer_expr, value);
+                // The address of a field inside the pointee, bound below, reads
+                // the pointer too.
+                let addressed = projections.len() > 1
+                    && matches!(projections.last(), Some(RawStoreProjection::Field { .. }))
+                    && (Self::mentions_call(value) || super::lower::contains_update(value));
+                let pointer = if addressed { pointer } else { self.settled_target_pointer(pointer, pointer_expr, value) };
                 let root_ty = self.ty(deref);
                 let mut projected = Value::new(
                     root_ty,
@@ -2094,7 +2099,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         operand: Box::new(pointer),
                     },
                 );
+                let mut base_expr = deref;
                 for projection in projections {
+                    if let RawStoreProjection::Index { index, .. } = &projection {
+                        projected = self.settled_index_base(projected, base_expr, index);
+                    }
                     let (kind, whole) = match projection {
                         RawStoreProjection::Field { name, whole } => (
                             ValueKind::Member {
@@ -2115,6 +2124,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         }
                     };
                     projected = Value::new(self.ty(whole), kind);
+                    base_expr = whole;
                 }
                 projected.ty = element_ty.clone();
                 // A side-effecting value may change an intermediate raw field
@@ -5774,6 +5784,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             base_value
         };
+        let base_value = self.settled_index_base(base_value, base, index);
         // An assignment through a conditional base materializes it, which
         // moves the chosen owned arm.
         self.mark_read_conditional_move(base);
@@ -6234,7 +6245,7 @@ pub(super) fn structural_wrapper_inner(mut expr: &Expr) -> &Expr {
 }
 
 /// One member or element selection over a raw-deref store target.
-enum RawStoreProjection<'a> {
+pub(super) enum RawStoreProjection<'a> {
     /// A named struct field and the member expression it selects.
     Field {
         /// The field name.
@@ -6259,7 +6270,7 @@ enum RawStoreProjection<'a> {
 /// outward, or `None` when the target does not root at a raw dereference. A
 /// bare `*p` returns an empty projection list. An `unsafe` wrapper is
 /// transparent, exactly as it is for the bare target.
-fn raw_deref_store_target(target: &Expr) -> Option<(&Expr, Vec<RawStoreProjection<'_>>)> {
+pub(super) fn raw_deref_store_target(target: &Expr) -> Option<(&Expr, Vec<RawStoreProjection<'_>>)> {
     fn walk<'a>(expr: &'a Expr, out: &mut Vec<RawStoreProjection<'a>>) -> Option<&'a Expr> {
         match &expr.kind {
             ExprKind::Unsafe(inner) => walk(inner, out),

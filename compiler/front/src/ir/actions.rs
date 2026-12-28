@@ -547,7 +547,7 @@ impl Planner<'_, '_, '_> {
             return Err(error);
         }
         let cleanups = self.plan_cleanups();
-        let (moves, aux) = moves::fill(graph, &self.sites, &self.conditionals);
+        let (moves, aux) = moves::fill(graph, &self.sites, &self.conditionals, &|site, target, value| self.literal_reads_through(site, target, value));
         Ok(build::body_plan(build::BodyPlanParts {
             sites: self.sites,
             moves,

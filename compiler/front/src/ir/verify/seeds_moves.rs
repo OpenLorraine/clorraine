@@ -248,9 +248,9 @@ func main(): i32 { return 0; }
 "#;
 
 /// Calls that reach the destination of a store under another name: through a
-/// pointer in a struct, a pointer whose origin nothing names, and a writable
-/// slice.
-const UNNAMED: [&str; 3] = [
+/// pointer in a struct, a pointer whose origin nothing names, a writable slice,
+/// a slice that is the target itself, and a pointer beside a lambda.
+const UNNAMED: [&str; 5] = [
     r#"module t;
 import { String, stringOf } from std.text;
 struct P { s: String; n: i32; }
@@ -273,6 +273,20 @@ func renew(borrow s: String[]): String { s[0] = stringOf("two"); return stringOf
 func f(borrow a: String[2], i: i32): void { a[i] = renew(borrow slice(a, 0, 2)); }
 func main(): i32 { return 0; }
 "#,
+    r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+func renew(p: raw P): P { unsafe { (*p).s = stringOf("two"); } return P { s: stringOf("three"), n: 3 }; }
+func f(take w: P[], i: i32, p: raw P): void { unsafe { w[i] = renew(p); } }
+func main(): i32 { return 0; }
+"#,
+    r#"module t;
+import { String, stringOf } from std.text;
+struct P { s: String; n: i32; }
+func f(p: raw P): void { unsafe { *p = g(p, (q: raw P) => { unsafe { (*q).s = stringOf("two"); } return P { s: stringOf("three"), n: 3 }; }); } }
+func g<F: func(raw P): P>(p: raw P, h: F): P { return h(p); }
+func main(): i32 { return 0; }
+"#,
 ];
 
 /// The violation of `source` after `edit` changed the plan of the pointer store
@@ -293,7 +307,7 @@ fn with_store(source: &'static str, edit: impl Fn(&mut Vec<Operation>) + Send + 
 /// releases a value the callee has already released.
 #[test]
 fn a_store_that_saves_only_before_its_call_is_reported() {
-    for source in [RENEWED, REACHED, UNNAMED[0], UNNAMED[1], UNNAMED[2]] {
+    for source in [RENEWED, REACHED].into_iter().chain(UNNAMED) {
         let found = with_store(source, |ops| {
             let second = ops.iter().rposition(|op| matches!(op, Operation::SaveOld { .. })).expect("a save");
             let Operation::SaveOld { slot: gone, .. } = ops.remove(second) else { unreachable!() };

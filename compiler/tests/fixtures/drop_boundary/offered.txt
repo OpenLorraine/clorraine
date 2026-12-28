@@ -6,7 +6,6 @@
 # Before a line is added: can the backend learn from it whether a value is
 # released, find a recipe by a type, or change a plan? Then it does not belong
 # here.
-
 concrete ConcreteBody::fn bindings(&self) -> &BTreeMap<String, Ty>
 concrete ConcreteBody::fn call_type_args(&self, site: &OperandSite) -> Option<&[Ty]>
 concrete ConcreteBody::fn frame_bytes(&self) -> usize
@@ -244,6 +243,7 @@ graph::origins DrainKind::Edge
 graph::origins DrainKind::StatementEnd
 graph::origins Lifetime::Scope(ScopeId)
 graph::origins Lifetime::Statement
+graph::origins Origins::fn initializes(&self, local: &str, block: BlockId, index: usize) -> bool
 graph::origins Owner::Binding(String)
 graph::origins Owner::Temp(TempId)
 graph::origins Role::Generated
@@ -258,8 +258,9 @@ graph::origins enum Role + Clone, Copy, Debug, Eq, PartialEq
 graph::origins struct CallOrigin { callee: String, ffi: bool, modes: Vec<Mode>, lowered: Vec<Mode>, operands: Vec<Option<Place>>, at: ProgramPoint } + Clone, Debug, PartialEq
 graph::origins struct DeferRun { scope: ScopeId, order: u32, at: ProgramPoint } + Clone, Debug, PartialEq
 graph::origins struct Drain { kind: DrainKind, floor: usize, releases: Vec<Release>, at: ProgramPoint } + Clone, Debug
+graph::origins struct Initializer { local: String, from: ProgramPoint, to: ProgramPoint } + Clone, Debug, Eq, PartialEq
 graph::origins struct LifetimeChange { owner: Owner, lifetime: Lifetime, at: ProgramPoint } + Clone, Debug, PartialEq
-graph::origins struct Origins { registrations: Vec<Registration>, lifetimes: Vec<LifetimeChange>, drains: Vec<Drain>, calls: Vec<CallOrigin>, scope_exits: Vec<ScopeExit>, retroactive: Vec<RetroactiveReleases>, defer_runs: Vec<DeferRun>, lent_snapshots: Vec<TempId> } + Clone, Debug, Default
+graph::origins struct Origins { registrations: Vec<Registration>, lifetimes: Vec<LifetimeChange>, drains: Vec<Drain>, calls: Vec<CallOrigin>, scope_exits: Vec<ScopeExit>, retroactive: Vec<RetroactiveReleases>, defer_runs: Vec<DeferRun>, lent_snapshots: Vec<TempId>, initializers: Vec<Initializer> } + Clone, Debug, Default
 graph::origins struct ProgramPoint { block: BlockId, index: usize } + Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 graph::origins struct Registration { owner: Owner, ty: Ty, scope: ScopeId, order: u32, role: Role, owns: bool, at: ProgramPoint } + Clone, Debug, PartialEq
 graph::origins struct RetroactiveReleases { returns: Vec<BlockId>, releases: Vec<Release> } + Clone, Debug

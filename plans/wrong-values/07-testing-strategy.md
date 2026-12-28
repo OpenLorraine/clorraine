@@ -101,6 +101,7 @@ Specification cases run on the host with the strict flags and with the sanitizer
 | `compiler/tests/skipped_operands_spec_test.rs` | ST-10 to ST-17 |
 | `compiler/tests/operand_order_spec_test.rs` | ST-20 to ST-29 |
 | `compiler/tests/pointer_stores_spec_test.rs` | ST-30 to ST-36 |
+| `compiler/tests/pointer_reach_spec_test.rs`, `storage_order_spec_test.rs` | what the generator and the reviews of phase 4 found around ST-30 to ST-36 |
 | `compiler/front/src/ir/verify/seeds_*.rs` | ST-37 |
 | `compiler/tests/array_copies_spec_test.rs` | ST-40 to ST-48 |
 | `compiler/tests/names_and_numbers_spec_test.rs` | ST-50 to ST-57 |

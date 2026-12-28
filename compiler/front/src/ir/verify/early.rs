@@ -9,11 +9,13 @@
 
 use super::changes::{may_overlap, parts_of, place_of};
 use super::sites::SiteRun;
+use super::state::{Places, MOVED, RELEASED, ZERO};
 use super::{Invariant, Violation};
 use crate::ir::actions::{Operation, Target};
 use crate::ir::concrete::{value_children, OperandSite, Position};
 use crate::ir::{Place, PlaceBase, Statement, Value, ValueKind};
 use crate::ops::UnaryOp;
+use crate::types::{Ty, TyKind};
 
 /// Where a store writes.
 struct Destination {
@@ -31,8 +33,9 @@ struct Destination {
 }
 
 impl SiteRun<'_, '_> {
-    /// Checks the operations of a statement that stores a value.
-    pub(super) fn check_store_order(&self, ops: &[Operation]) -> Result<(), Violation> {
+    /// Checks the operations of a statement that stores a value, given what the
+    /// places held before it.
+    pub(super) fn check_store_order(&self, ops: &[Operation], before: &Places) -> Result<(), Violation> {
         let Position::Statement(index) = self.root.position else {
             return Ok(());
         };
@@ -53,7 +56,14 @@ impl SiteRun<'_, '_> {
             .iter()
             .take_while(|op| !matches!(op, Operation::Stage { .. } | Operation::Store { .. }))
             .any(|op| matches!(op, Operation::Release { .. }));
-        if early && self.may_read(value, &destination) {
+        // A destination that holds nothing on any path has nothing to read.
+        let empty = destination
+            .place
+            .as_ref()
+            .filter(|place| !self.checker.follows_pointer(place))
+            .and_then(|place| self.checker.place_key(place))
+            .is_some_and(|(key, element)| !element && before.whole(&key) & !(ZERO | MOVED | RELEASED) == 0);
+        if early && !empty && self.may_read(value, &destination) {
             return Err(self.violation(Invariant::ReadAfterMove));
         }
         self.check_same_storage(value, &destination, ops)
@@ -118,13 +128,26 @@ impl SiteRun<'_, '_> {
         (destination.escapes && self.checker.calls_reach_pointers(value)) || self.part_may_read(value, destination, true)
     }
 
-    /// [`Self::may_read`] without the calls. A part that is only moved into the
-    /// destination (`whole`) is not read through: a view or a pointer in it
-    /// goes along.
+    /// [`Self::may_read`] without the calls of the module's pointers. A part
+    /// that is only moved into the destination (`whole`) is not read, and a view
+    /// or a pointer reads what it names only where an element or a field is
+    /// selected through it, or where a function gets it.
     fn part_may_read(&self, value: &Value, destination: &Destination, whole: bool) -> bool {
-        let reaches = |value: &Value| {
-            !whole && self.checker.types.reaches_storage(&self.checker.slots.value_type(value), destination.views)
+        let reaches = |ty: &Ty| self.checker.types.reaches_storage(ty, destination.views);
+        let selected = match &value.kind {
+            ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => {
+                let ty = self.checker.slots.value_type(base);
+                (matches!(ty.kind, TyKind::Raw(_)) || crate::types::is_view(&ty)) && reaches(&ty)
+            }
+            // A slice made here names its array.
+            ValueKind::Call { args, .. } => args.iter().any(|arg| {
+                matches!(arg.kind, ValueKind::Place(_) | ValueKind::Temp(_)) && reaches(&self.checker.slots.value_type(arg))
+            }),
+            _ => false,
         };
+        if selected {
+            return true;
+        }
         if let Some(place) = place_of(value) {
             let named = destination.place.as_ref().is_some_and(|target| may_overlap(&place, target));
             let ty = self.checker.slots.value_type(value);
@@ -139,11 +162,11 @@ impl SiteRun<'_, '_> {
                 || listed
                 || aliased
                 || through
-                || reaches(value)
+                || self.checker.steps_through(&place, &|ty| crate::types::is_view(ty) && reaches(ty))
                 || parts_of(value).into_iter().skip(1).any(|part| self.part_may_read(part, destination, false));
         }
         match &value.kind {
-            ValueKind::Temp(_) => reaches(value),
+            ValueKind::Temp(_) => false,
             ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. } => {
                 value_children(value).into_iter().any(|child| self.part_may_read(child, destination, whole))
             }

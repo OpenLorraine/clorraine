@@ -8,7 +8,7 @@
 //! transfer empties its source; a duplicable instance copies and keeps it.
 
 use super::analysis::{
-    store_value_is_constant, value_moves_pointee, value_names_storage, value_reads_alias, value_reads_base,
+    store_value_is_constant, value_moves_pointee, value_names_storage, value_reads_alias, value_reads_base, value_reads_capture,
     value_reads_named_binding, value_reads_raw_deref, value_reads_with,
 };
 use super::conditionals::ArmDestination;
@@ -71,7 +71,8 @@ impl Planner<'_, '_, '_> {
                 || value_reads_named_binding(value)
                 || value_reads_alias(value)
                 || value_reads_raw_deref(value)
-                || self.may_read_exposed(value, Some(target));
+                || self.may_read_exposed(value, Some(target))
+                || (self.reads_through(value) && !self.first_value(site, target));
             if matches!(value.kind, ValueKind::Call { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });
@@ -152,7 +153,7 @@ impl Planner<'_, '_, '_> {
             || (element_target && moves_pointee)
             || (element_target && (value_reads_named_binding(value) || value_reads_alias(value)))
             || (matches!(target.base, PlaceBase::DerefTemp { .. })
-                && (value_reads_named_binding(value) || value_reads_alias(value)));
+                && (value_reads_named_binding(value) || value_reads_capture(value) || value_reads_alias(value)));
         if !reads_target && self.store_value_is_stable(target, value) {
             ops.push(Operation::Release { target: place.clone(), recipe });
             ops.push(Operation::Store { target: place, transfer: true });

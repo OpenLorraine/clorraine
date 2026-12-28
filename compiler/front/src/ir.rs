@@ -34,7 +34,7 @@ pub use clc_ir::graph::*;
 /// Independent ownership origins of a lowered body.
 pub mod origins {
     pub use clc_ir::build::{
-        origins_of as of, CallOrigin, DeferRun, Drain, DrainKind, Lifetime, LifetimeChange, Origins, Owner, Registration,
+        origins_of as of, CallOrigin, DeferRun, Drain, DrainKind, Initializer, Lifetime, LifetimeChange, Origins, Owner, Registration,
         RetroactiveReleases, Role, ScopeExit,
     };
     pub use clc_ir::graph::ProgramPoint;

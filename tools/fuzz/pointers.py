@@ -79,8 +79,46 @@ AIMED = [
 ]
 
 
-def _swapped(state: State) -> None:
-    state.t, state.p.s = state.p.s, "sw"
+def _swapped(mark: str) -> Callable[[State], None]:
+    """`t` takes the text of `p`, and the callee stores `mark` in its place."""
+
+    def run(state: State) -> None:
+        state.t, state.p.s = state.p.s, mark
+
+    return run
+
+
+def _grown(state: State) -> None:
+    state.p.s += "+"
+
+
+def _updated_beside(state: State) -> None:
+    text = state.p.s
+    number = model.UPDATE_P.run(state)
+    state.q.p = P(text, number)
+
+
+# Statements that name one storage twice: a value taken out of `p` beside a
+# callee that changes `p`, a lambda that holds a pointer to it, a slice whose
+# array the callee reaches, and an index that moves its own base.
+SHARED = [
+    ("let r: raw P = &p; t = swapR((*r).s, r);", _swapped("sw")),
+    ("let r: raw P = &p; t = r.swapD((*r).s);", _swapped("sd")),
+    ("let r: raw P = &p; putL((*r).s, borrow *r);", _grown),
+    ("let r: raw P = &p; q.p = P { s: (*r).s, n: upR(r) };", _updated_beside),
+    ("fromF(borrow p, [pp]() => { unsafe { return plus((*pp).s); } });", _grown),
+    ("putS(slice(a, 0, 2), 0, a0);", lambda e: e.a.__setitem__(0, "nt")),
+    ("putS(slice(a, 0, 2), x % 2, &a[x % 2]);", lambda e: e.a.__setitem__(e.x % 2, "nt")),
+    ("aimz = &z[0]; x = aimz[aimZ(&p.n)];", lambda e: setattr(e, "x", e.z[0])),
+    ("aimz = &z[0]; aimz[aimZ(&p.n)] += 1;", lambda e: e.z.__setitem__(0, model.i32(e.z[0] + 1))),
+]
+
+# Literals of numbers that read the array they replace; `{}` is a number.
+REREADS = [
+    "z = [{}, backS(slice(z, 0, 2))[0]];",
+    "z = [{}, (*pz)[0]];",
+    "*pz = [{}, z[0]];",
+]
 
 
 # Each variable stored into itself, by the pointer it goes through: it keeps its
@@ -175,7 +213,9 @@ class Pointers(values.Values):
                 self.aimed,
                 self.aimed,
                 self.captured_store,
-                lambda: Node("{ let r: raw P = &p; t = swapR((*r).s, r); }", _swapped),
+                self.shared,
+                self.shared,
+                self.reread,
                 self.itself,
                 self.itself,
                 self.rebuilt,
@@ -187,6 +227,19 @@ class Pointers(values.Values):
     def aimed(self) -> Node:
         store, change = self.one_of(AIMED)
         return Node(f"{{ aim = &p; {store} }}", change)
+
+    def shared(self) -> Node:
+        text, change = self.one_of(SHARED)
+        return Node(f"{{ {text} }}", change)
+
+    def reread(self) -> Node:
+        text, number = self.one_of(REREADS), values.Values.integer(self, 0)
+
+        def run(state: State) -> None:
+            first = number.run(state)
+            state.z = [first, state.z[0]]
+
+        return Node("{ " + text.replace("{}", number.text) + " }", run)
 
     def captured_store(self) -> Node:
         """A lambda that stores into the array it captured."""

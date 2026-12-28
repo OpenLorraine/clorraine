@@ -875,11 +875,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     );
                 }
             }
-            let place = self.binding_place(id);
-            let saved_declaration = self.in_declaration_initializer;
-            self.in_declaration_initializer = true;
-            self.emit_prepared_store(place, prepared);
-            self.in_declaration_initializer = saved_declaration;
+            self.emit_first_value(id, prepared);
         } else {
             self.emit(Statement::Nop);
         }
@@ -1178,6 +1174,19 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Stores the initializer of a new local and records the statements that do.
+    fn emit_first_value(&mut self, id: usize, prepared: PreparedStore) {
+        let place = self.binding_place(id);
+        let saved_declaration = self.in_declaration_initializer;
+        self.in_declaration_initializer = true;
+        let from = self.builder.point();
+        self.emit_prepared_store(place, prepared);
+        let to = self.builder.point();
+        self.in_declaration_initializer = saved_declaration;
+        let local = self.bindings[id].ir_name.clone();
+        self.builder.origins_mut().initializers.push(ir::origins::Initializer { local, from, to });
+    }
+
     /// Checks a `const` binding.
     pub(super) fn check_const(&mut self, decl: &'a ConstStmt) {
         self.current_span = decl.span;
@@ -1337,11 +1346,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 decl.span,
             );
         }
-        let place = self.binding_place(id);
-        let saved_declaration = self.in_declaration_initializer;
-        self.in_declaration_initializer = true;
-        self.emit_prepared_store(place, prepared);
-        self.in_declaration_initializer = saved_declaration;
+        self.emit_first_value(id, prepared);
     }
 
     /// Reports W10000 for every declared local that was never used.

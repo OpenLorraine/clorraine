@@ -143,7 +143,13 @@ Programs that ran with a wrong value or freed memory twice:
   pointer: `gp.s = f();` where `f` moves `gp` on. The target is read first now.
 - `p.s = v.s;` with `p = &v` lost the text.
 - `f((*p).s, p)` with a `take` parameter released the text that `f` had stored
-  in its place.
+  in its place; so did `p.f((*p).s)`, `f((*p).s, borrow *p)` and `xs.push(*p)`
+  with `p` at an element of `xs`.
+- An array literal that reads the array it replaces through a slice, a pointer or
+  a view (`a = [5, w[0]];` with `w = slice(a, 0, 2)`) read the elements that it
+  had just stored, or freed text.
+- `gp.a[f()]`, read or stored, went through the pointer that `f` left in `gp`. The
+  base is read before the index now.
 - `return *p;` of a fixed array returned zeros (#394), and `*(&x)` of an array
   parameter read past it (#396).
 - `[borrow s]` of a local that has moved was accepted and read an empty value; it

@@ -315,7 +315,7 @@ impl TypeTable {
                     }
                     Item::GlobalConst(decl) => {
                         let ty = resolve_pending(&decl.ty, &[], &table, module);
-                        if is_fixed_address(&decl.value) {
+                        if is_fixed_address(&decl.value, module) {
                             table.fixed_addresses.insert((module.name.clone(), decl.name.clone()));
                         }
                         if let Some(module_globals) = table.globals.get_mut(&module.name) {
@@ -922,11 +922,23 @@ fn struct_deps(ty: &Ty, out: &mut Vec<Ty>) {
     }
 }
 
-/// True for a number cast to a pointer, such as a hardware address.
-fn is_fixed_address(value: &Expr) -> bool {
+/// True for a number cast to a pointer, such as a hardware address: a literal,
+/// or arithmetic over literals and constants of `module` that are numbers.
+fn is_fixed_address(value: &Expr, module: &crate::load::Module) -> bool {
+    fn number(value: &Expr, module: &crate::load::Module, depth: usize) -> bool {
+        match &value.kind {
+            ExprKind::Int(..) => true,
+            ExprKind::Binary { left, right, .. } => number(left, module, depth) && number(right, module, depth),
+            ExprKind::Cast { value, .. } => number(value, module, depth),
+            ExprKind::Name(name) if depth < 8 => module.items.iter().any(|item| {
+                matches!(item, Item::GlobalConst(decl) if decl.name == *name && number(&decl.value, module, depth + 1))
+            }),
+            _ => false,
+        }
+    }
     match &value.kind {
-        ExprKind::Unsafe(inner) => is_fixed_address(inner),
-        ExprKind::RawCast { value, .. } => matches!(value.kind, ExprKind::Int(..)),
+        ExprKind::Unsafe(inner) => is_fixed_address(inner, module),
+        ExprKind::RawCast { value, .. } => number(value, module, 0),
         _ => false,
     }
 }

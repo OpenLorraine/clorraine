@@ -124,6 +124,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             TyKind::Array { extents, .. } if extents.iter().all(Option::is_some)
         );
         let pin_base = self.operand_pins(&[(base, None), (index, None)])[0];
+        let base_expr = base;
         let base = self.lower_value(base);
         if fixed_array_base && self.reads_from_a_chosen_place(&base) {
             return self.lower_chosen_element(base, index, pin_base, ty);
@@ -189,6 +190,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         } else {
             base
         };
+        let base = self.settled_index_base(base, base_expr, index);
         let index = self.lower_value(index);
         let base = self.materialize_guard_operand(base);
         let base = self.materialize_read_place(base);

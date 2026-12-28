@@ -175,6 +175,18 @@ pub struct RetroactiveReleases {
     pub releases: Vec<Release>,
 }
 
+/// The statements that give a `let` or `const` its first value. The local
+/// holds nothing before them, so nothing can name what it held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Initializer {
+    /// The IR spelling of the local.
+    pub local: String,
+    /// The position of the first statement.
+    pub from: ProgramPoint,
+    /// The position after the last statement.
+    pub to: ProgramPoint,
+}
+
 /// Every origin record of one lowered body.
 #[derive(Clone, Debug, Default)]
 pub struct Origins {
@@ -195,4 +207,15 @@ pub struct Origins {
     /// The temporaries that hold an order-pin snapshot of a lent read: a
     /// second name for a value its place still owns, never an owner.
     pub lent_snapshots: Vec<TempId>,
+    /// The first values of the declared locals, in lowering order.
+    pub initializers: Vec<Initializer>,
+}
+
+impl Origins {
+    /// True when the statement at `index` of `block` gives `local` its first
+    /// value.
+    pub fn initializes(&self, local: &str, block: BlockId, index: usize) -> bool {
+        let at = ProgramPoint { block, index };
+        self.initializers.iter().any(|first| first.local == local && first.from <= at && at < first.to)
+    }
 }

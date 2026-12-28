@@ -251,6 +251,7 @@ pub(super) fn fill(
     graph: &Function,
     sites: &BTreeMap<OperandSite, Vec<Operation>>,
     conditionals: &BTreeMap<OperandSite, ConditionalPlan>,
+    reads_through: &dyn Fn(&OperandSite, Option<&Place>, &Value) -> bool,
 ) -> (BTreeMap<OperandSite, MovePlan>, AuxFacts) {
     let mut out: BTreeMap<OperandSite, MovePlan> = BTreeMap::new();
     for_each_operand(graph, |site, value| {
@@ -490,8 +491,18 @@ pub(super) fn fill(
             };
             if let (Some(target), Some(value)) = (target, value) {
                 let base = value_reads_base(value, target);
-                let precise = base || value_reads_alias(value) || value_reads_raw_deref(value);
-                let broad = precise || (matches!(instr.statement, Statement::Assign { .. }) && value_reads_named_binding(value));
+                let stored = match &instr.statement {
+                    Statement::StorePointer { pointer, .. } => crate::ir::stored_place(pointer),
+                    _ => Some(target.clone()),
+                };
+                let through = reads_through(&root, stored.as_ref(), value);
+                let precise = base || value_reads_alias(value) || value_reads_raw_deref(value) || through;
+                // A plan that keeps the old value until the new one is computed
+                // says so to the store that carries it out.
+                let kept = matches!(instr.statement, Statement::Assign { .. })
+                    && matches!(value.kind, ValueKind::ArrayLit { .. })
+                    && sites.get(&root).is_some_and(|ops| ops.iter().any(|op| matches!(op, Operation::Stage { .. })));
+                let broad = precise || kept || (matches!(instr.statement, Statement::Assign { .. }) && value_reads_named_binding(value));
                 let mut value_site = root.clone();
                 value_site.path.push(if matches!(instr.statement, Statement::Assign { .. }) { 0 } else { 1 });
                 for site in [&root, &value_site] {
@@ -501,7 +512,7 @@ pub(super) fn fill(
                     if precise {
                         self_reads_target_set.insert(site.clone());
                     }
-                    if base {
+                    if base || (through && matches!(value.kind, ValueKind::StructLit { .. })) {
                         reads_base.insert(site.clone());
                     }
                 }

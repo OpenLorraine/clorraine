@@ -666,7 +666,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     (take || keeps_place(0, &value.ty)) && self.lends_in_place(&value.ty);
                 let reached = moving_take
                     && modes.is_some()
-                    && self.callee_may_reach(&value, args.iter().map(|arg| &arg.value));
+                    && self.taken_before_the_call(&value, modes.as_ref().is_some_and(|modes| modes[1..].contains(&Mode::Borrow)), args.iter().map(|arg| &arg.value));
                 let value = if reached {
                     self.settle_taken_argument(value)
                 } else if pin_receiver {
@@ -736,6 +736,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // pin leaves it to that binding. A `take` argument keeps its place —
         // the post-call move-out empties caller storage, which a temporary
         // would hide — and a constant has no position to lose.
+        let receiver_points = receiver.is_none() && self.is_dot_call(callee) && {
+            let ty = self.dot_receiver_type(callee);
+            ty.is_closure() || self.sema.table.can_hold_pointer(&ty)
+        };
         for (position, arg) in args.iter().enumerate() {
             let pin_store = effect_positions[position + 1..]
                 .iter()
@@ -838,9 +842,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // value; only a moving `take` keeps its place.
             let moving_take =
                 (take || keeps_place(position, &value.ty)) && self.lends_in_place(&value.ty);
+            let lends_other = |own: usize| {
+                modes.as_ref().is_some_and(|modes| modes.iter().enumerate().any(|(at, mode)| at != own && *mode == Mode::Borrow))
+            };
             let reached = moving_take
                 && modes.is_some()
-                && self.callee_may_reach(&value, args.iter().map(|arg| &arg.value).filter(|other| !std::ptr::eq(*other, &arg.value)));
+                && self.taken_before_the_call(
+                    &value,
+                    receiver_points || lends_other(position),
+                    args.iter().map(|arg| &arg.value).filter(|other| !std::ptr::eq(*other, &arg.value)),
+                );
             let value = if reached {
                 self.settle_taken_argument(value)
             } else if pin_argument {

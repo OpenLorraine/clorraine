@@ -595,10 +595,30 @@ class PointerTests(unittest.TestCase):
         self.assertEqual(node.text, "([borrow a] (i: i32) => { a[i] = plus(a[1]); return i; })(1);")
         self.assertEqual(self.after(node)[1], {"a": ["a0", "a1+"]})
 
-    def test_a_taken_text_leaves_its_place_before_the_call(self) -> None:
-        state = model.State(True)
-        pointers._swapped(state)
-        self.assertEqual((state.t, state.p), ("ps", model.P("sw", 7)))
+    def test_statements_that_name_one_storage_twice(self) -> None:
+        q = model.State(True).q
+        wanted = [
+            {"t": "ps", "p": model.P("sw", 7)},
+            {"t": "ps", "p": model.P("sd", 7)},
+            {"p": model.P("ps+", 7)},
+            {"p": model.P("up", 8), "q": model.Q(model.P("ps", 8), q.a, 9)},
+            {"p": model.P("ps+", 7)},
+            {"a": ["nt", "a1"]},
+            {"a": ["a0", "nt"]},
+            {"x": 4},
+            {"z": [5, 5]},
+        ]
+        for index, changed in enumerate(wanted):
+            node = FixedPointers(index).shared()
+            self.assertEqual(self.after(node)[1], changed, node.text)
+
+    def test_a_literal_of_numbers_reads_the_array_it_replaces(self) -> None:
+        with unittest.mock.patch.object(values.Values, "integer", lambda chooser, depth: model.make_int(2, 6)):
+            for index in range(len(pointers.REREADS)):
+                node = FixedPointers(index).reread()
+                self.assertIn("ni(2, 6)", node.text)
+                state, changed = self.after(node)
+                self.assertEqual((state.lines, changed), (["i2"], {"z": [6, 4]}), node.text)
 
     def test_a_literal_takes_parts_of_the_variable_it_replaces(self) -> None:
         wanted = {

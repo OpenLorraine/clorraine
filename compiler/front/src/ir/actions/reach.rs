@@ -11,18 +11,20 @@
 
 use super::analysis::{value_moves_pointee, value_names_storage, value_reads_with};
 use super::Planner;
-use crate::ir::concrete::value_children;
+use crate::ir::concrete::{value_children, OperandSite, Position};
 use crate::ir::{Place, PlaceBase, Value, ValueKind};
-use crate::ops::Mode;
+use crate::ops::{Mode, UnaryOp};
 use crate::types::{Ty, TyKind};
 
 impl Planner<'_, '_, '_> {
-    /// True when `place` lies behind a raw pointer (`p.s` with `p: raw P`), so
-    /// that any variable whose address was taken may be the same storage.
+    /// True when `place` lies behind a raw pointer or a slice (`p.s` with
+    /// `p: raw P`), so that a variable whose address or slice was taken may be
+    /// the same storage.
     pub(super) fn behind_pointer(&self, place: &Place) -> bool {
         (0..place.projections.len()).any(|steps| {
             let before = Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() };
-            matches!(self.place_type(&before).kind, TyKind::Raw(_))
+            let ty = self.place_type(&before);
+            matches!(ty.kind, TyKind::Raw(_)) || ty.is_slice()
         })
     }
 
@@ -93,12 +95,26 @@ impl Planner<'_, '_, '_> {
     }
 
     /// True when computing `value` gives a function a raw pointer, by itself or
-    /// in a struct or an array, or a closure, which may have captured one.
+    /// in a struct or an array, or a closure, which may have captured one, or
+    /// calls a closure that the body got.
     fn hands_out_pointer(&self, value: &Value) -> bool {
-        self.some_call(value, &|arg, _| {
-            let ty = self.value_type(arg);
-            matches!(ty.kind, TyKind::Closure(_)) || self.types.can_hold_pointer(&ty)
-        })
+        self.calls_a_closure(value)
+            || self.some_call(value, &|arg, _| {
+                let ty = self.value_type(arg);
+                matches!(ty.kind, TyKind::Closure(_)) || self.types.can_hold_pointer(&ty)
+            })
+    }
+
+    /// True when computing `value` calls a parameter or a local that is a
+    /// closure.
+    fn calls_a_closure(&self, value: &Value) -> bool {
+        let closure = |name: &str| {
+            let param = self.graph.params.iter().find(|param| param.name == name).map(|param| &param.ty);
+            let local = self.graph.locals.iter().find(|local| local.name == name).map(|local| &local.ty);
+            param.or(local).is_some_and(|ty| matches!(self.slots.substitute(ty).kind, TyKind::Closure(_)))
+        };
+        matches!(&value.kind, ValueKind::Call { callee, .. } if closure(callee))
+            || value_children(value).into_iter().any(|child| self.calls_a_closure(child))
     }
 
     /// True when computing `value` lends anything writably.
@@ -106,12 +122,66 @@ impl Planner<'_, '_, '_> {
         self.some_call(value, &|_, mode| mode == Some(Mode::Borrow))
     }
 
-    /// True when computing `value` lends a slice that the callee may write
-    /// through: its elements belong to an array that has a name of its own.
+    /// True when computing `value` lends a slice whose owned elements the callee
+    /// may replace: they belong to an array that has a name of its own.
     fn lends_writable_view(&self, value: &Value) -> bool {
         self.some_call(value, &|arg, mode| {
-            matches!(mode, Some(Mode::Borrow | Mode::Take)) && self.types.can_hold_view(&self.value_type(arg))
+            matches!(mode, Some(Mode::Borrow | Mode::Take)) && self.reaches_owners(&self.value_type(arg))
         })
+    }
+
+    /// True when a value of `ty` is or holds a slice of elements that own.
+    fn reaches_owners(&self, ty: &Ty) -> bool {
+        match &ty.kind {
+            TyKind::Array { element, .. } if ty.is_slice() => self.owns(element),
+            TyKind::Array { element, .. } => self.reaches_owners(element),
+            TyKind::Struct(..) => self.types.can_hold_view(ty),
+            _ => false,
+        }
+    }
+
+    /// True when a literal in `value` reads the storage of `destination`
+    /// through a pointer, a slice or a view: its elements are stored one by one,
+    /// so a later one would read what an earlier one wrote. The first value of a
+    /// local has nothing to read.
+    pub(super) fn literal_reads_through(&self, site: &OperandSite, destination: Option<&Place>, value: &Value) -> bool {
+        if !matches!(value.kind, ValueKind::ArrayLit { .. } | ValueKind::StructLit { .. } | ValueKind::Conditional { .. }) {
+            return false;
+        }
+        let first = destination.is_some_and(|place| self.first_value(site, place));
+        let shared = destination.is_none_or(|place| match &place.base {
+            PlaceBase::Param(_) | PlaceBase::EnvField { .. } => self.shared_roots.contains(&place.base) || self.behind_pointer(place),
+            _ => self.exposed(place),
+        });
+        let behind = destination.is_none_or(|place| self.behind_pointer(place));
+        !first
+            && ((shared && self.reads_through(value))
+                || (behind && value_reads_with(value, &|place| self.exposed(place), &|_| false)))
+    }
+
+    /// True when the statement at `site` gives the local `place` its first
+    /// value.
+    pub(super) fn first_value(&self, site: &OperandSite, place: &Place) -> bool {
+        let (PlaceBase::Local(name), Position::Statement(index)) = (&place.base, site.position) else {
+            return false;
+        };
+        crate::ir::origins::of(self.graph).initializes(name, site.block, index)
+    }
+
+    /// True when computing `value` reads an element or a field through a view,
+    /// a slice or a pointer.
+    pub(super) fn reads_through(&self, value: &Value) -> bool {
+        let reference = |ty: &Ty| matches!(ty.kind, TyKind::Raw(_)) || crate::types::is_view(ty);
+        let here = match &value.kind {
+            ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => reference(&self.value_type(base)),
+            ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
+            ValueKind::Place(place) => (0..place.projections.len()).any(|steps| {
+                let before = Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() };
+                reference(&self.place_type(&before))
+            }),
+            _ => false,
+        };
+        here || value_children(value).into_iter().any(|child| self.reads_through(child))
     }
 
     /// True when computing `value` runs a function of the program while some

@@ -162,6 +162,9 @@ impl<'r, 'c> SiteRun<'r, 'c> {
             .filter_map(|site| self.checker.plan.conditional(site))
             .flat_map(|plan| plan.arms.iter().map(|arm| arm.arm.path.clone()))
             .collect();
+        if path.is_empty() {
+            self.check_store_order(ops, &places)?;
+        }
         let mut places = places;
         let children: Vec<&OperandSite> = self
             .sites
@@ -227,7 +230,6 @@ impl<'r, 'c> SiteRun<'r, 'c> {
         self.check_emptying(path, &all)?;
         if path.is_empty() {
             self.check_release(ops)?;
-            self.check_store_order(ops)?;
         }
         // A save still holding a live old value was never discharged. One
         // taken again from the same storage before the store never took it
