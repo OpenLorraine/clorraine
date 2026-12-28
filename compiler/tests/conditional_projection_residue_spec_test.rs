@@ -3351,8 +3351,9 @@ func main(): i32 {
 /// `g.names = [s];` stores the module-level static view `s`; the element-wise
 /// destination store must pass the strict warning set and the stored view must
 /// stay readable, so the run exits 0 with no memory report. The twin
-/// `slot = [p];` writes the parameter `p`'s view through the caller's
-/// `str[1]` slot, and the caller reads the stored byte back.
+/// `slot = ["xyz"];` stores into the function's own copy of a `str[1]`
+/// parameter, whose element outlives the call; a view of another parameter in
+/// its place is refused.
 #[test]
 fn should_accept_a_static_or_parameter_backed_element_store_into_a_global_field_or_out_slot() {
     let global = r#"module spec.cpr.staticfield;
@@ -3376,14 +3377,12 @@ func main(): i32 {
 
     let slot = r#"module spec.cpr.staticout;
 
-import { slice } from std.mem;
-
-func fill(borrow slot: str[]): void { slot[0] = "xyz"; }
+func fill(borrow slot: str[1]): str { slot = ["xyz"]; return slot[0]; }
 
 func main(): i32 {
     let out: str[1] = ["AA"];
-    fill(borrow slice(out, 0, 1));
-    return i32(out[0][0]) - 120;
+    let filled: str = fill(borrow out);
+    return i32(filled[0]) - 120 + i32(out[0][0]) - 65;
 }
 "#;
     let output = run_memory("staticout", slot);

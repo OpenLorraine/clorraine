@@ -415,7 +415,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     let builtin_text = self.is_builtin_text_call(callee);
                     let sema = self.sema;
                     let hook = sema.hook_calls.get(&(expr as *const Expr as usize));
-                    let lowered = self.lower_call(callee, type_args, args, hook);
+                    let lowered = self.lower_call(callee, type_args, args, &ty, hook);
                     // A capturing callback call is forwarded through one
                     // generated wrapper per call site. The wrapper receives
                     // the original arguments plus one environment pointer per

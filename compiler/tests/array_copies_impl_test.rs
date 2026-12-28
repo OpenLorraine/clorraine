@@ -61,6 +61,8 @@ fn should_not_copy_an_array_that_is_only_read() {
         "func f(x: i32[2], take d: D): i32 { d.v[0] = 3; let l: D = d; l.v = [1, 2]; for (borrow e in l.v) { e = 1; } return x[1] + l.v[0]; }\n",
         "func f(x: i32[2]): i32 { let k: i32 = 4; return each(x, [k] (e: i32) => e + k) + x[0]; }\n",
         "func f(x: i32[2]): i32[] { return slice(x, 0, 1); }\n",
+        "func f(borrow x: i32[2]): i32 { let n: i32 = 0; for (borrow e in x) { n += e; } return n; }\n",
+        "func read(borrow v: i32[]): i32 { return v[0]; }\nfunc f(borrow x: i32[2]): i32 { return read(borrow slice(x, 0, 2)); }\n",
         "func f(x: str[2]): i32 { println(x[0]); return i32(len(x[1])); }\n",
         "func f(x: i32[2]): i32[2] { return [x[1], x[0]]; }\n",
     ] {

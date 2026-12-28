@@ -309,7 +309,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 }
                 let sema = self.sema;
                 let hook = sema.hook_calls.get(&(expr as *const Expr as usize));
-                let lowered = self.lower_call(callee, type_args, args, hook);
+                let lowered = self.lower_call(callee, type_args, args, &Ty::void(), hook);
                 let call = self.wrap_hook_call(lowered);
                 let move_outs = self.take_move_out_places(
                     call.modes.as_deref(),

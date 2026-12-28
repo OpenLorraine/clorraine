@@ -741,7 +741,7 @@ class ArrayTests(unittest.TestCase):
         return node.text, frame
 
     def test_a_store_elsewhere_leaves_the_parameter(self) -> None:
-        homes = [[4, 5, 6], [7, 5, 6], [7, 5, 6], [7, 5, 6], [4, 7, 6], [6, 7, 8], [4, 5, 6]]
+        homes = [[4, 5, 6], [7, 5, 6], [7, 5, 6], [7, 5, 6], [4, 7, 6], [6, 7, 8], [4, 5, 6], [4, 5, 6]]
         for chosen, home in enumerate(homes):
             text, frame = self.after(chosen, own=False)
             self.assertEqual((frame.b, frame.home), ([4, 5, 6], home), text)
@@ -762,7 +762,7 @@ class ArrayTests(unittest.TestCase):
             [6, 4, 5],
         ]
         for chosen, own in enumerate(owns):
-            text, frame = self.after(7 + chosen, own=True)
+            text, frame = self.after(8 + chosen, own=True)
             self.assertEqual((frame.b, frame.home), (own, [4, 5, 6]), text)
 
     def test_an_operand_reads_the_copy_after_the_array_changed(self) -> None:

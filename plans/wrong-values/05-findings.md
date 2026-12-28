@@ -538,3 +538,19 @@ One call of a function on the 68000 (`vamos`, the shipped GCC flags with `-fno-i
 A copied parameter adds about 60 bytes of code with GCC and 100 with vbcc. The freestanding `memcpy` copies byte by byte. Each function of a call chain that copies has its own array on the stack: three functions with 1 KB arrays need 3 KB where they needed none, and `W10004` names each one, as it did before.
 
 Compile time, release compilers of `cb06d928` and `ec1d0aaa`, smallest CPU time of 12 alternating runs on a loaded machine: corpus 15.9 and 14.2 ms, benchmarks 130.3 and 121.3 ms, the 30 Amiga examples 74.8 and 73.6 ms, 1,500 functions with array parameters 50.7 and 50.9 ms. No increase can be measured.
+
+### Reviews of cb06d928..cad1eb44
+
+Correctness, memory safety and semantics (the last by reading only). They found the same causes independently:
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| **new:** a view of a copied parameter left through a lent container, a returned container or a lambda and named a dead copy (`c.push(slice(x, 0, 2))`) | right | a view that leaves the function in any way keeps the caller's array when the parameter is unchanged, and is `E10030` when it is changed |
+| **new:** a call of `push`, of a function that takes a slice and only reads it, or of one that returns a `str[2]` counted as a change or as a view of every argument, so valid programs were refused or stopped the debug compiler | right | the analysis follows what each called function does with each argument; functions that call each other are asked in rounds until nothing grows |
+| a later argument changed an array that a `borrow` or `take` parameter gets: `f(borrow a, set(…))`, `f(a, a[0]++)` | wrong | such an array is read at its position, as a struct is |
+| a write by the function that releases a handle, or through a slot that can become null; `*p = v` in the verifier | wrong | counted as writes |
+| found while fixing: `return h(a, next());` returned a view of a temporary of the caller | dangling | an array whose view may leave the call keeps its place |
+| found while fixing: a generic function that only copies an element out (`let t: T = x[0];`) did not name its parameter | wrong | a move names what it reads |
+| three corrected specification tests had lost what they were about | | restored |
+
+Their programs are in `array_copies_spec_test.rs`, and the generator makes later arguments with effects, containers of views and lambdas that keep one. The 213 programs of the memory-safety audit and 1,200 functions of its generator run clean, beside a raw pointer to a parameter that is stored (the ruling makes it the address of the copy) and a view of a local array in a lent container, which is as old as #120.

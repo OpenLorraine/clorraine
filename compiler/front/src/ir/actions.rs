@@ -147,8 +147,7 @@ pub fn plan(
             }
         }
     }
-    let uses = super::array_params::Program { functions: &ownership.functions, closures: &sema.closures };
-    array_copies::plan(loaded, &context, &uses, program, &mut bodies);
+    array_copies::plan(&super::array_params::Program::new(&context, &ownership.functions, program, &sema.closures, &ownership.deleter_identities), &mut bodies);
     let mut initializer_bodies = BTreeMap::new();
     for (module, graph) in &ownership.initializer_functions {
         let body = concrete::prepare_body(types, graph, &BTreeMap::new(), None).map_err(|error| PlanningError {

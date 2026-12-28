@@ -9541,14 +9541,15 @@ func main(): i32 {
 
 struct S { x: i32; }
 
-func set<T>(borrow a: T, n: usize): usize {
+func set<T>(borrow a: T, n: usize): T {
     a[n] = S { x: 9 };
-    return n;
+    return a;
 }
 
 func main(): i32 {
     let a: S[1] = [S { x: 1 }];
-    return i32(set<S[1]>(borrow a, 0)) + a[0].x - 1;
+    let b: S[1] = set<S[1]>(borrow a, 0);
+    return b[0].x - 8 - a[0].x;
 }
 "#;
     let output = run_host("p3litgeneric", generic);

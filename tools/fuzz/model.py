@@ -29,7 +29,7 @@ def i32(value: int) -> int:
 
 PRELUDE = """module g;
 import { println } from std.io;
-import { slice } from std.mem;
+import { slice, Array, arrayNew } from std.mem;
 import { String, stringOf } from std.text;
 struct P { s: String; n: i32; }
 struct Q { p: P; a: String[2]; m: i32; }

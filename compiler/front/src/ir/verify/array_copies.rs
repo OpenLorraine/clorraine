@@ -5,9 +5,10 @@
 //! that the body copies when it is entered. This walk follows each path of the
 //! body on its own and knows, at every statement, which variables hold a view of
 //! which parameter and whether memory outside the body has been written. It
-//! reports a parameter without a copy that is written, handed out for writing,
-//! or read after such a write, and a parameter with a copy whose view the body
-//! returns.
+//! reports a parameter without a copy that is written, by its name, through a
+//! view or pointer, or by a function that gets one and writes through it, a
+//! parameter without a copy that is read after a write to other memory, and a
+//! parameter with a copy whose view the body returns.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -122,6 +123,15 @@ fn place(value: &Value) -> Option<Place> {
     }
 }
 
+/// The pointer or view that an object which is no named place lies behind.
+fn pointer_of(value: &Value) -> &Value {
+    match &value.kind {
+        ValueKind::Unary { op: UnaryOp::Deref, operand } => operand,
+        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => pointer_of(base),
+        _ => value,
+    }
+}
+
 impl<'w, 'a> Walk<'w, 'a> {
     fn body(&mut self, body: &Body<'_, 'a>) -> Result<(), Violation> {
         let mut at_entry: BTreeMap<usize, Known> = BTreeMap::from([(body.graph.entry, Known::default())]);
@@ -162,29 +172,38 @@ impl<'w, 'a> Walk<'w, 'a> {
             site.path.push(at as u32);
             match &value.kind {
                 // The destination of the store is no pointer that stays.
-                ValueKind::Unary { op: UnaryOp::AddressOf, operand } if store && at == 0 => self.write(body, place(operand).as_ref(), known)?,
+                ValueKind::Unary { op: UnaryOp::AddressOf, operand } if store && at == 0 => match place(operand) {
+                    Some(target) => self.write(body, Some(&target), known)?,
+                    None => {
+                        self.changed(body, &self.views(body, pointer_of(operand), known, None))?;
+                        known.written = true;
+                    }
+                },
                 _ => self.value(body, value, &site, known)?,
             }
         }
         match statement {
             Statement::Assign { target, value } | Statement::Adopt { target, value } => {
                 self.write(body, Some(target), known)?;
-                self.fill(body, target, self.views(body, value, known), known);
+                let mut whole = site.clone();
+                whole.path.push(0);
+                self.fill(body, target, self.views(body, value, known, Some(&whole)), known);
             }
             Statement::Move { target, source } => {
+                self.read(body, source, known)?;
                 self.write(body, Some(target), known)?;
-                let moved = self.views(body, &Value::place(source.clone()), known);
+                let moved = self.views(body, &Value::place(source.clone()), known, None);
                 self.fill(body, target, moved, known);
             }
             Statement::StorePointer { pointer, .. } if !matches!(pointer.kind, ValueKind::Unary { op: UnaryOp::AddressOf, .. }) => {
-                self.changed(body, &self.views(body, pointer, known))?;
+                self.changed(body, &self.views(body, pointer, known, None))?;
                 known.written = true;
             }
             Statement::Call { callee, args, receiver, result, .. } => {
                 self.call(body, callee, args, receiver.as_deref(), &site, known)?;
                 if let Some(result) = result {
                     self.write(body, Some(result), known)?;
-                    let views = if is_view(&body.slots.place_type(result)) { self.passed(body, args, known) } else { BTreeSet::new() };
+                    let views = if is_view(&body.slots.place_type(result)) { self.passed(body, callee, args, known, Some(&site)) } else { BTreeSet::new() };
                     self.fill(body, result, views, known);
                 }
             }
@@ -199,7 +218,8 @@ impl<'w, 'a> Walk<'w, 'a> {
         }
         if let Terminator::Return { value: Some(value), .. } = terminator {
             let slice = body.slots.value_type(value).is_slice();
-            if slice && self.views(body, value, known).iter().any(|name| body.arrays.get(name.as_str()) == Some(&true)) {
+            let site = OperandSite { block, position: Position::Terminator, path: vec![0] };
+            if slice && self.views(body, value, known, Some(&site)).iter().any(|name| body.arrays.get(name.as_str()) == Some(&true)) {
                 return Err(());
             }
         }
@@ -208,10 +228,8 @@ impl<'w, 'a> Walk<'w, 'a> {
 
     /// Follows the evaluation of `value`.
     fn value(&mut self, body: &Body<'_, 'a>, value: &Value, site: &OperandSite, known: &mut Known) -> Result<(), ()> {
-        if let ValueKind::Place(Place { base: PlaceBase::Param(name), .. }) = &value.kind {
-            if known.written && body.arrays.get(name.as_str()) == Some(&false) && !self.lends_result(body) {
-                return Err(());
-            }
+        if let ValueKind::Place(place) = &value.kind {
+            self.read(body, place, known)?;
         }
         let captures = match &value.kind {
             ValueKind::Call { callee, .. } => callee.strip_prefix("$cl_closure__").and_then(|site| site.parse::<usize>().ok()),
@@ -223,8 +241,8 @@ impl<'w, 'a> Walk<'w, 'a> {
             match (&child.kind, captures) {
                 // The mode of the capture says what the lambda may do with it.
                 (ValueKind::Unary { op: UnaryOp::AddressOf, operand }, Some(lambda)) => {
-                    let mode = self.sema.closures.get(&lambda).and_then(|closure| closure.captures.get(at)).map(|capture| capture.mode);
-                    if mode == Some(CaptureMode::WriteBorrow) {
+                    let capture = self.sema.closures.get(&lambda).and_then(|closure| closure.captures.get(at));
+                    if capture.is_some_and(|capture| capture.mode == CaptureMode::WriteBorrow && self.lambda_stores(lambda, &capture.name)) {
                         self.write(body, place(operand).as_ref(), known)?;
                     }
                 }
@@ -232,11 +250,6 @@ impl<'w, 'a> Walk<'w, 'a> {
             }
         }
         match &value.kind {
-            ValueKind::Unary { op: UnaryOp::AddressOf, operand } => {
-                if let Some(PlaceBase::Param(name)) = place(operand).filter(|place| !self.crosses(body, place)).map(|place| place.base) {
-                    self.changed(body, &BTreeSet::from([name]))?;
-                }
-            }
             ValueKind::Unary { op, operand } if op.is_update() => self.write(body, place(operand).as_ref(), known)?,
             ValueKind::Call { callee, args, receiver, .. } => self.call(body, callee, args, receiver.as_deref(), site, known)?,
             _ => {}
@@ -244,12 +257,21 @@ impl<'w, 'a> Walk<'w, 'a> {
         Ok(())
     }
 
+    /// Reports the read of an uncopied parameter after a write elsewhere.
+    fn read(&self, body: &Body<'_, '_>, place: &Place, known: &Known) -> Result<(), ()> {
+        let uncopied = matches!(&place.base, PlaceBase::Param(name) if body.arrays.get(name.as_str()) == Some(&false));
+        if known.written && uncopied && !self.lets_views_out(body) {
+            return Err(());
+        }
+        Ok(())
+    }
+
     /// Follows the call of `callee` once its operands are evaluated.
     fn call(&mut self, body: &Body<'_, 'a>, callee: &str, args: &[Value], receiver: Option<&Value>, site: &OperandSite, known: &mut Known) -> Result<(), ()> {
-        if let Some((_, decl)) = concrete::resolve_callee(self.loaded, &body.graph.module, callee).filter(|_| receiver.is_none()) {
-            for (param, arg) in decl.params.iter().zip(args) {
-                if param.mode == Mode::Borrow && body.slots.value_type(arg).is_slice() {
-                    self.changed(body, &self.views(body, arg, known))?;
+        if let Some(called) = self.callee(body.at, body.graph, callee, site).filter(|_| receiver.is_none()) {
+            for (position, arg) in args.iter().enumerate() {
+                if body.slots.value_type(arg).is_slice() && self.stores_through(called, position) {
+                    self.changed(body, &self.views(body, arg, known, Some(site)))?;
                 }
             }
         }
@@ -265,6 +287,11 @@ impl<'w, 'a> Walk<'w, 'a> {
         let crosses = self.crosses(body, target);
         match (&target.base, crosses) {
             (PlaceBase::Param(name), false) => self.changed(body, &BTreeSet::from([name.clone()]))?,
+            // The element that a loop names.
+            (PlaceBase::DerefTemp { temp, .. }, _) => {
+                let views = known.views.get(&format!("${temp}")).cloned().unwrap_or_default();
+                self.changed(body, &views)?;
+            }
             (base, true) => {
                 let views = variable(base).and_then(|name| known.views.get(&name)).cloned().unwrap_or_default();
                 self.changed(body, &views)?;
@@ -295,8 +322,9 @@ impl<'w, 'a> Walk<'w, 'a> {
         }
     }
 
-    /// The parameters that the slice or pointer `value` names.
-    fn views(&self, body: &Body<'_, '_>, value: &Value, known: &Known) -> BTreeSet<String> {
+    /// The parameters that the slice or pointer `value`, which stands at `site`,
+    /// names.
+    fn views(&self, body: &Body<'_, '_>, value: &Value, known: &Known, site: Option<&OperandSite>) -> BTreeSet<String> {
         let named = |value: &Value| match place(value).filter(|place| !self.crosses(body, place)).map(|place| place.base) {
             Some(PlaceBase::Param(name)) if body.arrays.contains_key(name.as_str()) => BTreeSet::from([name]),
             _ => BTreeSet::new(),
@@ -306,23 +334,27 @@ impl<'w, 'a> Walk<'w, 'a> {
             ValueKind::Unary { op: UnaryOp::AddressOf, operand } => named(operand),
             _ if !ty.is_slice() && !matches!(ty.kind, TyKind::Raw(_)) => BTreeSet::new(),
             ValueKind::SliceView { source, .. } if body.slots.value_type(source).is_fixed_array() => named(source),
-            ValueKind::SliceView { source, .. } => self.views(body, source, known),
-            ValueKind::RawView { pointer, .. } => self.views(body, pointer, known),
+            ValueKind::SliceView { source, .. } => self.views(body, source, known, None),
+            ValueKind::RawView { pointer, .. } => self.views(body, pointer, known, None),
             ValueKind::Conditional { then_value, else_value, .. } => {
-                let mut names = self.views(body, then_value, known);
-                names.extend(self.views(body, else_value, known));
+                let mut names = self.views(body, then_value, known, None);
+                names.extend(self.views(body, else_value, known, None));
                 names
             }
-            ValueKind::Call { args, .. } => self.passed(body, args, known),
+            ValueKind::Call { callee, args, .. } => self.passed(body, callee, args, known, site),
             _ => place(value).and_then(|place| variable(&place.base)).and_then(|name| known.views.get(&name)).cloned().unwrap_or_default(),
         }
     }
 
-    /// The parameters whose storage a call with the arguments `args` gets.
-    fn passed(&self, body: &Body<'_, '_>, args: &[Value], known: &Known) -> BTreeSet<String> {
+    /// The parameters that the result of a call names: those that the function
+    /// itself returns a view of.
+    fn passed(&self, body: &Body<'_, '_>, callee: &str, args: &[Value], known: &Known, site: Option<&OperandSite>) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
-        for arg in args {
-            names.extend(self.views(body, arg, known));
+        let Some(called) = site.and_then(|site| self.callee(body.at, body.graph, callee, site)) else {
+            return names;
+        };
+        for (_, arg) in args.iter().enumerate().filter(|(position, _)| self.returns_view_of(called, *position)) {
+            names.extend(self.views(body, arg, known, None));
             if let Some(Place { base: PlaceBase::Param(name), .. }) = place(arg).filter(|_| body.slots.value_type(arg).is_fixed_array()) {
                 names.insert(name);
             }
@@ -330,10 +362,53 @@ impl<'w, 'a> Walk<'w, 'a> {
         names
     }
 
-    /// True for a function whose result can be a view of a parameter: the plan
-    /// keeps the caller's array where the view needs it.
-    fn lends_result(&self, body: &Body<'_, '_>) -> bool {
-        is_view(self.program.bodies()[body.at].return_type())
+    /// True for a function that can hand out a view of a parameter, in its
+    /// result or in something that it is lent: the plan keeps the caller's array
+    /// where the view needs it.
+    fn lets_views_out(&self, body: &Body<'_, '_>) -> bool {
+        let holds = |ty: &Ty| self.sema.table.can_hold_ending_view(ty);
+        let concrete = &self.program.bodies()[body.at];
+        let lent = |(param, ty): (&crate::ir::Param, &Ty)| param.mode == Mode::Borrow && !is_view(ty) && holds(ty);
+        holds(concrete.return_type()) || body.graph.params.iter().zip(concrete.param_types()).any(lent)
+    }
+
+    /// The body that a call reaches when the name is a declared function's.
+    fn callee(&self, at: usize, graph: &Function, callee: &str, site: &OperandSite) -> Option<usize> {
+        let bound = graph.params.iter().any(|param| param.name == callee) || graph.locals.iter().any(|local| local.name == callee);
+        let key = self.program.bodies()[at].call_type_args(site).map(concrete::instance_key).unwrap_or_default();
+        let (module, decl) = concrete::resolve_callee(self.loaded, &graph.module, callee).filter(|_| !bound)?;
+        self.index.get(&(module.name.as_str(), decl.name.as_str(), key)).copied()
+    }
+
+    /// True when the body at `at` stores an element through the slice that its
+    /// parameter at `position` is.
+    fn stores_through(&self, at: usize, position: usize) -> bool {
+        let body = &self.program.bodies()[at];
+        let graph = &self.ownership.functions[body.function()];
+        let slots = concrete::slots_of(body, self.context, graph);
+        let Some(param) = graph.params.get(position) else {
+            return false;
+        };
+        stores_to(graph, |target| target.base == PlaceBase::Param(param.name.clone()) && crosses(&slots, target))
+    }
+
+    /// True when the body at `at` returns its parameter at `position`, or a part
+    /// of it.
+    fn returns_view_of(&self, at: usize, position: usize) -> bool {
+        let graph = &self.ownership.functions[self.program.bodies()[at].function()];
+        let named = |value: &Value| matches!((place(value), graph.params.get(position)), (Some(place), Some(param)) if place.projections.is_empty() && place.base == PlaceBase::Param(param.name.clone()));
+        graph.blocks.iter().any(|block| match &block.terminator {
+            Terminator::Return { value: Some(value), .. } => named(value) || matches!(&value.kind, ValueKind::SliceView { source, .. } if named(source)),
+            _ => false,
+        })
+    }
+
+    /// True when the lambda written at `site` stores into the array `name` that
+    /// it captured by its address.
+    fn lambda_stores(&self, site: usize, name: &str) -> bool {
+        self.ownership.functions.iter().filter(|graph| graph.lambda_site == Some(site)).any(|graph| {
+            stores_to(graph, |target| matches!(&target.base, PlaceBase::EnvField { field, by_pointer: true, .. } if field == name))
+        })
     }
 
     /// True when `place` lies behind a pointer or a view.
@@ -353,10 +428,7 @@ impl<'w, 'a> Walk<'w, 'a> {
         if concrete::names_ffi(self.loaded, &graph.module, callee) {
             return self.loaded.module(&graph.module).is_some_and(|module| !module.embedded);
         }
-        let key = self.program.bodies()[at].call_type_args(site).map(concrete::instance_key).unwrap_or_default();
-        let found = concrete::resolve_callee(self.loaded, &graph.module, callee)
-            .and_then(|(module, decl)| self.index.get(&(module.name.as_str(), decl.name.as_str(), key)).copied());
-        found.is_some_and(|callee| self.body_writes(callee))
+        self.callee(at, graph, callee, site).is_some_and(|callee| self.body_writes(callee))
     }
 
     /// True when the body at `at`, or one that it calls, writes memory that is
@@ -376,7 +448,10 @@ impl<'w, 'a> Walk<'w, 'a> {
             for (index, instr) in node.statements.iter().enumerate() {
                 writes |= match &instr.statement {
                     Statement::Assign { target, .. } | Statement::Adopt { target, .. } | Statement::Move { target, .. } => writes_outside(&slots, target),
-                    Statement::StorePointer { pointer, .. } => !matches!(pointer.kind, ValueKind::Unary { op: UnaryOp::AddressOf, .. }),
+                    Statement::StorePointer { pointer, .. } => match &pointer.kind {
+                        ValueKind::Unary { op: UnaryOp::AddressOf, operand } => place(operand).is_none(),
+                        _ => true,
+                    },
                     Statement::Call { callee, receiver, .. } => {
                         calls.push((OperandSite { block, position: Position::Statement(index), path: Vec::new() }, callee.clone(), receiver.is_some()));
                         false
@@ -422,6 +497,14 @@ fn writes_outside(slots: &Slots<'_, '_>, target: &Place) -> bool {
             }),
             _ => false,
         }
+}
+
+/// True when a statement of `graph` stores to a place that satisfies `found`.
+fn stores_to(graph: &Function, found: impl Fn(&Place) -> bool) -> bool {
+    graph.blocks.iter().flat_map(|block| &block.statements).any(|instr| match &instr.statement {
+        Statement::Assign { target, .. } | Statement::Adopt { target, .. } | Statement::Move { target, .. } => found(target),
+        _ => false,
+    })
 }
 
 /// The blocks that can follow a terminator.

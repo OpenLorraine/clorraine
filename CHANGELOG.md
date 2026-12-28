@@ -10,11 +10,15 @@
   values of the call when something else changes the caller's array.
   **Breaking:** a function that filled its caller's array through `borrow a:
   u8[4]` fills its own copy now. Take a slice instead: `func fill(borrow a:
-  u8[])`, called as `fill(borrow slice(a, 0, 4))`. `W10001` marks such calls that
-  say `borrow`. A function that changes its parameter and returns a view of it is
-  `E10030`. The copy is made only in a function that changes the parameter, or
-  that writes other memory and names the parameter; `W10004` counts it. An array
-  of owners (`String[4]`) is lent as before.
+  u8[])`, called as `fill(borrow slice(a, 0, 4))`. `W10001` marks a call of a
+  function that declares such a parameter `borrow`. A function that changes its
+  parameter and lets a view of it out, in its result, in a container that it was
+  lent or through a lambda, is `E10030`. The address of the parameter is the
+  address of the copy, so a pointer to it that is stored or passed on ends with
+  the function. The copy is made only in a function that changes the parameter,
+  or that writes other memory and names the parameter; `W10004` counts it. An
+  array of owners (`String[4]`) is lent as before, and an `ffi` function still
+  gets the address of the array itself.
 - The C backend builds a typed tree of the C it writes, and one printer turns
   the tree into text. Names, casts, literals and `#line` rules each have one
   place. The backend is a crate that depends on the new crate `clc-ir`
@@ -164,6 +168,11 @@ Programs that ran with a wrong value or freed memory twice:
   text twice.
 - `gp.a[f()]`, read or stored, went through the pointer that `f` left in `gp`. The
   base is read before the index now.
+- `f(borrow a, change(…))` and `f(a, a[0]++)` with a `take` parameter saw the
+  array after the later argument had changed it.
+- A view that a function returned or stored of its array parameter named a
+  temporary of the caller when a later argument had an effect
+  (`return head(a, next());`), and was read after the caller had returned.
 - `return *p;` of a fixed array returned zeros (#394), and `*(&x)` of an array
   parameter read past it (#396).
 - `[borrow s]` of a local that has moved was accepted and read an empty value; it

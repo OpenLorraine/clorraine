@@ -146,10 +146,10 @@ func example(): u8 {
 }
 ```
 
-The copy is made only where a program can tell the difference: in a function that
-changes the parameter, or that writes other memory while it can still read the
-parameter. A function that changes the parameter cannot return a view of it
-(`E10030`). An array of owners, such as `String[4]`, is not duplicable: `borrow`
+The copy is made only in a function that changes the parameter, or that writes
+other memory and names the parameter. A function that changes the parameter cannot
+let a view of it out (`E10030`). One that only reads it can: the view names the
+caller's array, and so does the parameter then. An array of owners, such as `String[4]`, is not duplicable: `borrow`
 lends the caller's array.
 
 ## Safety at the boundary

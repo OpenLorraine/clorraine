@@ -407,12 +407,13 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     /// field as its callable value and passes no receiver. An inferred generic
     /// call gets its concrete type arguments from the argument types so the
     /// emitter can name the instance symbol; an explicit list is used as
-    /// written.
+    /// written. `result` is the type of the whole call.
     pub(super) fn lower_call(
         &mut self,
         callee: &'a Expr,
         type_args: &'a [crate::ast::Type],
         args: &'a [Arg],
+        result: &Ty,
         hook: Option<&crate::sema::HookCallSite>,
     ) -> LoweredCall {
         // A name that resolves to a func-typed local or parameter is called
@@ -600,6 +601,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 &actuals,
             );
         }
+        let foreign = receiver.is_none() && !local_callee && crate::ir::concrete::names_ffi(self.loaded, &self.module.name, &name);
+        // A view that the call lets out may name an array that it gets, so the
+        // array keeps its place: a view of a copy made here would name a
+        // temporary of this function.
+        let lets_views_out = self.lets_views_out(result, args, modes.as_deref(), usize::from(receiver.is_none() && self.is_dot_call(callee)));
         // Strict left-to-right order: the callable value, the dot receiver,
         // and each argument is pinned where a later operand could observe or
         // change it (see `operand_pins`). The positions line up with the
@@ -663,12 +669,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // A `take` of a duplicable value copies, so it pins like any
                 // value; only a moving `take` keeps its place.
                 let moving_take =
-                    (take || keeps_place(0, &value.ty)) && self.lends_in_place(&value.ty);
+                    (take || keeps_place(0, &value.ty)) && self.lends_in_place(&value.ty, foreign);
                 let reached = moving_take
                     && modes.is_some()
                     && self.taken_before_the_call(&value, modes.as_ref().is_some_and(|modes| modes[1..].contains(&Mode::Borrow)), args.iter().map(|arg| &arg.value));
                 let value = if reached {
                     self.settle_taken_argument(value)
+                } else if lets_views_out && self.names_a_copied_array(&value) {
+                    value
                 } else if pin_receiver {
                     if moving_take {
                         if eager_binding && modes.is_some() {
@@ -683,7 +691,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             .as_ref()
                             .and_then(|modes| modes.first())
                             .is_some_and(|mode| *mode == Mode::Borrow)
-                            && self.lends_in_place(&value.ty);
+                            && self.lends_in_place(&value.ty, foreign);
                         // A read-only lend receiver keeps a selected value owned
                         // by its place, exactly as a read-only lend argument does.
                         let read_lend = modes
@@ -841,7 +849,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             // A `take` of a duplicable value copies, so it pins like any
             // value; only a moving `take` keeps its place.
             let moving_take =
-                (take || keeps_place(position, &value.ty)) && self.lends_in_place(&value.ty);
+                (take || keeps_place(position, &value.ty)) && self.lends_in_place(&value.ty, foreign);
             let lends_other = |own: usize| {
                 modes.as_ref().is_some_and(|modes| modes.iter().enumerate().any(|(at, mode)| at != own && *mode == Mode::Borrow))
             };
@@ -854,6 +862,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 );
             let value = if reached {
                 self.settle_taken_argument(value)
+            } else if lets_views_out && self.names_a_copied_array(&value) {
+                value
             } else if pin_argument {
                 if moving_take {
                     // A `take` argument moves to the callee, so the plain pin
@@ -875,7 +885,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_ref()
                         .and_then(|modes| modes.get(position))
                         .is_some_and(|mode| *mode == Mode::Borrow)
-                        && self.lends_in_place(&value.ty);
+                        && self.lends_in_place(&value.ty, foreign);
                     // A read-only lend (no `take`, no `borrow`) keeps a selected
                     // value owned by its place.
                     let read_lend = modes
@@ -1044,12 +1054,29 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         call
     }
 
+    /// True when a view of an argument may outlive the call: in the result, in a
+    /// container that is lent, or in what a lambda captured.
+    fn lets_views_out(&self, result: &Ty, args: &[crate::ast::Arg], modes: Option<&[Mode]>, first: usize) -> bool {
+        let holds = |ty: &Ty| self.sema.table.can_hold_ending_view(ty);
+        holds(result)
+            || args.iter().enumerate().any(|(at, arg)| {
+                let ty = self.ty(&arg.value);
+                let lent = modes.and_then(|modes| modes.get(at + first)).is_none_or(|mode| *mode == Mode::Borrow);
+                matches!(ty.kind, TyKind::Closure(_)) || (lent && !is_view(&ty) && holds(&ty))
+            })
+    }
+
+    /// True for the place of an array whose lend binds a copy.
+    fn names_a_copied_array(&self, value: &Value) -> bool {
+        value.ty.is_fixed_array() && self.sema.table.duplicable(&value.ty) && Self::names_storage(value)
+    }
+
     /// True when a `take` or writable-lend operand of type `ty` keeps its
     /// place under an order pin instead of binding a copy: a value that is
-    /// not duplicable or may own, and a fixed array, which the callee always
-    /// receives by address, pinned or not.
-    fn lends_in_place(&self, ty: &Ty) -> bool {
-        !self.sema.table.duplicable(ty) || self.maybe_owns(ty) || ty.is_fixed_array()
+    /// not duplicable or may own, and a fixed array lent to a `foreign`
+    /// function, which writes what its address names.
+    fn lends_in_place(&self, ty: &Ty, foreign: bool) -> bool {
+        !self.sema.table.duplicable(ty) || self.maybe_owns(ty) || (foreign && ty.is_fixed_array())
     }
 
     /// True when an argument is filled by a statement before the call runs.

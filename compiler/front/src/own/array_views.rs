@@ -1,45 +1,42 @@
-//! Returned views of array parameters that the function changes.
+//! Views of array parameters that the function changes.
 //!
 //! A fixed array of duplicable elements is copied when a function is called, so
 //! a function that changes such a parameter changes its own copy. A view of the
-//! copy ends with the function. A function that leaves the parameter alone
-//! returns a view of the caller's array.
+//! copy ends with the function, so it may not be returned or stored in what the
+//! caller lent. A function that leaves the parameter alone hands out a view of
+//! the caller's array.
 
 use super::OwnershipOutput;
 use crate::diag::{Diagnostic, Diagnostics};
-use crate::ir::array_params::{self, passes_storage};
-use crate::ir::concrete;
+use crate::ir::array_params::Program;
+use crate::ir::concrete::{self, for_each_operand};
+use crate::ir::{Function, PlaceBase, Statement, Value, ValueKind};
 use crate::load::Loaded;
 use crate::sema::SemaOutput;
 
-/// Reports every return of a view that may name an array parameter which the
-/// function changes.
+/// Reports every view of an array parameter that leaves a function which
+/// changes the parameter.
 ///
 /// A generic function is judged for each of its instances: at an element type
 /// that owns, the parameter is the caller's array.
 pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, output: &OwnershipOutput, diagnostics: &mut Diagnostics) {
-    let candidate = |function: &crate::ir::Function| {
-        (sema.table.can_hold_ending_view(&function.ret)) && function.params.iter().any(|param| param.ty.is_fixed_array() || param.ty.is_param())
-    };
+    let candidate = |function: &Function| function.params.iter().any(|param| param.ty.is_fixed_array() || param.ty.is_param()) && hands_on(function);
     if diagnostics.error_count() > 0 || !output.functions.iter().any(candidate) {
         return;
     }
-    let Ok(program) = concrete::prepare(loaded, sema, output) else {
+    let Ok(bodies) = concrete::prepare(loaded, sema, output) else {
         return;
     };
     let context = concrete::Context { types: &sema.table, lifted: output.monomorphization.lifted_specializations(), loaded: Some(loaded) };
-    let functions = array_params::Program { functions: &output.functions, closures: &sema.closures };
+    let program = Program::new(&context, &output.functions, &bodies, &sema.closures, &output.deleter_identities);
     let mut reported = Vec::new();
-    for body in program.bodies() {
-        let graph = &output.functions[body.function()];
-        let array = body.param_types().iter().any(|ty| passes_storage(&sema.table, ty));
-        if !array || !sema.table.can_hold_ending_view(body.return_type()) {
+    for at in 0..bodies.bodies().len() {
+        if !candidate(program.graph(at)) || program.arrays(at).is_empty() {
             continue;
         }
-        let used = array_params::of(&functions, &concrete::slots_of(body, &context, graph), body);
-        for (name, span) in &used.returned {
-            let ty = graph.params.iter().zip(body.param_types()).find(|(param, _)| param.name == *name).map(|(_, ty)| ty);
-            if used.changes(name) && ty.is_some_and(|ty| passes_storage(&sema.table, ty)) && !reported.contains(&(name.clone(), *span)) {
+        let used = program.of(at);
+        for (name, span) in used.leaving() {
+            if used.changes(name) && !reported.contains(&(name.clone(), *span)) {
                 diagnostics.push(
                     Diagnostic::error("E10030", format!("borrow of '{name}' does not live long enough"), *span).with_help("finish the use before the owner's scope ends"),
                 );
@@ -47,4 +44,29 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, output: &OwnershipOutput
             }
         }
     }
+}
+
+/// True for a function that makes a slice of a parameter or passes one on: a
+/// view can only leave it then.
+fn hands_on(function: &Function) -> bool {
+    fn parameter(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(place) => matches!(place.base, PlaceBase::Param(_) | PlaceBase::EnvField { .. }),
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => parameter(base),
+            ValueKind::Unary { operand, .. } => parameter(operand),
+            ValueKind::Cast { value, .. } => parameter(value),
+            ValueKind::Conditional { then_value, else_value, .. } => parameter(then_value) || parameter(else_value),
+            _ => false,
+        }
+    }
+    let mut found = false;
+    for_each_operand(function, |_, value| {
+        found |= match &value.kind {
+            ValueKind::SliceView { source, .. } => parameter(source),
+            ValueKind::Call { args, .. } => args.iter().any(parameter),
+            _ => false,
+        };
+    });
+    let passes = |statement: &Statement| matches!(statement, Statement::Call { args, .. } if args.iter().any(parameter));
+    found || function.blocks.iter().flat_map(|block| &block.statements).any(|instr| passes(&instr.statement))
 }

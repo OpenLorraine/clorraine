@@ -9,36 +9,32 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{BodyPlan, ParameterForm};
-use crate::ir::array_params::{self, holds, leaves, passes_storage};
-use crate::ir::concrete::{self, for_each_operand, ConcreteProgram, OperandSite, Origin, Position, Slots};
+use crate::ir::array_params::{holds, leaves, named_parameters, passes_storage, Program, READERS};
+use crate::ir::concrete::{self, for_each_operand, OperandSite, Position, Slots};
 use crate::ir::{Function, Place, PlaceBase, Projection, Statement, TempId, Value, ValueKind};
-use crate::load::Loaded;
-use crate::ops::UnaryOp;
-use crate::types::{Ty, TyKind};
-
-/// Functions of the library's `ffi` blocks that only read what they are given.
-const READERS: &[&str] = &["cl_write", "cl_write_line", "Write", "cl_string_len", "cl_string_ptr"];
+use crate::ops::{Mode, UnaryOp};
+use crate::types::Ty;
 
 /// Functions of the runtime that the compiler calls by name.
 const RUNTIME: &[&str] = &["panic", "cl_assert_fail", "cl_cstring_len", "cl_string_len", "cl_string_ptr"];
 
 /// Records in each plan the parameters that its body copies.
-pub(super) fn plan(loaded: &Loaded, context: &concrete::Context<'_>, uses: &array_params::Program<'_>, program: &ConcreteProgram, plans: &mut [BodyPlan]) {
+pub(super) fn plan(program: &Program<'_, '_>, plans: &mut [BodyPlan]) {
     let copied: Vec<(usize, BTreeSet<usize>)> = {
-        let mut effects = Effects::new(loaded, context, uses.functions, program, plans);
+        let mut effects = Effects { program, plans, direct: BTreeMap::new(), answers: BTreeMap::new() };
         let mut copied = Vec::new();
-        for (at, body) in program.bodies().iter().enumerate() {
-            let arrays: Vec<usize> = (0..body.param_types().len()).filter(|&position| passes_storage(context.types, &body.param_types()[position])).collect();
+        for at in 0..program.bodies.bodies().len() {
+            let arrays = program.arrays(at);
             if arrays.is_empty() {
                 continue;
             }
-            let graph = &uses.functions[body.function()];
-            let used = array_params::of(uses, &concrete::slots_of(body, context, graph), body);
+            let used = program.of(at);
+            let graph = program.graph(at);
             let named = named_parameters(graph);
             let copies = |position: &usize| {
                 let name = &graph.params[*position].name;
-                // A view that the body returns names the caller's storage.
-                !used.returns_view_of(name) && (used.changes(name) || (named.contains(name) && effects.write(at)))
+                // A view that leaves the body names the caller's storage.
+                !used.lets_out(name) && (used.changes(name) || (named.contains(name) && effects.write(at)))
             };
             let found: BTreeSet<usize> = arrays.into_iter().filter(copies).collect();
             if !found.is_empty() {
@@ -52,17 +48,6 @@ pub(super) fn plan(loaded: &Loaded, context: &concrete::Context<'_>, uses: &arra
     }
 }
 
-/// The parameters that a body names.
-fn named_parameters(graph: &Function) -> BTreeSet<String> {
-    let mut named = BTreeSet::new();
-    for_each_operand(graph, |_, value| {
-        if let ValueKind::Place(Place { base: PlaceBase::Param(name), .. }) = &value.kind {
-            named.insert(name.clone());
-        }
-    });
-    named
-}
-
 /// What one body does by itself.
 struct Direct {
     /// True when it writes memory in which an array of its caller can lie.
@@ -72,35 +57,14 @@ struct Direct {
 }
 
 /// Which bodies write memory that is not their own, asked one body at a time.
-struct Effects<'e, 'a> {
-    loaded: &'e Loaded,
-    context: &'e concrete::Context<'a>,
-    graphs: &'e [Function],
-    program: &'e ConcreteProgram,
+struct Effects<'e, 'p, 'a> {
+    program: &'e Program<'p, 'a>,
     plans: &'e [BodyPlan],
-    /// The bodies by module, name and instance.
-    index: BTreeMap<(String, String, String), usize>,
-    /// The bodies of each lambda.
-    lambdas: BTreeMap<usize, Vec<usize>>,
     direct: BTreeMap<usize, Direct>,
     answers: BTreeMap<usize, bool>,
 }
 
-impl<'e, 'a> Effects<'e, 'a> {
-    fn new(loaded: &'e Loaded, context: &'e concrete::Context<'a>, graphs: &'e [Function], program: &'e ConcreteProgram, plans: &'e [BodyPlan]) -> Self {
-        let mut index = BTreeMap::new();
-        let mut lambdas: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (at, body) in program.bodies().iter().enumerate() {
-            match body.origin() {
-                Origin::Declared { module, name } | Origin::Instance { module, name, .. } => {
-                    index.entry((module.clone(), name.clone(), body.key().unwrap_or_default().to_owned())).or_insert(at);
-                }
-                Origin::Lifted { site, .. } => lambdas.entry(*site).or_default().push(at),
-            }
-        }
-        Self { loaded, context, graphs, program, plans, index, lambdas, direct: BTreeMap::new(), answers: BTreeMap::new() }
-    }
-
+impl Effects<'_, '_, '_> {
     /// True when the body at `start`, or one that it calls, writes memory in
     /// which an array of its caller can lie.
     fn write(&mut self, start: usize) -> bool {
@@ -133,24 +97,16 @@ impl<'e, 'a> Effects<'e, 'a> {
     }
 
     fn look(&self, at: usize) -> Direct {
-        let body = &self.program.bodies()[at];
-        let graph = &self.graphs[body.function()];
-        let mut walk = Walk { effects: self, at, graph, slots: concrete::slots_of(body, self.context, graph), found: Direct { writes: false, calls: BTreeSet::new() } };
+        let graph = self.program.graph(at);
+        let slots = concrete::slots_of(self.program.body(at), self.program.context, graph);
+        let mut walk = Walk { effects: self, at, graph, slots, found: Direct { writes: false, calls: BTreeSet::new() } };
         walk.statements();
         walk.found
     }
 }
 
-/// The lambda that a value of `ty` is, when its type says so.
-fn lambda_of(ty: &Ty) -> Option<usize> {
-    match &ty.kind {
-        TyKind::Closure(closure) => Some(closure.id),
-        _ => None,
-    }
-}
-
-struct Walk<'w, 'e, 'a> {
-    effects: &'w Effects<'e, 'a>,
+struct Walk<'w, 'p, 'a> {
+    effects: &'w Effects<'w, 'p, 'a>,
     at: usize,
     graph: &'w Function,
     slots: Slots<'a, 'w>,
@@ -180,6 +136,7 @@ impl Walk<'_, '_, '_> {
                 }
             }
         }
+        self.released();
         let graph = self.graph;
         for_each_operand(graph, |site, value| match &value.kind {
             ValueKind::Unary { op: UnaryOp::PreIncrement | UnaryOp::PreDecrement | UnaryOp::PostIncrement | UnaryOp::PostDecrement, operand } => {
@@ -188,6 +145,26 @@ impl Walk<'_, '_, '_> {
             ValueKind::Call { callee, args, receiver, .. } => self.call(site, callee, args, receiver.is_some()),
             _ => {}
         });
+    }
+
+    /// Counts the functions that release what the body owns or stores over.
+    fn released(&mut self) {
+        let body = self.effects.program.body(self.at);
+        let taken = self.graph.params.iter().zip(body.param_types()).filter(|(param, _)| param.mode == Mode::Take).map(|(_, ty)| ty.clone());
+        let mut owned: Vec<Ty> = body.local_types().iter().chain(body.temp_types()).cloned().chain(taken).collect();
+        for instr in self.graph.blocks.iter().flat_map(|block| &block.statements) {
+            match &instr.statement {
+                Statement::Assign { target, .. } | Statement::Move { target, .. } => owned.push(self.slots.place_type(target)),
+                Statement::StorePointer { value, .. } => owned.push(self.slots.value_type(value)),
+                _ => {}
+            }
+        }
+        owned.retain(|ty| !self.slots.context.types.duplicable(ty));
+        for ty in owned {
+            let (bodies, foreign) = self.effects.program.releases(&ty);
+            self.found.calls.extend(bodies);
+            self.found.writes |= foreign;
+        }
     }
 
     /// True when a store to `place` can change an array that is not the body's
@@ -209,15 +186,16 @@ impl Walk<'_, '_, '_> {
                 PlaceBase::Global(_) => array(),
                 PlaceBase::DerefTemp { temp, .. } => self.names_outside(*temp),
                 PlaceBase::Param(name) => {
-                    let body = &self.effects.program.bodies()[self.at];
-                    let position = self.graph.params.iter().position(|param| param.name == *name);
-                    let own = position.is_some_and(|position| {
-                        let ty = &body.param_types()[position];
-                        let pointer = self.effects.plans[self.at].parameter_forms().get(position) == Some(&ParameterForm::ByPointer);
-                        // A parameter that the body changes is a copy.
-                        passes_storage(self.slots.context.types, ty) || (!pointer && !ty.is_fixed_array())
-                    });
-                    !own && array()
+                    let body = self.effects.program.body(self.at);
+                    let Some(position) = self.graph.params.iter().position(|param| param.name == *name) else {
+                        return true;
+                    };
+                    let ty = &body.param_types()[position];
+                    let pointer = self.effects.plans[self.at].parameter_forms().get(position) == Some(&ParameterForm::ByPointer);
+                    // A parameter that the body changes is a copy. A slot that
+                    // can become null may be an element of an array.
+                    let own = passes_storage(self.slots.context.types, ty) || (!pointer && !ty.is_fixed_array());
+                    !own && (ty.nullable || array())
                 }
             }
     }
@@ -251,22 +229,20 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Counts a call of the lambda at `site`; an unknown function may write.
-    fn lambda(&mut self, site: Option<usize>) {
-        match site.and_then(|site| self.effects.lambdas.get(&site)) {
-            Some(bodies) => self.found.calls.extend(bodies),
-            None => self.found.writes = true,
-        }
+    /// Counts a call of one of `bodies`; an unknown function may write.
+    fn runs(&mut self, bodies: &[usize]) {
+        self.found.writes |= bodies.is_empty();
+        self.found.calls.extend(bodies);
     }
 
     fn call(&mut self, site: &OperandSite, callee: &str, args: &[Value], receiver: bool) {
+        let program = self.effects.program;
         if let Some(lambda) = callee.strip_prefix("$cl_closure__") {
-            self.lambda(lambda.parse().ok());
+            self.runs(lambda.parse().map(|site| program.lambda(site)).unwrap_or_default());
             return;
         }
         if callee == "$cl_closure_call__" {
-            let closure = args.first().map(|callable| self.slots.value_type(callable));
-            self.lambda(closure.as_ref().and_then(lambda_of));
+            self.runs(args.first().map(|callable| program.lambda_bodies(&self.slots.value_type(callable))).unwrap_or_default());
             return;
         }
         if receiver || callee.starts_with("$cl_hook") {
@@ -276,22 +252,23 @@ impl Walk<'_, '_, '_> {
         let params = self.graph.params.iter().map(|param| (&param.name, &param.ty));
         let bound = params.chain(self.graph.locals.iter().map(|local| (&local.name, &local.ty))).find(|(name, _)| *name == callee);
         if let Some((_, ty)) = bound {
-            self.lambda(lambda_of(&self.slots.substitute(ty)));
+            self.runs(program.lambda_bodies(&self.slots.substitute(ty)));
             return;
         }
-        if callee.starts_with('$') || (RUNTIME.contains(&callee) && concrete::resolve_callee(self.effects.loaded, &self.graph.module, callee).is_none()) {
+        let Some(loaded) = program.context.loaded else {
+            self.found.writes = true;
+            return;
+        };
+        if callee.starts_with('$') || (RUNTIME.contains(&callee) && concrete::resolve_callee(loaded, &self.graph.module, callee).is_none()) {
             return;
         }
-        if concrete::names_ffi(self.effects.loaded, &self.graph.module, callee) {
-            let library = self.effects.loaded.module(&self.graph.module).is_some_and(|module| module.embedded);
+        if concrete::names_ffi(loaded, &self.graph.module, callee) {
+            let library = loaded.module(&self.graph.module).is_some_and(|module| module.embedded);
             self.found.writes |= !(library && READERS.contains(&callee));
             return;
         }
-        let key = self.effects.program.bodies()[self.at].call_type_args(site).map(concrete::instance_key).unwrap_or_default();
-        let found = concrete::resolve_callee(self.effects.loaded, &self.graph.module, callee)
-            .and_then(|(module, decl)| self.effects.index.get(&(module.name.clone(), decl.name.clone(), key)));
-        match found {
-            Some(&at) => {
+        match program.callee(self.at, callee, site) {
+            Some(at) => {
                 self.found.calls.insert(at);
             }
             None => self.found.writes = true,

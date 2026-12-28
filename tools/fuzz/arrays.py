@@ -7,8 +7,9 @@ has, and changes the caller's array through the pointer, the slice and a pointer
 of the module. The model is short: the parameter is a copy, made when the
 function is called.
 
-Another function returns a view of the array that it gets. It leaves the array
-alone, so the view shows the caller's array.
+Another function lets a view of the array that it gets out: in its result, in a
+container that the caller lent, or through a lambda. It leaves the array alone,
+so the view shows the caller's array.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ func mk3(k: i32): i32[3] { return [k, k + 1, k + 2]; }
 func turn(b: i32[3]): i32[3] { return [b[2], b[0], b[1]]; }
 func same3<T>(borrow b: T, v: T): T { b = v; return b; }
 func part(b: i32[3], n: i32): i32[] { return n % 2 == 0 ? slice(b, 0, 2) : slice(b, 1, 3); }
+func readV(borrow v: i32[]): i32 { return v[1]; }
 """
 
 
@@ -78,6 +80,9 @@ def _far_store(frame: Frame, index: int, value: int) -> int:
 
 class Arrays(values.Values):
     """Chooses a callee, the array that it gets, and what the caller prints."""
+
+    # True when the callee may change its parameter.
+    writable = False
 
     # -- the callee ----------------------------------------------------------
 
@@ -142,6 +147,12 @@ class Arrays(values.Values):
         def viewed() -> Piece:
             return Piece(f"part(b, {v})[1]", lambda frame, state: frame.b[v % 2 + 1])
 
+        def lent_view() -> Piece:
+            # A read-only parameter has no writable view.
+            if self.writable:
+                return Piece("readV(borrow slice(b, 1, 3))", lambda frame, state: frame.b[2])
+            return Piece("backS(slice(b, 0, 3))[2]", lambda frame, state: frame.b[2])
+
         def over() -> Piece:
             text = f"each3(b, [i] (e: i32) => e + poke({k}, i))"
 
@@ -154,7 +165,7 @@ class Arrays(values.Values):
 
             return Piece(text, run)
 
-        return self.one_of([*simple[2:4], total, poked, poked, added, added, chosen, own_copy, read_late, viewed, over])()
+        return self.one_of([*simple[2:4], total, poked, poked, added, added, chosen, own_copy, read_late, viewed, lent_view, over])()
 
     def step(self, depth: int, own: bool) -> Piece:
         """A statement; `own` allows those that change the parameter."""
@@ -195,6 +206,7 @@ class Arrays(values.Values):
             store("setV(borrow w, {});", lambda frame, v: frame.home.__setitem__(1, v)),
             lambda: Piece("for (borrow e in w) { e += i; }", every(lambda frame: frame.home)),
             store("hits += {};", lambda frame, v: None),
+            lambda: Piece("for (borrow e in b) { n += e; }", lambda frame, state: setattr(frame, "n", model.i32(frame.n + sum(frame.b)))),
         ]
         inside = [
             store(f"b[{k}] = {{}};", lambda frame, v: frame.b.__setitem__(k, v)),
@@ -236,7 +248,8 @@ class Arrays(values.Values):
     def callee(self, name: str) -> tuple[str, str, Callable[[Frame, State], int]]:
         """The text of the callee, the mode of its array, and what it does."""
         mode = self.one_of(["", "const ", "borrow ", "borrow ", "take ", "take "])
-        steps = [self.step(2, mode in ("borrow ", "take ")) for _ in range(1 + self.below(4))]
+        self.writable = mode in ("borrow ", "take ")
+        steps = [self.step(2, self.writable) for _ in range(1 + self.below(4))]
         last = self.number(2)
         body = " ".join(step.text for step in steps)
         show = 'println($"b {b[0]} {b[1]} {b[2]} {n}");' if self.below(2) == 0 else ""
@@ -254,6 +267,27 @@ class Arrays(values.Values):
             return model.i32(before + last.run(frame, state))
 
         return text, mode, run
+
+    def keeper(self, name: str) -> tuple[str, str]:
+        """A function that keeps a view of the whole array elsewhere, and the
+        statements that call it with `{}` and leave the view in `v`."""
+        kept = "let c: Array<i32[]> = arrayNew<i32[]>();"
+        return self.one_of(
+            [
+                (
+                    f"func {name}(borrow c: Array<i32[]>, b: i32[3]): void {{ let v: i32[] = slice(b, 0, 3); c.push(v); }}\n",
+                    f"{kept} {name}(borrow c, {{}}); let v: i32[] = c.get(0)[0];",
+                ),
+                (
+                    f"func {name}(b: i32[3]): Array<i32[]> {{ {kept} c.push(slice(b, 0, 3)); return c; }}\n",
+                    f"let c: Array<i32[]> = {name}({{}}); let v: i32[] = c.get(0)[0];",
+                ),
+                (
+                    f"func {name}<F: func(i32[]): void>(b: i32[3], g: F): void {{ g(slice(b, 0, 3)); }}\n",
+                    f"let v: i32[] = backS(slice({{}}, 0, 1)); {name}({{}}, [borrow v] (w: i32[]) => {{ v = w; }});",
+                ),
+            ]
+        )
 
     def viewer(self, name: str, i: int) -> tuple[str, slice]:
         """A function that returns a view of the array, and the view for `i`."""
@@ -277,7 +311,12 @@ class Arrays(values.Values):
         text, mode, call = self.callee(name)
         i, value = self.below(LENGTH), self.below(9)
         viewer, seen = self.viewer(view, i)
+        looked = f"let v: i32[] = {view}({{}}, {i});"
+        if self.below(3) == 0:
+            (viewer, looked), seen = self.keeper(view), slice(0, LENGTH)
         self.declarations = text + viewer
+        # The last argument may change the array that the first one read.
+        moved = self.one_of([None, None, self.below(LENGTH)])
         lent = "borrow " if mode == "borrow " else ""
         # The array that is passed; the first four are the one that the callee
         # also reaches otherwise.
@@ -299,9 +338,9 @@ class Arrays(values.Values):
         swapped = self.below(3) == 0
         body = (
             f"unsafe {{ {setup} aimF(&{home}[0]); {kept}"
-            f"let o: i32 = {called}({argument}, &{home}[0], borrow slice({home}, 0, 3), {i});"
+            f"let o: i32 = {called}({argument}, &{home}[0], borrow slice({home}, 0, 3), {i if moved is None else f'poke({moved}, {i})'});"
             f' println($"m {{{home}[0]}} {{{home}[1]}} {{{home}[2]}}");'
-            f" let v: i32[] = {view}({home}, {i}); poke({value % 3}, {value}); println($\"v {{v[0]}} {{v[1]}} {{len(v)}}\");"
+            f" {looked.replace('{}', home)} poke({value % 3}, {value}); println($\"v {{v[0]}} {{v[1]}} {{len(v)}}\");"
             + (f" {home} = turn({home});" if swapped else "")
             + f' println($"m {{{home}[0]}} {{{home}[1]}} {{{home}[2]}} {{same3<i32[3]>(borrow {home}, mk3(o))[0]}}");'
             " return o; }"
@@ -309,7 +348,10 @@ class Arrays(values.Values):
 
         def run(state: State) -> int:
             array = [4, 5, 6]
-            result = call(Frame(list(array), array, i), state)
+            own = list(array)
+            if moved is not None:
+                array[moved] = i
+            result = call(Frame(own, array, i), state)
             state.say(f"m {array[0]} {array[1]} {array[2]}")
             array[value % 3] = value
             part = array[seen]

@@ -34,7 +34,8 @@ fn a_changed_parameter_without_a_copy_is_reported() {
         "let v: i32[] = slice(x, 0, 2); v[0] = 1; return 1;",
         "zero(borrow slice(x, 0, 2)); return 1;",
         "let v: i32[] = slice(x, 0, 2); zero(borrow v); return 1;",
-        "unsafe { let p: raw i32 = &x[0]; return *p; }",
+        "unsafe { let p: raw i32 = &x[0]; *p = 1; return 1; }",
+        "unsafe { let p: raw i32 = &x[0]; p[1] = 1; return 1; }",
         "return ([borrow x](i: i32) => { x[0] = i; return i; })(1);",
     ] {
         let source = program("", "borrow x: i32[2]", body);
@@ -53,6 +54,7 @@ fn a_parameter_read_after_a_write_elsewhere_is_reported() {
         ("x: i32[2]", "let n: i32 = 0; while (n < 2) { n = n + x[0]; poke(); } return n;"),
         ("x: i32[2], c: bool", "if (c) { poke(); } return x[0];"),
         ("x: i32[2], borrow v: i32[]", "for (borrow e in v) { e = 1; } return x[0];"),
+        ("x: i32[2], p: raw i32", "unsafe { *p = 1; } return x[0];"),
     ] {
         let source = program("", parameters, body);
         clean(&source);
@@ -66,6 +68,8 @@ fn a_parameter_that_needs_no_copy_has_none() {
         ("x: i32[2]", "return x[0] + x[1];"),
         ("x: i32[2]", "count(); return x[0];"),
         ("x: i32[2]", "return read(slice(x, 0, 2));"),
+        ("borrow x: i32[2]", "let n: i32 = 0; for (borrow e in x) { n = n + e; } return n;"),
+        ("x: i32[2]", "unsafe { let p: raw i32 = &x[0]; return *p; }"),
         ("x: i32[2]", "let own: i32[2] = x; own[0] = 5; return own[0] + x[0];"),
     ] {
         let source = program("", parameters, body);

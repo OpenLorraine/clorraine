@@ -84,7 +84,7 @@ let scr: u8[9000] = [; 0];
 let big: i32[2] = [1, 2];
 func mk(t: str): P { return P { s: stringOf(t), n: 0 }; }
 func three(p: raw P): i32 { unsafe { (*p).s = stringOf("two"); } return 3; }
-func fa(borrow a: i32[2], p: raw i32): i32 { unsafe { a = [5, p[0]]; } return a[1]; }
+func fa(borrow a: i32[2]): i32 { unsafe { let p: raw i32 = &a[0]; a = [5, p[0]]; } return a[1]; }
 func fo(borrow o: O, p: raw i32): void { unsafe { o.v = [5, p[0]]; } }
 func call<F: func(): void>(f: F): void { f(); }
 func eatP(take p: P): i32 { println($"eat {p.s} {p.n}"); return p.n; }
@@ -244,7 +244,7 @@ fn should_compute_a_literal_first_wherever_it_is_stored() {
         (r#"let v: P = mk("a"); unsafe { let p: raw P = &v; let t: P = yes() ? P { s: (*p).s, n: three(p) } : mk("n"); println($"{t.s} {t.n} {(*p).s}"); }"#, "a 3 two"),
         (r#"let v: P = mk("a"); unsafe { let p: raw P = &v; let k: bool = yes() && eatP(P { s: (*p).s, n: three(p) }) == 3; println($"{k} {(*p).s}"); }"#, "eat a 3|true two"),
         (r#"let v: P = mk("a"); unsafe { let p: raw P = &v; let t: P[2] = yes() ? [P { s: (*p).s, n: three(p) }, mk("k")] : [mk("n"), mk("m")]; println($"{t[0].s} {(*p).s}"); }"#, "a two"),
-        (r#"let a: i32[2] = [1, 2]; let r: i32 = 0; unsafe { r = fa(borrow a, &a[0]); } let o: O = O { s: stringOf("s"), v: [1, 2] }; unsafe { fo(borrow o, &o.v[0]); } println($"{r} {o.v[0]} {o.v[1]}");"#, "1 5 1"),
+        (r#"let a: i32[2] = [1, 2]; let r: i32 = fa(borrow a); let o: O = O { s: stringOf("s"), v: [1, 2] }; unsafe { fo(borrow o, &o.v[0]); } println($"{r} {o.v[0]} {o.v[1]}");"#, "1 5 1"),
         (r#"let a: i32[2] = [1, 2]; let w: i32[] = slice(a, 0, 2); call([borrow a, w]() => { a = [5, w[0]]; }); println($"{a[0]} {a[1]}");"#, "5 1"),
     ] {
         prints(&format!("{SHARED}func main(): i32 {{ {body} return 0; }}\n"), expected);

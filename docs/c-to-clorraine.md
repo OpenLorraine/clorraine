@@ -305,6 +305,10 @@ reads its parameter and writes nothing but its own variables reads the caller's
 array in place. A slice is never copied, so it is also the way to pass a large
 array on a machine with a small stack.
 
+`&a[0]` of such a parameter is the address of the function's own copy. A pointer
+that has to stay valid after the call comes from the caller, or from a slice
+(`a.ptr`). An `ffi` function gets the address of the array itself, as in C.
+
 ## 9. Error handling
 
 C returns `LONG` sentinels, sets `errno`, or writes through an out-parameter.
