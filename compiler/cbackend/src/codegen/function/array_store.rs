@@ -128,10 +128,19 @@ impl<'a> Emitter<'a> {
                 // would be re-evaluated against the partly stored array.
                 // Evaluate the literal into a temporary first, then copy
                 // it over the destination in one step.
+                if self.emit_reread_fill(target, ty, elements, fill) {
+                    return;
+                }
                 let rhs = self.unique_local("__cl_rhs");
                 self.block(4, |emitter| {
                     let filled = emitter.filled_temporary(&rhs, ty, elements, fill);
-                    emitter.copy_array(8, target, filled.address);
+                    if target.is_volatile {
+                        // `memcpy` would drop the qualifier, and may split an
+                        // access to a register.
+                        emitter.emit_volatile_array_copy(target, ty, &CExpr::named(&rhs));
+                    } else {
+                        emitter.copy_array(8, target, filled.address);
+                    }
                 });
             } else {
                 self.emit_array_assign_to(target, ty, elements, fill, false);

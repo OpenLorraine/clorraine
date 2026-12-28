@@ -95,6 +95,9 @@ impl Emitter<'_> {
         match &arm.kind {
             ValueKind::ArrayLit { elements, fill } => {
                 let refresh = self.refreshed_save(arm, &target.text, save).is_some();
+                if literal_self_read && save.is_none() && self.emit_reread_fill(target, ty, elements, fill) {
+                    return;
+                }
                 if literal_self_read || refresh {
                     // Every element must read the old destination, or an
                     // element call may change it through a raw alias, so the
@@ -105,6 +108,10 @@ impl Emitter<'_> {
                     let rhs = ArrayTarget::object(CExpr::named(&rhs));
                     self.emit_array_assign_to(&rhs, ty, elements, fill, false);
                     self.refresh_array_save(arm, target, save);
+                    if target.is_volatile {
+                        self.emit_volatile_array_copy(target, ty, &rhs.text);
+                        return;
+                    }
                     self.copy_array(16, target, rhs.address.clone());
                     self.call_runtime(16, "memset", vec![rhs.address, CExpr::integer(0), target.bytes.clone()]);
                 } else {

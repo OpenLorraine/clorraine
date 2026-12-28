@@ -474,8 +474,21 @@ A second round of the same three reviews on `9568ae75` confirmed the answers abo
 | the verifier refused `[P { s: …, n: i32(len(vw(s))) }]` | only an element or a field selected through a view reads what it names |
 | needless saves for `f(borrow slice(ks, 0, 2))` with numbers, `gp.n = i++` | only a slice of owners, and only code, count |
 
-The reviewers' own tools ran on the result: 1,214 combinations of targets and values (four differ: they write through `&s` of a lent text, which chapter 3 forbids) and 2,400 random functions (nothing but refusals of invalid programs).
+The third and last round, on `c01d5ed4`, found no regression of the round before in ordinary programs, except in the C of volatile and large arrays, and these leftovers:
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| **new in round 2:** a literal computed first reached a volatile array through `memcpy`, and `[; p.n]` put an array of any size on the stack | no | volatile arrays are written element by element; a fill and the written elements wait in one local each |
+| an element taken through a pointer in a guarded operand or an arm was released twice (`c ? id((*p).xs[0]) : …`), since phase 2 | no | `settle_taken_argument` and the fills of guarded operands empty the element where it is read |
+| safe code: `r[1][0] = yes() ? plus(r[1][0]) : …` worked on a copy of the row, since 2026-12-21 | no | the bounds check of a row gets its type only |
+| safe code: `c ? T { p: P { s: …, n: v.n }, k: bump(borrow v) } : …` read `v.n` last | no | the literal in a literal settles its operands in an arm too |
+| safe code: `for (borrow e in r) { e = [9, r[1][0]]; }` read what it had stored | yes | a literal stored into a loop element is computed first when it reads an array that can hold the element |
+| a lent array and a raw pointer to it, a captured array and its slice | yes | the same rule covers both |
+
+Each finding has its programs in `storage_order_spec_test.rs` and its shape in the generator. The reviewers' tools after the fixes: 397 of 397 accepted `take` and literal programs right (109 were wrong), 700 self-referring literals without a difference, 1,500 functions without `unsafe` with one stop (#454). Filed: #454; two more shapes on #416.
+
+The reviewers' own tools ran on the result of the second round: 1,214 combinations of targets and values (four differ: they write through `&s` of a lent text, which chapter 3 forbids) and 2,400 random functions (nothing but refusals of invalid programs).
 
 A writable lend is exclusive (chapter 3), so a function that reaches a lent variable through a pointer of the module breaks the caller's promise. It gets the right value anyway: the order costs nothing, because the new value waits in one temporary instead of the old one.
 
-`compiler/tests/pointer_reach_spec_test.rs` and `storage_order_spec_test.rs` hold the programs. The generator's `pointers` family has the new shapes: 400 functions find 28 failures in `c8aaad41` and 16 in `9568ae75`, and 20,000 find none now. The emitted C of all 2,331 comparison jobs is still identical to `6e120437`. Filed: #453 (`memcpy` of an array onto itself through two pointers).
+`compiler/tests/pointer_reach_spec_test.rs` and `storage_order_spec_test.rs` hold the programs. The generator's `pointers` family has the new shapes: 400 functions find 28 failures in `c8aaad41` 16 in `9568ae75` and 12 in `c01d5ed4`, and 20,000 find none now. The emitted C of all 2,331 comparison jobs is still identical to `6e120437`. Filed: #453 (`memcpy` of an array onto itself through two pointers).

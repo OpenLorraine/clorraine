@@ -988,7 +988,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let fixed = ty.is_fixed_array();
                 let eager = self.defer_move_outs == 0
                     && (!self.in_loop_condition || self.loop_condition_statements);
-                let element_pins = if fixed {
+                let element_pins = if fixed && eager {
                     Vec::new()
                 } else {
                     let element_operands: Vec<(&Expr, Option<Mode>)> = elements

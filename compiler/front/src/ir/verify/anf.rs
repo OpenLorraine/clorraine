@@ -39,7 +39,9 @@ pub(super) fn check(function: &str, graph: &Function, plan: &BodyPlan) -> Result
                         check_no_effects(function, &at, operand, &base.child(position as u32))?;
                     }
                 }
-                Statement::MoveOutValue { value } => check_pure(function, &at, value, &base.child(0))?,
+                // The emptied value names a place, whose checks ran where the
+                // statement before read it.
+                Statement::MoveOutValue { value } => check_no_effects(function, &at, value, &base.child(0))?,
                 Statement::Check { code, operands } => {
                     let Some(decision) = plan.check(&base.site) else {
                         return Err(nested(function, &at));

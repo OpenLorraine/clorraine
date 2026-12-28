@@ -555,6 +555,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 value_move_outs,
             );
         }
+        // A part behind a pointer that the fill moves out is emptied where it was
+        // read, not in a copy of it.
+        let moved_whole = deref_rooted(&inner) && value_move_outs.contains(&inner);
         let inner_ty = inner.ty;
         let kind = inner.kind;
         let inner = if matches!(
@@ -605,6 +608,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .extend(inner_loan_temps);
             }
         }
+        let read = (moved_whole && deref_rooted(&inner)).then(|| inner.clone());
         if adopting {
             self.emit(Statement::Adopt {
                 target,
@@ -615,6 +619,10 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
         for place in move_outs {
             self.emit(Statement::MoveOut { place });
+        }
+        if let Some(value) = read {
+            self.emit(Statement::MoveOutValue { value });
+            return result;
         }
         for value in value_move_outs {
             let value = self.settle_deferred_value(value);

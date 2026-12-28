@@ -148,6 +148,9 @@ Programs that ran with a wrong value or freed memory twice:
 - An array literal that reads the array it replaces through a slice, a pointer or
   a view (`a = [5, w[0]];` with `w = slice(a, 0, 2)`) read the elements that it
   had just stored, or freed text.
+- `for (borrow e in r) { e = [9, r[1][0]]; }` read the 9 that it had just stored,
+  and `r[1][0] = c ? f(r[1][0]) : g();` worked on a copy of the row, which freed
+  text twice.
 - `gp.a[f()]`, read or stored, went through the pointer that `f` left in `gp`. The
   base is read before the index now.
 - `return *p;` of a fixed array returned zeros (#394), and `*(&x)` of an array

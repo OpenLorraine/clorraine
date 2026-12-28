@@ -490,6 +490,50 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Stores a literal with a fill that reads the array it replaces: each
+    /// written element and the fill are evaluated once into locals of their own,
+    /// so nothing the size of the array stands on the stack. Returns false for a
+    /// shape it does not cover.
+    pub(in crate::codegen) fn emit_reread_fill(
+        &mut self,
+        target: &ArrayTarget,
+        ty: &Ty,
+        elements: &[graph::Value],
+        fill: &Option<Box<graph::Value>>,
+    ) -> bool {
+        let (TyKind::Array { element, extents }, Some(fill)) = (&ty.kind, fill) else {
+            return false;
+        };
+        let [Some(extent)] = extents[..] else {
+            return false;
+        };
+        if matches!(element.kind, TyKind::Struct(..) | TyKind::Array { .. }) {
+            return false;
+        }
+        self.block(4, |emitter| {
+            let locals: Vec<CExpr> = elements
+                .iter()
+                .chain(std::iter::once(fill.as_ref()))
+                .map(|value| {
+                    let local = emitter.unique_local("__cl_item");
+                    let stored = emitter.store_value(value, element);
+                    emitter.declare(8, element, &local, stored);
+                    CExpr::named(&local)
+                })
+                .collect();
+            for (index, local) in locals.iter().take(elements.len()).enumerate() {
+                emitter.assign(8, target.element(index).text, local.clone());
+            }
+            let value = &locals[elements.len()];
+            if emitter.should_compact_fill(element, extent.saturating_sub(elements.len()), None) {
+                emitter.emit_compact_scalar_fill(target, element, value, elements.len(), extent, None);
+            } else {
+                emitter.spread(target, value, elements.len(), extent);
+            }
+        });
+        true
+    }
+
     /// Copies the filled local `value` to the elements from `prefix` on.
     ///
     /// A fill that covers no element was still evaluated once; the marker then

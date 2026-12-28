@@ -595,7 +595,8 @@ func main(): i32 {
 }
 
 /// A duplicable fixed-array literal that reads its destination fills a
-/// temporary before the array is copied over the destination.
+/// temporary before the array is copied over the destination; a fill is read
+/// once into a local of its own.
 #[test]
 fn should_evaluate_the_duplicable_self_read_into_a_temporary() {
     let tag = "duplicableselfread";
@@ -625,8 +626,8 @@ func main(): i32 {
     assert_contains(tag, body, "memcpy(&(a[0]), &(__cl_rhs_");
     assert_eq!(
         body.matches("(i32)((u32)a[0][0] + (u32)a[0][1]);").count(),
-        2,
-        "{tag}: the fill reads the old destination once per element; body:\n{body}"
+        1,
+        "{tag}: the fill reads the old destination once; body:\n{body}"
     );
     assert_eq!(run_host_c(tag, &scratch, &emitted), 0, "{tag}: the program must run");
 }

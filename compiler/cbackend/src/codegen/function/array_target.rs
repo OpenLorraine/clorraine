@@ -22,7 +22,7 @@ pub(in crate::codegen) struct ArrayTarget {
     /// A `memcpy` into a volatile object discards the qualifier, so the
     /// nested fill copies such a target one leaf at a time. A local, a
     /// temporary, a parameter, and a return slot are never volatile.
-    pub(super) is_volatile: bool,
+    pub(in crate::codegen) is_volatile: bool,
 }
 
 impl ArrayTarget {

@@ -72,7 +72,7 @@ impl Planner<'_, '_, '_> {
                 || value_reads_alias(value)
                 || value_reads_raw_deref(value)
                 || self.may_read_exposed(value, Some(target))
-                || (self.reads_through(value) && !self.first_value(site, target));
+                || (self.reads_through(value, true) && !self.first_value(site, target));
             if matches!(value.kind, ValueKind::Call { .. }) {
                 ops.push(Operation::Stage { slot: 0 });
                 ops.push(Operation::Release { target: place.clone(), recipe });

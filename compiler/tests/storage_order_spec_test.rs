@@ -74,6 +74,38 @@ func mk(k: i32): D { return D { n: k, a: [k, k + 1], s: [stringOf($"s{k}"), stri
 func cut(p: raw D): i32 { unsafe { (*p).next = null; } return 1; }
 "#;
 
+/// Volatile and large arrays, and functions that store into what they are lent or
+/// captured.
+const SHARED: &str = r#"struct R { ra: u16; rb: u16; rc: u16[4]; }
+struct Cfg { fill: u8; k: i32; }
+struct O { s: String; v: i32[2]; }
+volatile let va: u16[4] = [1, 2, 3, 4];
+let scr: u8[9000] = [; 0];
+let big: i32[2] = [1, 2];
+func mk(t: str): P { return P { s: stringOf(t), n: 0 }; }
+func three(p: raw P): i32 { unsafe { (*p).s = stringOf("two"); } return 3; }
+func fa(borrow a: i32[2], p: raw i32): void { unsafe { a = [5, p[0]]; } }
+func fo(borrow o: O, p: raw i32): void { unsafe { o.v = [5, p[0]]; } }
+func call<F: func(): void>(f: F): void { f(); }
+func eatP(take p: P): i32 { println($"eat {p.s} {p.n}"); return p.n; }
+"#;
+
+/// Structs and arrays that own text, and functions that take, lend or change them.
+const ARMS: &str = r#"struct T { p: P; k: i32; }
+struct N { n: i32; m: i32; }
+struct TN { p: N; k: i32; }
+struct Hs { r: String[2]; n: i32; }
+struct A { xs: String[2]; n: i32; }
+func own(k: i32): String { return stringOf($"o{k}"); }
+func bump(borrow v: P): i32 { v.n = v.n + 1; return v.n; }
+func mt(): T { return T { p: P { s: own(9), n: 9 }, k: 9 }; }
+func swap(borrow s: String[]): String { s[0] = stringOf("two"); return stringOf("three"); }
+func grow(borrow s: Hs): String { s.r[0] = plus(s.r[0]); return stringOf("g"); }
+func eatT(take t: T): i32 { println($"{t.p.n} {t.k}"); return t.k; }
+func id(take s: String): String { return s; }
+func tk(take s: String): bool { println($"tk {s}"); return true; }
+"#;
+
 /// Compiles `PRELUDE` with `body` in `scratch`.
 fn compile(scratch: &ScratchDir, body: &str) -> Output {
     std::fs::write(scratch.0.join("main.clo"), format!("{PRELUDE}{body}")).expect("write the program");
@@ -196,6 +228,65 @@ fn should_read_the_pointer_of_an_element_before_its_index() {
     ] {
         let body = format!("let v: D = mk(1); let w: D = mk(3); unsafe {{ gp = &v; gi = &v.a[0]; v.next = &w; let p: raw D = &v; {access} }} println($\"{{v.a[0]}} {{v.a[1]}} {{v.s[0]}} {{w.a[0]}} {{w.a[1]}} {{w.s[0]}}\");");
         prints(&format!("{POINTERS}func main(): i32 {{ {body} return 0; }}\n"), expected);
+    }
+}
+
+/// Volatile arrays, arrays larger than a stack, lent and captured arrays, and
+/// literals that a condition chooses.
+#[test]
+fn should_compute_a_literal_first_wherever_it_is_stored() {
+    for (body, expected) in [
+        (r#"let q: u16[2] = [7, 6]; unsafe { let p: raw u16 = &q[0]; va = [va[1], va[0], p[0], p[1]]; } println($"{va[0]} {va[1]} {va[2]} {va[3]}");"#, "2 1 7 6"),
+        (r#"let q: u16[3] = [7, 6, 3]; unsafe { let p: raw u16 = &q[0]; va = [; p[2]]; } println($"{va[0]} {va[3]}");"#, "3 3"),
+        (r#"let q: u16[3] = [1, 2, 3]; unsafe { let p: raw u16 = &q[0]; va = yes() ? [p[1], p[0], 9, 9] : [0, 0, 0, 0]; } println($"{va[0]} {va[1]}");"#, "2 1"),
+        (r#"let c: Cfg = Cfg { fill: 7, k: 1 }; unsafe { let p: raw Cfg = &c; scr = [; p.fill]; scr = [1, p.fill; scr[2]]; } println($"{scr[0]} {scr[1]} {scr[8999]}");"#, "1 7 7"),
+        (r#"let a: i32[40] = [8; 3]; let w: i32[] = slice(a, 0, 40); a = [w[1], w[0]; w[0]]; println($"{a[0]} {a[1]} {a[2]} {a[39]}");"#, "3 8 8 8"),
+        (r#"let v: P = mk("a"); unsafe { let p: raw P = &v; let t: P = yes() ? P { s: (*p).s, n: three(p) } : mk("n"); println($"{t.s} {t.n} {(*p).s}"); }"#, "a 3 two"),
+        (r#"let v: P = mk("a"); unsafe { let p: raw P = &v; let k: bool = yes() && eatP(P { s: (*p).s, n: three(p) }) == 3; println($"{k} {(*p).s}"); }"#, "eat a 3|true two"),
+        (r#"let v: P = mk("a"); unsafe { let p: raw P = &v; let t: P[2] = yes() ? [P { s: (*p).s, n: three(p) }, mk("k")] : [mk("n"), mk("m")]; println($"{t[0].s} {(*p).s}"); }"#, "a two"),
+        (r#"let a: i32[2] = [1, 2]; unsafe { fa(borrow a, &a[0]); } let o: O = O { s: stringOf("s"), v: [1, 2] }; unsafe { fo(borrow o, &o.v[0]); } println($"{a[1]} {o.v[0]} {o.v[1]}");"#, "1 5 1"),
+        (r#"let a: i32[2] = [1, 2]; let w: i32[] = slice(a, 0, 2); call([borrow a, w]() => { a = [5, w[0]]; }); println($"{a[0]} {a[1]}");"#, "5 1"),
+    ] {
+        prints(&format!("{SHARED}func main(): i32 {{ {body} return 0; }}\n"), expected);
+    }
+}
+
+/// An arm runs its operands in order too, an element of a row is read, lent and
+/// moved in place, and an element taken through a pointer leaves it.
+#[test]
+fn should_run_the_operands_of_a_chosen_literal_in_order() {
+    for (body, expected) in [
+        (r#"let v: P = P { s: own(0), n: 1 }; let t: T = yes() ? T { p: P { s: own(1), n: v.n }, k: bump(borrow v) } : mt(); println($"{t.p.n} {t.k}");"#, "1 2"),
+        (r#"let v: P = P { s: own(0), n: 1 }; let t: P[2] = yes() ? [P { s: own(1), n: v.n }, P { s: own(2), n: bump(borrow v) }] : [P { s: own(3), n: 3 }, P { s: own(4), n: 4 }]; println($"{t[0].n} {t[1].n}");"#, "1 2"),
+        (r#"let v: P = P { s: own(0), n: 1 }; let t: i32[2] = yes() ? [v.n, bump(borrow v)] : [0, 0]; println($"{t[0]} {t[1]}");"#, "1 2"),
+        (r#"let v: P = P { s: own(0), n: 1 }; let t: TN = yes() ? TN { p: N { n: v.n, m: 3 }, k: bump(borrow v) } : TN { p: N { n: 0, m: 0 }, k: 0 }; println($"{t.p.n} {t.k}");"#, "1 2"),
+        (r#"let v: P = P { s: own(0), n: 1 }; let b: bool = yes() && eatT(T { p: P { s: own(1), n: v.n }, k: bump(borrow v) }) == 2; println($"{b}");"#, "1 2|true"),
+        (r#"let v: P = P { s: own(0), n: 1 }; let t: i32[2][2] = yes() ? [[v.n, 5], [bump(borrow v), v.n]] : [[0, 0], [0, 0]]; println($"{t[0][0]} {t[1][0]} {t[1][1]}");"#, "1 2 2"),
+        (r#"let r: String[2][2] = [[own(1), own(2)], [own(3), own(4)]]; r[1][0] = yes() ? plus(r[1][0]) : stringOf("x"); let h: Hs[2] = [Hs { r: [own(5), own(6)], n: 1 }, Hs { r: [own(7), own(8)], n: 2 }]; let g: String = yes() ? grow(borrow h[1]) : stringOf("x"); h[1].r[1] = yes() ? plus(h[1].r[0]) : stringOf("n"); println($"{r[1][0]} {g} {h[1].r[0]} {h[1].r[1]}");"#, "o3+ g o7+ o7++"),
+        (r#"let x: A = A { xs: [own(1), own(2)], n: 1 }; unsafe { let p: raw A = &x; let i: i32 = 1; let t: String = yes() ? id((*p).xs[0]) : stringOf("n"); if (yes() && tk((*p).xs[i])) { println("y"); } println($"{t} {len((*p).xs[0])} {len((*p).xs[1])}"); }"#, "tk o2|y|o1 0 0"),
+        (r#"let x: A = A { xs: [own(1), own(2)], n: 1 }; unsafe { let p: raw A = &x; let t: P = yes() ? P { s: (*p).xs[0], n: 1 } : P { s: own(8), n: 8 }; let q: String[1] = yes() ? [(*p).xs[1]] : [own(9)]; println($"{t.s} {q[0]} {len((*p).xs[0])} {len((*p).xs[1])}"); }"#, "o1 o2 0 0"),
+    ] {
+        prints(&format!("{ARMS}func main(): i32 {{ {body} return 0; }}\n"), expected);
+    }
+}
+
+/// The literal reads the array that the loop runs over by its own name.
+#[test]
+fn should_store_a_literal_into_the_element_that_a_loop_names() {
+    for (program, expected) in [
+        (r#"func main(): i32 { let r: i32[2][2] = [[1, 2], [3, 4]]; for (borrow e in r) { e = [9, r[1][0]]; } println($"{r[0][1]} {r[1][1]}"); return 0; }"#, "3 3"),
+        (r#"func same(k: i32): i32 { return k; }
+func main(): i32 { let r: i32[2][2] = [[1, 2], [3, 4]]; for (borrow e in r) { e = [same(9), r[1][0]]; } println($"{r[0][1]} {r[1][1]}"); return 0; }"#, "3 3"),
+        (r#"struct N { v: i32[2]; k: i32; }
+func main(): i32 { let a: N[1] = [N { v: [1, 2], k: 3 }]; for (borrow e in a) { e.v = [9, a[0].v[0]]; } println($"{a[0].v[1]}"); return 0; }"#, "1"),
+        (r#"func call<F: func(i32): void>(f: F, k: i32): void { f(k); }
+func main(): i32 { let r: i32[2][2] = [[1, 2], [3, 4]]; call([borrow r](k: i32) => { for (borrow e in r) { e = [9, r[k][0]]; } }, 1); println($"{r[0][1]} {r[1][1]}"); return 0; }"#, "3 3"),
+        (r#"struct Q { x: i32; y: i32; }
+func main(): i32 { let a: Q[1] = [Q { x: 1, y: 2 }]; for (borrow e in a) { e = Q { y: 9, x: a[0].y }; } println($"{a[0].x}"); return 0; }"#, "2"),
+        (r#"struct N { v: i32[2]; k: i32; }
+func main(): i32 { let a: N[1] = [N { v: [1, 2], k: 3 }]; for (borrow e in a) { e = N { v: [9, 8], k: a[0].v[0] }; } println($"{a[0].k}"); return 0; }"#, "1"),
+    ] {
+        prints(&format!("{program}\n"), expected);
     }
 }
 

@@ -69,6 +69,7 @@ func aimN(p: raw P): i32 { aim = p; return 3; }
 let aimz: raw i32 = null;
 func aimZ(p: raw i32): i32 { aimz = p; return 0; }
 func renT(p: raw String): String { unsafe { *p = stringOf("rt"); } return stringOf("nt"); }
+func idS(take s: String): String { return s; }
 func putS(take w: String[], i: i32, p: raw String): void { w[i] = renT(p); }
 func backS(v: i32[]): i32[] { return v; }
 func fromF<F: func(): String>(borrow p: P, f: F): void { p.s = f(); }

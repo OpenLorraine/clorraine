@@ -567,7 +567,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let base = self.settle_projection_operand(*base, emit_checks);
                 let index = self.settle_branch_expression(*index, false, emit_checks);
                 let (base, index) = if emit_checks {
-                    let base = if Self::is_check_pure_value(&base) {
+                    // The check of a row or an array field needs its type only:
+                    // a copy would hide that the element belongs to storage
+                    // with a name.
+                    let in_place = base.ty.is_fixed_array() && Self::names_storage(&base) && !Self::is_check_pure_value(&base);
+                    let base = if in_place || Self::is_check_pure_value(&base) {
                         base
                     } else {
                         self.materialize_pure_operand(base)
@@ -580,7 +584,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Bounds,
                         operands: crate::ir::CheckOperands::Bounds {
-                            base: base.clone(),
+                            base: if in_place { Value::new(base.ty.clone(), ValueKind::Aggregate) } else { base.clone() },
                             index: index.clone(),
                         },
                     });
@@ -1045,7 +1049,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 &value.kind,
                 ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. }
             );
-        let value = if consume {
+        let value = if consume && deref_rooted(&value) {
+            self.settle_taken_argument(value)
+        } else if consume {
             let consumed = self.consume_place(value);
             self.settle_deferred_value(consumed)
         } else {

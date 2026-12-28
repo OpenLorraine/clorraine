@@ -98,6 +98,28 @@ def _updated_beside(state: State) -> None:
     state.q.p = P(text, number)
 
 
+def _taken_element(taken: Callable[[State, str], None]) -> Callable[[State], None]:
+    """An element of `q.a` is taken when `f` holds, and gets a new text."""
+
+    def run(state: State) -> None:
+        if state.f:
+            taken(state, state.q.a[1])
+        state.q.a[1] = "rf"
+
+    return run
+
+
+def _eaten(state: State, text: str) -> None:
+    state.say(f"eat {text}")
+    state.x += 2
+
+
+def _nested_number(state: State) -> None:
+    state.x = state.p.n if state.f else 1
+    if state.f:
+        model.UPDATE_P.run(state)
+
+
 # Statements that name one storage twice: a value taken out of `p` beside a
 # callee that changes `p`, a lambda that holds a pointer to it, a slice whose
 # array the callee reaches, and an index that moves its own base.
@@ -109,6 +131,32 @@ SHARED = [
     ("fromF(borrow p, [pp]() => { unsafe { return plus((*pp).s); } });", _grown),
     ("putS(slice(a, 0, 2), 0, a0);", lambda e: e.a.__setitem__(0, "nt")),
     ("putS(slice(a, 0, 2), x % 2, &a[x % 2]);", lambda e: e.a.__setitem__(e.x % 2, "nt")),
+    (
+        'let r: raw Q = &q; t = f ? idS((*r).a[1]) : t; q.a[1] = stringOf("rf");',
+        _taken_element(lambda e, text: setattr(e, "t", text)),
+    ),
+    (
+        'let r: raw Q = &q; q.p = f ? P { s: (*r).a[1], n: 3 } : q.p; q.a[1] = stringOf("rf");',
+        _taken_element(lambda e, text: setattr(e.q, "p", P(text, 3))),
+    ),
+    (
+        'let r: raw Q = &q; if (f && eat((*r).a[1]) > 0) { x += 2; } q.a[1] = stringOf("rf");',
+        _taken_element(_eaten),
+    ),
+    (
+        'let m: String[2][2] = [[stringOf("m0"), stringOf("m1")], [stringOf("m2"), stringOf("m3")]];'
+        ' m[1][0] = f ? plus(m[1][0]) : stringOf("no"); s = plus(m[1][0]);',
+        lambda e: setattr(e, "s", "m2++" if e.f else "no+"),
+    ),
+    (
+        "let m: i32[2][2] = [[1, 2], [3, 4]]; for (borrow e in m) { e = [9, m[1][0]]; } x = m[1][1];",
+        lambda e: setattr(e, "x", 3),
+    ),
+    (
+        'let u: Q = f ? Q { p: P { s: stringOf("u"), n: p.n }, a: [stringOf("u0"), stringOf("u1")], m: upP(borrow p) }'
+        ' : Q { p: P { s: stringOf("v"), n: 1 }, a: [stringOf("v0"), stringOf("v1")], m: 1 }; x = u.p.n;',
+        _nested_number,
+    ),
     ("aimz = &z[0]; x = aimz[aimZ(&p.n)];", lambda e: setattr(e, "x", e.z[0])),
     ("aimz = &z[0]; aimz[aimZ(&p.n)] += 1;", lambda e: e.z.__setitem__(0, model.i32(e.z[0] + 1))),
 ]

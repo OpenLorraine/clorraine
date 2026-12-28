@@ -605,6 +605,12 @@ class PointerTests(unittest.TestCase):
             {"p": model.P("ps+", 7)},
             {"a": ["nt", "a1"]},
             {"a": ["a0", "nt"]},
+            {"t": "q1", "q": model.Q(q.p, ["q0", "rf"], 9)},
+            {"q": model.Q(model.P("q1", 3), ["q0", "rf"], 9)},
+            {"x": 3, "q": model.Q(q.p, ["q0", "rf"], 9)},
+            {"s": "m2++"},
+            {"x": 3},
+            {"x": 7, "p": model.P("up", 8)},
             {"x": 4},
             {"z": [5, 5]},
         ]

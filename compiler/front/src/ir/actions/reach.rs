@@ -149,14 +149,48 @@ impl Planner<'_, '_, '_> {
             return false;
         }
         let first = destination.is_some_and(|place| self.first_value(site, place));
+        // No slice can name a lent array or one of the module beside the name
+        // that is stored to here; a pointer can.
         let shared = destination.is_none_or(|place| match &place.base {
-            PlaceBase::Param(_) | PlaceBase::EnvField { .. } => self.shared_roots.contains(&place.base) || self.behind_pointer(place),
+            PlaceBase::Param(_) | PlaceBase::Global(_) => {
+                self.shared_roots.contains(&place.base) || self.behind_pointer(place) || self.reads_through(value, false)
+            }
             _ => self.exposed(place),
         });
         let behind = destination.is_none_or(|place| self.behind_pointer(place));
+        let listed = destination.is_some_and(|place| self.reads_the_array_of(value, place));
         !first
-            && ((shared && self.reads_through(value))
+            && (listed
+                || (shared && self.reads_through(value, true))
                 || (behind && value_reads_with(value, &|place| self.exposed(place), &|_| false)))
+    }
+
+    /// True when `destination` is the element that a loop names, or a part of
+    /// it, and `value` reads an element of an array that may be the one the loop
+    /// runs over.
+    fn reads_the_array_of(&self, value: &Value, destination: &Place) -> bool {
+        let PlaceBase::DerefTemp { ty: element, .. } = &destination.base else {
+            return false;
+        };
+        let element = self.slots.substitute(element);
+        value_reads_with(
+            value,
+            &|place| {
+                let root = Place { base: place.base.clone(), projections: Vec::new(), ty: Ty::unknown() };
+                !matches!(place.base, PlaceBase::Temp(_)) && Self::lists(&self.place_type(&root), &element)
+            },
+            &|_| false,
+        )
+    }
+
+    /// True when an array of type `ty` can have an element of type `element` at
+    /// some depth.
+    fn lists(ty: &Ty, element: &Ty) -> bool {
+        if !matches!(ty.kind, TyKind::Array { .. }) {
+            return false;
+        }
+        let inner = ty.iterated_element();
+        inner == *element || matches!(inner.kind, TyKind::Struct(..)) || Self::lists(&inner, element)
     }
 
     /// True when the statement at `site` gives the local `place` its first
@@ -168,10 +202,10 @@ impl Planner<'_, '_, '_> {
         crate::ir::origins::of(self.graph).initializes(name, site.block, index)
     }
 
-    /// True when computing `value` reads an element or a field through a view,
-    /// a slice or a pointer.
-    pub(super) fn reads_through(&self, value: &Value) -> bool {
-        let reference = |ty: &Ty| matches!(ty.kind, TyKind::Raw(_)) || crate::types::is_view(ty);
+    /// True when computing `value` reads an element or a field through a
+    /// pointer, or through a view or a slice when `views` counts them.
+    pub(super) fn reads_through(&self, value: &Value, views: bool) -> bool {
+        let reference = |ty: &Ty| matches!(ty.kind, TyKind::Raw(_)) || (views && crate::types::is_view(ty));
         let here = match &value.kind {
             ValueKind::Index { base, .. } | ValueKind::Member { base, .. } => reference(&self.value_type(base)),
             ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
@@ -181,7 +215,7 @@ impl Planner<'_, '_, '_> {
             }),
             _ => false,
         };
-        here || value_children(value).into_iter().any(|child| self.reads_through(child))
+        here || value_children(value).into_iter().any(|child| self.reads_through(child, views))
     }
 
     /// True when computing `value` runs a function of the program while some

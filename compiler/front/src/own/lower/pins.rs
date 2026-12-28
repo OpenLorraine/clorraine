@@ -256,17 +256,6 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             value
         };
         let eager = self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements);
-        if !eager {
-            let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
-            let chosen = matches!(value.kind, ValueKind::Conditional { .. });
-            return if pinned && !copied && chosen && !is_view_like(target_ty) && pending_marker_id(&value).is_none() {
-                self.adopt_chosen_arm(value)
-            } else if forced || (pinned && copied && !value.ty.is_fixed_array()) {
-                self.pin_literal_operand(value, target_ty)
-            } else {
-                value
-            };
-        }
         // A part read through a pointer moves here when a later operand may
         // change it, or when it is an element, whose check copies it out: the
         // pointee is emptied where the value is read.
@@ -277,6 +266,22 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && (pinned || Self::selects_an_element(&value))
         {
             return self.settle_taken_argument(value);
+        }
+        if !eager {
+            // An operand after this one runs code: what a literal in the literal
+            // reads is read here.
+            if pinned && matches!(value.kind, ValueKind::StructLit { .. } | ValueKind::ArrayLit { .. }) && !is_view_like(target_ty) {
+                return self.settle_nested_literal(value, target_ty);
+            }
+            let copied = self.sema.table.duplicable(&value.ty) && !self.maybe_owns(&value.ty);
+            let chosen = matches!(value.kind, ValueKind::Conditional { .. });
+            return if pinned && !copied && chosen && !is_view_like(target_ty) && pending_marker_id(&value).is_none() {
+                self.adopt_chosen_arm(value)
+            } else if forced || (pinned && copied && !value.ty.is_fixed_array()) {
+                self.pin_literal_operand(value, target_ty)
+            } else {
+                value
+            };
         }
         let carries = self.carries_effect(&value);
         // A view of a new value that an arm makes outlives the statement with
