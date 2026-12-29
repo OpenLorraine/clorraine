@@ -283,6 +283,8 @@ pub struct BodyPlan {
     pub(crate) cleanups: Vec<ExitCleanup>,
     pub(crate) parameters: Vec<ParameterForm>,
     pub(crate) copied: std::collections::BTreeSet<usize>,
+    /// The temporaries that hold the address of an array argument.
+    pub(crate) passed: std::collections::BTreeSet<TempId>,
     pub(crate) hidden_result: bool,
     pub(crate) field_ranges: BTreeMap<OperandSite, Vec<FieldRange>>,
     pub(crate) parts: BTreeMap<OperandSite, PartRange>,
@@ -471,6 +473,13 @@ impl BodyPlan {
         &self.copied
     }
 
+    /// The temporaries whose stored array a call gets by its own address. Such a
+    /// temporary holds the address, and the call reads what it points at; every
+    /// other temporary holds a copy.
+    pub fn passed_arrays(&self) -> &std::collections::BTreeSet<TempId> {
+        &self.passed
+    }
+
     /// True when the body returns a fixed array through a hidden destination
     /// the caller supplies.
     pub fn hidden_result(&self) -> bool {
@@ -623,6 +632,12 @@ impl BodyPlan {
     #[doc(hidden)]
     pub fn set_copied_parameters(&mut self, copied: std::collections::BTreeSet<usize>) {
         self.copied = copied;
+    }
+
+    /// Records the temporaries that hold the address of an array argument.
+    #[doc(hidden)]
+    pub fn set_passed_arrays(&mut self, passed: std::collections::BTreeSet<TempId>) {
+        self.passed = passed;
     }
 
     /// Records the element type of the box allocation at `site`.

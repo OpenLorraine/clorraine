@@ -599,8 +599,22 @@ Correctness (RV-017 to RV-023). The caller decided by the types of the call whet
 | the test for functions that call each other passed without the fix | | two element types, as in the finding |
 | the row about late reads did not name functions that hand out the address | | added |
 
-An array inside a container that a later argument grows or ends stays copied when a view of it leaves: the program breaks its own view, but v1.5.0 reads the right values, because the temporary lives as long as the statement's block.
-
-The dropped copies leave no variable in the C. Asking the bodies costs time only in programs that have such calls: 3,000 functions that all hand an array on beside a later effect take 2.6 s instead of 1.8 s; the corpus, the examples and the benchmarks have none.
-
 Result: all 18 programs of the review, its matrix of 324 programs (254 of 254 accepted ones right; v1.5.0 has 151, `060a6335` 112), the argument matrix (3,404 of 3,404), the call chains (472 of 472), 5,600 random functions, 5,294 programs of the tests without a new difference, and the comparison with `cb06d928` (the same 4 jobs).
+
+### Fourth review: `ecacaac8`
+
+Correctness (RV-024 to RV-029). Asking the called body is right; how the array was put back was not:
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| **new:** a later argument that writes any container kept the copy: `o.push(headB(borrow c.get(j)[0].v, next(borrow ids)))` gave `12 12 12` | right | a `borrow` or `take` parameter gets the array itself, as in v1.5.0 |
+| **new:** the container was grown in a nested choice, by a lambda or through a pointer, and the array was put back: freed memory; `head(s.v, eat(take s))` read zeros | right | every statement between the argument and the call is looked at, on all paths, with the analysis that the plan uses for writes; a moved variable counts |
+| **new:** a later argument that turns the slice or pointer elsewhere gave the call another array | right | the caller stores the address of the array at the argument's position |
+| **new:** one decision for all instances of a generic function: freed memory at `String` because `i32` needs the copy | right at `String` | each instance has its own, in its plan |
+| calls in module initializers were not visited | right | they are |
+| a `func` value that keeps the address of its parameter | right | cannot be seen in the type: known limitation |
+| a function that changes its parameter and stores its address read the array late | wrong | it hands out the address of its own copy, so the caller copies |
+
+What stays as in v1.5.0 and is written down: an array in a container that a later argument of the same call grows. With `borrow` or `take` the view names freed memory (#131), with a plain parameter it names a copy that ends with the calling function.
+
+Result: the 17 programs of the review beside the function value, the 18 and 24 of the rounds before, its matrix (254 of 254 accepted programs right), the argument matrix (3,404 accepted; 20 use freed memory because the later argument grows the container under a `borrow` or `take`, on the base as well), 5,294 programs of the tests without a new difference, and the comparison with `cb06d928` (the same 4 jobs).

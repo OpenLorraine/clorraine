@@ -278,6 +278,7 @@ pub fn check(
             deleter_identities,
             hook_wrappers,
             launders_view_pointers: program.launders_view_pointers,
+            passed_arrays: Default::default(),
         };
     }
     // A concrete generic instance can turn a `Box<T>` field into `Box<str>`,
@@ -359,9 +360,10 @@ pub fn check(
         deleter_identities,
         hook_wrappers,
         launders_view_pointers: program.launders_view_pointers,
+        passed_arrays: Default::default(),
     };
     if diagnostics.error_count() == 0 {
-        argument_copies::settle(loaded, sema, &mut output);
+        output.passed_arrays = crate::ir::array_params::arguments::passed(loaded, sema, &output);
     }
     array_views::check(loaded, sema, &output, diagnostics);
     output

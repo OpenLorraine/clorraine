@@ -12,6 +12,7 @@
 //! wrong no lets a write reach the caller or a view outlive its storage.
 
 pub(crate) mod arguments;
+pub(crate) mod effects;
 mod flow;
 mod writes;
 
@@ -20,7 +21,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
 use super::concrete::{self, for_each_operand, ConcreteBody, ConcreteProgram, OperandSite, Origin};
-use super::{Function, Place, PlaceBase, Statement, ValueKind};
+use super::{Function, Place, PlaceBase, Statement, TempId, ValueKind};
 use crate::own::program::DeleterRef;
 use crate::span::Span;
 use crate::types::{ClosureSite, Ty, TyKind, TypeTable};
@@ -46,6 +47,9 @@ pub(crate) enum Outer {
     Param(String),
     /// The variable of this name that a lambda captured.
     Captured(String),
+    /// The copy of an array that this temporary holds, while it is open whether
+    /// the call gets the copy or the array.
+    Copy(TempId),
 }
 
 /// What a view or a pointer names.
@@ -75,6 +79,12 @@ pub(crate) struct ArrayUse {
     leaving: Vec<(String, Span)>,
     /// The arrays whose address the body stores or turns into a number.
     exposed: Vec<Root>,
+    /// What a value may name that is stored in the module's own memory, or an
+    /// address that became a number: it outlives every caller.
+    lasting: Vec<Root>,
+    /// What a value may name that the body itself stores in memory that is not
+    /// its own.
+    outlives: Vec<Root>,
 }
 
 impl ArrayUse {
@@ -87,8 +97,18 @@ impl ArrayUse {
             add(&mut self.hidden, other.hidden),
             add(&mut self.leaving, other.leaving),
             add(&mut self.exposed, other.exposed),
+            add(&mut self.lasting, other.lasting),
+            add(&mut self.outlives, other.outlives),
         ];
         grew.contains(&true)
+    }
+
+    /// True when something that outlives the body names the copy in `temp`. What
+    /// a called function stores through a pointer or a lambda may stay in a
+    /// variable of the body.
+    fn keeps_copy(&self, temp: TempId) -> bool {
+        let copy = Root::Array(Outer::Copy(temp));
+        [&self.returned, &self.stored, &self.lasting, &self.outlives].into_iter().any(|roots| roots.contains(&copy))
     }
 
     /// True when the body changes its array parameter `name`.
@@ -125,6 +145,25 @@ fn add<T: PartialEq>(known: &mut Vec<T>, more: Vec<T>) -> bool {
     known.len() > before
 }
 
+/// The calls that get an array itself, although a later argument has an effect.
+///
+/// Each call is named by the temporary that holds the copy of the array: in the
+/// function with this index and at this instance, or in the initializers of a
+/// module.
+#[derive(Debug, Default)]
+pub struct PassedArrays {
+    pub(crate) functions: BTreeMap<(usize, String), BTreeSet<TempId>>,
+    pub(crate) initializers: BTreeMap<String, BTreeSet<TempId>>,
+}
+
+impl PassedArrays {
+    /// The temporaries of one body.
+    pub(crate) fn of(&self, body: &ConcreteBody) -> BTreeSet<TempId> {
+        let key = (body.function(), body.key().unwrap_or_default().to_owned());
+        self.functions.get(&key).cloned().unwrap_or_default()
+    }
+}
+
 /// The bodies of a program, asked one at a time.
 pub(crate) struct Program<'p, 'a> {
     pub(crate) context: &'p concrete::Context<'a>,
@@ -137,9 +176,9 @@ pub(crate) struct Program<'p, 'a> {
     index: BTreeMap<(String, String, String), usize>,
     /// The bodies of each lambda.
     lambdas: BTreeMap<usize, Vec<usize>>,
-    /// True while it is open which calls get the copy of an array that they were
-    /// lowered with, and which the array itself.
-    undecided: bool,
+    /// Which calls get the array itself in place of the copy that they were
+    /// lowered with; `None` while that is open.
+    passed: Option<&'p PassedArrays>,
     answers: RefCell<Answers>,
 }
 
@@ -168,12 +207,12 @@ impl<'p, 'a> Program<'p, 'a> {
                 Origin::Lifted { site, .. } => lambdas.entry(*site).or_default().push(at),
             }
         }
-        Self { context, functions, bodies, closures, deleters, index, lambdas, undecided: false, answers: RefCell::default() }
+        Self { context, functions, bodies, closures, deleters, index, lambdas, passed: None, answers: RefCell::default() }
     }
 
-    /// The program before [`arguments::pass_arrays`] ran.
-    pub(crate) fn undecided(self) -> Self {
-        Self { undecided: true, ..self }
+    /// The program once it is known which calls get the array itself.
+    pub(crate) fn decided(self, passed: &'p PassedArrays) -> Self {
+        Self { passed: Some(passed), ..self }
     }
 
     pub(crate) fn body(&self, at: usize) -> &'p ConcreteBody {
@@ -191,11 +230,11 @@ impl<'p, 'a> Program<'p, 'a> {
         (0..types.len()).filter(|&position| passes_storage(self.context.types, &types[position])).collect()
     }
 
-    /// The body that a call of `callee` at `site` of the body `at` reaches, when
-    /// the name is a declared function's.
-    pub(crate) fn callee(&self, at: usize, callee: &str, site: &OperandSite) -> Option<usize> {
-        let key = self.body(at).call_type_args(site).map(concrete::instance_key).unwrap_or_default();
-        let (module, decl) = concrete::resolve_callee(self.context.loaded?, &self.graph(at).module, callee)?;
+    /// The body that a call of `callee` at `site` of `graph` reaches, when the
+    /// name is a declared function's. `body` is the prepared form of `graph`.
+    pub(crate) fn callee(&self, body: &ConcreteBody, graph: &Function, callee: &str, site: &OperandSite) -> Option<usize> {
+        let key = body.call_type_args(site).map(concrete::instance_key).unwrap_or_default();
+        let (module, decl) = concrete::resolve_callee(self.context.loaded?, &graph.module, callee)?;
         self.index.get(&(module.name.clone(), decl.name.clone(), key)).copied()
     }
 
@@ -330,6 +369,15 @@ pub(crate) fn holds_pointers(types: &TypeTable, ty: &Ty) -> bool {
 /// True when a value of type `ty` satisfies `found`, or something in it, in a
 /// view of it, in its box or in its growable array.
 fn contains(types: &TypeTable, ty: &Ty, found: &dyn Fn(&Ty) -> bool) -> bool {
+    reaches(types, ty, true, found)
+}
+
+/// [`contains`] for what goes away with the value.
+fn owns(types: &TypeTable, ty: &Ty, found: &dyn Fn(&Ty) -> bool) -> bool {
+    reaches(types, ty, false, found)
+}
+
+fn reaches(types: &TypeTable, ty: &Ty, views: bool, found: &dyn Fn(&Ty) -> bool) -> bool {
     let mut seen: HashSet<Ty> = HashSet::new();
     let mut open = vec![ty.clone()];
     while let Some(ty) = open.pop() {
@@ -337,7 +385,7 @@ fn contains(types: &TypeTable, ty: &Ty, found: &dyn Fn(&Ty) -> bool) -> bool {
             return true;
         }
         match &ty.kind {
-            TyKind::Array { element: inner, .. } | TyKind::Box(inner) => open.push((**inner).clone()),
+            TyKind::Array { element: inner, .. } | TyKind::Box(inner) if views || !ty.is_slice() => open.push((**inner).clone()),
             // The growable array keeps its elements behind a handle.
             TyKind::Struct(name, args) if name == "Array" => open.extend(args.iter().cloned()),
             TyKind::Struct(name, _) if seen.insert(ty.clone()) => {

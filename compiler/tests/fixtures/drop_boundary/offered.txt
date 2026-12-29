@@ -413,6 +413,7 @@ plan BodyPlan::fn operations(&self, site: &OperandSite) -> Option<&[Operation]>
 plan BodyPlan::fn operations_mut(&mut self, site: &OperandSite) -> Option<&mut Vec<Operation>>
 plan BodyPlan::fn panic_form(&self, site: &OperandSite) -> Option<PanicForm>
 plan BodyPlan::fn parameter_forms(&self) -> &[ParameterForm]
+plan BodyPlan::fn passed_arrays(&self) -> &std::collections::BTreeSet<TempId>
 plan BodyPlan::fn part(&self, site: &OperandSite) -> Option<&[Operation]>
 plan BodyPlan::fn part_ranges(&self) -> impl Iterator<Item = PartEntry<'_>>
 plan BodyPlan::fn part_regions(&self) -> impl Iterator<Item = ((bool, &OperandSite), &OperandSite, bool, usize, usize)>
@@ -428,6 +429,7 @@ plan BodyPlan::fn set_closure_form(&mut self, site: OperandSite, form: ClosureFo
 plan BodyPlan::fn set_copied_parameters(&mut self, copied: std::collections::BTreeSet<usize>)
 plan BodyPlan::fn set_len_form(&mut self, site: OperandSite, form: crate::graph::LenForm)
 plan BodyPlan::fn set_panic_form(&mut self, site: OperandSite, form: PanicForm)
+plan BodyPlan::fn set_passed_arrays(&mut self, passed: std::collections::BTreeSet<TempId>)
 plan BodyPlan::fn set_slice_form(&mut self, site: OperandSite, form: crate::graph::SliceForm)
 plan BodyPlan::fn set_template_form(&mut self, site: OperandSite, form: crate::graph::TextForm)
 plan BodyPlan::fn set_template_owned(&mut self, site: OperandSite)

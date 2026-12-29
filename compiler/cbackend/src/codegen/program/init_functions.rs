@@ -80,7 +80,8 @@ impl<'a> Emitter<'a> {
             self.declare_used(&local.ty, self.local_ident(&local.name));
         }
         for (index, ty) in function.temps.iter().enumerate() {
-            self.declare_used(ty, CIdent::temp(index));
+            let ty = self.substitute(ty);
+            self.declare_used(&self.stored_type(index as graph::TempId, &ty), CIdent::temp(index));
         }
     }
 

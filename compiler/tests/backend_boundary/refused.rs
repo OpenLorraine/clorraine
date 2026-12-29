@@ -40,6 +40,7 @@ pub(crate) const REFUSED_METHODS: &[&str] = &[
     "set_copied_parameters",
     "set_len_form",
     "set_panic_form",
+    "set_passed_arrays",
     "set_slice_form",
     "set_template_form",
     "set_template_owned",

@@ -3,32 +3,66 @@
 //! The lowering copies such an argument into a temporary at its position, so the
 //! call gets the values that the array had there. When the called function hands
 //! out a view of the parameter, or its address, the caller's array has to be
-//! what they name, and the copy must not take its place.
+//! what they name: then the temporary holds the address of the array instead, and
+//! the call gets the array.
+//!
+//! The array can be gone before the call reads it, when it lies in a container
+//! that a later argument grows. A parameter without a mode keeps the copy when a
+//! later argument may do that and the view stays in the calling function; `borrow`
+//! and `take` name the array itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::effects::Effects;
 use super::flow::{self, Call, Flow};
-use super::{can_name, contains, holds, holds_pointers, leaves, passes_storage, shares, Program};
-use crate::ir::concrete::{for_each_operand, OperandSite, Position};
-use crate::ir::{Function, Instr, PlaceBase, Statement, Terminator, Value, ValueKind};
+use super::{can_name, holds, holds_pointers, leaves, passes_storage, PassedArrays, Program};
+use crate::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Position};
+use crate::ir::{Function, Place, PlaceBase, Statement, TempId, Terminator, Value, ValueKind};
+use crate::load::Loaded;
 use crate::ops::{Mode, UnaryOp};
+use crate::own::OwnershipOutput;
+use crate::sema::SemaOutput;
 use crate::types::{is_view, Ty, TyKind};
 
-/// What one call needs of an argument that was copied.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Needs {
-    /// Neither is wrong: the elements own something, so the array is lent.
-    Either,
-    /// The values that the array had at the argument's position.
-    Values,
-    /// The array itself, because a view or a pointer names it after the call.
-    Array,
+/// Finds the calls of the program that get an array itself.
+///
+/// The instances of a generic function are asked one by one: what the function
+/// that a call reaches does with its parameter can differ.
+pub(crate) fn passed(loaded: &Loaded, sema: &SemaOutput, output: &OwnershipOutput) -> PassedArrays {
+    let mut found = PassedArrays::default();
+    let open: Vec<bool> = output.functions.iter().map(|function| !copied(function).is_empty()).collect();
+    let initializers: Vec<(&String, &Function)> = output.initializer_functions.iter().filter(|(_, function)| !copied(function).is_empty()).collect();
+    if initializers.is_empty() && !open.contains(&true) {
+        return found;
+    }
+    let Ok(bodies) = concrete::prepare(loaded, sema, output) else {
+        return found;
+    };
+    let context = concrete::Context { types: &sema.table, lifted: output.monomorphization.lifted_specializations(), loaded: Some(loaded) };
+    let program = Program::new(&context, &output.functions, &bodies, &sema.closures, &output.deleter_identities);
+    let mut effects = Effects::new(&program, &|_, _| true);
+    for body in bodies.bodies().iter().filter(|body| open[body.function()]) {
+        let temps = arrays(&program, &mut effects, body, &output.functions[body.function()]);
+        if !temps.is_empty() {
+            found.functions.insert((body.function(), body.key().unwrap_or_default().to_owned()), temps);
+        }
+    }
+    for (module, graph) in initializers {
+        let Ok(body) = concrete::prepare_body(&sema.table, graph, &BTreeMap::new(), None) else {
+            continue;
+        };
+        let temps = arrays(&program, &mut effects, &body, graph);
+        if !temps.is_empty() {
+            found.initializers.insert(module.clone(), temps);
+        }
+    }
+    found
 }
 
 /// The temporaries of `graph` that hold the copy of an array and that a call
 /// gets, each with the array.
-pub(crate) fn copied(graph: &Function) -> BTreeMap<u32, &Value> {
-    let mut stored: BTreeMap<u32, &Value> = BTreeMap::new();
+pub(crate) fn copied(graph: &Function) -> BTreeMap<TempId, &Value> {
+    let mut stored: BTreeMap<TempId, &Value> = BTreeMap::new();
     let mut other = Vec::new();
     for instr in graph.blocks.iter().flat_map(|block| &block.statements) {
         let (target, value) = match &instr.statement {
@@ -59,8 +93,8 @@ pub(crate) fn copied(graph: &Function) -> BTreeMap<u32, &Value> {
         return stored;
     }
     // The call is the only one that reads the temporary.
-    let mut reads: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut passed: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut reads: BTreeMap<TempId, usize> = BTreeMap::new();
+    let mut passed: BTreeMap<TempId, usize> = BTreeMap::new();
     let mut pass = |args: &[Value]| {
         for arg in args {
             if let ValueKind::Temp(temp) = arg.kind {
@@ -97,151 +131,134 @@ fn names_an_array(value: &Value) -> bool {
     }
 }
 
-/// What the calls of the body `at` need of each copied argument, by temporary.
-pub(crate) fn needs(program: &Program<'_, '_>, at: usize) -> BTreeMap<u32, Needs> {
-    let flow = flow::followed(program, at);
-    let types = program.context.types;
-    let mut found: BTreeMap<u32, Needs> = BTreeMap::new();
-    let mut ask = |call: &Call<'_>, result: Option<Ty>| {
+/// The copies of one body that have to be the array itself.
+fn arrays(program: &Program<'_, '_>, effects: &mut Effects<'_, '_, '_>, body: &ConcreteBody, graph: &Function) -> BTreeSet<TempId> {
+    let flow = flow::followed(program, body, graph, None);
+    let mut found = BTreeSet::new();
+    for (call, result) in flow.calls() {
         for (position, arg) in call.arguments().iter().enumerate() {
             let ValueKind::Temp(temp) = arg.kind else {
                 continue;
             };
-            if !flow.copied.contains_key(&temp) {
+            let Some(&array) = flow.copied.get(&temp) else {
+                continue;
+            };
+            let ty = flow.slots.value_type(arg);
+            // An array of owners is lent, so no copy is wrong for it.
+            let owners = !passes_storage(flow.types(), &ty);
+            if !owners && !hands_out(&flow, &call, result.as_ref(), position, &ty) {
                 continue;
             }
-            let array = flow.slots.value_type(arg);
-            let needs = match flow.runs(call) {
-                Some(bodies) => bodies.into_iter().map(|body| {
-                    let Some(param) = program.graph(body).params.get(position).filter(|_| passes_storage(types, &program.body(body).param_types()[position])) else {
-                        return Needs::Either;
-                    };
-                    let used = program.of(body);
-                    if used.lets_out(&param.name) || used.exposes(&param.name) { Needs::Array } else { Needs::Values }
-                }).max().unwrap_or(Needs::Either),
-                // Only the types say what a function that is not known may do.
-                None => {
-                    let keeps = |ty: &Ty| (types.can_hold_ending_view(ty) || holds_pointers(types, ty)) && can_name(types, ty, &array);
-                    let modes = flow.modes(call);
-                    let lent = |at: usize| modes.as_ref().and_then(|modes| modes.get(at)).is_none_or(|mode| *mode == Mode::Borrow);
-                    let takes_views = |(other, arg): (usize, &Value)| {
-                        let ty = flow.slots.value_type(arg);
-                        other != position && !ty.is_closure() && (holds(types, &ty, &|part| matches!(&part.kind, TyKind::Raw(inner) if types.can_hold_ending_view(inner) && can_name(types, inner, &array))) || (lent(other) && !is_view(&ty) && keeps(&ty)))
-                    };
-                    if result.as_ref().is_some_and(keeps) || call.arguments().iter().enumerate().any(takes_views) {
-                        Needs::Array
-                    } else if passes_storage(types, &array) {
-                        Needs::Values
-                    } else {
-                        Needs::Either
-                    }
-                }
-            };
-            let needs = if needs == Needs::Array && ends_early(&flow, temp, call, position, &array) { Needs::Values } else { needs };
-            let known = found.entry(temp).or_insert(needs);
-            *known = needs.max(*known);
+            let named = !owners && matches!(mode(&flow, &call, position), Mode::Borrow | Mode::Take);
+            // Where the view leaves this body as well, the copy ends before it.
+            if named || flow.found.keeps_copy(temp) || !ends_early(&flow, effects, temp, array, &call) {
+                found.insert(temp);
+            }
         }
-    };
-    for (call, result) in flow.calls() {
-        ask(&call, result);
     }
     found
 }
 
-/// True when the copied array lies in a container that a later argument, or the
-/// call itself, gets for writing. The storage of the array can be gone when the
-/// call reads it.
-fn ends_early(flow: &Flow<'_, '_, '_>, temp: u32, call: &Call<'_>, position: usize, array: &Ty) -> bool {
-    let types = flow.types();
-    if !lies_outside(flow, flow.copied[&temp]) {
-        return false;
+/// The mode of the parameter that the argument at `position` stands for.
+fn mode(flow: &Flow<'_, '_, '_>, call: &Call<'_>, position: usize) -> Mode {
+    flow.modes(call).and_then(|modes| modes.get(position).copied()).unwrap_or(Mode::None)
+}
+
+/// True when a view of the parameter at `position`, of type `array`, or its
+/// address outlives the call.
+fn hands_out(flow: &Flow<'_, '_, '_>, call: &Call<'_>, result: Option<&Ty>, position: usize, array: &Ty) -> bool {
+    let (program, types) = (flow.program, flow.types());
+    if let Some(bodies) = flow.runs(call) {
+        return bodies.into_iter().any(|body| {
+            let used = program.of(body);
+            // A body that changes the parameter hands out its own copy.
+            program.graph(body).params.get(position).is_some_and(|param| !used.changes(&param.name) && (used.lets_out(&param.name) || used.exposes(&param.name)))
+        });
     }
-    let keeps = |ty: &Ty| contains(types, ty, &|ty| match &ty.kind {
-        TyKind::Struct(name, args) if name == "Array" => args.iter().any(|element| shares(types, array, element)),
-        TyKind::Box(inner) => shares(types, array, inner),
-        _ => false,
+    // Only the types say what a function that is not known may do.
+    let keeps = |ty: &Ty| (types.can_hold_ending_view(ty) || holds_pointers(types, ty)) && can_name(types, ty, array);
+    let points = |ty: &Ty| holds(types, ty, &|part| matches!(&part.kind, TyKind::Raw(inner) if types.can_hold_ending_view(inner) && can_name(types, inner, array)));
+    let takes_views = |(other, arg): (usize, &Value)| {
+        let ty = flow.slots.value_type(arg);
+        other != position && !ty.is_closure() && (points(&ty) || (mode(flow, call, other) == Mode::Borrow && !is_view(&ty) && keeps(&ty)))
+    };
+    result.is_some_and(keeps) || call.arguments().iter().enumerate().any(takes_views)
+}
+
+/// True when the array that `temp` was copied from may be gone or moved before
+/// `call` is done with it.
+fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: TempId, array: &Value, call: &Call<'_>) -> bool {
+    let mut roots = Vec::new();
+    let outside = lies_outside(flow, array, &mut roots);
+    let between = between(flow.graph, temp, &call.site);
+    let taken = |call: &Call<'_>| {
+        call.arguments().iter().enumerate().any(|(at, arg)| {
+            mode(flow, call, at) == Mode::Take && !flow.types().duplicable(&flow.slots.value_type(arg)) && (outside || flow::place(arg).is_none_or(|place| roots.contains(&place.base)))
+        })
+    };
+    let covers = |site: &OperandSite| between.contains(&(site.block, site.position));
+    if flow.calls().iter().any(|(other, _)| covers(&other.site) && taken(other)) {
+        return true;
+    }
+    let moves = |place: &Place| roots.contains(&place.base);
+    let moved = between.iter().any(|&(block, position)| match position {
+        Position::Statement(at) => matches!(&flow.graph.blocks[block].statements[at].statement, Statement::Move { source: place, .. } | Statement::MoveOut { place } if moves(place)),
+        Position::Terminator => false,
     });
-    let changes = |call: &Call<'_>, but: Option<usize>| {
-        let modes = flow.modes(call).unwrap_or_default();
-        let mut args = call.arguments().iter().enumerate();
-        args.any(|(at, arg)| Some(at) != but && matches!(modes.get(at), Some(Mode::Borrow | Mode::Take)) && keeps(&flow.slots.value_type(arg)))
-    };
-    let at = |site: &OperandSite| (site.block, if let Position::Statement(at) = site.position { at } else { usize::MAX });
-    let stores = |instr: &Instr| matches!(&instr.statement, Statement::Assign { target, .. } | Statement::Adopt { target, .. } if target.base == PlaceBase::Temp(temp));
-    let blocks = flow.graph.blocks.iter().enumerate();
-    let Some(from) = blocks.flat_map(|(block, node)| node.statements.iter().enumerate().map(move |(at, instr)| ((block, at), instr))).find(|(_, instr)| stores(instr)).map(|(at, _)| at) else {
-        return false;
-    };
-    let to = at(&call.site);
-    changes(call, Some(position)) || flow.calls().iter().any(|(other, _)| (from..to).contains(&at(&other.site)) && changes(other, None))
+    moved || (outside && effects.part_writes(flow.body, flow.graph, &|block, position| between.contains(&(block, position))))
+}
+
+/// The statements and terminators that can run after `temp` was filled, up to
+/// and with the call at `site`.
+fn between(graph: &Function, temp: TempId, site: &OperandSite) -> BTreeSet<(usize, Position)> {
+    let fills = |statement: &Statement| matches!(statement, Statement::Assign { target, .. } | Statement::Adopt { target, .. } if target.base == PlaceBase::Temp(temp));
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    for (block, node) in graph.blocks.iter().enumerate() {
+        open.extend(node.statements.iter().position(|instr| fills(&instr.statement)).map(|at| (block, at + 1)));
+    }
+    let mut found = BTreeSet::new();
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    while let Some((block, from)) = open.pop() {
+        let node = &graph.blocks[block];
+        let mut ends = false;
+        for at in from..node.statements.len() {
+            found.insert((block, Position::Statement(at)));
+            if (site.block, site.position) == (block, Position::Statement(at)) || fills(&node.statements[at].statement) {
+                ends = true;
+                break;
+            }
+        }
+        if ends {
+            continue;
+        }
+        found.insert((block, Position::Terminator));
+        if (site.block, site.position) == (block, Position::Terminator) {
+            continue;
+        }
+        let next: Vec<usize> = match &node.terminator {
+            Terminator::Goto(next) => vec![*next],
+            Terminator::Branch { on_true, on_false, .. } => vec![*on_true, *on_false],
+            Terminator::Switch { arms, default, .. } => arms.iter().map(|(_, block)| *block).chain([*default]).collect(),
+            Terminator::Return { .. } | Terminator::Unreachable => Vec::new(),
+        };
+        open.extend(next.into_iter().filter(|block| seen.insert(*block)).map(|block| (block, 0)));
+    }
+    found
 }
 
 /// True when a view, a pointer or a container leads to the array that `value`
-/// names.
-fn lies_outside(flow: &Flow<'_, '_, '_>, value: &Value) -> bool {
+/// names. Adds the variables that `value` starts from to `roots`.
+fn lies_outside(flow: &Flow<'_, '_, '_>, value: &Value, roots: &mut Vec<PlaceBase>) -> bool {
     match &value.kind {
-        ValueKind::Place(place) => matches!(place.base, PlaceBase::DerefTemp { .. }) || flow.crosses(place),
-        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => leaves(&flow.slots.value_type(base)) || lies_outside(flow, base),
-        ValueKind::Conditional { then_value, else_value, .. } => lies_outside(flow, then_value) || lies_outside(flow, else_value),
-        ValueKind::Unary { .. } => true,
-        _ => false,
-    }
-}
-
-/// Gives the calls of `graph` the arrays themselves in place of the copies in
-/// `temps`, which nothing names afterwards.
-pub(crate) fn pass_arrays(graph: &mut Function, temps: &[u32]) {
-    let arrays: BTreeMap<u32, Value> = copied(graph).into_iter().filter(|(temp, _)| temps.contains(temp)).map(|(temp, value)| (temp, value.clone())).collect();
-    for &temp in arrays.keys() {
-        graph.temps[temp as usize] = Ty::void();
-    }
-    for instr in graph.blocks.iter_mut().flat_map(|block| &mut block.statements) {
-        match &mut instr.statement {
-            Statement::Assign { target, .. } | Statement::Adopt { target, .. } if matches!(target.base, PlaceBase::Temp(temp) if arrays.contains_key(&temp)) => {
-                instr.statement = Statement::Nop;
-            }
-            Statement::Assign { value, .. } | Statement::Adopt { value, .. } | Statement::Discard { value } | Statement::MoveOutValue { value } => pass_in(value, &arrays),
-            Statement::StorePointer { pointer, value } => {
-                pass_in(pointer, &arrays);
-                pass_in(value, &arrays);
-            }
-            Statement::Call { args, .. } => pass_as(args, &arrays),
-            _ => {}
+        ValueKind::Place(place) => {
+            roots.push(place.base.clone());
+            matches!(place.base, PlaceBase::DerefTemp { .. }) || flow.crosses(place)
         }
-    }
-    for block in &mut graph.blocks {
-        match &mut block.terminator {
-            Terminator::Branch { condition: value, .. } | Terminator::Switch { value, .. } | Terminator::Return { value: Some(value), .. } => pass_in(value, &arrays),
-            _ => {}
+        ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => lies_outside(flow, base, roots) || leaves(&flow.slots.value_type(base)),
+        ValueKind::Conditional { then_value, else_value, .. } => {
+            let outside = lies_outside(flow, then_value, roots);
+            lies_outside(flow, else_value, roots) || outside
         }
-    }
-}
-
-fn pass_as(args: &mut [Value], arrays: &BTreeMap<u32, Value>) {
-    for arg in args {
-        match &arg.kind {
-            ValueKind::Temp(temp) if arrays.contains_key(temp) => *arg = arrays[temp].clone(),
-            _ => pass_in(arg, arrays),
-        }
-    }
-}
-
-/// [`pass_as`] for the calls inside `value`.
-fn pass_in(value: &mut Value, arrays: &BTreeMap<u32, Value>) {
-    match &mut value.kind {
-        ValueKind::Call { args, .. } => pass_as(args, arrays),
-        ValueKind::Member { base: value, .. } | ValueKind::Unary { operand: value, .. } | ValueKind::Cast { value, .. } | ValueKind::Len { value, .. } | ValueKind::IsNaN(value) => pass_in(value, arrays),
-        ValueKind::Index { base: one, index: other } | ValueKind::Binary { left: one, right: other, .. } | ValueKind::RawView { pointer: one, length: other, .. } => {
-            pass_in(one, arrays);
-            pass_in(other, arrays);
-        }
-        ValueKind::Conditional { condition: one, then_value: two, else_value: three } | ValueKind::SliceView { source: one, lo: two, hi: three, .. } => {
-            pass_in(one, arrays);
-            pass_in(two, arrays);
-            pass_in(three, arrays);
-        }
-        ValueKind::StructLit { fields, .. } => fields.iter_mut().for_each(|(_, field)| pass_in(field, arrays)),
-        ValueKind::ArrayLit { elements, fill } => elements.iter_mut().chain(fill.as_deref_mut()).for_each(|element| pass_in(element, arrays)),
-        _ => {}
+        _ => true,
     }
 }

@@ -244,6 +244,17 @@ impl<'a> Emitter<'a> {
             .unwrap_or(substituted)
     }
 
+    /// True when the temporary `id` holds the address of an array that a call
+    /// gets.
+    pub(in crate::codegen) fn holds_address(&self, id: graph::TempId) -> bool {
+        self.body_plan.is_some_and(|plan| plan.passed_arrays().contains(&id))
+    }
+
+    /// The type of what the temporary `id` stores for a value of type `ty`.
+    pub(in crate::codegen) fn stored_type(&self, id: graph::TempId, ty: &Ty) -> Ty {
+        if self.holds_address(id) { Ty::raw(ty.clone()) } else { ty.clone() }
+    }
+
     /// Writes the hoisted local declarations, the temporaries, and the result.
     pub(in crate::codegen) fn emit_local_declarations(&mut self, function: &'a graph::Function, body: &'a ConcreteBody) {
         let unread = unread_locals(
@@ -281,8 +292,8 @@ impl<'a> Emitter<'a> {
                 self.mark_used(4, CExpr::name(c_name));
             }
         }
-        // A temporary that was given up is `void`: nothing names it.
-        for (index, ty) in body.temp_types().iter().enumerate().filter(|(_, ty)| !ty.is_void()) {
+        for (index, ty) in body.temp_types().iter().enumerate() {
+            let ty = &self.stored_type(index as graph::TempId, ty);
             // A pointer-like temporary starts at the null pointer constant
             // `0`, so every temporary declaration is one uniform `= 0;` shape;
             // the value is the same null state as `NULL`.

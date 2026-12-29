@@ -434,6 +434,37 @@ fn should_give_the_array_itself_only_to_a_function_that_hands_it_out() {
     }
 }
 
+/// The array that a function hands out is the one the argument named at its
+/// position. A later argument that moves the slice, grows the container or takes
+/// the variable does not change what the call gets.
+#[test]
+fn should_hand_out_the_array_that_the_argument_named() {
+    let start = "struct Cell { v: i32[2]; n: i32; }\nstruct Text { v: i32[2]; s: String; }\nlet gp: raw i32 = null;\nlet cnt: i32 = 0;\nfunc bump(): i32 { cnt += 1; return cnt; }\nfunc noise(n: i32): i32 { let x: i32[16] = [; n]; return x[3]; }\nfunc head(x: i32[2], n: i32): i32[] { return slice(x, 0, 2); }\nfunc all(borrow x: i32[2], n: i32): i32[] { return slice(x, 0, 2); }\nfunc run1<F: func(): i32>(g: F): i32 { return g(); }\nfunc grow(borrow c: Array<Cell>): i32 { let i: i32 = 0; while (i < 90) { c.push(Cell { v: [7, 8], n: 1 }); i++; } return 1; }\nfunc cells(): Array<Cell> { let c: Array<Cell> = arrayNew<Cell>(); let j: i32 = 0; while (j < 3) { c.push(Cell { v: [j, 10 + j], n: j }); j++; } return c; }\n";
+    for (declarations, body, expected) in [
+        // The later argument writes another container, even one of the same type.
+        ("func next(borrow ids: Array<i32>): i32 { ids.push(4); return 1; }\n", "let c: Array<Cell> = cells(); let ids: Array<i32> = arrayNew<i32>(); let o: Array<i32[]> = arrayNew<i32[]>(); let j: usize = 0; while (j < 3) { o.push(all(borrow c.get(j)[0].v, next(borrow ids))); j++; } println($\"{o.get(0)[0][1]} {o.get(1)[0][1]} {o.get(2)[0][1]}\");", "10 11 12"),
+        ("", "let c: Array<Cell> = cells(); let d: Array<Cell> = cells(); let o: Array<i32[]> = arrayNew<i32[]>(); let j: usize = 0; while (j < 3) { o.push(all(borrow c.get(j)[0].v, grow(borrow d))); j++; } println($\"{o.get(0)[0][1]} {o.get(1)[0][1]} {o.get(2)[0][1]}\");", "10 11 12"),
+        // The later argument grows the container that the array lies in.
+        ("", "let c: Array<Cell> = cells(); let on: bool = c.get(0)[0].n == 0; let m: i32[2] = [0, 1]; let i: i32 = 0; println($\"{head(c.get(0)[0].v, on ? (m[i] == 0 ? grow(borrow c) + m[i] : m[1]) : 1)[1]}\");", "10"),
+        ("", "let c: Array<Cell> = cells(); println($\"{head(c.get(0)[0].v, run1([borrow c] () => grow(borrow c)))[1]}\");", "10"),
+        ("func eat(take s: Text): i32 { return s.v[0]; }\n", "let s: Text = Text { v: [1, 2], s: stringOf(\"x\") }; println($\"{head(s.v, eat(take s))[1]}\");", "2"),
+        // The later argument turns the slice or the pointer elsewhere.
+        ("", "let m: i32[2][2] = [[1, 2], [3, 4]]; let cur: i32[][2] = slice(m, 0, 2); let on: bool = cnt == 0; println($\"{head(cur[0], run1([borrow cur, m] () => { cur = slice(m, 1, 2); return 1; }))[1]} {on ? all(borrow cur[0], bump())[1] : 0}\");", "2 4"),
+        ("", "let x: Cell = Cell { v: [1, 2], n: 0 }; let y: Cell = Cell { v: [3, 4], n: 0 }; unsafe { let p: raw Cell = &x; let q: raw Cell = &y; println($\"{head((*p).v, run1([borrow p, q] () => { p = q; return 1; }))[1]} {(*p).v[1]}\"); }", "2 4"),
+        // The view leaves the calling function too, so the copy would end first.
+        ("func keep(borrow o: Array<i32[]>, borrow c: Array<Cell>): void { o.push(head(c.get(2)[0].v, bump())); }\n", "let c: Array<Cell> = cells(); let o: Array<i32[]> = arrayNew<i32[]>(); keep(borrow o, borrow c); noise(5); println($\"{o.get(0)[0][1]}\");", "12"),
+        // Two instances of one function need different things.
+        ("func put<T>(borrow v: T[], take w: T): i32 { v[0] = w; return 1; }\nfunc seen<T>(x: T[2], n: i32): bool { println($\"{x[0]}\"); return true; }\nfunc g<T>(borrow x: T[2], take w: T, c: bool): bool { return c && seen<T>(x, put<T>(borrow slice(x, 0, 2), take w)); }\n", "let s: String[2] = [stringOf(\"one\"), stringOf(\"b\")]; g<String>(borrow s, stringOf(\"seven\"), true); g<i32>(borrow a, 7, true);", "seven|1"),
+        ("func g<F: func(i32[2], i32): i32>(f: F): i32 { let b: i32[2] = [1, 2]; return f(b, b[0]++); }\n", "println($\"{g((x: i32[2], n: i32) => x[0])}\"); g((x: i32[2], n: i32) => { unsafe { gp = &x[0]; } return 1; });", "1"),
+        // A module initializer.
+        ("let table: i32[2] = [1, 2];\nfunc at(take x: i32[2], n: i32): raw i32 { return unsafe &x[1]; }\nlet second: raw i32 = unsafe at(table, bump());\n", "noise(5); unsafe { println($\"{*second}\"); }", "2"),
+        // A function that changes its parameter hands out the address of its copy.
+        ("func f(borrow x: i32[2], n: i32): i32 { unsafe { gp = &x[1]; } x[1] = 5; return x[0]; }\n", "println($\"{f(borrow a, a[0]++)} {a[0]} {a[1]}\");", "1 2 2"),
+    ] {
+        prints(&format!("{start}{declarations}func main(): i32 {{ let a: i32[2] = [1, 2]; {body} return 0; }}\n"), expected);
+    }
+}
+
 /// Functions that call each other with their slices swapped are followed to the
 /// end, whatever types the elements have.
 #[test]

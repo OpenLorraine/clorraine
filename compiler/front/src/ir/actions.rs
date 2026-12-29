@@ -147,7 +147,11 @@ pub fn plan(
             }
         }
     }
-    array_copies::plan(&super::array_params::Program::new(&context, &ownership.functions, program, &sema.closures, &ownership.deleter_identities), &mut bodies);
+    let decided = super::array_params::Program::new(&context, &ownership.functions, program, &sema.closures, &ownership.deleter_identities).decided(&ownership.passed_arrays);
+    array_copies::plan(&decided, &mut bodies);
+    for (body, plan) in program.bodies().iter().zip(&mut bodies) {
+        plan.set_passed_arrays(ownership.passed_arrays.of(body));
+    }
     let mut initializer_bodies = BTreeMap::new();
     for (module, graph) in &ownership.initializer_functions {
         let body = concrete::prepare_body(types, graph, &BTreeMap::new(), None).map_err(|error| PlanningError {
@@ -186,6 +190,7 @@ pub fn plan(
         };
         let mut body_plan = planner.plan()?;
         lower::lower_body(graph, &body, &mut body_plan, mono.lifted_specializations())?;
+        body_plan.set_passed_arrays(ownership.passed_arrays.initializers.get(module).cloned().unwrap_or_default());
         initializer_bodies.insert(module.clone(), body_plan);
     }
     let hooks: Vec<HookPlan> = ownership

@@ -104,7 +104,7 @@ fn should_copy_one_parameter_of_two() {
 }
 
 /// A caller copies an array before a later argument with an effect, unless the
-/// function hands out a view of it. The copy that is given up leaves no variable.
+/// function hands out a view of it. Then the caller keeps the array's address.
 #[test]
 fn should_copy_an_argument_only_for_a_function_that_keeps_nothing() {
     let next = "func next(): i32 { total += 1; return total; }\n";
@@ -115,5 +115,5 @@ fn should_copy_an_argument_only_for_a_function_that_keeps_nothing() {
     let c = emitted(&format!("{next}func head(x: i32[2], n: i32): i32[] {{ return slice(x, 0, 1); }}\nfunc f(a: i32[2]): i32[] {{ return head(a, next()); }}\n"));
     let f = function(&c, "f");
     assert!(!f.contains("[2] = {0};"), "no copy in\n{f}");
-    assert!(f.contains("cl_m_head(a,"), "{f}");
+    assert!(f.contains("__cl_tmp0 = (i32 (*)[2])(a);") && f.contains("cl_m_head(*(__cl_tmp0),"), "{f}");
 }

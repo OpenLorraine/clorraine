@@ -58,6 +58,15 @@ impl<'a> Emitter<'a> {
     /// performs; every other arm delegates to the statements child module.
     fn emit_statement_at(&mut self, span: clc_ir::span::Span, statement: &Statement) {
         match statement {
+            // A call gets this array itself. C turns the array into a pointer to
+            // its first element, whatever expression names it.
+            Statement::Assign { target, value } | Statement::Adopt { target, value } if matches!(target.base, graph::PlaceBase::Temp(id) if self.holds_address(id)) => {
+                self.emit_statement_line(span);
+                let address = super::types::value_type(&Ty::raw(self.resolved_value_ty(value)), self.types);
+                let array = CExpr::group(self.value(value));
+                let target_c = self.place(target);
+                self.assign(4, target_c, CExpr::cast(address, array));
+            }
 Statement::StorePointer { pointer, value } => {
                 self.emit_statement_line(span);
                 // The pointer expression carries the element's run-time index;

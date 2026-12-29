@@ -40,7 +40,6 @@ use crate::types::{
 
 pub mod program;
 
-mod argument_copies;
 mod array_views;
 mod bindings;
 mod checker;
@@ -129,6 +128,9 @@ pub struct OwnershipOutput {
     /// makes until its function returns, and every module initializer keeps
     /// its owners until the init function ends.
     pub launders_view_pointers: bool,
+    /// The calls that get an array itself although a later argument has an
+    /// effect, because the called function hands out a view of it.
+    pub passed_arrays: crate::ir::array_params::PassedArrays,
 }
 
 /// One capturing callback of a generated hook wrapper.

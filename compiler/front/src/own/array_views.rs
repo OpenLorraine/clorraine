@@ -8,7 +8,7 @@
 
 use super::OwnershipOutput;
 use crate::diag::{Diagnostic, Diagnostics};
-use crate::ir::array_params::Program;
+use crate::ir::array_params::{arguments, Program};
 use crate::ir::concrete::{self, for_each_operand};
 use crate::ir::{Function, PlaceBase, Statement, Value, ValueKind};
 use crate::load::Loaded;
@@ -29,7 +29,7 @@ pub(super) fn check(loaded: &Loaded, sema: &SemaOutput, output: &OwnershipOutput
         return;
     };
     let context = concrete::Context { types: &sema.table, lifted: output.monomorphization.lifted_specializations(), loaded: Some(loaded) };
-    let program = Program::new(&context, &output.functions, &bodies, &sema.closures, &output.deleter_identities);
+    let program = Program::new(&context, &output.functions, &bodies, &sema.closures, &output.deleter_identities).decided(&output.passed_arrays);
     let mut reported = Vec::new();
     for at in 0..bodies.bodies().len() {
         if !candidate(program.graph(at)) || program.arrays(at).is_empty() {
@@ -60,7 +60,8 @@ fn hands_on(function: &Function) -> bool {
             _ => false,
         }
     }
-    let mut found = false;
+    // The copy of a parameter that a call gets may stand for the parameter.
+    let mut found = arguments::copied(function).into_values().any(parameter);
     for_each_operand(function, |_, value| {
         found |= match &value.kind {
             ValueKind::SliceView { source, .. } => parameter(source),

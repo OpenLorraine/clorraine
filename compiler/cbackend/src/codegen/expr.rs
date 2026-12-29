@@ -14,7 +14,7 @@ use clc_ir::types::{Ty, TyKind};
 use super::ctree::expr::{BinaryToken, CExpr, ListForm, PrefixToken};
 use super::ctree::ident::{CIdent, CTypeName, Helper};
 use super::ctree::ty::CType;
-use super::render::{binary_token, builtin_cast, element_type, indexed, runtime_call, view_length, view_pointer};
+use super::render::{binary_token, builtin_cast, element_type, indexed, pointee, runtime_call, view_length, view_pointer};
 use super::types::{type_key, value_type};
 use super::Emitter;
 
@@ -248,6 +248,7 @@ impl<'a> Emitter<'a> {
             // A staged-out form never reaches a valid compile; the fallback
             // keeps the emitter total.
             ValueKind::Aggregate => CExpr::integer(0),
+            ValueKind::Temp(id) if self.holds_address(*id) => pointee(CExpr::name(CIdent::temp(*id as usize))),
             ValueKind::Temp(id) => CExpr::name(CIdent::temp(*id as usize)),
         }
     }
