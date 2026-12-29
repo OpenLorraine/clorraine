@@ -2477,8 +2477,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     }
                 }
                 // An argument that makes its own value names no place, so the
-                // lowered call says which owner or temporary holds it.
-                if let Some(lowered) = lowered {
+                // lowered call says which owner or temporary holds it. The text
+                // of a `static str` lies in none.
+                if let Some(lowered) = lowered.filter(|lowered| self.sema.table.can_hold_ending_view(&lowered.ty)) {
                     let made: BTreeSet<LoanOwner> = self
                         .carried_view_owners(lowered, true)
                         .into_iter()

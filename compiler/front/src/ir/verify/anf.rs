@@ -74,7 +74,9 @@ pub(super) fn check(function: &str, graph: &Function, plan: &BodyPlan) -> Result
             Terminator::Switch { value, arms, .. } => {
                 check_pure(function, &at, value, &base.child(0))?;
                 for (position, (label, _)) in arms.iter().enumerate() {
-                    check_pure(function, &at, label, &base.child(1 + position as u32))?;
+                    // A label is a constant: its division was done by the
+                    // front end and cannot trap.
+                    check_no_effects(function, &at, label, &base.child(1 + position as u32))?;
                 }
             }
             Terminator::Return { value: Some(value), .. } => check_pure(function, &at, value, &base.child(0))?,

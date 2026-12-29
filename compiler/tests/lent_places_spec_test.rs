@@ -244,3 +244,24 @@ fn should_stop_at_an_index_or_bound_out_of_range() {
     }
     prints(&format!("{head}    let r: bool = nine(borrow slice(c ? m[0] : m[i], 0, 1));\n    println($\"{{m[0][0]}}\");\n    return 0;\n}}\n"), "9\n");
 }
+
+/// The text of a `static str` never ends, so a function may take an owner and
+/// return it in a struct beside one. The result views nothing of the call.
+#[test]
+fn should_take_an_owner_into_a_struct_with_a_static_text() {
+    prints(
+        r#"struct Named { tag: static str; name: String; }
+func named(take name: String): Named { return Named { tag: "tag", name: name }; }
+func made(): Named { return named(stringOf("three")); }
+func main(): i32 {
+    let first: Named = named(stringOf("one"));
+    let two: String = stringOf("two");
+    let second: Named = named(take two);
+    first = named(stringOf("four"));
+    println($"{first.tag} {first.name} {second.name} {made().name}");
+    return 0;
+}
+"#,
+        "tag four two three\n",
+    );
+}

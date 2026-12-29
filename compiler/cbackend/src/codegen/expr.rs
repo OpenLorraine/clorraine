@@ -186,7 +186,8 @@ impl<'a> Emitter<'a> {
                 };
                 self.len_value(inner, form)
             }
-            ValueKind::SizeOf(ty) => CExpr::size_of_type(self.measured_type(ty)),
+            // C counts in `size_t`, which is wider than `usize` on the host.
+            ValueKind::SizeOf(ty) => builtin_cast("usize", CExpr::size_of_type(self.measured_type(ty))),
             ValueKind::OffsetOf { ty, field } => self.offset_of_field(ty, field),
             ValueKind::IsNaN(inner) => {
                 let operand = builtin_cast("double", CExpr::group(self.value(inner)));
@@ -324,7 +325,7 @@ impl<'a> Emitter<'a> {
         if !matches!(ty.kind, TyKind::Struct(..)) {
             return CExpr::integer(0);
         }
-        CExpr::offset_of(value_type(&ty, self.types), CIdent::member(field))
+        builtin_cast("usize", CExpr::offset_of(value_type(&ty, self.types), CIdent::member(field)))
     }
 
     /// The base of a member or element selection, grouping a dereference.

@@ -502,7 +502,7 @@ func main(): i32 {
         "typedef struct { i32 *ptr; usize len; } ClSlice_i32;",
     );
     assert_contains("lambdaspec", &emitted, "static usize cl_lambda_0__i32(void)");
-    assert_contains("lambdaspec", &emitted, "return sizeof(ClSlice_i32);");
+    assert_contains("lambdaspec", &emitted, "return (usize)sizeof(ClSlice_i32);");
 }
 
 /// A generic struct-instance element declares its instance first.
@@ -539,7 +539,7 @@ func main(): i32 {
         instance < slice,
         "structelement: the instance typedef must precede the slice typedef"
     );
-    assert_contains("structelement", &emitted, "return sizeof(ClSlice_Wrap__i32);");
+    assert_contains("structelement", &emitted, "return (usize)sizeof(ClSlice_Wrap__i32);");
 }
 
 /// An owning index base keeps its single call and release.

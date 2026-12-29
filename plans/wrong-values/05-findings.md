@@ -731,3 +731,15 @@ RV-001 to RV-009. No wrong value, no operand evaluated twice or in another order
 | a branch and a count for enums of one name in several modules can no longer be reached | removed |
 
 As old as v1.5.0 and not made worse: a `volatile` divisor or index is read up to three times (#459, new, with a row); a constant that is zero or overflows fails the strict build.
+
+### Emission audit of `b2e93ff4`
+
+One finding in phase 6, five older ones; 7,080 random divisions agree with the auditor's own model, 210 runs of texts and 240 of runtime names are right.
+
+| Finding | Change |
+|---|---|
+| F1 and O1: C counts `sizeof` and `offsetof` in 64 bits on the host, a `usize` has 32. `(sizeof(i32) - a) / a` gave 2454267025 for 613566756; v1.5.0 divided right and shifted and compared wrong | both are cast to `usize` where they are written |
+| O2: `let o: O = named(stringOf("p"));` was `E10030` since phase 4 when `O` has a `String` and a `static str` | the temporaries of a call count only for a result that can hold a view that ends |
+| O3: a division in a `case` label stopped a debug compiler since phase 2 | a label is a constant, so the verifier does not ask for its check |
+| O4: a foreign function of the program named like one of the runtime (`FreeString`) fails the C build, as in v1.5.0 | noted in #411 |
+| O5: `~u32(!b)`, `u8(255) < b` and `~a != b` of two widths fail the strict build with right values, as in v1.5.0 | noted in #221 and its row |

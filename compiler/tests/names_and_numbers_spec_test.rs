@@ -255,6 +255,25 @@ fn should_build_a_division_of_a_widened_unsigned_value() {
     assert_eq!(built.status.code(), Some(0), "{}", String::from_utf8_lossy(&built.stderr));
 }
 
+/// A `usize` has 32 bits on every target, and so has the arithmetic of `sizeof`
+/// and `offsetof`, whatever C counts in.
+#[test]
+fn should_count_sizes_in_a_usize() {
+    writes(
+        "module m;\nimport { println } from std.io;\nstruct S { a: u32; b: u32; }\nlet wrapped: usize = sizeof(S) - 9;\nconst PART: usize = (sizeof(S) - 9) / 5;\nlet table: u8[sizeof(S)] = [; 0];\nfunc f(a: usize): usize { return (sizeof(i32) - a) / a; }\nfunc g(a: usize): usize { return a / (sizeof(i32) - 77); }\nfunc h(a: usize): usize { return (offsetof(S, b) - a) / 3 + ((sizeof(S) - a) >> 1) + (a + sizeof(S)) / 2; }\nfunc k<T>(a: usize): usize { return (sizeof(T) * a) / 8; }\nfunc less(a: usize): bool { return sizeof(i32) - a > 5; }\nfunc main(): i32 { println($\"{f(7)} {g(4294967295)} {h(9)} {k<i32>(1073741825)} {less(7)} {wrapped} {PART} {len(table)} {sizeof(S) / sizeof(u32)}\"); switch (usize(4)) { case sizeof(S) - 4: { println(\"four\"); break; } default: { println(\"none\"); } } return 0; }\n",
+        b"613566756 1 3579139418 0 true 4294967295 858993459 8 2\nfour\n",
+    );
+}
+
+/// A label may be the result of a division: the compiler does it.
+#[test]
+fn should_accept_a_division_in_a_case_label() {
+    writes(
+        "module m;\nimport { println } from std.io;\nfunc f(n: i32): i32 { switch (n) { case 18 / 2: { return 1; } case 19 % 10 + 1: { return 2; } default: { return 0; } } }\nfunc main(): i32 { println($\"{f(9)} {f(10)} {f(1)}\"); return 0; }\n",
+        b"1 2 0\n",
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The compiler's own calls
 // ---------------------------------------------------------------------------

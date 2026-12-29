@@ -186,6 +186,8 @@ Programs that ran with a wrong value or freed memory twice:
   (`return head(a, next());`), and was read after the caller had returned.
 - `i8(-128) / i32(-1)` stopped the program, although the quotient fits: the
   check looked at the type of the dividend, not at that of the operation (#342).
+- On the host, `sizeof` and `offsetof` were counted in 64 bits, wider than a
+  `usize`: `(sizeof(i32) - a) >> 1` with `a: usize` of 7 kept the bits above 32.
 - `"\xE9"` and other bytes that are not UTF-8 became U+FFFD, and a text ended at
   its first `\0` (#347).
 - A function of the program named `cl_assert_fail`, or like another function of
