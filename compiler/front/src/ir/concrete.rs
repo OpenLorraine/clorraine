@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::ast::Item;
-use crate::ir::{Function, Statement, ValueKind};
+use crate::ir::{Function, Statement, TempId, ValueKind};
 use crate::load::{DeclKind, Loaded};
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
@@ -79,6 +79,7 @@ pub fn prepare(
         lifted: ownership.monomorphization.lifted_specializations(),
         loaded: Some(loaded),
     };
+    let addresses = |function: usize, key: Option<&str>| ownership.passed_arrays.functions.get(&(function, key.unwrap_or_default().to_owned()));
     let mut bodies = Vec::new();
     for module in loaded.modules.values() {
         for item in &module.items {
@@ -104,6 +105,7 @@ pub fn prepare(
                 None,
                 BTreeMap::new(),
                 &[],
+                addresses(function, None),
             )?);
         }
     }
@@ -126,6 +128,7 @@ pub fn prepare(
             Some(instance_key(&instance.args)),
             types::instance_bindings(&type_param_names(decl), &instance.args),
             &type_param_names(decl),
+            addresses(function, Some(&instance_key(&instance.args))),
         )?);
     }
     // A lifted lambda is emitted once when shared and once per recorded
@@ -158,6 +161,7 @@ pub fn prepare(
                     None,
                     BTreeMap::new(),
                     &[],
+                    addresses(position, None),
                 )?);
             }
             continue;
@@ -181,9 +185,10 @@ pub fn prepare(
                     enclosing: Some(key.clone()),
                 },
                 position,
-                Some(key),
+                Some(key.clone()),
                 types::instance_bindings(&type_param_names(decl), &specialization.args),
                 &type_param_names(decl),
+                addresses(position, Some(&key)),
             )?);
         }
     }
@@ -222,6 +227,7 @@ pub fn prepare_body(
         key.map(str::to_owned),
         bindings.clone(),
         &bindings.keys().cloned().collect::<Vec<_>>(),
+        None,
     )
 }
 
@@ -440,6 +446,7 @@ impl Context<'_> {
         key: Option<String>,
         substitution: BTreeMap<String, Ty>,
         declared: &[String],
+        addresses: Option<&BTreeSet<TempId>>,
     ) -> Result<ConcreteBody, PreparationError> {
         let function = &functions[position];
         let bindings: BTreeMap<String, Ty> = substitution
@@ -470,7 +477,9 @@ impl Context<'_> {
         let temps: Vec<Ty> = (0..function.temps.len())
             .map(|id| slots.temp_type(id as crate::ir::TempId))
             .collect();
-        let frame_temps: Vec<Ty> = function.temps.iter().map(|ty| slots.substitute(ty)).collect();
+        // A temporary that holds the address of an array takes a pointer.
+        let holds_address = |id: usize| addresses.is_some_and(|addresses| addresses.contains(&(id as TempId)));
+        let frame_temps: Vec<Ty> = function.temps.iter().map(|ty| slots.substitute(ty)).enumerate().map(|(id, ty)| if holds_address(id) { Ty::raw(ty) } else { ty }).collect();
         let frame_bytes = summed_bytes(params.iter().chain(&locals).chain(&frame_temps).map(|ty| self.types.size_of(ty)));
         let mut operands = BTreeMap::new();
         let mut calls = BTreeMap::new();

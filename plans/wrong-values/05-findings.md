@@ -618,3 +618,20 @@ Correctness (RV-024 to RV-029). Asking the called body is right; how the array w
 What stays as in v1.5.0 and is written down: an array in a container that a later argument of the same call grows. With `borrow` or `take` the view names freed memory (#131), with a plain parameter it names a copy that ends with the calling function.
 
 Result: the 17 programs of the review beside the function value, the 18 and 24 of the rounds before, its matrix (254 of 254 accepted programs right), the argument matrix (3,404 accepted; 20 use freed memory because the later argument grows the container under a `borrow` or `take`, on the base as well), 5,294 programs of the tests without a new difference, and the comparison with `cb06d928` (the same 4 jobs).
+
+### Fifth review: `56274e92`
+
+Correctness (RV-030 to RV-034). "As in v1.5.0" was only true outside arms: in `?:`, `&&` and `||` v1.5.0 passed the array itself, in every mode.
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| a chosen array in a guarded call stayed a copy, because each branch fills the temporary | right | a temporary may stand for several arrays; each branch stores its address |
+| a plain parameter in an arm got the copy, and a view in a loop or a container named a dead one; at `String` a snapshot named released text | right | the lowering marks the copies that it makes in a guarded position, and they are handed over by address when a view leaves |
+| a container that grew under a view that leaves the caller too was handed over | right while the function ran | removed; the copy stays, as in v1.5.0 |
+| `W10004` counted an address as a whole array | no warning | the frame counts a pointer |
+
+Whether a later argument "may end the storage" now asks only that: a store of a number through a pointer does not count, a release, a replaced owner or an unknown function does.
+
+The rule that closes the phase: no accepted program that v1.5.0 or `cb06d928` runs correctly gets worse, except where AR-08, AR-09 and AR-39 say so and for the function value of the fourth review. The reviewer's generator (`gen.py`: 5 element types, 18 places, 3 modes, 16 callees, 12 later arguments, 16 contexts) checks it.
+
+Result: the reviewer's generator with its two seeds and a new one, 2,920 programs: none that v1.5.0 or the base runs correctly is wrong; 18 are refused with `E10030`, because the function changes the parameter whose view it hands out (AR-09). The programs of all five reviews beside the function value and N3; the argument matrix and the call chains fail only where the base does (20 of 3,404 and 12 of 483: the container grows under a `borrow` or `take`, or a view of a local array); 5,294 programs of the tests without a new difference.

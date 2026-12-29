@@ -117,3 +117,18 @@ fn should_copy_an_argument_only_for_a_function_that_keeps_nothing() {
     assert!(!f.contains("[2] = {0};"), "no copy in\n{f}");
     assert!(f.contains("__cl_tmp0 = (i32 (*)[2])(a);") && f.contains("cl_m_head(*(__cl_tmp0),"), "{f}");
 }
+
+/// The frame of a function counts the address that it keeps, not the array.
+#[test]
+fn should_count_an_address_in_the_frame() {
+    let text = "import { slice } from std.mem;\nlet cnt: i32 = 0;\nfunc bump(): i32 { cnt += 1; return cnt; }\nfunc head(borrow x: u8[600], n: i32): u8[] { return slice(x, 0, 2); }\nfunc first(borrow x: u8[600], n: i32): u8 { return x[0]; }\nfunc passes(borrow x: u8[600]): u8 { return head(borrow x, bump())[1]; }\nfunc copies(borrow x: u8[600]): u8 { return first(borrow x, bump()); }\nfunc main(): i32 { let a: u8[600] = [; 1]; return i32(passes(borrow a) + copies(borrow a)) - 2; }\n";
+    let dir = std::env::temp_dir().join(format!("clc-array-frames-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create the directory");
+    std::fs::write(dir.join("main.clo"), format!("module m;\n{text}")).expect("write");
+    let output = Command::new(env!("CARGO_BIN_EXE_clc")).args(["--profile", "hosted-amiga", "-o", "out.c", "main.clo"]).current_dir(&dir).output().expect("run the compiler");
+    let _ = std::fs::remove_dir_all(&dir);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
+    assert!(stderr.contains("W10004: stack frame of 'copies' is"), "{stderr}");
+    assert!(!stderr.contains("stack frame of 'passes'"), "{stderr}");
+}

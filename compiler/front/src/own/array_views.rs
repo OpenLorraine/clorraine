@@ -61,7 +61,7 @@ fn hands_on(function: &Function) -> bool {
         }
     }
     // The copy of a parameter that a call gets may stand for the parameter.
-    let mut found = arguments::copied(function).into_values().any(parameter);
+    let mut found = arguments::copied(function).into_values().flatten().any(parameter);
     for_each_operand(function, |_, value| {
         found |= match &value.kind {
             ValueKind::SliceView { source, .. } => parameter(source),

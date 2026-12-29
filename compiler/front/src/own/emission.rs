@@ -222,6 +222,14 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Marks a temporary that holds the copy of an array argument in a call that
+    /// runs on one path of an expression only.
+    pub(super) fn mark_guarded_copy(&mut self, copy: &Value) {
+        if let Some(temp) = self.pending_temp_target(copy) {
+            self.builder.origins_mut().guarded_copies.push(temp);
+        }
+    }
+
     /// True when a temporary is an order-pin snapshot of a lent read, which
     /// owns nothing of its own.
     pub(super) fn is_lent_snapshot_temp(&self, temp: ir::TempId) -> bool {

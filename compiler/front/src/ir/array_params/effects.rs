@@ -1,4 +1,4 @@
-//! Which bodies write memory that is not their own.
+//! Which bodies write memory that is not their own, and which may end some.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,9 +12,13 @@ use crate::types::Ty;
 const RUNTIME: &[&str] = &["panic", "cl_assert_fail", "cl_cstring_len", "cl_string_len", "cl_string_ptr"];
 
 /// What one body does by itself.
+#[derive(Default)]
 struct Direct {
     /// True when it writes memory in which an array of its caller can lie.
     writes: bool,
+    /// True when it may end storage that is not its own: it replaces or moves a
+    /// value that owns something there, or calls a function that is not known.
+    frees: bool,
     /// The bodies that it calls.
     calls: BTreeSet<usize>,
 }
@@ -25,45 +29,62 @@ pub(crate) struct Effects<'e, 'p, 'a> {
     /// True when a body gets the parameter at a position by its address.
     by_pointer: &'e dyn Fn(usize, usize) -> bool,
     direct: BTreeMap<usize, Direct>,
-    answers: BTreeMap<usize, bool>,
+    writers: BTreeMap<usize, bool>,
+    freers: BTreeMap<usize, bool>,
 }
 
 impl<'e, 'p, 'a> Effects<'e, 'p, 'a> {
     pub(crate) fn new(program: &'e Program<'p, 'a>, by_pointer: &'e dyn Fn(usize, usize) -> bool) -> Self {
-        Self { program, by_pointer, direct: BTreeMap::new(), answers: BTreeMap::new() }
+        Self { program, by_pointer, direct: BTreeMap::new(), writers: BTreeMap::new(), freers: BTreeMap::new() }
     }
 
-    /// True when a statement of `graph` that `within` selects writes memory in
-    /// which an array that is not a variable of `graph` can lie. `body` is the
-    /// prepared form of `graph`.
-    pub(super) fn part_writes(&mut self, body: &ConcreteBody, graph: &Function, within: &dyn Fn(usize, Position) -> bool) -> bool {
+    /// True when a statement of `graph` that `within` selects may end storage that
+    /// is not a variable of `graph`. `body` is the prepared form of `graph`.
+    pub(super) fn part_frees(&mut self, body: &ConcreteBody, graph: &Function, within: &dyn Fn(usize, Position) -> bool) -> bool {
         let slots = concrete::slots_of(body, self.program.context, graph);
-        let mut walk = Walk { effects: self, at: None, body, graph, slots, found: Direct { writes: false, calls: BTreeSet::new() } };
+        let mut walk = Walk { effects: self, at: None, body, graph, slots, found: Direct::default() };
         walk.statements(within);
         let found = walk.found;
-        found.writes || found.calls.into_iter().any(|at| self.write(at))
+        found.frees || found.calls.into_iter().any(|at| self.free(at))
     }
 
     /// True when the body at `start`, or one that it calls, writes memory in
     /// which an array of its caller can lie.
     pub(crate) fn write(&mut self, start: usize) -> bool {
+        let mut known = std::mem::take(&mut self.writers);
+        let writes = self.reaches(start, &mut known, |direct| direct.writes);
+        self.writers = known;
+        writes
+    }
+
+    /// True when the body at `start`, or one that it calls, may end storage of
+    /// its caller.
+    fn free(&mut self, start: usize) -> bool {
+        let mut known = std::mem::take(&mut self.freers);
+        let frees = self.reaches(start, &mut known, |direct| direct.frees);
+        self.freers = known;
+        frees
+    }
+
+    /// True when `does` holds for the body at `start` or for one that it calls.
+    fn reaches(&mut self, start: usize, known: &mut BTreeMap<usize, bool>, does: fn(&Direct) -> bool) -> bool {
         let mut seen = BTreeSet::from([start]);
         let mut open = vec![start];
-        let mut writes = false;
         while let Some(at) = open.pop() {
-            if let Some(&known) = self.answers.get(&at) {
-                writes |= known;
-            } else {
-                let direct = self.direct(at);
-                writes |= direct.writes;
-                open.extend(direct.calls.iter().copied().filter(|&callee| seen.insert(callee)));
-            }
-            if writes {
-                self.answers.insert(start, true);
+            let found = match known.get(&at) {
+                Some(&known) => known,
+                None => {
+                    let direct = self.direct(at);
+                    open.extend(direct.calls.iter().copied().filter(|&callee| seen.insert(callee)));
+                    does(direct)
+                }
+            };
+            if found {
+                known.insert(start, true);
                 return true;
             }
         }
-        self.answers.extend(seen.into_iter().map(|at| (at, false)));
+        known.extend(seen.into_iter().map(|at| (at, false)));
         false
     }
 
@@ -79,7 +100,7 @@ impl<'e, 'p, 'a> Effects<'e, 'p, 'a> {
         let graph = self.program.graph(at);
         let body = self.program.body(at);
         let slots = concrete::slots_of(body, self.program.context, graph);
-        let mut walk = Walk { effects: self, at: Some(at), body, graph, slots, found: Direct { writes: false, calls: BTreeSet::new() } };
+        let mut walk = Walk { effects: self, at: Some(at), body, graph, slots, found: Direct::default() };
         walk.statements(&|_, _| true);
         walk.released();
         walk.found
@@ -104,8 +125,15 @@ impl Walk<'_, '_, '_> {
                 match &instr.statement {
                     Statement::Assign { target, .. } | Statement::Adopt { target, .. } | Statement::Move { target, .. } => {
                         self.found.writes |= self.outside(target);
+                        self.ends(target);
+                        if let Statement::Move { source, .. } = &instr.statement {
+                            self.ends(source);
+                        }
                     }
-                    Statement::StorePointer { pointer, .. } => {
+                    Statement::MoveOut { place } => self.ends(place),
+                    Statement::MoveOutValue { value } => self.found.frees |= self.owned(&self.slots.value_type(value)),
+                    Statement::StorePointer { pointer, value } => {
+                        self.found.frees |= self.owned(&self.slots.value_type(value));
                         self.found.writes |= match &pointer.kind {
                             ValueKind::Unary { op: UnaryOp::AddressOf, operand } => self.object_outside(operand),
                             _ => true,
@@ -148,22 +176,41 @@ impl Walk<'_, '_, '_> {
             let (bodies, foreign) = self.effects.program.releases(&ty);
             self.found.calls.extend(bodies);
             self.found.writes |= foreign;
+            self.found.frees |= foreign;
         }
+    }
+
+    /// True for a type whose values own something.
+    fn owned(&self, ty: &Ty) -> bool {
+        !self.slots.context.types.duplicable(ty)
+    }
+
+    /// Counts a value that is replaced in or moved out of `place`.
+    fn ends(&mut self, place: &Place) {
+        let own = match &place.base {
+            PlaceBase::Local(_) | PlaceBase::Temp(_) => true,
+            PlaceBase::Param(name) => self.graph.params.iter().any(|param| param.name == *name && param.mode == Mode::Take),
+            _ => false,
+        };
+        self.found.frees |= (!own || self.crosses(place)) && self.owned(&self.slots.place_type(place));
+    }
+
+    fn crosses(&self, place: &Place) -> bool {
+        (0..place.projections.len()).any(|steps| {
+            let before = Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() };
+            leaves(&self.slots.place_type(&before))
+        })
     }
 
     /// True when a store to `place` can change an array that is not the body's
     /// own, or free it. A number or a pointer in a module-level binding or in a
     /// struct that the caller lent is no part of an array.
     fn outside(&self, place: &Place) -> bool {
-        let crosses = (0..place.projections.len()).any(|steps| {
-            let before = Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() };
-            leaves(&self.slots.place_type(&before))
-        });
         let array = || {
             place.projections.iter().any(|projection| !matches!(projection, Projection::Field(_)))
                 || owns(self.slots.context.types, &self.slots.place_type(place), &Ty::is_fixed_array)
         };
-        crosses
+        self.crosses(place)
             || match &place.base {
                 PlaceBase::Local(_) | PlaceBase::Temp(_) => false,
                 PlaceBase::EnvField { by_pointer, .. } => *by_pointer,
@@ -212,9 +259,17 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    /// Counts a call of one of `bodies`; an unknown function may write.
+    /// Counts a call of a function that may do anything.
+    fn unknown(&mut self) {
+        self.found.writes = true;
+        self.found.frees = true;
+    }
+
+    /// Counts a call of one of `bodies`.
     fn runs(&mut self, bodies: &[usize]) {
-        self.found.writes |= bodies.is_empty();
+        if bodies.is_empty() {
+            self.unknown();
+        }
         self.found.calls.extend(bodies);
     }
 
@@ -229,7 +284,7 @@ impl Walk<'_, '_, '_> {
             return;
         }
         if receiver || callee.starts_with("$cl_hook") {
-            self.found.writes = true;
+            self.unknown();
             return;
         }
         let params = self.graph.params.iter().map(|param| (&param.name, &param.ty));
@@ -239,7 +294,7 @@ impl Walk<'_, '_, '_> {
             return;
         }
         let Some(loaded) = program.context.loaded else {
-            self.found.writes = true;
+            self.unknown();
             return;
         };
         if callee.starts_with('$') || (RUNTIME.contains(&callee) && concrete::resolve_callee(loaded, &self.graph.module, callee).is_none()) {
@@ -247,14 +302,16 @@ impl Walk<'_, '_, '_> {
         }
         if concrete::names_ffi(loaded, &self.graph.module, callee) {
             let library = loaded.module(&self.graph.module).is_some_and(|module| module.embedded);
-            self.found.writes |= !(library && READERS.contains(&callee));
+            if !(library && READERS.contains(&callee)) {
+                self.unknown();
+            }
             return;
         }
         match program.callee(self.body, self.graph, callee, site) {
             Some(at) => {
                 self.found.calls.insert(at);
             }
-            None => self.found.writes = true,
+            None => self.unknown(),
         }
     }
 }

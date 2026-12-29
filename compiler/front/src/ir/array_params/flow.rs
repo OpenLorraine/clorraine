@@ -25,8 +25,9 @@ pub(super) struct Flow<'f, 'p, 'a> {
     addressed: Vec<PlaceBase>,
     /// The site of each call inside a value, by the value's address.
     sites: BTreeMap<usize, OperandSite>,
-    /// The copies of arrays that stand for their array, each with the array.
-    pub(super) copied: BTreeMap<TempId, &'f Value>,
+    /// The copies of arrays that stand for their array, each with the arrays that
+    /// it may be a copy of.
+    pub(super) copied: BTreeMap<TempId, Vec<&'f Value>>,
     pub(super) found: ArrayUse,
 }
 
@@ -107,17 +108,6 @@ impl<'v> Call<'v> {
     }
 }
 
-/// Where a body stores a value that its caller can find.
-#[derive(Clone, Copy, PartialEq)]
-enum Holder {
-    /// In something that the caller lent.
-    Lent,
-    /// In a variable of the module, or behind one.
-    Module,
-    /// Behind another pointer, or in what a lambda captured.
-    Other,
-}
-
 /// Which arguments of a call reach something.
 type Reaches<'r> = &'r dyn Fn(&ArrayUse) -> &[Root];
 
@@ -143,13 +133,10 @@ impl<'f> Flow<'f, '_, '_> {
                         grew |= match &pointer.kind {
                             ValueKind::Unary { op: UnaryOp::AddressOf, operand } => match place(operand) {
                                 Some(target) => self.keep(&target, names, &ty, instr.span),
-                                None => self.let_out(names, &ty, instr.span, Holder::Other),
+                                None => self.let_out(names, &ty, instr.span, false),
                             },
-                            _ => match place(pointer).map(|pointer| pointer.base) {
-                                Some(base) if self.aims_inside(&base) => add(&mut self.through, names),
-                                Some(PlaceBase::Global(_)) => self.let_out(names, &ty, instr.span, Holder::Module),
-                                _ => self.let_out(names, &ty, instr.span, Holder::Other),
-                            },
+                            _ if place(pointer).is_some_and(|pointer| self.aims_inside(&pointer.base)) => add(&mut self.through, names),
+                            _ => self.let_out(names, &ty, instr.span, false),
                         };
                     }
                     Statement::Call { callee, args, receiver, result, .. } => {
@@ -228,18 +215,14 @@ impl<'f> Flow<'f, '_, '_> {
         }
         // A container that the caller lent also hands out what it holds here.
         let behind = self.held_by(&target.base);
-        let holder = match target.base {
-            PlaceBase::Global(_) => Holder::Module,
-            _ if !behind.is_empty() && behind.iter().all(from_caller) => Holder::Lent,
-            _ => Holder::Other,
-        };
+        let lent = !behind.is_empty() && behind.iter().all(from_caller);
         let grew = self.hold(&target.base, names.clone());
-        self.let_out(names, ty, span, holder) || grew
+        self.let_out(names, ty, span, lent) || grew
     }
 
     /// Records that a value of `ty` that names `names` is stored where the
-    /// caller finds it.
-    fn let_out(&mut self, names: Vec<Root>, ty: &Ty, span: Span, holder: Holder) -> bool {
+    /// caller finds it: in what it `lent`, or elsewhere.
+    fn let_out(&mut self, names: Vec<Root>, ty: &Ty, span: Span, lent: bool) -> bool {
         if names.is_empty() {
             return false;
         }
@@ -247,19 +230,7 @@ impl<'f> Flow<'f, '_, '_> {
         if holds_pointers(self.types(), ty) {
             grew |= add(&mut self.found.exposed, names.clone());
         }
-        self.store_in(holder, names) || grew
-    }
-
-    /// Records that what names `names` is stored in what `holder` says.
-    fn store_in(&mut self, holder: Holder, names: Vec<Root>) -> bool {
-        if holder == Holder::Lent {
-            return add(&mut self.found.stored, names);
-        }
-        let mut grew = add(&mut self.found.outlives, names.clone());
-        if holder == Holder::Module {
-            grew |= add(&mut self.found.lasting, names.clone());
-        }
-        add(&mut self.found.hidden, names) || grew
+        add(if lent { &mut self.found.stored } else { &mut self.found.hidden }, names) || grew
     }
 
     /// Records the array parameters that a view of `ty` names which leaves the
@@ -301,8 +272,6 @@ impl<'f> Flow<'f, '_, '_> {
                 grew |= if pointer { add(&mut self.found.exposed, vec![root.clone()]) } else { self.leave_as_view(std::slice::from_ref(&root), call.span) };
                 grew |= add(&mut self.found.hidden, vec![root]);
             }
-            let lasting = self.reached(call, &|used| &used.lasting).into_iter().map(|(_, root)| root).collect();
-            grew |= add(&mut self.found.lasting, lasting);
         }
         let container = |arg: &Value| {
             let ty = self.slots.value_type(arg);
@@ -332,7 +301,7 @@ impl<'f> Flow<'f, '_, '_> {
             grew |= match target {
                 Some(target) => self.keep(&target, names, &ty, call.span),
                 // A container behind a pointer.
-                None => self.let_out(names, &ty, call.span, Holder::Other),
+                None => self.let_out(names, &ty, call.span, false),
             };
         }
         grew
@@ -348,9 +317,9 @@ impl<'f> Flow<'f, '_, '_> {
         if behind.is_empty() {
             return add(&mut self.through, names);
         }
-        let holder = if behind.iter().all(from_caller) { Holder::Lent } else { Holder::Other };
+        let lent = behind.iter().all(from_caller);
         let grew = self.leave_as_view(&names, span);
-        self.store_in(holder, names) || grew
+        add(if lent { &mut self.found.stored } else { &mut self.found.hidden }, names) || grew
     }
 
     /// Records what the lambda written at `site` lets out of what it captured.
@@ -473,13 +442,12 @@ impl<'f> Flow<'f, '_, '_> {
         self.array(&place.base).into_iter().collect()
     }
 
-    /// The arrays that the copy in `temp` stands for, and the copy.
+    /// The arrays that the copy in `temp` stands for.
     fn copied_object(&self, temp: TempId) -> Vec<Root> {
-        let Some(array) = self.copied.get(&temp) else {
-            return Vec::new();
-        };
-        let mut roots = self.object(array);
-        add(&mut roots, vec![Root::Array(Outer::Copy(temp))]);
+        let mut roots = Vec::new();
+        for array in self.copied.get(&temp).into_iter().flatten() {
+            add(&mut roots, self.object(array));
+        }
         roots
     }
 
@@ -530,7 +498,6 @@ impl<'f> Flow<'f, '_, '_> {
                 let position = self.graph.params.iter().position(|param| param.name == *name)?;
                 Some(self.body.param_types()[position].clone())
             }
-            Outer::Copy(temp) => Some(self.slots.temp_type(*temp)),
             Outer::Captured(name) => {
                 let captures = &self.program.closures.get(&self.graph.lambda_site?)?.captures;
                 captures.iter().find(|capture| capture.name == *name).map(|capture| self.slots.substitute(&capture.ty))
@@ -676,7 +643,7 @@ impl<'f> Flow<'f, '_, '_> {
 
 /// True for storage that a parameter leads to.
 fn from_caller(root: &Root) -> bool {
-    matches!(root, Root::Array(Outer::Param(_) | Outer::Copy(_)) | Root::Behind(Outer::Param(_)))
+    matches!(root, Root::Array(Outer::Param(_)) | Root::Behind(Outer::Param(_)))
 }
 
 /// The variables that something other than their name may reach.

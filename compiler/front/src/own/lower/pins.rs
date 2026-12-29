@@ -52,8 +52,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             {
                 // An array of a type parameter is copied as an eager pin does.
-                let copied = self.pin_lends && value.ty.is_fixed_array() && !self.owns_drop(&value.ty);
-                return if copied { self.lent_snapshot(value) } else { value };
+                if !self.pin_lends || !value.ty.is_fixed_array() || self.owns_drop(&value.ty) {
+                    return value;
+                }
+                let copy = self.lent_snapshot(value);
+                self.mark_guarded_copy(&copy);
+                return copy;
             }
             let value = self.wrap_mixed_lent_conditional(value);
             // A lent selection (`run ? a : b` of reads whose type may own,
@@ -79,7 +83,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             };
             if value.ty.is_fixed_array() && !self.may_own(&value.ty) && Self::chooses_storage(&value) {
                 let value = self.pin_selection_condition(value);
-                return self.materialize_forced(value, false);
+                let copy = self.materialize_forced(value, false);
+                self.mark_guarded_copy(&copy);
+                return copy;
             }
             // A pure read keeps its position too: a later operand on the same
             // path may change what it reads (`c && i + i++ == 2`,
@@ -104,7 +110,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         | ValueKind::Temp(_)
                 )
             {
-                return self.materialize_forced(value, false);
+                let array = value.ty.is_fixed_array();
+                let copy = self.materialize_forced(value, false);
+                if array {
+                    self.mark_guarded_copy(&copy);
+                }
+                return copy;
             }
             // A new value that the statement may store a view of keeps its owner.
             let keeps = self.keeps_owners

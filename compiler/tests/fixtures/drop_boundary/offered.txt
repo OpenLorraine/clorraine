@@ -260,7 +260,7 @@ graph::origins struct DeferRun { scope: ScopeId, order: u32, at: ProgramPoint } 
 graph::origins struct Drain { kind: DrainKind, floor: usize, releases: Vec<Release>, at: ProgramPoint } + Clone, Debug
 graph::origins struct Initializer { local: String, from: ProgramPoint, to: ProgramPoint } + Clone, Debug, Eq, PartialEq
 graph::origins struct LifetimeChange { owner: Owner, lifetime: Lifetime, at: ProgramPoint } + Clone, Debug, PartialEq
-graph::origins struct Origins { registrations: Vec<Registration>, lifetimes: Vec<LifetimeChange>, drains: Vec<Drain>, calls: Vec<CallOrigin>, scope_exits: Vec<ScopeExit>, retroactive: Vec<RetroactiveReleases>, defer_runs: Vec<DeferRun>, lent_snapshots: Vec<TempId>, initializers: Vec<Initializer> } + Clone, Debug, Default
+graph::origins struct Origins { registrations: Vec<Registration>, lifetimes: Vec<LifetimeChange>, drains: Vec<Drain>, calls: Vec<CallOrigin>, scope_exits: Vec<ScopeExit>, retroactive: Vec<RetroactiveReleases>, defer_runs: Vec<DeferRun>, lent_snapshots: Vec<TempId>, guarded_copies: Vec<TempId>, initializers: Vec<Initializer> } + Clone, Debug, Default
 graph::origins struct ProgramPoint { block: BlockId, index: usize } + Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 graph::origins struct Registration { owner: Owner, ty: Ty, scope: ScopeId, order: u32, role: Role, owns: bool, at: ProgramPoint } + Clone, Debug, PartialEq
 graph::origins struct RetroactiveReleases { returns: Vec<BlockId>, releases: Vec<Release> } + Clone, Debug

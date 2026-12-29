@@ -7,9 +7,10 @@
 //! the call gets the array.
 //!
 //! The array can be gone before the call reads it, when it lies in a container
-//! that a later argument grows. A parameter without a mode keeps the copy when a
-//! later argument may do that and the view stays in the calling function; `borrow`
-//! and `take` name the array itself.
+//! that a later argument grows. A parameter without a mode keeps the copy then,
+//! which lives as long as the calling function; `borrow` and `take` name the array
+//! itself, and so does every parameter of a call that runs on one path of an
+//! expression only. Released versions did the same.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,9 +61,10 @@ pub(crate) fn passed(loaded: &Loaded, sema: &SemaOutput, output: &OwnershipOutpu
 }
 
 /// The temporaries of `graph` that hold the copy of an array and that a call
-/// gets, each with the array.
-pub(crate) fn copied(graph: &Function) -> BTreeMap<TempId, &Value> {
-    let mut stored: BTreeMap<TempId, &Value> = BTreeMap::new();
+/// gets, each with the arrays that it may be a copy of: a choice stores the array
+/// that it chose.
+pub(crate) fn copied(graph: &Function) -> BTreeMap<TempId, Vec<&Value>> {
+    let mut stored: BTreeMap<TempId, Vec<&Value>> = BTreeMap::new();
     let mut other = Vec::new();
     for instr in graph.blocks.iter().flat_map(|block| &block.statements) {
         let (target, value) = match &instr.statement {
@@ -78,8 +80,8 @@ pub(crate) fn copied(graph: &Function) -> BTreeMap<TempId, &Value> {
             _ => continue,
         };
         match target.base {
-            PlaceBase::Temp(temp) if target.projections.is_empty() && value.ty.is_fixed_array() && names_an_array(value) && !stored.contains_key(&temp) => {
-                stored.insert(temp, value);
+            PlaceBase::Temp(temp) if target.projections.is_empty() && value.ty.is_fixed_array() && names_an_array(value) => {
+                stored.entry(temp).or_default().push(value);
             }
             _ => other.push(target),
         }
@@ -121,12 +123,11 @@ pub(crate) fn copied(graph: &Function) -> BTreeMap<TempId, &Value> {
     stored
 }
 
-/// True for the place of an array, or a choice between places whose condition is
-/// already stored, so it is the same one whenever it is read.
+/// True for the place of an array, or a choice between places.
 fn names_an_array(value: &Value) -> bool {
     match &value.kind {
         ValueKind::Place(_) | ValueKind::Member { .. } | ValueKind::Index { .. } | ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
-        ValueKind::Conditional { condition, then_value, else_value } => matches!(condition.kind, ValueKind::Temp(_) | ValueKind::Bool(_)) && names_an_array(then_value) && names_an_array(else_value),
+        ValueKind::Conditional { then_value, else_value, .. } => names_an_array(then_value) && names_an_array(else_value),
         _ => false,
     }
 }
@@ -134,13 +135,14 @@ fn names_an_array(value: &Value) -> bool {
 /// The copies of one body that have to be the array itself.
 fn arrays(program: &Program<'_, '_>, effects: &mut Effects<'_, '_, '_>, body: &ConcreteBody, graph: &Function) -> BTreeSet<TempId> {
     let flow = flow::followed(program, body, graph, None);
+    let guarded = &crate::ir::origins::of(graph).guarded_copies;
     let mut found = BTreeSet::new();
     for (call, result) in flow.calls() {
         for (position, arg) in call.arguments().iter().enumerate() {
             let ValueKind::Temp(temp) = arg.kind else {
                 continue;
             };
-            let Some(&array) = flow.copied.get(&temp) else {
+            let Some(copied) = flow.copied.get(&temp) else {
                 continue;
             };
             let ty = flow.slots.value_type(arg);
@@ -149,9 +151,8 @@ fn arrays(program: &Program<'_, '_>, effects: &mut Effects<'_, '_, '_>, body: &C
             if !owners && !hands_out(&flow, &call, result.as_ref(), position, &ty) {
                 continue;
             }
-            let named = !owners && matches!(mode(&flow, &call, position), Mode::Borrow | Mode::Take);
-            // Where the view leaves this body as well, the copy ends before it.
-            if named || flow.found.keeps_copy(temp) || !ends_early(&flow, effects, temp, array, &call) {
+            let named = guarded.contains(&temp) || (!owners && matches!(mode(&flow, &call, position), Mode::Borrow | Mode::Take));
+            if named || !ends_early(&flow, effects, temp, copied, &call) {
                 found.insert(temp);
             }
         }
@@ -187,9 +188,12 @@ fn hands_out(flow: &Flow<'_, '_, '_>, call: &Call<'_>, result: Option<&Ty>, posi
 
 /// True when the array that `temp` was copied from may be gone or moved before
 /// `call` is done with it.
-fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: TempId, array: &Value, call: &Call<'_>) -> bool {
+fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: TempId, arrays: &[&Value], call: &Call<'_>) -> bool {
     let mut roots = Vec::new();
-    let outside = lies_outside(flow, array, &mut roots);
+    let mut outside = false;
+    for array in arrays {
+        outside |= lies_outside(flow, array, &mut roots);
+    }
     let between = between(flow.graph, temp, &call.site);
     let taken = |call: &Call<'_>| {
         call.arguments().iter().enumerate().any(|(at, arg)| {
@@ -205,7 +209,7 @@ fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: 
         Position::Statement(at) => matches!(&flow.graph.blocks[block].statements[at].statement, Statement::Move { source: place, .. } | Statement::MoveOut { place } if moves(place)),
         Position::Terminator => false,
     });
-    moved || (outside && effects.part_writes(flow.body, flow.graph, &|block, position| between.contains(&(block, position))))
+    moved || (outside && effects.part_frees(flow.body, flow.graph, &|block, position| between.contains(&(block, position))))
 }
 
 /// The statements and terminators that can run after `temp` was filled, up to

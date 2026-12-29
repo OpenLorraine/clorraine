@@ -207,6 +207,9 @@ pub struct Origins {
     /// The temporaries that hold an order-pin snapshot of a lent read: a
     /// second name for a value its place still owns, never an owner.
     pub lent_snapshots: Vec<TempId>,
+    /// The temporaries that hold the copy of an array argument of a call that
+    /// runs on one path of an expression only.
+    pub guarded_copies: Vec<TempId>,
     /// The first values of the declared locals, in lowering order.
     pub initializers: Vec<Initializer>,
 }

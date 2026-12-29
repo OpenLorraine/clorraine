@@ -465,6 +465,26 @@ fn should_hand_out_the_array_that_the_argument_named() {
     }
 }
 
+/// A call that runs on one path only hands out the array itself, whatever the mode
+/// of the parameter: the chosen one, one in a container, and one whose elements a
+/// later argument replaces.
+#[test]
+fn should_hand_out_the_array_on_a_path_of_its_own() {
+    let start = "struct Cell { v: i32[2]; n: i32; }\nstruct W<T> { v: T[2]; n: i32; }\nlet cnt: i32 = 0;\nfunc bump(): i32 { cnt += 1; return cnt; }\nfunc noise(n: i32): i32 { let x: i32[16] = [; n]; return x[3]; }\nfunc next(borrow ids: Array<i32>): i32 { ids.push(4); return 1; }\nfunc head(x: i32[2], n: i32): i32[] { return slice(x, 0, 2); }\nfunc cells(): Array<Cell> { let c: Array<Cell> = arrayNew<Cell>(); c.push(Cell { v: [1, 2], n: 0 }); c.push(Cell { v: [3, 4], n: 0 }); return c; }\nfunc grow(borrow c: Array<Cell>): i32 { let i: i32 = 0; while (i < 90) { c.push(Cell { v: [7, 8], n: 1 }); i++; } return 1; }\n";
+    for (declarations, body, expected) in [
+        ("", "let b: i32[2] = [3, 4]; let o: Array<i32[]> = arrayNew<i32[]>(); let k: i32 = 0; while (k < 2) { o.push(on ? head(k == 0 ? a : b, bump()) : slice(a, 0, 1)); k++; } println($\"{o.get(0)[0][1]} {o.get(1)[0][1]}\");", "2 4"),
+        ("func pick(borrow a: i32[2], borrow b: i32[2], c: bool, borrow o: Array<i32[]>): void { o.push(c ? head(c ? a : b, bump()) : slice(b, 0, 2)); }\n", "let b: i32[2] = [3, 4]; let o: Array<i32[]> = arrayNew<i32[]>(); pick(borrow a, borrow b, true, borrow o); noise(5); println($\"{o.get(0)[0][1]}\");", "2"),
+        ("", "let c: Array<Cell> = cells(); let ids: Array<i32> = arrayNew<i32>(); let o: Array<i32[]> = arrayNew<i32[]>(); let k: usize = 0; while (k < 2) { o.push(on ? head(c.get(k)[0].v, next(borrow ids)) : slice(c.get(k)[0].v, 0, 1)); k++; } println($\"{o.get(0)[0][1]} {o.get(1)[0][1]}\");", "2 4"),
+        ("func keep<F: func(i32[]): i32>(x: i32[2], n: i32, g: F): bool { return g(slice(x, 0, 2)) == 1; }\nfunc f(borrow w: i32[][2], borrow o: Array<i32[]>, on: bool): bool { return on && keep(w[0], bump(), [borrow o] (v: i32[]) => { o.push(v); return 1; }); }\n", "let m: i32[2][2] = [[1, 2], [3, 4]]; let o: Array<i32[]> = arrayNew<i32[]>(); f(borrow slice(m, 0, 2), borrow o, on); noise(5); println($\"{o.get(0)[0][1]}\");", "2"),
+        ("func fill<T>(borrow v: T[], take w: T): i32 { v[0] = w; return 1; }\nfunc seen<T>(x: T[2], n: i32): bool { println($\"{x[0]}\"); return true; }\nfunc g<T>(borrow w: W<T>[], take t: T, c: bool): bool { return c && seen<T>(w[0].v, fill<T>(borrow slice(w[0].v, 0, 2), take t)); }\n", "let m: W<String>[1] = [W<String> { v: [stringOf(\"one\"), stringOf(\"b\")], n: 0 }]; g<String>(borrow slice(m, 0, 1), stringOf(\"seven\"), on); let q: W<i32>[1] = [W<i32> { v: [1, 2], n: 0 }]; g<i32>(borrow slice(q, 0, 1), 7, on);", "seven|1"),
+        // Elsewhere a plain parameter keeps the copy when the container grows, also
+        // when the view is stored for longer.
+        ("func f(borrow o: Array<i32[]>, borrow c: Array<Cell>): i32 { o.push(head(c.get(0)[0].v, grow(borrow c))); return o.get(0)[0][1]; }\n", "let c: Array<Cell> = cells(); let o: Array<i32[]> = arrayNew<i32[]>(); println($\"{f(borrow o, borrow c)}\");", "2"),
+    ] {
+        prints(&format!("{start}{declarations}func main(): i32 {{ let a: i32[2] = [1, 2]; let on: bool = a[0] == 1; {body} return 0; }}\n"), expected);
+    }
+}
+
 /// Functions that call each other with their slices swapped are followed to the
 /// end, whatever types the elements have.
 #[test]

@@ -44,7 +44,6 @@ impl Flow<'_, '_, '_> {
             ValueKind::Cast { value: inner, .. } if matches!(self.slots.value_type(inner).kind, TyKind::Raw(_)) && !self.names_things(&self.slots.value_type(value)) => {
                 let names = self.names(inner);
                 add(&mut self.found.exposed, names.clone());
-                add(&mut self.found.lasting, names.clone());
                 add(&mut self.found.hidden, names);
             }
             _ => {}

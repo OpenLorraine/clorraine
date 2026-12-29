@@ -47,9 +47,6 @@ pub(crate) enum Outer {
     Param(String),
     /// The variable of this name that a lambda captured.
     Captured(String),
-    /// The copy of an array that this temporary holds, while it is open whether
-    /// the call gets the copy or the array.
-    Copy(TempId),
 }
 
 /// What a view or a pointer names.
@@ -79,12 +76,6 @@ pub(crate) struct ArrayUse {
     leaving: Vec<(String, Span)>,
     /// The arrays whose address the body stores or turns into a number.
     exposed: Vec<Root>,
-    /// What a value may name that is stored in the module's own memory, or an
-    /// address that became a number: it outlives every caller.
-    lasting: Vec<Root>,
-    /// What a value may name that the body itself stores in memory that is not
-    /// its own.
-    outlives: Vec<Root>,
 }
 
 impl ArrayUse {
@@ -97,18 +88,8 @@ impl ArrayUse {
             add(&mut self.hidden, other.hidden),
             add(&mut self.leaving, other.leaving),
             add(&mut self.exposed, other.exposed),
-            add(&mut self.lasting, other.lasting),
-            add(&mut self.outlives, other.outlives),
         ];
         grew.contains(&true)
-    }
-
-    /// True when something that outlives the body names the copy in `temp`. What
-    /// a called function stores through a pointer or a lambda may stay in a
-    /// variable of the body.
-    fn keeps_copy(&self, temp: TempId) -> bool {
-        let copy = Root::Array(Outer::Copy(temp));
-        [&self.returned, &self.stored, &self.lasting, &self.outlives].into_iter().any(|roots| roots.contains(&copy))
     }
 
     /// True when the body changes its array parameter `name`.
