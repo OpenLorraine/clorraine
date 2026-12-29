@@ -438,7 +438,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         });
         self.switch_to(fail_block);
         self.emit(Statement::Call {
-            callee: "cl_assert_fail".to_owned(),
+            callee: crate::ffi::runtime_callee("cl_assert_fail"),
             type_args: Vec::new(),
             args: Vec::new(),
             receiver: None,
@@ -461,7 +461,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             nullable: false,
         };
         let message = args.into_iter().next().unwrap_or_else(|| {
-            Value::new(static_str.clone(), ValueKind::Str("panic".to_owned()))
+            Value::new(static_str.clone(), ValueKind::Str(b"panic".to_vec()))
         });
         let ty = message.ty.clone();
         let message = self.bind_panic_value(message);
@@ -483,7 +483,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let pointer = self.bind_panic_value(Value::new(
                     raw_u8.clone(),
                     ValueKind::Call {
-                        callee: "cl_string_ptr".to_owned(),
+                        callee: crate::ffi::runtime_callee("cl_string_ptr"),
                         type_args: Vec::new(),
                         args: vec![message.clone()],
                         receiver: None,
@@ -492,7 +492,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let length = self.bind_panic_value(Value::new(
                     Ty::usize_ty(),
                     ValueKind::Call {
-                        callee: "cl_string_len".to_owned(),
+                        callee: crate::ffi::runtime_callee("cl_string_len"),
                         type_args: Vec::new(),
                         args: vec![message],
                         receiver: None,
@@ -538,7 +538,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let length = self.bind_panic_value(Value::new(
                     Ty::usize_ty(),
                     ValueKind::Call {
-                        callee: "cl_cstring_len".to_owned(),
+                        callee: crate::ffi::runtime_callee("cl_cstring_len"),
                         type_args: Vec::new(),
                         args: vec![text],
                         receiver: None,

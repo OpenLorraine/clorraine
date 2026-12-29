@@ -96,20 +96,13 @@ pub struct StructDecl {
     pub fields: Vec<FieldDecl>,
 }
 
-/// One enum name of the program.
-///
-/// Two modules may declare enums of one name, and the program's types do not
-/// tell them apart. The C typedef and the member values come from the first
-/// such declaration in module order, and the `ffi` spelling from the type
-/// table, which holds the last.
+/// One enum of the program.
 #[derive(Clone, Debug)]
 pub struct EnumDecl {
     /// The declared name.
     pub name: String,
-    /// The backing type of the C typedef.
-    pub typedef_backing: Ty,
-    /// The backing type an `ffi` parameter or result of the enum has.
-    pub abi_backing: Option<Ty>,
+    /// The backing type.
+    pub backing: Ty,
     /// Each member's folded value, in declaration order.
     pub members: Vec<(String, i128)>,
 }

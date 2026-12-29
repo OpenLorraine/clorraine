@@ -23,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import arrays  # noqa: E402
+import divisions  # noqa: E402
 import fuzz  # noqa: E402
 import model  # noqa: E402
 import packs  # noqa: E402
@@ -76,7 +77,7 @@ class DeterminismTests(unittest.TestCase):
         self.assertIn("func main(): i32", outputs.pop())
 
     def test_the_only_source_of_choices_is_the_digest(self) -> None:
-        for name in ("model.py", "values.py", "pointers.py", "arrays.py", "packs.py"):
+        for name in ("model.py", "values.py", "pointers.py", "arrays.py", "divisions.py", "packs.py"):
             text = (Path(model.__file__).parent / name).read_text(encoding="utf-8")
             self.assertNotIn("import random", text, name)
             self.assertNotIn("import time", text, name)
@@ -922,6 +923,29 @@ class JudgeTests(unittest.TestCase):
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         self.assertEqual(result.returncode, 2, result.stderr)
         self.assertIn("compiler not found", result.stderr)
+
+
+class DivisionTest(unittest.TestCase):
+    """The arithmetic of the `divisions` family against the rules of the language."""
+
+    def test_a_quotient_is_cut_off_towards_zero(self):
+        pairs = [(7, 2, 3, 1), (-7, 2, -3, -1), (7, -2, -3, 1), (-7, -2, 3, -1), (-128, -1, 128, 0)]
+        for left, right, quotient, remainder in pairs:
+            self.assertEqual(divisions.quotient(left, right), quotient, (left, right))
+            self.assertEqual(divisions.remainder(left, right), remainder, (left, right))
+
+    def test_a_value_wraps_in_its_type(self):
+        for ty, value, wrapped in [("i8", 128, -128), ("i8", -129, 127), ("u8", -1, 255), ("i32", 1 << 31, -(1 << 31)), ("u32", -1, 0xFFFFFFFF)]:
+            self.assertEqual(divisions.wrapped(ty, value), wrapped, (ty, value))
+
+    def test_no_division_of_a_function_stops(self):
+        for seed in range(1, 60):
+            chooser = divisions.Divisions(seed)
+            _, _, run = chooser.function()
+            for flag in (True, False):
+                state = model.State(flag)
+                run(state)
+                self.assertTrue(state.lines, seed)
 
 
 if __name__ == "__main__":

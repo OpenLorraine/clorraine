@@ -342,7 +342,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     .iter()
                     .map(|piece| match piece {
                         crate::ast::TemplatePiece::Literal(bytes) => {
-                            TemplatePart::Literal(String::from_utf8_lossy(bytes).into_owned())
+                            TemplatePart::Literal(bytes.clone())
                         }
                         crate::ast::TemplatePiece::Placeholder(inner) => {
                             TemplatePart::Placeholder {

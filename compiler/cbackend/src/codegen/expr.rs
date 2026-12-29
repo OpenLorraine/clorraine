@@ -84,7 +84,7 @@ impl<'a> Emitter<'a> {
             ValueKind::Char(byte) => CExpr::integer(i128::from(*byte)),
             ValueKind::Bool(flag) => CExpr::integer(i128::from(*flag)),
             ValueKind::Null => self.null_value(&value.ty),
-            ValueKind::Str(text) => runtime_call("cl_str", vec![CExpr::string(text.as_bytes())]),
+            ValueKind::Str(text) => text_literal(text),
             ValueKind::Path(segments) => self.path(segments),
             ValueKind::Member { base, name } => {
                 // A fixed array's `.len` is its structural extent, exactly as
@@ -445,6 +445,16 @@ fn captured(name: &str) -> CExpr {
 fn view_literal(view: CTypeName, pointer: CExpr, length: CExpr) -> CExpr {
     let members = vec![pointer, builtin_cast("usize", CExpr::group(length))];
     CExpr::group(CExpr::compound(CType::name(view), CExpr::list(ListForm::Spaced, members)))
+}
+
+/// The view of a string literal. C ends a string at its first zero byte, so a
+/// literal that holds one is written with its length.
+fn text_literal(bytes: &[u8]) -> CExpr {
+    if !bytes.contains(&0) {
+        return runtime_call("cl_str", vec![CExpr::string(bytes)]);
+    }
+    let pointer = CExpr::cast(CType::pointer(CType::name(CTypeName::builtin("const u8"))), CExpr::string(bytes));
+    view_literal(CTypeName::builtin("ClStr"), pointer, CExpr::unsigned_integer(bytes.len() as i128))
 }
 
 /// An owned copy of the bytes of a text view.

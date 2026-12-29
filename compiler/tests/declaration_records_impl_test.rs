@@ -106,49 +106,31 @@ fn should_resolve_an_ffi_type_like_the_type_of_any_other_declaration() {
 }
 
 #[test]
-fn should_take_an_enum_name_from_its_first_module_and_its_ffi_type_from_the_last() {
+fn should_record_an_enum_with_its_backing_and_its_values() {
     let records = records(&[
         ("a.clo", "module a;\nexport enum Level: u8 { Low = 4, Mid, High = 9 }\nexport func low(): i32 { return i32(Level.Low); }\n"),
-        ("b.clo", "module b;\nexport enum Level: i32 { Low = 7, Mid, High, Only = 20 }\nexport func only(): i32 { return i32(Level.Only); }\n"),
-        ("m.clo", "module m;\nimport { low } from a;\nimport { only } from b;\nfunc main(): i32 { return low() + only() - 24; }\n"),
+        ("m.clo", "module m;\nimport { low } from a;\nfunc main(): i32 { return low() - 4; }\n"),
     ]);
     let level = &records.enums["Level"];
-    assert_eq!(level.typedef_backing, Ty::scalar(clc::ast::ScalarType::U8));
-    assert_eq!(level.abi_backing, Some(Ty::i32_ty()));
+    assert_eq!(level.backing, Ty::scalar(clc::ast::ScalarType::U8));
     let members: Vec<(&str, i128)> = level.members.iter().map(|(name, value)| (name.as_str(), *value)).collect();
     assert_eq!(members, [("Low", 4), ("Mid", 5), ("High", 9)]);
     assert_eq!(*value(&records, "a", "Level.Low"), ValueName::Enum { name: "Level".to_owned(), value: Some(4) });
-    // The program keeps one enum of the name, which has no `Only`.
-    assert_eq!(*value(&records, "b", "Level.Only"), ValueName::Enum { name: "Level".to_owned(), value: None });
 }
 
 /// A member written with its module or through an alias has the value of its
-/// enum. When two modules declare an enum of the name, the program's types
-/// mix them, so the member has no value and the C build fails.
+/// enum, whatever else the program calls by the alias's name.
 #[test]
-fn should_give_a_qualified_or_aliased_member_a_value_only_when_its_enum_is_the_only_one() {
+fn should_give_a_qualified_or_aliased_member_the_value_of_its_enum() {
     let one = ("one.clo", "module one;\nexport enum Level: u8 { Low = 2 }\nexport enum Tint: u8 { Red = 6 }\n");
     let main = ("m.clo", "module m;\nimport { Level as L, Tint as T } from one;\n\
                           func main(): i32 { return i32(L.Low) + i32(one.Level.Low) + i32(T.Red) + i32(one.Tint.Red); }\n");
-    let member = |name: &str, value| ValueName::Enum { name: name.to_owned(), value: Some(value) };
-    let (alone, _) = emitted(&[main, one], |_| {});
-    for name in ["L.Low", "one.Level.Low"] {
-        assert_eq!(*value(&alone, "m", name), member("Level", 2), "{name}");
-    }
-    let (mixed, c) = emitted(&[main, one, ("two.clo", "module two;\nenum Level: u8 { Low = 5 }\n")], |_| {});
-    for name in ["L.Low", "one.Level.Low"] {
-        assert_eq!(*value(&mixed, "m", name), ValueName::Unresolved, "{name}");
-        assert!(c.contains(&format!("({name})")), "{name} stays a name the C build rejects");
-    }
-    for name in ["T.Red", "one.Tint.Red"] {
-        assert_eq!(*value(&mixed, "m", name), member("Tint", 6), "{name}");
-    }
-    // Nothing else of the program answers for a mixed member: not an enum and
-    // not a binding of another module with the alias's name.
-    for other in ["enum L: u8 { Low = 9 }\n", "struct P { Low: i32; }\nlet L: P = P { Low: 9 };\n"] {
+    for other in ["", "enum L: u8 { Low = 9 }\n", "struct P { Low: i32; }\nlet L: P = P { Low: 9 };\n"] {
         let third = format!("module three;\n{other}");
-        let (records, _) = emitted(&[main, one, ("two.clo", "module two;\nenum Level: u8 { Low = 5 }\n"), ("three.clo", &third)], |_| {});
-        assert_eq!(*value(&records, "m", "L.Low"), ValueName::Unresolved, "beside {other}");
+        let (records, _) = emitted(&[main, one, ("three.clo", &third)], |_| {});
+        for (name, of, number) in [("L.Low", "Level", 2), ("one.Level.Low", "Level", 2), ("T.Red", "Tint", 6), ("one.Tint.Red", "Tint", 6)] {
+            assert_eq!(*value(&records, "m", name), ValueName::Enum { name: of.to_owned(), value: Some(number) }, "{name} beside {other}");
+        }
     }
 }
 

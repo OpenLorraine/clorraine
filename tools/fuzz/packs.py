@@ -22,12 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import arrays
+import divisions
 import fuzz
 import model
 import pointers
 import values
 
-FAMILIES = {"values": values.Values, "pointers": pointers.Pointers, "arrays": arrays.Arrays}
+FAMILIES = {"values": values.Values, "pointers": pointers.Pointers, "arrays": arrays.Arrays, "divisions": divisions.Divisions}
 
 # Compiler stops a run may allow, and the text that identifies each.
 STOPS = {"nested-effect": "internal compiler error: IR verifier: nested effect in "}

@@ -20,7 +20,9 @@ pub(super) fn plan(
     types: &TypeTable,
 ) -> PlannedCheck {
     let values: Vec<crate::types::Ty> = match operands {
-        CheckOperands::Division { dividend, .. } => vec![slots.value_type(dividend)],
+        CheckOperands::Division { dividend, divisor } => {
+            vec![slots.value_type(dividend), slots.value_type(divisor)]
+        }
         CheckOperands::Bounds { base, index } => {
             vec![slots.value_type(base), slots.value_type(index)]
         }

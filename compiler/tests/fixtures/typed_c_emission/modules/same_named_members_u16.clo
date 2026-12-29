@@ -1,0 +1,13 @@
+module Fixtures.TypedC.EnumU16;
+
+export enum Shade: u16 {
+    Red = 7,
+    Blue = 9,
+}
+
+export const PICK: usize = usize(Shade.Blue);
+
+export func value(c: Shade): u16 {
+    let row: u8[usize(Shade.Red)] = [; 0];
+    return u16(c) + u16(len(row));
+}

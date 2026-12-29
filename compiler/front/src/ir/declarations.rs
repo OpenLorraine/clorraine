@@ -100,8 +100,7 @@ pub fn collect(
                 Item::Enum(decl) => {
                     declarations.enums.entry(decl.name.clone()).or_insert_with(|| EnumDecl {
                         name: decl.name.clone(),
-                        typedef_backing: resolve_ty(&decl.backing, &[], &sema.table),
-                        abi_backing: sema.table.enum_backing(&decl.name).cloned(),
+                        backing: resolve_ty(&decl.backing, &[], &sema.table),
                         members: enum_member_values(loaded, sema, module, decl),
                     });
                 }

@@ -463,72 +463,90 @@ pub(super) fn constant_integer(value: &Value) -> Option<i128> {
     }
 }
 
-/// The pure fault condition for a concrete integer division/remainder check.
-pub(crate) fn division_condition(
-    dividend: &Value,
-    divisor: &Value,
-    ty: &Ty,
-) -> Option<Value> {
-    if !ty.is_integer() {
-        return None;
+/// The least and the greatest number the integer `value` can be at run time, as
+/// far as its type and the types it was cast from say.
+///
+/// C compilers warn about a comparison that these types decide, which fails the
+/// strict build, so a check leaves it out.
+fn integer_range(value: &Value) -> (i128, i128) {
+    if let Some(constant) = constant_integer(value) {
+        return (constant, constant);
     }
-    let zero = int_const(0, ty);
-    let constant = constant_integer(divisor);
-    if constant_zero_divisor(divisor) {
-        return Some(bool_const(true));
-    }
-    let signed = scalar_of(ty).filter(|scalar| is_signed_scalar(*scalar));
-    if let Some(constant) = constant {
-        if constant == -1 {
-            if let Some(scalar) = signed {
-                if matches!(scalar, ScalarType::Bool) {
-                    return None;
-                }
-                let left = binary(BinaryOp::Eq, dividend.clone(), int_const(signed_min(scalar), ty), Ty::boolean());
-                return Some(left);
-            }
-            return None;
-        }
-        return None;
-    }
-    fn boolean_valued(value: &Value) -> bool {
+    let whole = match scalar_of(&value.ty) {
+        Some(ScalarType::Bool) => (0, 1),
+        Some(scalar) if is_signed_scalar(scalar) => (signed_min(scalar), -1 - signed_min(scalar)),
+        Some(scalar) if is_integer_scalar(scalar) => (0, (1 << scalar_bits(scalar)) - 1),
+        _ => (i128::MIN, i128::MAX),
+    };
+    let (low, high) = match &value.kind {
+        ValueKind::Cast { value: inner, .. } if inner.ty.is_integer() || matches!(scalar_of(&inner.ty), Some(ScalarType::Bool)) => integer_range(inner),
+        _ => whole,
+    };
+    // A value that does not fit the type wraps, and may be anything then.
+    if low < whole.0 || high > whole.1 { whole } else { (low, high) }
+}
+
+/// Which operands of a division its check compares although their form tells a C
+/// compiler more about their values than their type does: `x & 6` is never 5,
+/// `65535 - x` is `~x`, and an `i8` cast twice is never -32768. A comparison that
+/// says so is a warning, so the division reads such an operand from a temporary.
+pub(crate) fn compared_forms(dividend: &Value, divisor: &Value) -> (bool, bool) {
+    fn shows(value: &Value) -> bool {
         match &value.kind {
-            ValueKind::Bool(_) | ValueKind::IsNaN(_) => true,
-            ValueKind::Unary {
-                op: UnaryOp::Not, ..
-            } => true,
-            ValueKind::Binary { op, .. } => matches!(
-                op,
-                BinaryOp::Eq
-                    | BinaryOp::Ne
-                    | BinaryOp::Lt
-                    | BinaryOp::Le
-                    | BinaryOp::Gt
-                    | BinaryOp::Ge
-                    | BinaryOp::LogicalAnd
-                    | BinaryOp::LogicalOr
-            ),
-            ValueKind::Cast { value, .. } => {
-                matches!(scalar_of(&value.ty), Some(ScalarType::Bool))
-                    || boolean_valued(value)
-            }
+            ValueKind::Binary { .. } | ValueKind::Conditional { .. } | ValueKind::Unary { op: UnaryOp::Neg | UnaryOp::BitNot, .. } => true,
+            ValueKind::Cast { value: inner, .. } => matches!(inner.kind, ValueKind::Cast { .. }) || shows(inner),
             _ => false,
         }
     }
-    let boolean_expression =
-        matches!(scalar_of(&divisor.ty), Some(ScalarType::Bool)) || boolean_valued(divisor);
-    let zero_eq = binary(BinaryOp::Eq, divisor.clone(), zero, Ty::boolean());
-    if boolean_expression || matches!(scalar_of(ty), Some(ScalarType::Bool)) {
-        return Some(zero_eq);
+    let shown = |value: &Value| (value.ty.is_integer() || value.ty.is_param()) && constant_integer(value).is_none() && shows(value);
+    let constant = constant_integer(divisor);
+    let least = value_is_signed(dividend) && constant.is_none_or(|constant| constant == -1);
+    (least && shown(dividend), constant.is_none() && shown(divisor))
+}
+
+/// True for a value that can be the least number of its type, whose division by
+/// -1 does not fit.
+fn value_is_signed(value: &Value) -> bool {
+    value.ty.is_param() || scalar_of(&value.ty).is_some_and(is_signed_scalar)
+}
+
+/// The pure fault condition for a concrete integer division/remainder check.
+///
+/// The division runs in the type both operands widen to. Its minimum divided by
+/// `-1` does not fit, so that pair faults next to a zero divisor; a dividend
+/// that a narrower type holds is never that minimum.
+pub(crate) fn division_condition(
+    dividend: &Value,
+    divisor: &Value,
+    dividend_ty: &Ty,
+    divisor_ty: &Ty,
+) -> Option<Value> {
+    if !dividend_ty.is_integer() {
+        return None;
     }
-    match signed {
-        Some(scalar) => {
-            let min = binary(BinaryOp::Eq, dividend.clone(), int_const(signed_min(scalar), ty), Ty::boolean());
-            let minus_one = binary(BinaryOp::Eq, divisor.clone(), int_const(-1, ty), Ty::boolean());
-            let both = binary(BinaryOp::LogicalAnd, min, minus_one, Ty::boolean());
-            Some(binary(BinaryOp::LogicalOr, zero_eq, both, Ty::boolean()))
-        }
-        None => Some(zero_eq),
+    if constant_zero_divisor(divisor) {
+        return Some(bool_const(true));
+    }
+    let may_be = |value: &Value, number| {
+        let (low, high) = integer_range(value);
+        (low..=high).contains(&number)
+    };
+    let common = crate::types::unify_numeric(dividend_ty, divisor_ty).filter(Ty::is_integer);
+    let ty = common.as_ref().unwrap_or(dividend_ty);
+    let minimum = scalar_of(ty)
+        .filter(|scalar| is_signed_scalar(*scalar) && scalar_of(dividend_ty).map(scalar_bits) == Some(scalar_bits(*scalar)))
+        .map(signed_min)
+        .filter(|minimum| may_be(dividend, *minimum) && may_be(divisor, -1));
+    let is = |value: &Value, number| binary(BinaryOp::Eq, value.clone(), int_const(number, ty), Ty::boolean());
+    let overflows = minimum.map(|minimum| is(dividend, minimum));
+    if constant_integer(divisor).is_some() {
+        return overflows;
+    }
+    let overflows = overflows.map(|dividend| binary(BinaryOp::LogicalAnd, dividend, is(divisor, -1), Ty::boolean()));
+    let zero = may_be(divisor, 0).then(|| is(divisor, 0));
+    match (zero, overflows) {
+        (Some(zero), Some(overflows)) => Some(binary(BinaryOp::LogicalOr, zero, overflows, Ty::boolean())),
+        (zero, overflows) => zero.or(overflows),
     }
 }
 
@@ -652,7 +670,7 @@ pub(crate) fn check_condition(
 ) -> Option<Value> {
     match (code, operands) {
         (CheckCode::Division, CheckOperands::Division { dividend, divisor }) => {
-            division_condition(dividend, divisor, &values[0])
+            division_condition(dividend, divisor, &values[0], &values[1])
         }
         (CheckCode::Bounds, CheckOperands::Bounds { base, index }) => {
             bounds_condition(base, index, &values[0], &values[1])

@@ -100,7 +100,7 @@ impl<'a> Emitter<'a> {
     /// value.
     pub(in crate::codegen) fn emit_enum(&mut self, decl: &decls::EnumDecl) {
         let name = CIdent::type_tag(&CTypeName::nominal(&type_component(&decl.name)));
-        let backing = value_type(&decl.typedef_backing, self.types);
+        let backing = value_type(&decl.backing, self.types);
         self.items([CItem::typedef(CDeclarator::named(backing, name)), CItem::blank()]);
     }
 
@@ -169,7 +169,7 @@ impl<'a> Emitter<'a> {
     /// The C ABI type of an `ffi` type, resolving an enum's backing scalar.
     pub(in crate::codegen) fn ffi_ctype(&self, ty: &Ty) -> CType {
         crate::abi::ffi_ctype(&self.substitute(ty), &|name| {
-            self.declarations.enums.get(name).and_then(|decl| decl.abi_backing.as_ref()).and_then(scalar_of)
+            self.declarations.enums.get(name).and_then(|decl| scalar_of(&decl.backing))
         })
     }
 

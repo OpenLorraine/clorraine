@@ -955,27 +955,14 @@ pub struct OpaqueIndex {
 /// Checks every module of the loaded program and records the result.
 pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -> SemaOutput {
     let table = TypeTable::build(loaded, AbiLayout::for_profile(profile));
-    // The table keeps the simple-name key for the emitter; the collision is
-    // reported here, once, at the second module's declaration. The same-module
-    // duplicate is the loader's declaration error and is not repeated.
-    for (name, module, span) in table.cross_module_struct_collisions() {
+    // The table and the emitter key a type by its simple name, so two types of
+    // one name in two modules are one to every later rule. The duplicate inside
+    // one module is the loader's declaration error and is not repeated.
+    let collisions = table.type_collisions();
+    for collision in &collisions {
         diagnostics.push(
-            Diagnostic::error(
-                "E11101",
-                format!("duplicate declaration of '{name}' in module '{module}'"),
-                span,
-            )
-            .with_help("remove one declaration; declaration merging forbids duplicates"),
-        );
-    }
-    for (name, module, span) in table.cross_module_handle_collisions() {
-        diagnostics.push(
-            Diagnostic::error(
-                "E11101",
-                format!("duplicate declaration of '{name}' in module '{module}'"),
-                span,
-            )
-            .with_help("remove one declaration; declaration merging forbids duplicates"),
+            Diagnostic::error("E11101", format!("duplicate declaration of '{}' in module '{}'", collision.name, collision.module), collision.span)
+                .with_help(format!("module '{}' declares a type of this name; rename one of them", collision.other)),
         );
     }
     // A global initializer cycle has no valid initialization order, so it is
@@ -1016,7 +1003,8 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     // Every constant folder of the compilation shares one result table, so a
     // module constant is folded once however many modules and stages read it.
     let const_results = Rc::new(ConstResults::default());
-    for module in loaded.modules.values() {
+    // A name that stands for two types would only produce dependent errors.
+    for module in loaded.modules.values().filter(|_| collisions.is_empty()) {
         let mut checker = Checker::new(
             module,
             &table,

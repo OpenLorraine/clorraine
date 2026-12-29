@@ -42,6 +42,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 self.emit_guard_checks(right);
                 let dividend = self.guard_check_operand(left);
                 let divisor = self.guard_check_operand(right);
+                let (dividend, divisor) = self.settle_compared_forms(dividend, divisor);
                 self.emit(Statement::Check {
                     code: crate::ir::CheckCode::Division,
                     operands: crate::ir::CheckOperands::Division {

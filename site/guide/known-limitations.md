@@ -103,9 +103,8 @@ robustness closeout. They are pre-existing, are not regressions, and do not
 appear in the validation corpus. Most are tracked together in issue #150.
 Examples include:
 
-- Two modules that declare enums of the same name share one C declaration, so
-  a member can read the other module's value (issue #148). Give enums unique
-  names across the program.
+- Two modules cannot declare types of one name: the program is rejected with
+  `E11101` (issue #148). Give types unique names across the program.
 
 - An imported enum or handle type used as a cast is rejected with `E10309`.
 - A non-integer explicit enum member is accepted without a type check.
@@ -274,11 +273,6 @@ Examples include:
 - A value cannot be read or written through a dereferenced `Box`
   (`unsafe *b`); the C does not build. Use `boxWith` and `boxSet` from
   `std.mem` (issue #114).
-- A string literal loses some bytes: `\xE9` and other bytes that are not
-  UTF-8 become U+FFFD, and the text ends at a `\0` (issue #347).
-- A user function named like a runtime helper can receive the compiler's own
-  call: a `cl_assert_fail()` without parameters silently disables `assert`.
-  Do not start a function name with `cl_` (issue #348).
 - `1e400` is accepted although it does not fit an `f64`, and the C does not
   build (issue #350).
 - A struct literal through an import alias (`import { N as M }`, then
@@ -287,8 +281,6 @@ Examples include:
   function-pointer field (`struct S { x: u8; f: func(S[2]): u8; }`) or behind a
   generic struct's pointer (`G<S[2]>`), fails the C build; pass a slice, or point
   at one element (issue #353).
-- A lambda called in a module-level initializer reads a later binding of its
-  own module as zero; declare that binding first (issue #377).
 - A view of a temporary is accepted and reads freed memory when it leaves
   through an expression lambda, some conditionals, an element of an array of
   views, a call through a function value, a generic parameter, `slice`, a box, or

@@ -609,6 +609,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 let right = self.settle_branch_expression(*right, false, emit_checks);
                 let zero = ty.is_integer() && super::checks::constant_zero_divisor(&right);
                 let (left, right) = if emit_checks {
+                    let (left, right) = self.settle_compared_forms(left, right);
                     let left = if Self::is_check_pure_value(&left) {
                         left
                     } else {
@@ -2037,6 +2038,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             other => Value::new(ty, other),
         }
+    }
+
+    /// Stores the operands of a division that the check cannot compare in the
+    /// form they have.
+    pub(in crate::own) fn settle_compared_forms(&mut self, dividend: Value, divisor: Value) -> (Value, Value) {
+        let (first, second) = super::checks::compared_forms(&dividend, &divisor);
+        let mut settle = |value: Value, store: bool| {
+            if store && pending_marker_id(&value).is_none() { self.materialize_pure_operand(value) } else { value }
+        };
+        (settle(dividend, first), settle(divisor, second))
     }
 
     /// Materializes a non-pure operand of a division check into a temporary.

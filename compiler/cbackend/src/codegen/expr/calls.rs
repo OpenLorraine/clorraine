@@ -112,7 +112,9 @@ impl<'a> Emitter<'a> {
             (Some(local), _) => local.clone(),
             (None, Some(decl)) => CIdent::ffi(&decl.id.name),
             (None, None) if callee == "panic" => CIdent::runtime("cl_panic"),
-            (None, None) => CIdent::ffi(callee),
+            // A call that the compiler itself makes to the runtime has a prefix
+            // that no declaration can have.
+            (None, None) => CIdent::ffi(callee.strip_prefix("$cl_runtime__").unwrap_or(callee)),
         };
         CExpr::call(CExpr::name(name), arguments)
     }
@@ -367,7 +369,7 @@ impl<'a> Emitter<'a> {
                     parts.push(runtime_call(
                         "cl_str_part_bytes",
                         vec![
-                            CExpr::cast(bytes, CExpr::string(text.as_bytes())),
+                            CExpr::cast(bytes, CExpr::string(text)),
                             CExpr::unsigned_integer(text.len() as i128),
                         ],
                     ));

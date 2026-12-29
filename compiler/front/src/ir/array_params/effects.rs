@@ -8,9 +8,6 @@ use crate::ir::{call_modes, Function, Place, PlaceBase, Projection, Statement, T
 use crate::ops::{Mode, UnaryOp};
 use crate::types::{Ty, TyKind};
 
-/// Functions of the runtime that the compiler calls by name.
-const RUNTIME: &[&str] = &["panic", "cl_assert_fail", "cl_cstring_len", "cl_string_len", "cl_string_ptr"];
-
 /// What one body does by itself.
 #[derive(Default)]
 struct Direct {
@@ -441,7 +438,8 @@ impl Walk<'_, '_, '_> {
             self.runs(args.first().map(|callable| program.lambda_bodies(&self.slots.value_type(callable))).unwrap_or_default());
             return;
         }
-        if receiver || callee.starts_with("$cl_hook") {
+        // A volatile write can go to any address.
+        if receiver || callee.starts_with("$cl_hook") || callee.starts_with("$cl_runtime__cl_volatile_write") {
             self.unknown();
             return;
         }
@@ -455,7 +453,7 @@ impl Walk<'_, '_, '_> {
             self.unknown();
             return;
         };
-        if callee.starts_with('$') || (RUNTIME.contains(&callee) && concrete::resolve_callee(loaded, &self.graph.module, callee).is_none()) {
+        if callee.starts_with('$') || (callee == "panic" && concrete::resolve_callee(loaded, &self.graph.module, callee).is_none()) {
             return;
         }
         if concrete::names_ffi(loaded, &self.graph.module, callee) {

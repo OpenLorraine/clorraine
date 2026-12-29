@@ -384,7 +384,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         for (index, piece) in pieces.iter().enumerate() {
             let lowered_piece = match piece {
                 TemplatePiece::Literal(bytes) => {
-                    TemplatePart::Literal(String::from_utf8_lossy(bytes).into_owned())
+                    TemplatePart::Literal(bytes.clone())
                 }
                 TemplatePiece::Placeholder(inner) => {
                     let value = self.lower_value(inner);

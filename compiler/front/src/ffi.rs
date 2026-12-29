@@ -320,6 +320,22 @@ pub fn is_volatile_intrinsic(name: &str) -> bool {
     name.starts_with("readVolatile") || name.starts_with("writeVolatile")
 }
 
+/// The callee of a call that the compiler itself makes to the runtime function
+/// `name`. No declaration can have this name, so no function of a program takes
+/// the call.
+pub(crate) fn runtime_callee(name: &str) -> String {
+    format!("$cl_runtime__{name}")
+}
+
+/// The callee of a volatile intrinsic: `readVolatile8` is `cl_volatile_read8`.
+pub(crate) fn volatile_callee(name: &str) -> String {
+    match (name.strip_prefix("readVolatile"), name.strip_prefix("writeVolatile")) {
+        (Some(bits), _) => runtime_callee(&format!("cl_volatile_read{bits}")),
+        (_, Some(bits)) => runtime_callee(&format!("cl_volatile_write{bits}")),
+        _ => name.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::own::test_support::{error_codes, reports};

@@ -247,7 +247,7 @@ let bad: u8 = '\q';      // E20003: unknown escape
 
 A double-quoted string has type `static str`: its bytes live in static storage
 (T3). It widens implicitly to `str`, the immutable view type. An empty string
-`""` is legal.
+`""` is legal. `\xHH` in a string is that single byte, also above `\x7F`.
 
 A template string begins with `$"` and interpolates expressions with `{...}`.
 `{{` and `}}` are literal braces. Templates are summarized here and specified

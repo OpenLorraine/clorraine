@@ -1489,17 +1489,12 @@ func main(): i32 {
 
 /// Two modules that declare enums of one name are not told apart by the
 /// emitter, so a member that only the other declaration holds has no value
-/// to emit. It must be written as a name nothing in the unit declares and
-/// fail the C build, never compile to a plausible wrong value such as `(0)`,
-/// even beside a local spelled `Color_Blue`.
+/// to emit. The program is rejected, and no C file is written: such a member must
+/// never compile to a plausible wrong value such as `(0)`, even beside a local
+/// spelled `Color_Blue`.
 #[test]
-fn should_fail_the_c_build_when_an_enum_member_is_missing_from_the_emitted_enum() {
-    let scratch = ScratchDir::new("enum-dup");
-    let main = scratch.path().join("main.clo");
-    let lib = scratch.path().join("lib.clo");
-    std::fs::write(
-        &main,
-        r#"module Probe.DupMain;
+fn should_reject_an_enum_member_that_the_emitted_enum_would_lack() {
+    let main = r#"module Probe.DupMain;
 
 import { println } from std.io;
 import { libRed } from Probe.DupLib;
@@ -1511,44 +1506,25 @@ func main(): i32 {
     println($"{i32(u8(Color.Blue))} {libRed()} {i32(Color_Blue)}");
     return 0;
 }
-"#,
-    )
-    .expect("write main.clo");
-    std::fs::write(
-        &lib,
-        r#"module Probe.DupLib;
+"#;
+    let lib = r#"module Probe.DupLib;
 
 export enum Color : u8 { Red = 10, }
 
 export func libRed(): i32 {
     return i32(u8(Color.Red));
 }
-"#,
-    )
-    .expect("write lib.clo");
-    let c_path = scratch.path().join("out.c");
-    let status = clc::driver::run(vec![
-        "--profile".to_owned(),
-        "host".to_owned(),
-        "-o".to_owned(),
-        c_path.display().to_string(),
-        main.display().to_string(),
-        lib.display().to_string(),
-    ]);
-    assert_eq!(status, 0, "the front end accepts both declarations");
-    let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
-    let main_text = function_text(&c, "cl_Probe_DupMain_main");
-    assert!(
-        identifiers(main_text).contains("__cl_undeclared_Color_Blue"),
-        "the missing member must be a name nothing declares:\n{main_text}"
-    );
-    let built = Command::new("cc")
-        .args(["-std=c99", "-O0", "-Wall", "-Wextra", "-Werror", "-c", "-o"])
-        .arg(scratch.path().join("out.o"))
-        .arg(&c_path)
+"#;
+    let (scratch, _, _) = emit_files("enum-dup", "host", &[("main.clo", main), ("lib.clo", lib)]);
+    let output = Command::new(env!("CARGO_BIN_EXE_clc"))
+        .args(["--profile", "host", "-o", "again.c", "main.clo", "lib.clo"])
+        .current_dir(scratch.path())
         .output()
-        .expect("run cc");
-    assert!(!built.status.success(), "the C build must reject the missing member");
+        .expect("run the compiler");
+    assert_eq!(output.status.code(), Some(1), "the program is rejected");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("error E11101: duplicate declaration of 'Color' in module 'Probe.DupMain'"), "{stderr}");
+    assert!(!scratch.path().join("again.c").exists(), "no C file is written");
 }
 
 // ---------------------------------------------------------------------------

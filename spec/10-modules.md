@@ -195,6 +195,8 @@ topological order of init dependencies: a module initializes after the modules
 it imports and after every module its initializer expressions name, transitively.
 A lambda written in an initializer expression belongs to it, so a module that
 only the lambda's body names counts as named.
+A lambda that an initializer calls where it writes it counts as reading what its
+body reads.
 A type that `sizeof` or `offsetof` measures does not count, because measuring it
 runs no code of its module.
 Independent modules are ordered by their fully qualified module name, compared

@@ -5472,6 +5472,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             } else {
                 self.purify_division_operand(right)
             };
+            let (left, right) = self.settle_compared_forms(left, right);
             self.emit(Statement::Check {
                 code: crate::ir::CheckCode::Division,
                 operands: crate::ir::CheckOperands::Division {

@@ -247,18 +247,14 @@ fn should_report_each_extent_of_a_cycle_through_a_nested_sizeof() {
 }
 
 #[test]
-fn should_report_a_too_large_struct_only_at_the_declaration_the_table_keeps() {
-    // Two modules declare `S`; the table keeps the module loaded last
-    // (`X`), and only that declaration is measured.
+fn should_report_only_the_name_when_two_modules_declare_a_struct() {
+    // Neither `S` is measured: the name stands for two types.
     let app = "module App;\n\nstruct S { x: u8; }\n\nfunc main(): i32 {\n    return 0;\n}\n";
     let lib = "module X;\n\nexport struct S { a: u8[2147483647]; b: u8; }\n";
     rejects_with(
         "duplicate-name",
         &[("app.clo", app), ("x.clo", lib)],
-        &[
-            ("error E11101: duplicate declaration of 'S'", "x.clo:3:15"),
-            ("error E11202: type 'S' is too large for profile 'host' (2147483648 bytes)", "x.clo:3:15"),
-        ],
+        &[("error E11101: duplicate declaration of 'S'", "x.clo:3:15")],
     );
 }
 

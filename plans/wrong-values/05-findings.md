@@ -677,3 +677,31 @@ The audit of `ecacaac8..db906114` ended after the phase was closed and pushed, a
 What stays is #131: an array of owners in a container that grows in the same call.
 
 Checked on the repaired tree, 2026-12-29: `check` with every suite, `bench-shape`, `corpus-amiga` and `differential` pass. 11,170 generated programs (7,170 of the auditor, 4,000 new ones) ran with AddressSanitizer: none is worse than in v1.5.0, except the container that grows in the same call (#131) and the views that AR-08 and AR-09 refuse. 36 programs with a chosen array for `borrow` behind a pointer read freed memory as in v1.5.0; `388fcc8f` had copied them.
+
+## Phase 6: names, numbers, texts, initialization
+
+Base: `db906114`.
+
+### Red result (task 6.1.2)
+
+`names_and_numbers_spec_test.rs`: 9 of 13 tests fail on the base for the reason they name: two enums, a struct and an enum, or a library type and the program's are accepted; `i8(-128) / i32(-1)` stops; a widened dividend fails the strict build; `cl_assert_fail` of the program takes the compiler's call; bytes above `\x7F` and after `\0` are lost; a called lambda reads a later binding as zero. The other four pin what must stay: a struct named `String`, a function with the name of a type, a stored lambda that names its own binding, and the trap for a quotient that does not fit.
+
+### What was built
+
+- **Types of one name:** the type table records every declaration with its module and kind. Where two modules declare one name, `E11101` stands at the program's declaration, or at the later module's, and the modules are not checked further: every other report would follow from the mixed type. The language declares the handle `String` itself; a struct or an enum of that name stays allowed.
+- **Division:** the check looks at both operands' types. The overflow part stays only where the dividend can be the least number of the operation's type. An operand that is compared and is no plain variable or cast of one is stored first.
+- **The compiler's own calls** have the callee `$cl_runtime__…`, which no declaration can have; the backend drops the prefix.
+- **Texts** are bytes in the IR. A literal with a zero byte is written with its length.
+- **Initializers:** a lambda in the place of the callee counts what it reads.
+
+Differences from the design: the range analysis of the first draft (`&`, `|`, `^`, `>>`, choices) is gone. The generator found one more form after each fix (`x ^ 65535`, `65535 - x`, an `i8` cast twice), because GCC follows expressions further than their types. A stored operand has only its type.
+
+### The generator
+
+A fourth family, `divisions`: variables of all six integer types, often at the end of their range, divided through casts, bit operations, shifts, choices and compound assignments. 6,000 functions find nothing, on the host with sanitizers and `-Werror`, 240 of them also on m68k. It found the forms above and #456, an old warning of GCC for `(a / b) | u16(65535)`.
+
+### Existing programs
+
+50 of 2,331 comparison jobs differ. `E11210_division_by_zero.clo` and four examples that divide a constant by zero on purpose lose the overflow part of the check (25 jobs). Four examples compute a compared operand such as `z + CAMERA` once and store it (16 jobs): `boing-showcase`, `first-light`, `hello-intro` and `cube`, where the frame that `W10004` reports for `drawScene` grows from 1,465 to 1,473 bytes. The fixture with three enums of one name is refused (9 jobs); it has three names now. The 5,294 programs in the tests give the same results as after phase 5.
+
+Seven implementation tests moved: the names of the compiler's calls, the check of a constant dividend, and four that had two types of one name in two modules.

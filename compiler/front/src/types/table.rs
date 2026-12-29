@@ -123,21 +123,45 @@ struct EnumInfo {
     members: Vec<String>,
 }
 
+/// Where a type is declared.
+struct TypeOrigin {
+    module: String,
+    span: Span,
+    kind: DeclaredKind,
+    /// True for a declaration of the embedded library.
+    library: bool,
+}
+
+/// What kind of type a declaration makes.
+#[derive(Clone, Copy, PartialEq)]
+enum DeclaredKind {
+    Struct,
+    Enum,
+    Handle,
+    /// The handle `String`, which the language itself declares. A program may
+    /// have a struct or an enum of that name, but no other handle.
+    Predeclared,
+}
+
+/// Two types of one name in two modules.
+pub struct TypeCollision {
+    /// The name.
+    pub name: String,
+    /// The module of the declaration that is reported.
+    pub module: String,
+    /// The reported declaration's name.
+    pub span: Span,
+    /// The module of the other declaration.
+    pub other: String,
+}
+
 /// Every declared type of a loaded program, keyed by its written name.
 #[derive(Default)]
 pub struct TypeTable {
     structs: BTreeMap<String, StructInfo>,
-    /// Every module that declares each simple struct name, in build order.
-    ///
-    /// The table keeps its simple-name keys; the origins let the semantic
-    /// stage report a cross-module collision without changing the keys or the
-    /// emitter's type identity.
-    struct_origins: BTreeMap<String, Vec<(String, Span)>>,
-    /// Every module that declares each simple handle name, in build order.
-    ///
-    /// A handle has exactly one deleter, so a cross-module duplicate is an
-    /// error; the first origin is the declaration both stages use.
-    handle_origins: BTreeMap<String, Vec<(String, Span)>>,
+    /// Every declaration of each simple type name, in build order: structs,
+    /// enums and handles share one key.
+    type_origins: BTreeMap<String, Vec<TypeOrigin>>,
     enums: BTreeMap<String, EnumInfo>,
     handles: BTreeSet<String>,
     functions: BTreeMap<String, BTreeMap<String, FuncSig>>,
@@ -168,40 +192,25 @@ pub struct TypeTable {
 }
 
 impl TypeTable {
-    /// Reports each cross-module struct-name collision at its second origin.
+    /// The types of one name that two modules declare, each once.
     ///
-    /// The table still keys structs by simple name; this query only reads the
-    /// recorded declaration origins. A duplicate inside one module is the
-    /// loader's declaration error, so only the first origin from a different
-    /// module is returned for each name.
-    pub fn cross_module_struct_collisions(&self) -> Vec<(String, String, Span)> {
-        Self::cross_module_collisions(&self.struct_origins)
-    }
-
-    /// Reports each cross-module handle-name collision at its second origin.
-    ///
-    /// A handle has exactly one deleter, so two modules may not declare the
-    /// same handle; the same-module duplicate is the loader's error.
-    pub fn cross_module_handle_collisions(&self) -> Vec<(String, String, Span)> {
-        Self::cross_module_collisions(&self.handle_origins)
-    }
-
-    /// Shared worker for the two origin maps.
-    fn cross_module_collisions(
-        origins: &BTreeMap<String, Vec<(String, Span)>>,
-    ) -> Vec<(String, String, Span)> {
+    /// The table keys types by simple name, whatever their kind, so the second
+    /// one cannot be told from the first. A duplicate inside one module is the
+    /// loader's declaration error. When the library declares one of the two, the
+    /// program's is the one that can be renamed.
+    pub fn type_collisions(&self) -> Vec<TypeCollision> {
         let mut collisions = Vec::new();
-        for (name, origins) in origins {
-            let Some((first_module, _)) = origins.first() else {
+        for (name, origins) in &self.type_origins {
+            let handles = origins.iter().any(|origin| origin.kind == DeclaredKind::Handle);
+            let origins: Vec<&TypeOrigin> = origins.iter().filter(|origin| origin.kind != DeclaredKind::Predeclared || handles).collect();
+            let Some(first) = origins.first() else {
                 continue;
             };
-            if let Some((module, span)) = origins
-                .iter()
-                .skip(1)
-                .find(|(module, _)| module != first_module)
-            {
-                collisions.push((name.clone(), module.clone(), *span));
-            }
+            let Some(second) = origins.iter().find(|origin| origin.module != first.module) else {
+                continue;
+            };
+            let (reported, other) = if second.library && !first.library { (first, second) } else { (second, first) };
+            collisions.push(TypeCollision { name: name.clone(), module: reported.module.clone(), span: reported.span, other: other.module.clone() });
         }
         collisions
     }
@@ -219,21 +228,30 @@ impl TypeTable {
         // No size is final until the size pass has run, so none is kept.
         table.building.set(true);
         table.handles.insert("String".to_owned());
-        table.handle_origins.insert(
+        // The language itself declares `String`; the library's text module holds
+        // its operations.
+        table.type_origins.insert(
             "String".to_owned(),
-            vec![("<predeclared>".to_owned(), Span::default())],
+            vec![TypeOrigin { module: "std.text".to_owned(), span: Span::default(), kind: DeclaredKind::Predeclared, library: true }],
         );
 
         for module in loaded.modules.values() {
+            let mut declares = |name: &str, span: Span, kind: DeclaredKind| {
+                let origin = TypeOrigin { module: module.name.clone(), span, kind, library: module.embedded };
+                table.type_origins.entry(name.to_owned()).or_default().push(origin);
+            };
+            for item in &module.items {
+                match item {
+                    Item::Struct(decl) => declares(&decl.name, decl.name_span, DeclaredKind::Struct),
+                    Item::Enum(decl) => declares(&decl.name, decl.name_span, DeclaredKind::Enum),
+                    Item::Handle(decl) => declares(&decl.name, decl.name_span, DeclaredKind::Handle),
+                    _ => {}
+                }
+            }
             for item in &module.items {
                 match item {
                     Item::Struct(decl) => {
                         table.structs.entry(decl.name.clone()).or_default();
-                        table
-                            .struct_origins
-                            .entry(decl.name.clone())
-                            .or_default()
-                            .push((module.name.clone(), decl.name_span));
                     }
                     Item::Enum(decl) => {
                         table.enums.entry(decl.name.clone()).or_insert_with(|| EnumInfo {
@@ -243,11 +261,6 @@ impl TypeTable {
                     }
                     Item::Handle(decl) => {
                         table.handles.insert(decl.name.clone());
-                        table
-                            .handle_origins
-                            .entry(decl.name.clone())
-                            .or_default()
-                            .push((module.name.clone(), decl.name_span));
                     }
                     Item::Func(decl) | Item::Comptime(decl) => {
                         table
@@ -390,10 +403,10 @@ impl TypeTable {
     /// table keeps: a name declared in two modules (an error the type stage
     /// reports) keeps its last declaration.
     pub fn keeps_struct_declared_at(&self, name: &str, span: Span) -> bool {
-        self.struct_origins
+        self.type_origins
             .get(name)
-            .and_then(|origins| origins.last())
-            .is_some_and(|(_, origin)| *origin == span)
+            .and_then(|origins| origins.iter().rev().find(|origin| origin.kind == DeclaredKind::Struct))
+            .is_some_and(|origin| origin.span == span)
     }
 
     /// True when the program declares a struct with this name.

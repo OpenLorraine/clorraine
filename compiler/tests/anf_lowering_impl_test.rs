@@ -744,7 +744,7 @@ func main(): i32 {
             if let ValueKind::Call { callee, args, .. } = &value.kind {
                 if callee == "$cl_template__" {
                     assert_eq!(args.len(), 2, "literal and placeholder arguments");
-                    assert!(matches!(&args[0].kind, ValueKind::Str(text) if text == "n="));
+                    assert!(matches!(&args[0].kind, ValueKind::Str(text) if text == b"n="));
                     assert!(matches!(&args[1].kind, ValueKind::Cast { to, .. } if to.starts_with("__cl_template_")));
                     let mut placeholder_site = site.clone();
                     placeholder_site.path.push(1);
@@ -862,7 +862,7 @@ func main(): i32 {
         for block in &function.blocks {
             for instr in &block.statements {
                 if let clc::ir::Statement::Call { callee, .. } = &instr.statement {
-                    if callee == "cl_assert_fail" {
+                    if callee == "$cl_runtime__cl_assert_fail" {
                         helpers += 1;
                     }
                     if callee == "assert" {
@@ -3785,7 +3785,7 @@ func main(): i32 { return 0; }
                         }
                         clc::ir::Statement::Assign { value, .. } => {
                             if let ValueKind::Call { callee, .. } = &value.kind {
-                                if callee == "cl_string_len" || callee == "cl_cstring_len" {
+                                if callee == "$cl_runtime__cl_string_len" || callee == "$cl_runtime__cl_cstring_len" {
                                     has_length = true;
                                 }
                             }

@@ -223,7 +223,7 @@ The generator comes first, so that every later fix is judged by programs nobody 
 - [ ] 6.2.2 The prefix of the compiler's own calls (gh:348) — `own/statements.rs`, `own/call.rs`, `ir/resolutions.rs`, `codegen/expr/calls.rs`
 - [ ] 6.2.3 `E11101` for types of one name (gh:148) — `sema/mod.rs`, `types/table.rs`
 - [ ] 6.2.4 Initialization order of called lambdas; the sentence in spec 10 (gh:377) — `init_graph.rs`, `spec/10-modules.md`
-- [ ] 6.2.5 Bytes in string literals, `cl_str_bytes`; the sentence in spec 01 (gh:347) — `clc-ir` `graph.rs`, `own/lower/`, `codegen/expr.rs`, `codegen/program/prelude.rs`, `spec/01-lexical.md`
+- [ ] 6.2.5 Bytes in string literals; the sentence in spec 01 (gh:347) — `clc-ir` `graph.rs`, `own/lower/`, `codegen/expr.rs`, `spec/01-lexical.md`
 - [ ] 6.2.6 Run ST-50 to ST-57 green — `05-findings.md`
 
 ### Step 6.3: Hardening

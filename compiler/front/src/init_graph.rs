@@ -261,6 +261,9 @@ struct Collector<'a> {
     /// The names the open scopes of a lambda declare, the innermost last;
     /// empty outside a lambda.
     scopes: Vec<BTreeSet<String>>,
+    /// How many of the open lambdas are only written, and not called where they
+    /// are.
+    stored: usize,
 }
 
 impl<'a> Collector<'a> {
@@ -272,17 +275,19 @@ impl<'a> Collector<'a> {
             reads: Vec::new(),
             modules: BTreeSet::new(),
             scopes: Vec::new(),
+            stored: 0,
         }
     }
 
     /// Records the read of a binding, and its module.
     ///
-    /// A read inside a lambda names its module only. The lambda may run after
-    /// every binding of its own module is set, as a function that calls itself
-    /// through its binding does, so it orders nothing within the module.
+    /// A read inside a stored lambda names its module only. The lambda may run
+    /// after every binding of its own module is set, as a function that calls
+    /// itself through its binding does, so it orders nothing within the module.
+    /// One that is called where it is written runs with the initializer.
     fn note_read(&mut self, global: GlobalRef) {
         self.note_module(&global.module);
-        if self.scopes.is_empty() {
+        if self.stored == 0 {
             self.reads.push((global.module, global.name));
         }
     }
@@ -406,20 +411,13 @@ impl<'a> Collector<'a> {
                     self.walk_qualified(name);
                 }
             }
-            // The body of a lambda is written in the initializer expression,
-            // which can call it, so the modules it names count.
-            ExprKind::Lambda { params, body, .. } => self.scoped(|walk| {
-                for param in params {
-                    walk.walk_type(&param.ty);
-                    walk.declare(&param.name);
-                }
-                match body {
-                    LambdaBody::Expr(value) => walk.walk(value),
-                    LambdaBody::Block(block) => walk.walk_block(block),
-                }
-            }),
+            ExprKind::Lambda { .. } => {
+                self.stored += 1;
+                self.walk_called(expr);
+                self.stored -= 1;
+            }
             ExprKind::Call { callee, type_args, args } => {
-                self.walk(callee);
+                self.walk_called(callee);
                 for ty in type_args {
                     self.walk_type(ty);
                 }
@@ -488,6 +486,32 @@ impl<'a> Collector<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Walks what a call calls: the body of a lambda written there runs.
+    ///
+    /// The body of a lambda is written in the initializer expression, so the
+    /// modules it names count in any case.
+    fn walk_called(&mut self, callee: &Expr) {
+        match &callee.kind {
+            ExprKind::Lambda { params, body, .. } => self.scoped(|walk| {
+                for param in params {
+                    walk.walk_type(&param.ty);
+                    walk.declare(&param.name);
+                }
+                match body {
+                    LambdaBody::Expr(value) => walk.walk(value),
+                    LambdaBody::Block(block) => walk.walk_block(block),
+                }
+            }),
+            ExprKind::Unsafe(inner) => self.walk_called(inner),
+            ExprKind::Conditional { condition, then_value, else_value } => {
+                self.walk(condition);
+                self.walk_called(then_value);
+                self.walk_called(else_value);
+            }
+            _ => self.walk(callee),
         }
     }
 

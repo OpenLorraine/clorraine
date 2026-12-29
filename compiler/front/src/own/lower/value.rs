@@ -293,7 +293,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             ExprKind::Char(byte) => ValueKind::Char(*byte),
             ExprKind::Bool(value) => ValueKind::Bool(*value),
             ExprKind::Null => ValueKind::Null,
-            ExprKind::Str(bytes) => ValueKind::Str(String::from_utf8_lossy(bytes).into_owned()),
+            ExprKind::Str(bytes) => ValueKind::Str(bytes.clone()),
             ExprKind::Name(name) => {
                 if let Some(folded) = self.fold_global_const_read(expr, &ty) {
                     return folded;
@@ -643,6 +643,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                     } else {
                         self.purify_division_operand(right)
                     };
+                    let (left, right) = self.settle_compared_forms(left, right);
                     self.emit(Statement::Check {
                         code: crate::ir::CheckCode::Division,
                         operands: crate::ir::CheckOperands::Division {
@@ -1337,17 +1338,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         None => ValueKind::Int(0),
                     }
                 } else if crate::ffi::is_volatile_intrinsic(name) {
-                    let callee = match name.as_str() {
-                        "readVolatile8" => "cl_volatile_read8",
-                        "readVolatile16" => "cl_volatile_read16",
-                        "readVolatile32" => "cl_volatile_read32",
-                        "writeVolatile8" => "cl_volatile_write8",
-                        "writeVolatile16" => "cl_volatile_write16",
-                        "writeVolatile32" => "cl_volatile_write32",
-                        _ => name.as_str(),
-                    };
                     ValueKind::Call {
-                        callee: callee.to_owned(),
+                        callee: crate::ffi::volatile_callee(name),
                         type_args: Vec::new(),
                         args: values,
                         receiver: None,
@@ -1362,16 +1354,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             }
             ExprKind::Template(pieces) => {
                 if pieces.iter().all(|piece| matches!(piece, crate::ast::TemplatePiece::Literal(_))) {
-                    let text: String = pieces
-                        .iter()
-                        .filter_map(|piece| match piece {
-                            crate::ast::TemplatePiece::Literal(bytes) => {
-                                Some(String::from_utf8_lossy(bytes).into_owned())
-                            }
-                            crate::ast::TemplatePiece::Placeholder(_) => None,
-                        })
-                        .collect();
-                    ValueKind::Str(text)
+                    let literals = pieces.iter().filter_map(|piece| match piece {
+                        crate::ast::TemplatePiece::Literal(bytes) => Some(bytes.as_slice()),
+                        crate::ast::TemplatePiece::Placeholder(_) => None,
+                    });
+                    ValueKind::Str(literals.collect::<Vec<_>>().concat())
                 } else {
                     let parts = self.lower_template_pieces(pieces);
                     self.template_call_value(parts)

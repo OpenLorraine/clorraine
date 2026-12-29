@@ -59,7 +59,7 @@ decls enum ValueName + Clone, Debug, Eq, PartialEq
 decls struct Callee { global: Option<GlobalId>, function: Option<FunctionId>, ffi: Option<FfiId> } + Clone, Debug, Default, Eq, PartialEq
 decls struct Declarations { modules: Vec<ModuleDecl>, functions: BTreeMap<FunctionId, FunctionDecl>, structs: BTreeMap<String, StructDecl>, enums: BTreeMap<String, EnumDecl>, globals: BTreeMap<GlobalId, GlobalDecl>, ffi: Vec<FfiDecl>, ffi_index: BTreeMap<FfiId, usize>, handles: Vec<String>, init_order: Vec<String>, initializer_slices: BTreeMap<String, Vec<Ty>>, initializer_structs: Vec<StructInstance>, initializer_struct_names: Vec<StructInstance>, entry: Option<EntryDecl>, resolutions: BTreeMap<String, Resolutions> } + Clone, Debug, Default
 decls struct EntryDecl { function: FunctionId, span: Span } + Clone, Debug
-decls struct EnumDecl { name: String, typedef_backing: Ty, abi_backing: Option<Ty>, members: Vec<(String, i128)> } + Clone, Debug
+decls struct EnumDecl { name: String, backing: Ty, members: Vec<(String, i128)> } + Clone, Debug
 decls struct FfiDecl { id: FfiId, params: Vec<FfiParameter>, returns: Ty, name_span: Span } + Clone, Debug
 decls struct FfiId { module: String, name: String } + Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd
 decls struct FfiParameter { ty: Ty, mode: Mode } + Clone, Debug
@@ -195,7 +195,7 @@ graph ValueKind::Place(Place)
 graph ValueKind::RawView { kind: RawViewKind, element: Ty, pointer: Box<Value>, length: Box<Value> }
 graph ValueKind::SizeOf(Ty)
 graph ValueKind::SliceView { source: Box<Value>, lo: Box<Value>, hi: Box<Value>, element: Ty, form: SliceForm }
-graph ValueKind::Str(String)
+graph ValueKind::Str(Vec<u8>)
 graph ValueKind::StructLit { name: String, fields: Vec<(String, Value)> }
 graph ValueKind::Temp(TempId)
 graph ValueKind::Unary { op: UnaryOp, operand: Box<Value> }

@@ -266,7 +266,7 @@ impl Emitter<'_> {
         let wanted = self.substitute(expected);
         if matches!(wanted.kind, TyKind::CString) {
             if let ValueKind::Str(literal) = &arg.kind {
-                return CExpr::string(literal.as_bytes());
+                return CExpr::string(literal);
             }
             // A view's pointer member carries the byte pointer the parameter
             // expects: the sanctioned conversion spells the same cast the

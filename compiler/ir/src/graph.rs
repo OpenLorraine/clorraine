@@ -322,8 +322,8 @@ pub enum ValueKind {
     Bool(bool),
     /// The `null` literal.
     Null,
-    /// A string literal.
-    Str(String),
+    /// The bytes of a string literal.
+    Str(Vec<u8>),
     /// A dotted name that is not a place: an enum member such as `E.V`.
     Path(Vec<String>),
     /// A call, with its arguments lowered in order.

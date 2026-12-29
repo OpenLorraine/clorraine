@@ -36,6 +36,7 @@ struct Q { p: P; a: String[2]; m: i32; }
 struct W { v: str[2]; n: i32; }
 struct N { v: i32[2]; n: i32; }
 func nb(k: i32, v: bool): bool { println($"b{k}"); return v; }
+func given(v: i32): i32 { return v; }
 func ni(k: i32, v: i32): i32 { println($"i{k}"); return v; }
 func ns(k: i32): String { println($"s{k}"); return stringOf($"t{k}"); }
 func same(take s: String): String { println("same"); return s; }

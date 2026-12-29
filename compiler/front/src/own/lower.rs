@@ -41,7 +41,7 @@ pub(super) fn is_template_call(value: &Value) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum TemplatePart {
     /// Literal text between placeholders.
-    Literal(String),
+    Literal(Vec<u8>),
     /// A placeholder value and whether it is an owned copy adopted by the
     /// builder.
     Placeholder {
