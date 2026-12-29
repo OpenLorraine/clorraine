@@ -52,12 +52,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 )
             {
                 // An array of a type parameter is copied as an eager pin does.
-                if !self.pin_lends || !value.ty.is_fixed_array() || self.owns_drop(&value.ty) {
-                    return value;
-                }
-                let copy = self.lent_snapshot(value);
-                self.mark_guarded_copy(&copy);
-                return copy;
+                return if self.pin_lends { self.snapshot_open_array(value) } else { value };
             }
             let value = self.wrap_mixed_lent_conditional(value);
             // A lent selection (`run ? a : b` of reads whose type may own,
@@ -73,6 +68,11 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 // non-owning temporary that copies the selected arm without
                 // moving either source.
                 return self.lent_snapshot(value);
+            }
+            // So is a chosen array of a type parameter.
+            if self.pin_lends && self.is_chosen_array(&value) && self.maybe_owns(&value.ty) {
+                let value = self.snapshot_open_array(value);
+                return if matches!(value.kind, ValueKind::Temp(_)) { value } else { self.materialize_guard_operand(value) };
             }
             // A choice between arrays of numbers or views reads its condition
             // here, and the chosen array is copied, as one array is.
@@ -174,7 +174,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // its place. The snapshot only fixes where the value is read, so it
         // is marked as owning nothing: at an owning instance it is a second
         // name for the caller's value, never a value to release.
-        let lent_read = self.is_lent_read(&value) || (self.pin_lends && self.is_lent_selection(&value));
+        let lent_read = self.is_lent_read(&value) || (self.pin_lends && (self.is_lent_selection(&value) || self.is_open_array_selection(&value)));
         let value = if value.ty.is_fixed_array() {
             self.bind_fixed_array_root(value)
         } else {
@@ -607,6 +607,12 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
             && arms_lent(self, value)
     }
 
+    /// True for a choice between arrays of a type parameter that all stay where
+    /// they are.
+    fn is_open_array_selection(&self, value: &Value) -> bool {
+        value.ty.is_fixed_array() && self.maybe_owns(&value.ty) && !self.owns_drop(&value.ty) && Self::chooses_only_storage(value)
+    }
+
     /// Pins the condition of a lent selection read in place: the condition is
     /// a scalar a later operand may change, so it is fixed at its own
     /// position, while the arms stay reads of their places.
@@ -679,6 +685,30 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// Copies an array of a type parameter, or a choice of arrays, that a call on
+    /// one path of an expression gets. Where the elements own something the call
+    /// gets the array itself: the copy only stands for its place. Any other value
+    /// stays as it is.
+    pub(in crate::own) fn snapshot_open_array(&mut self, value: Value) -> Value {
+        if !value.ty.is_fixed_array() || !self.maybe_owns(&value.ty) || self.owns_drop(&value.ty) {
+            return value;
+        }
+        let value = if self.is_chosen_array(&value) {
+            let value = self.distribute_conditional_projection(&value).unwrap_or(value);
+            if !self.is_open_array_selection(&value) {
+                return value;
+            }
+            self.pin_selection_condition(value)
+        } else if Self::names_storage(&value) {
+            value
+        } else {
+            return value;
+        };
+        let copy = self.lent_snapshot(value);
+        self.mark_guarded_copy(&copy);
+        copy
+    }
+
     /// Wraps a lent selection in a non-owning snapshot temporary that copies
     /// the chosen arm without moving its source.
     fn lent_snapshot(&mut self, value: Value) -> Value {
@@ -732,7 +762,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         // A lent read of a value that may own at an instance stays owned by
         // its place, exactly as an eager pin's snapshot does: the per-iteration
         // fill neither releases the previous snapshot nor the last one.
-        let lent_read = self.is_lent_read(&value) || (self.pin_lends && self.is_lent_selection(&value));
+        let lent_read = self.is_lent_read(&value) || (self.pin_lends && (self.is_lent_selection(&value) || self.is_open_array_selection(&value)));
         if lent_read {
             self.mark_lent_snapshot_temp(temp);
         } else {

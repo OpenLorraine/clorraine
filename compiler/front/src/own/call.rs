@@ -885,7 +885,9 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .and_then(|modes| modes.get(position))
                         .is_some_and(|mode| matches!(mode, Mode::None | Mode::Const));
                     let late = !(pin_updates || pin_store) && self.lends_chosen_array(&value, modes.as_deref(), position);
-                    let value = if late || (lend && (value.ty.is_fixed_array() || !(pin_updates || pin_store))) {
+                    let value = if lend && !foreign && self.defer_move_outs > 0 && value.ty.is_fixed_array() {
+                        self.snapshot_open_array(value)
+                    } else if late || (lend && (value.ty.is_fixed_array() || !(pin_updates || pin_store))) {
                         value
                     } else if read_lend {
                         self.pin_lent_argument(value)
@@ -1052,7 +1054,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
     ///
     /// The call reads such a choice itself, after the later arguments. A copy made
     /// before them would end with this function, and an address would not follow a
-    /// container that a later argument grows.
+    /// container that a later argument grows. In an arm of an expression the
+    /// element is found before the later arguments run, so there it is copied.
     fn lends_chosen_array(&self, value: &Value, modes: Option<&[Mode]>, position: usize) -> bool {
         fn arms<'v>(value: &'v Value, found: &mut Vec<&'v Value>) {
             match &value.kind {
@@ -1063,7 +1066,7 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 _ => found.push(value),
             }
         }
-        if !value.ty.is_fixed_array() || !matches!(value.kind, ValueKind::Conditional { .. }) || modes.and_then(|modes| modes.get(position)) != Some(&Mode::Borrow) {
+        if self.defer_move_outs > 0 || self.in_loop_condition || !value.ty.is_fixed_array() || !matches!(value.kind, ValueKind::Conditional { .. }) || modes.and_then(|modes| modes.get(position)) != Some(&Mode::Borrow) {
             return false;
         }
         let mut found = Vec::new();

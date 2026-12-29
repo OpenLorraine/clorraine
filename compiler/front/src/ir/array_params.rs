@@ -12,6 +12,7 @@
 //! wrong no lets a write reach the caller or a view outlive its storage.
 
 pub(crate) mod arguments;
+mod containers;
 pub(crate) mod effects;
 mod flow;
 mod writes;
@@ -345,6 +346,17 @@ pub(crate) fn can_name(types: &TypeTable, ty: &Ty, array: &Ty) -> bool {
 /// True when a value of type `ty`, or what it owns, has a pointer.
 pub(crate) fn holds_pointers(types: &TypeTable, ty: &Ty) -> bool {
     contains(types, ty, &|ty| matches!(ty.kind, TyKind::Raw(_)))
+}
+
+/// True when a value of type `ty` can lead to something that owns storage and is
+/// not its own: a pointer, which may have been cast, a function value, or a view
+/// of owners.
+fn leads_to_owner(types: &TypeTable, ty: &Ty) -> bool {
+    contains(types, ty, &|ty| match &ty.kind {
+        TyKind::Raw(_) | TyKind::Closure(_) | TyKind::Func(_) | TyKind::Param(_) | TyKind::Unknown => true,
+        TyKind::Array { element, .. } => ty.is_slice() && !types.duplicable(element),
+        _ => false,
+    })
 }
 
 /// True when a value of type `ty` satisfies `found`, or something in it, in a

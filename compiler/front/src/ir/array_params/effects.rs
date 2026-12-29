@@ -1,12 +1,12 @@
 //! Which bodies write memory that is not their own, and which may end some.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::{leaves, owns, passes_storage, Program, READERS};
+use super::{holds_pointers, leads_to_owner, leaves, owns, passes_storage, Program, READERS};
 use crate::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Position, Slots};
 use crate::ir::{call_modes, Function, Place, PlaceBase, Projection, Statement, TempId, Value, ValueKind};
 use crate::ops::{Mode, UnaryOp};
-use crate::types::Ty;
+use crate::types::{Ty, TyKind};
 
 /// Functions of the runtime that the compiler calls by name.
 const RUNTIME: &[&str] = &["panic", "cl_assert_fail", "cl_cstring_len", "cl_string_len", "cl_string_ptr"];
@@ -19,8 +19,22 @@ struct Direct {
     /// True when it may end storage that is not its own: it replaces or moves a
     /// value that owns something there, or calls a function that is not known.
     frees: bool,
+    /// True when it may replace or move an owner there. A container that grows
+    /// only gives memory back: its elements keep what they own.
+    replaces: bool,
+    /// True when it may find that storage without getting it from its caller:
+    /// through a pointer, a binding of the module, or a function that is not known.
+    strays: bool,
     /// The bodies that it calls.
     calls: BTreeSet<usize>,
+}
+
+/// What a part of a body may end, beside the variables of the body.
+pub(super) enum Ends {
+    Nothing,
+    /// Storage of what its calls get.
+    Given,
+    Anything,
 }
 
 /// Which bodies write memory that is not their own, asked one body at a time.
@@ -31,21 +45,43 @@ pub(crate) struct Effects<'e, 'p, 'a> {
     direct: BTreeMap<usize, Direct>,
     writers: BTreeMap<usize, bool>,
     freers: BTreeMap<usize, bool>,
+    strayers: BTreeMap<usize, bool>,
+    replacers: BTreeMap<usize, bool>,
 }
 
 impl<'e, 'p, 'a> Effects<'e, 'p, 'a> {
     pub(crate) fn new(program: &'e Program<'p, 'a>, by_pointer: &'e dyn Fn(usize, usize) -> bool) -> Self {
-        Self { program, by_pointer, direct: BTreeMap::new(), writers: BTreeMap::new(), freers: BTreeMap::new() }
+        Self { program, by_pointer, direct: BTreeMap::new(), writers: BTreeMap::new(), freers: BTreeMap::new(), strayers: BTreeMap::new(), replacers: BTreeMap::new() }
     }
 
-    /// True when a statement of `graph` that `within` selects may end storage that
-    /// is not a variable of `graph`. `body` is the prepared form of `graph`.
-    pub(super) fn part_frees(&mut self, body: &ConcreteBody, graph: &Function, within: &dyn Fn(usize, Position) -> bool) -> bool {
+    /// What the statements of `graph` that `within` selects may end. `body` is the
+    /// prepared form of `graph`.
+    pub(super) fn part_ends(&mut self, body: &ConcreteBody, graph: &Function, within: &dyn Fn(usize, Position) -> bool) -> Ends {
         let slots = concrete::slots_of(body, self.program.context, graph);
         let mut walk = Walk { effects: self, at: None, body, graph, slots, found: Direct::default() };
         walk.statements(within);
         let found = walk.found;
-        found.frees || found.calls.into_iter().any(|at| self.free(at))
+        let ending: Vec<usize> = found.calls.into_iter().filter(|&at| self.free(at)).collect();
+        if found.frees || ending.iter().any(|&at| self.stray(at)) {
+            Ends::Anything
+        } else if ending.is_empty() {
+            Ends::Nothing
+        } else {
+            Ends::Given
+        }
+    }
+
+    /// True when a statement of `graph` that `within` selects may replace or move
+    /// an owner that is not a variable of `graph`.
+    pub(super) fn part_replaces(&mut self, body: &ConcreteBody, graph: &Function, within: &dyn Fn(usize, Position) -> bool) -> bool {
+        let slots = concrete::slots_of(body, self.program.context, graph);
+        let mut walk = Walk { effects: self, at: None, body, graph, slots, found: Direct::default() };
+        walk.statements(within);
+        let found = walk.found;
+        let mut known = std::mem::take(&mut self.replacers);
+        let replaces = found.replaces || found.calls.into_iter().any(|at| self.reaches(at, &mut known, |direct| direct.replaces));
+        self.replacers = known;
+        replaces
     }
 
     /// True when the body at `start`, or one that it calls, writes memory in
@@ -64,6 +100,15 @@ impl<'e, 'p, 'a> Effects<'e, 'p, 'a> {
         let frees = self.reaches(start, &mut known, |direct| direct.frees);
         self.freers = known;
         frees
+    }
+
+    /// True when the body at `start`, or one that it calls, may find storage
+    /// without getting it from its caller.
+    fn stray(&mut self, start: usize) -> bool {
+        let mut known = std::mem::take(&mut self.strayers);
+        let strays = self.reaches(start, &mut known, |direct| direct.strays);
+        self.strayers = known;
+        strays
     }
 
     /// True when `does` holds for the body at `start` or for one that it calls.
@@ -103,6 +148,9 @@ impl<'e, 'p, 'a> Effects<'e, 'p, 'a> {
         let mut walk = Walk { effects: self, at: Some(at), body, graph, slots, found: Direct::default() };
         walk.statements(&|_, _| true);
         walk.released();
+        walk.finds();
+        // `push` writes its value to a new element, which held nothing.
+        walk.found.replaces &= !(graph.module == "std.mem" && graph.name == "push");
         walk.found
     }
 }
@@ -131,9 +179,9 @@ impl Walk<'_, '_, '_> {
                         }
                     }
                     Statement::MoveOut { place } => self.ends(place),
-                    Statement::MoveOutValue { value } => self.found.frees |= self.owned(&self.slots.value_type(value)),
+                    Statement::MoveOutValue { value } => self.replaces(self.owned(&self.slots.value_type(value))),
                     Statement::StorePointer { pointer, value } => {
-                        self.found.frees |= self.owned(&self.slots.value_type(value));
+                        self.replaces(self.owned(&self.slots.value_type(value)));
                         self.found.writes |= match &pointer.kind {
                             ValueKind::Unary { op: UnaryOp::AddressOf, operand } => self.object_outside(operand),
                             _ => true,
@@ -191,7 +239,7 @@ impl Walk<'_, '_, '_> {
                 _ => {}
             }
             if within(site.block, site.position) && !stays.contains(&(value as *const Value)) && self.owned(&self.slots.value_type(value)) && self.elsewhere(value) {
-                self.found.frees = true;
+                self.replaces(true);
             }
         });
     }
@@ -224,7 +272,58 @@ impl Walk<'_, '_, '_> {
             self.found.calls.extend(bodies);
             self.found.writes |= foreign;
             self.found.frees |= foreign;
+            self.found.strays |= foreign;
         }
+    }
+
+    /// True for a body of the library. It reaches its own storage through
+    /// pointers, and ends nothing but what it is given.
+    fn library(&self) -> bool {
+        self.effects.program.context.loaded.and_then(|loaded| loaded.module(&self.graph.module)).is_some_and(|module| module.embedded)
+    }
+
+    /// Counts a pointer that a body of the program handles, and a binding of the
+    /// module that leads somewhere.
+    fn finds(&mut self) {
+        if self.library() {
+            return;
+        }
+        let types = self.slots.context.types;
+        let mut known: HashMap<Ty, bool> = HashMap::new();
+        let mut pointer = |ty: Ty| match known.get(&ty) {
+            Some(&holds) => holds,
+            None => {
+                let holds = holds_pointers(types, &ty);
+                known.insert(ty, holds);
+                holds
+            }
+        };
+        let mut finds = |place: &Place| {
+            let part = |steps: usize| self.slots.place_type(&Place { base: place.base.clone(), projections: place.projections[..steps].to_vec(), ty: Ty::unknown() });
+            (matches!(place.base, PlaceBase::Global(_)) && leads_to_owner(types, &part(0)))
+                || pointer(part(place.projections.len()))
+                || (0..place.projections.len()).any(|steps| matches!(part(steps).kind, TyKind::Raw(_)))
+        };
+        let mut strays = false;
+        for instr in self.graph.blocks.iter().flat_map(|block| &block.statements) {
+            match &instr.statement {
+                Statement::Assign { target, .. } | Statement::Adopt { target, .. } | Statement::Call { result: Some(target), .. } if !matches!(target.base, PlaceBase::Temp(_)) => strays |= finds(target),
+                Statement::Move { target, source } => strays |= finds(target) || finds(source),
+                Statement::MoveOut { place } => strays |= finds(place),
+                _ => {}
+            }
+        }
+        for_each_operand(self.graph, |_, value| {
+            strays = strays
+                || match &value.kind {
+                    ValueKind::Place(place) => finds(place),
+                    // The address of something that the body has.
+                    ValueKind::Unary { op: UnaryOp::AddressOf, .. } => false,
+                    ValueKind::RawView { .. } | ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
+                    _ => holds_pointers(types, &self.slots.value_type(value)),
+                };
+        });
+        self.found.strays |= strays;
     }
 
     /// True for a type whose values own something.
@@ -234,7 +333,13 @@ impl Walk<'_, '_, '_> {
 
     /// Counts a value that is replaced in or moved out of `place`.
     fn ends(&mut self, place: &Place) {
-        self.found.frees |= (!self.belongs(&place.base) || self.crosses(place)) && self.owned(&self.slots.place_type(place));
+        self.replaces((!self.belongs(&place.base) || self.crosses(place)) && self.owned(&self.slots.place_type(place)));
+    }
+
+    /// Counts an owner that ends or leaves its place, when there is one.
+    fn replaces(&mut self, owner: bool) {
+        self.found.frees |= owner;
+        self.found.replaces |= owner;
     }
 
     /// True for a variable whose value the body owns.
@@ -314,6 +419,8 @@ impl Walk<'_, '_, '_> {
     fn unknown(&mut self) {
         self.found.writes = true;
         self.found.frees = true;
+        self.found.replaces = true;
+        self.found.strays = true;
     }
 
     /// Counts a call of one of `bodies`.
@@ -352,9 +459,12 @@ impl Walk<'_, '_, '_> {
             return;
         }
         if concrete::names_ffi(loaded, &self.graph.module, callee) {
-            let library = loaded.module(&self.graph.module).is_some_and(|module| module.embedded);
+            let library = self.library();
             if !(library && READERS.contains(&callee)) {
-                self.unknown();
+                self.found.writes = true;
+                self.found.frees = true;
+                self.found.replaces |= !library;
+                self.found.strays |= !library;
             }
             return;
         }

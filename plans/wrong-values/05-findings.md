@@ -660,3 +660,20 @@ On `db906114`, base `cb06d928`, 2026-12-29: `bench-shape`, `corpus-amiga`, `diff
 Issues: #123 is closed. New since phase 4: #455 (vbcc and a captured struct), #457, #458 (`make emission-diff` drops the records of other worktrees).
 
 For the owner: AR-39 (an address names the caller's array), and the reading of AR-09 that a view which a function hands out ends with the container of the array, also when the container grows after the call.
+
+### Memory audit of the end of phase 5 (after the gate)
+
+The audit of `ecacaac8..db906114` ended after the phase was closed and pushed, and found that it was not done: `stays_apart` said "apart" for containers that a later argument frees, so the call got the address of freed memory. F1 to F6 (twelve programs, five of them without `unsafe`) read freed memory on `db906114` and were right in v1.5.0 and on `cb06d928`. No release had it. The analysis followed the stores that it knew and said yes when it found no connection; every way that it did not know was a hole: a view that `push` or a lambda stores, a loop over pointers, a container that moved, a callback called by its name, a call without arguments, a cast pointer, a handle whose function ends a container. Two more were found while repairing it: a container that moves inside a loop over its elements, and one container that the caller lends twice, once for reading.
+
+| Finding | Change |
+|---|---|
+| F1 to F6 and the two others | `ir/array_params/containers.rs` lists what proves that a container stays: the array is reached from variables through owners, `get` or a loop; what the later calls get lies in other variables and leads nowhere else; no body that then runs handles a pointer, a function that is not known, or a foreign function of the program (`Direct::strays`). Everything else counts as if it may end |
+| a parameter array and its container, both lent by the caller (`f(c.get(0)[0].v, borrow c)`) | counts too, by the types |
+| G1: `on ? first(borrow (on ? c.get(0)[0].v : l), grow(borrow c)) : 0` read the element after `grow`, also on `cb06d928` | a choice for `borrow` is left to the call only outside a guarded call and a loop condition; there it is copied |
+| G2: a choice of arrays of a type parameter in a guarded call was read after the later arguments, also on `cb06d928` | copied where the elements copy; for owners the call gets the array itself |
+| an array of owners has no copy, only a second name for its values: right when the container grows, wrong when an element is replaced (76 generated programs, 12 of them wrong before too) | the call gets the place when something that runs before it replaces or moves an owner (`Direct::replaces`), and the second name when a container only grows |
+| found beside G2, as old as v1.5.0: a choice of `String[2]` for a plain parameter of a generic function emptied the chosen array | it is lent |
+
+What stays is #131: an array of owners in a container that grows in the same call.
+
+Checked on the repaired tree, 2026-12-29: `check` with every suite, `bench-shape`, `corpus-amiga` and `differential` pass. 11,170 generated programs (7,170 of the auditor, 4,000 new ones) ran with AddressSanitizer: none is worse than in v1.5.0, except the container that grows in the same call (#131) and the views that AR-08 and AR-09 refuse. 36 programs with a chosen array for `borrow` behind a pointer read freed memory as in v1.5.0; `388fcc8f` had copied them.

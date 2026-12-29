@@ -17,14 +17,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::effects::Effects;
 use super::flow::{self, Call, Flow};
-use super::{can_name, contains, holds, holds_pointers, leaves, passes_storage, PassedArrays, Program};
-use crate::ir::concrete::{self, for_each_operand, value_children, ConcreteBody, OperandSite, Position};
+use super::{can_name, containers, holds, holds_pointers, leaves, passes_storage, PassedArrays, Program};
+use crate::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Position};
 use crate::ir::{Function, Place, PlaceBase, Statement, TempId, Terminator, Value, ValueKind};
 use crate::load::Loaded;
 use crate::ops::{Mode, UnaryOp};
 use crate::own::OwnershipOutput;
 use crate::sema::SemaOutput;
-use crate::types::{is_view, Ty, TyKind, TypeTable};
+use crate::types::{is_view, Ty, TyKind};
 
 /// Finds the calls of the program that get an array itself.
 ///
@@ -155,8 +155,13 @@ fn arrays(program: &Program<'_, '_>, effects: &mut Effects<'_, '_, '_>, body: &C
             // A choice with an arm outside this body was copied in every call.
             let chosen = copied.len() > 1 || copied.iter().any(|array| matches!(array.kind, ValueKind::Conditional { .. }));
             let own = !copied.iter().any(|array| lies_outside(&flow, array, &mut Vec::new()));
-            let named = (own || !chosen) && (guarded.contains(&temp) || (!owners && matches!(mode(&flow, &call, position), Mode::Borrow | Mode::Take)));
-            if named || !ends_early(&flow, effects, temp, copied, &call) {
+            let mode = mode(&flow, &call, position);
+            // What a `borrow` parameter gets of owners is changed in place.
+            let named = (owners && mode == Mode::Borrow) || ((own || !chosen) && (guarded.contains(&temp) || (!owners && matches!(mode, Mode::Borrow | Mode::Take))));
+            // An owner that is replaced is gone, so a copy of the old one names
+            // nothing. In a container that only grows the elements stay what they
+            // are, and the copy is right.
+            if named || !ends_early(&flow, effects, temp, copied, &call) || (owners && replaced(&flow, effects, temp, &call)) {
                 found.insert(temp);
             }
         }
@@ -198,10 +203,15 @@ fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: 
     for array in arrays {
         outside |= lies_outside(flow, array, &mut roots);
     }
+    // The caller may lend a container of its array, too, when this function can
+    // not write the array.
+    let lent: Vec<&PlaceBase> = roots.iter().filter(|base| matches!(base, PlaceBase::Param(name) if flow.graph.params.iter().any(|param| param.name == *name && matches!(param.mode, Mode::None | Mode::Const)))).collect();
     let between = between(flow.graph, temp, &call.site);
     let taken = |call: &Call<'_>| {
         call.arguments().iter().enumerate().any(|(at, arg)| {
-            mode(flow, call, at) == Mode::Take && !flow.types().duplicable(&flow.slots.value_type(arg)) && (outside || flow::place(arg).is_none_or(|place| roots.contains(&place.base)))
+            mode(flow, call, at) == Mode::Take
+                && !flow.types().duplicable(&flow.slots.value_type(arg))
+                && (outside || flow::place(arg).is_none_or(|place| roots.contains(&place.base) || lent.iter().any(|lent| !containers::apart(flow, lent, &place.base))))
         })
     };
     let covers = |site: &OperandSite| between.contains(&(site.block, site.position));
@@ -213,127 +223,15 @@ fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: 
         Position::Statement(at) => matches!(&flow.graph.blocks[block].statements[at].statement, Statement::Move { source: place, .. } | Statement::MoveOut { place } if moves(place)),
         Position::Terminator => false,
     });
-    moved || (outside && !stays_apart(flow, effects, arrays, &between))
+    moved || (outside && !containers::stay(flow, effects, arrays, &between)) || (!lent.is_empty() && containers::may_hold(flow, effects, &lent, &between))
 }
 
-/// True when nothing that runs at `between` can end the storage of `arrays`:
-/// every call that may free something gets other variables than the ones that the
-/// arrays lie in, and no pointer leads from one to the other.
-fn stays_apart(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, arrays: &[&Value], between: &BTreeSet<(usize, Position)>) -> bool {
-    let frees: Vec<(usize, Position)> = between.iter().copied().filter(|at| effects.part_frees(flow.body, flow.graph, &|block, position| (block, position) == *at)).collect();
-    if frees.is_empty() {
-        return true;
-    }
-    let mut storage = Sources::new(flow, true);
-    if flow.types().global_types().any(|ty| leads_to_owner(flow.types(), ty)) || !arrays.iter().all(|array| storage.path(array)) {
-        return false;
-    }
-    let calls = flow.calls();
-    frees.into_iter().all(|at| {
-        let mut here = calls.iter().filter(|(call, _)| (call.site.block, call.site.position) == at).peekable();
-        here.peek().is_some()
-            && here.all(|(call, _)| {
-                let mut given = Sources::new(flow, false);
-                call.args.iter().chain(call.receiver).all(|arg| given.value(arg)) && !given.found.iter().any(|base| storage.found.contains(base))
-            })
-    })
-}
-
-/// True when a value of type `ty` can lead to something that owns storage and is
-/// not its own: a pointer, a lambda, or a view of owners.
-fn leads_to_owner(types: &TypeTable, ty: &Ty) -> bool {
-    contains(types, ty, &|ty| match &ty.kind {
-        TyKind::Raw(inner) => !types.duplicable(inner) || holds_pointers(types, inner) || matches!(inner.kind, TyKind::Param(_) | TyKind::Unknown | TyKind::Void),
-        TyKind::Closure(_) | TyKind::Func(_) | TyKind::Param(_) | TyKind::Unknown => true,
-        TyKind::Array { element, .. } => ty.is_slice() && !types.duplicable(element),
-        _ => false,
-    })
-}
-
-/// The variables that values come from.
-struct Sources<'s, 'f, 'p, 'a> {
-    flow: &'s Flow<'f, 'p, 'a>,
-    /// True to follow every view to the storage that it names; false to follow
-    /// only what can end storage.
-    storage: bool,
-    seen: Vec<PlaceBase>,
-    found: Vec<PlaceBase>,
-}
-
-impl<'s, 'f, 'p, 'a> Sources<'s, 'f, 'p, 'a> {
-    fn new(flow: &'s Flow<'f, 'p, 'a>, storage: bool) -> Self {
-        Self { flow, storage, seen: Vec::new(), found: Vec::new() }
-    }
-
-    /// True for a type whose values lead away from the variable that holds them.
-    fn leads(&self, ty: &Ty) -> bool {
-        let types = self.flow.types();
-        leads_to_owner(types, ty) || (self.storage && (holds_pointers(types, ty) || types.can_hold_view(ty)))
-    }
-
-    /// Adds the variables that `value` comes from; false when they are not known.
-    fn value(&mut self, value: &Value) -> bool {
-        let ty = self.flow.slots.value_type(value);
-        // A number, or a view that can end nothing.
-        if self.flow.types().duplicable(&ty) && !self.leads(&ty) {
-            return true;
-        }
-        self.path(value)
-    }
-
-    /// [`Self::value`] for the variable that the path `value` starts from.
-    fn path(&mut self, value: &Value) -> bool {
-        match &value.kind {
-            ValueKind::Place(place) => self.variable(&place.base),
-            ValueKind::Temp(temp) => self.variable(&PlaceBase::Temp(*temp)),
-            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } | ValueKind::Unary { operand: base, .. } | ValueKind::Cast { value: base, .. } | ValueKind::SliceView { source: base, .. } | ValueKind::RawView { pointer: base, .. } => self.path(base),
-            ValueKind::Conditional { then_value, else_value, .. } => self.path(then_value) && self.path(else_value),
-            _ => value_children(value).into_iter().all(|child| self.value(child)),
-        }
-    }
-
-    fn variable(&mut self, base: &PlaceBase) -> bool {
-        let base = match base {
-            PlaceBase::DerefTemp { temp, .. } => PlaceBase::Temp(*temp),
-            base => base.clone(),
-        };
-        if self.seen.contains(&base) {
-            return true;
-        }
-        self.seen.push(base.clone());
-        let leads = self.leads(&self.flow.slots.place_type(&Place { base: base.clone(), projections: Vec::new(), ty: Ty::unknown() }));
-        match base {
-            PlaceBase::Local(_) | PlaceBase::Param(_) | PlaceBase::Global(_) => self.found.push(base.clone()),
-            PlaceBase::Temp(_) => {}
-            _ => return false,
-        }
-        match base {
-            PlaceBase::Temp(_) => self.filled(&base),
-            _ if !leads => true,
-            PlaceBase::Local(_) => self.filled(&base),
-            // What the caller's views and pointers name is not known here.
-            _ => false,
-        }
-    }
-
-    /// Follows everything that is stored in the variable `base`.
-    fn filled(&mut self, base: &PlaceBase) -> bool {
-        let graph = self.flow.graph;
-        let mut filled = false;
-        for instr in graph.blocks.iter().flat_map(|block| &block.statements) {
-            let known = match &instr.statement {
-                Statement::Assign { target, value } | Statement::Adopt { target, value } if target.base == *base => self.value(value),
-                Statement::Move { target, source } if target.base == *base => self.variable(&source.base),
-                Statement::Call { args, receiver, result: Some(result), .. } if result.base == *base => args.iter().chain(receiver.as_deref()).all(|arg| self.value(arg)),
-                _ => continue,
-            };
-            if !known {
-                return false;
-            }
-            filled = true;
-        }
-        filled
-    }
+/// True when something that runs after `temp` was filled may replace or move an
+/// owner outside this function, before the call at the end.
+fn replaced(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: TempId, call: &Call<'_>) -> bool {
+    let mut between = between(flow.graph, temp, &call.site);
+    between.remove(&(call.site.block, call.site.position));
+    effects.part_replaces(flow.body, flow.graph, &|block, position| between.contains(&(block, position)))
 }
 
 /// The statements and terminators that can run after `temp` was filled, up to

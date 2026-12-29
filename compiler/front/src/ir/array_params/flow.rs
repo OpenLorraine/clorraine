@@ -634,7 +634,7 @@ impl<'f> Flow<'f, '_, '_> {
 
     /// The parameter or the variable of the body that `callee` names, with its
     /// type.
-    fn bound(&self, callee: &str) -> Option<(PlaceBase, Ty)> {
+    pub(super) fn bound(&self, callee: &str) -> Option<(PlaceBase, Ty)> {
         let params = self.graph.params.iter().map(|param| (PlaceBase::Param(param.name.clone()), &param.name, &param.ty));
         let locals = self.graph.locals.iter().map(|local| (PlaceBase::Local(local.name.clone()), &local.name, &local.ty));
         params.chain(locals).find(|(_, name, _)| *name == callee).map(|(base, _, ty)| (base, self.slots.substitute(ty)))

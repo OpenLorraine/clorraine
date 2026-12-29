@@ -772,6 +772,16 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
+    /// True for a choice whose arms all name storage.
+    pub(super) fn chooses_only_storage(value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Conditional { then_value, else_value, .. } => {
+                [then_value, else_value].into_iter().all(|arm| Self::names_storage(arm) || Self::chooses_only_storage(arm))
+            }
+            _ => false,
+        }
+    }
+
     /// True when a fixed-array value names storage.
     pub(in crate::own) fn names_array_storage(value: &Value) -> bool {
         value.ty.is_fixed_array() && Self::names_storage(value)

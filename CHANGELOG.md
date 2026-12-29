@@ -173,6 +173,8 @@ Programs that ran with a wrong value or freed memory twice:
   array after the later argument had changed it; in an arm of `?:` and on the
   right of `&&` and `||` every parameter did. An `ffi` function that fills an
   array (`fill(borrow a, i++)`) got a copy.
+- In a generic function, a choice of arrays of owners before an argument with an
+  effect (`show<T>(on ? a : b, next())` at `String`) emptied the chosen array.
 - A view that a function returned or stored of its array parameter named a
   temporary of the caller when a later argument had an effect
   (`return head(a, next());`), and was read after the caller had returned.

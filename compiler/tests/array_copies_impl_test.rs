@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PRELUDE: &str = r#"module m;
 import { println } from std.io;
-import { slice, Array } from std.mem;
+import { slice, Array, arrayNew } from std.mem;
 struct D { v: i32[2]; n: i32; }
 let total: i32 = 0;
 let table: i32[2] = [1, 2];
@@ -132,4 +132,24 @@ fn should_count_an_address_in_the_frame() {
     assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert!(stderr.contains("W10004: stack frame of 'copies' is"), "{stderr}");
     assert!(!stderr.contains("stack frame of 'passes'"), "{stderr}");
+}
+
+/// An array of owners has no copy, only a second name for what it holds. The call
+/// gets the place when a later argument replaces an element, whose old value is
+/// gone then, and the second name when the container only grows and moves.
+#[test]
+fn should_name_the_owners_that_are_there_when_the_call_runs() {
+    let start = "import { String, stringOf } from std.text;\nstruct Row<T> { v: T[2]; n: i32; }\nfunc swap<T>(borrow c: Array<Row<T>>, take u: Row<T>): i32 { c.set(0, u); return 1; }\nfunc more<T>(borrow c: Array<Row<T>>, take u: Row<T>): i32 { c.push(u); return 1; }\nfunc show<T>(x: T[2], n: i32): bool { return n == 1; }\n";
+    let user = "func starts(): i32 { let a: String[2] = [stringOf(\"one\"), stringOf(\"two\")]; let c: Array<Row<String>> = arrayNew<Row<String>>(); c.push(Row<String> { v: [stringOf(\"three\"), stringOf(\"four\")], n: 0 }); f<String>(borrow a, borrow c, Row<String> { v: [stringOf(\"five\"), stringOf(\"six\")], n: 0 }, true); return 0; }\n";
+    for (call, place) in [
+        ("show<T>(c.get(0)[0].v, swap<T>(borrow c, take u))", true),
+        ("on && show<T>(on ? c.get(0)[0].v : a, swap<T>(borrow c, take u))", true),
+        ("show<T>(c.get(0)[0].v, more<T>(borrow c, take u))", false),
+        ("on && show<T>(on ? c.get(0)[0].v : a, more<T>(borrow c, take u))", false),
+    ] {
+        let c = emitted(&format!("{start}func f<T>(borrow a: T[2], borrow c: Array<Row<T>>, take u: Row<T>, on: bool): bool {{ return {call}; }}\n{user}"));
+        let body = c.split("\nstatic bool cl_f__").last().and_then(|text| text.split("\n}\n").next()).expect("the instance of f");
+        assert_eq!(body.contains("(*)[2])"), place, "{call}\n{body}");
+        assert_eq!(body.contains("memcpy(&(__cl_tmp"), !place, "{call}\n{body}");
+    }
 }
