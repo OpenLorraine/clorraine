@@ -179,6 +179,8 @@ Programs that ran with a wrong value or freed memory twice:
   array after the later argument had changed it; in an arm of `?:` and on the
   right of `&&` and `||` every parameter did. An `ffi` function that fills an
   array (`fill(borrow a, i++)`) got a copy.
+- A new value that a condition chose for a call whose result views it
+  (`o = keeps(on ? stringOf("b") : l);`) was released too early.
 - In a generic function, a choice of arrays of owners before an argument with an
   effect (`show<T>(on ? a : b, next())` at `String`) emptied the chosen array.
 - A view that a function returned or stored of its array parameter named a

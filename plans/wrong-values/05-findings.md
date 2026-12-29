@@ -678,6 +678,23 @@ What stays is #131: an array of owners in a container that grows in the same cal
 
 Checked on the repaired tree, 2026-12-29: `check` with every suite, `bench-shape`, `corpus-amiga` and `differential` pass. 11,170 generated programs (7,170 of the auditor, 4,000 new ones) ran with AddressSanitizer: none is worse than in v1.5.0, except the container that grows in the same call (#131) and the views that AR-08 and AR-09 refuse. 36 programs with a chosen array for `borrow` behind a pointer read freed memory as in v1.5.0; `388fcc8f` had copied them.
 
+### Second memory audit: `af6c6454`
+
+F1 to F6, G1 and G2 hold, and so does the question whether a body strays. Three wrong answers were left; all of them trusted names where only types can tell.
+
+| Finding | Change |
+|---|---|
+| H1: a loop names an element, and its container has moved or changed places with another | where a loop names one of the two, the types tell them apart (`apart`) |
+| H2: an element and its container are lent to two `borrow` parameters, which `E10032` does not see (#131) | two variables of the caller are told apart by their types only, whatever their modes |
+| H3: the array is the caller's own (a parameter, or captured), and a callback or a pointer of the module leads to its container; since the first build of phase 5 | `may_end` asks for such an array whether anything that a later call gets, captured or finds (`Direct::finds`, `captured`) can hold it, by the types. A view of a lent array still leaves the function beside anything that can not |
+| D1: `o = mk(on ? stringOf("b") : stringOf("c"));` in an inner block released the chosen text at the end of the block, since phase 4; v1.5.0 kept it. Also in an arm and in a loop, and with a variable in an arm in v1.5.0 too | a chosen value that is kept lasts as long as the function, as AR-37 says (`keep_chosen_owners`); a view that a loop replaces, and one that is stored through a raw pointer, is still refused |
+
+Two types share a container when one is a part of the other or both own a container of one type. What a foreign function kept of an earlier call is not known.
+
+12,982 generated programs, the auditor's new sets among them, ran against the repair. None reads freed memory where v1.5.0 does not, except in a container that grows in the same call (#131). 16 are refused that v1.5.0 ran: their result holds a raw pointer into the bytes of a temporary (`E10030` since phase 4).
+
+Found on the way, as old as v1.5.0: a view of an array in a struct that is passed by value, pushed into a container of the caller (#120, noted there and in its row).
+
 ## Phase 6: names, numbers, texts, initialization
 
 Base: `db906114`.

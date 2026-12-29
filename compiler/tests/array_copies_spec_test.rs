@@ -513,6 +513,17 @@ fn should_keep_the_copy_when_the_container_may_end() {
         // The caller lent one container twice, or the array and its container.
         ("func f(a: Array<Cell>, borrow b: Array<Cell>): i32 { return sum(all(a.get(0)[0].v, grow(borrow b))); }\n", "println($\"{f(c, borrow c)}\");"),
         ("func f(x: i32[2], borrow b: Array<Cell>): i32 { return sum(all(x, grow(borrow b))); }\n", "println($\"{f(c.get(0)[0].v, borrow c)}\");"),
+        // A loop names an element whose container moved, or changed places with
+        // another; or the element and its container are both lent.
+        ("struct H { c: Array<Cell>; }\n", "let hs: Array<H> = arrayNew<H>(); hs.push(H { c: full(1) }); for (borrow e in hs.get(0)) { let d: Array<H> = hs; println($\"{sum(all(d.get(0)[0].c.get(0)[0].v, grow(borrow e.c)))}\"); break; }"),
+        ("struct H { c: Array<Cell>; }\nfunc turn(borrow a: Array<H>, borrow b: Array<H>): void { unsafe { let p: raw Array<H> = &a; let q: raw Array<H> = &b; let t: Array<H> = *p; *p = *q; *q = t; } }\nfunc first(borrow hs: Array<H>): i32 { return grow(borrow hs.get(0)[0].c); }\n", "let hs: Array<H> = arrayNew<H>(); hs.push(H { c: full(1) }); let d: Array<H> = arrayNew<H>(); d.push(H { c: full(5) }); for (borrow e in hs.get(0)) { turn(borrow hs, borrow d); println($\"{sum(all(e.c.get(0)[0].v, first(borrow d)))}\"); }"),
+        ("struct H { c: Array<Cell>; }\nfunc first(borrow hs: Array<H>): i32 { return grow(borrow hs.get(0)[0].c); }\nfunc f(borrow b: Array<Cell>, borrow hs: Array<H>): i32 { return sum(all(b.get(0)[0].v, first(borrow hs))); }\n", "let hs: Array<H> = arrayNew<H>(); hs.push(H { c: full(1) }); for (borrow e in hs.get(0)) { println($\"{f(borrow e.c, borrow hs)}\"); }"),
+        // The array is the caller's, and a lambda or a pointer of the module leads
+        // to its container.
+        ("struct Named { v: i32[2]; s: String; }\nfunc more(borrow d: Array<Named>): i32 { d.reserve(100); return 1; }\nfunc f<F: func(): i32>(borrow s: Named, g: F): i32 { return sum(all(s.v, g())); }\n", "let d: Array<Named> = arrayNew<Named>(); d.push(Named { v: [1, 2], s: stringOf(\"s\") }); println($\"{f(borrow d.get(0)[0], [borrow d] () => more(borrow d))}\");"),
+        ("let gc: raw Array<Cell> = null;\nfunc through(): i32 { unsafe { let l = gc; return grow(borrow *l); } }\nfunc f(x: i32[2]): i32 { return sum(all(x, through())); }\n", "unsafe { gc = &c; } println($\"{f(c.get(0)[0].v)}\");"),
+        ("", "for (borrow e in c.get(0)) { println($\"{run([borrow e, borrow c] () => sum(all(e.v, grow(borrow c))))}\"); }"),
+        ("func f<F: func(): i32>(x: i32[2], g: F): i32 { return sum(all(x, g())); }\n", "let on: bool = c.get(0)[0].n == 0; println($\"{on ? f(c.get(0)[0].v, [borrow c] () => grow(borrow c)) : 0}\");"),
         // A pointer leads to the container, or to the array.
         ("struct Ref { p: raw Array<Cell>; }\nfunc through(r: Ref): i32 { unsafe { return grow(borrow *r.p); } }\n", "unsafe { let d: Array<Cell> = full(5); let r: Ref[2] = [Ref { p: &d }, Ref { p: &d }]; for (borrow e in r) { e.p = &c; } println($\"{sum(all(c.get(0)[0].v, through(r[1])))}\"); }"),
         ("func through(borrow ps: Array<raw Array<Cell>>): i32 { unsafe { return grow(borrow *ps.get(0)[0]); } }\n", "unsafe { let ps: Array<raw Array<Cell>> = arrayNew<raw Array<Cell>>(); ps.push(&c); println($\"{sum(all(c.get(0)[0].v, through(borrow ps)))}\"); }"),
@@ -524,6 +535,21 @@ fn should_keep_the_copy_when_the_container_may_end() {
         ("struct Row<T> { v: T[2]; n: i32; }\nfunc more<T>(borrow c: Array<Row<T>>): i32 { c.reserve(100); return 1; }\nfunc show<T>(x: T[2], n: i32): bool { println($\"{x[0]}{x[1]}\"); return true; }\nfunc both<T>(borrow x: T[2], n: i32): bool { return n == 1; }\nfunc g<T>(borrow a: T[2], borrow d: Array<Row<T>>, borrow e: Array<Row<T>>, on: bool): bool { return on && both<T>(borrow (on ? e.get(0)[0].v : a), more<T>(borrow e)) && show<T>(on ? d.get(0)[0].v : a, more<T>(borrow d)); }\n", "let l: i32[2] = [7, 8]; let d: Array<Row<i32>> = arrayNew<Row<i32>>(); d.push(Row<i32> { v: [1, 2], n: 0 }); let e: Array<Row<i32>> = arrayNew<Row<i32>>(); e.push(Row<i32> { v: [1, 2], n: 0 }); g<i32>(borrow l, borrow d, borrow e, c.get(0)[0].n == 0);"),
     ] {
         prints(&format!("{start}{declarations}func main(): i32 {{ let c: Array<Cell> = full(1); {body} return 0; }}\n"), "12");
+    }
+}
+
+/// An array that a function was lent stays the caller's when nothing that runs
+/// can hold it: the view that leaves the function names it.
+#[test]
+fn should_hand_out_a_lent_array_beside_what_cannot_hold_it() {
+    let start = "struct Cell { v: i32[2]; s: String; }\nlet cnt: i32 = 0;\nlet seen: raw Array<i32> = null;\nfunc noise(n: i32): i32 { let x: i32[16] = [; n]; return x[3]; }\nfunc all(x: i32[2], n: i32): i32[] { return slice(x, 0, 2); }\nfunc note(): i32 { unsafe { (*seen).push(4); } cnt += 1; println(\"n\"); return cnt; }\nfunc next(borrow ids: Array<i32>): i32 { ids.push(4); return 1; }\n";
+    for (declarations, call) in [
+        ("func f(borrow o: Array<i32[]>, x: i32[2]): void { o.push(all(x, note())); }\n", "f(borrow o, a)"),
+        ("func f(borrow o: Array<i32[]>, borrow s: Cell, borrow ids: Array<i32>): void { o.push(all(s.v, next(borrow ids))); }\n", "f(borrow o, borrow s, borrow ids)"),
+        ("func f<F: func(): i32>(borrow o: Array<i32[]>, x: i32[2], g: F): void { o.push(all(x, g())); }\n", "f(borrow o, a, [borrow ids] () => next(borrow ids))"),
+    ] {
+        let output = shown(&run(&format!("{start}{declarations}func main(): i32 {{ let a: i32[2] = [1, 2]; let s: Cell = Cell {{ v: [1, 2], s: stringOf(\"s\") }}; let ids: Array<i32> = arrayNew<i32>(); let o: Array<i32[]> = arrayNew<i32[]>(); unsafe {{ seen = &ids; }} {call}; noise(5); println($\"{{o.get(0)[0][1]}}\"); return 0; }}\n")));
+        assert_eq!(output.trim_start_matches("n|"), "2", "{declarations}");
     }
 }
 

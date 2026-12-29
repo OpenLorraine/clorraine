@@ -203,15 +203,15 @@ fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: 
     for array in arrays {
         outside |= lies_outside(flow, array, &mut roots);
     }
-    // The caller may lend a container of its array, too, when this function can
-    // not write the array.
-    let lent: Vec<&PlaceBase> = roots.iter().filter(|base| matches!(base, PlaceBase::Param(name) if flow.graph.params.iter().any(|param| param.name == *name && matches!(param.mode, Mode::None | Mode::Const)))).collect();
+    // What the caller owns may lie in a container.
+    let taken_over = |name: &String| flow.graph.params.iter().any(|param| param.name == *name && param.mode == Mode::Take);
+    let lent: Vec<&PlaceBase> = roots.iter().filter(|base| matches!(base, PlaceBase::EnvField { .. }) || matches!(base, PlaceBase::Param(name) if !taken_over(name))).collect();
     let between = between(flow.graph, temp, &call.site);
     let taken = |call: &Call<'_>| {
         call.arguments().iter().enumerate().any(|(at, arg)| {
             mode(flow, call, at) == Mode::Take
                 && !flow.types().duplicable(&flow.slots.value_type(arg))
-                && (outside || flow::place(arg).is_none_or(|place| roots.contains(&place.base) || lent.iter().any(|lent| !containers::apart(flow, lent, &place.base))))
+                && (outside || flow::place(arg).is_none_or(|place| roots.contains(&place.base) || lent.iter().any(|lent| !containers::apart(flow, lent, &place.base, false))))
         })
     };
     let covers = |site: &OperandSite| between.contains(&(site.block, site.position));
@@ -223,7 +223,7 @@ fn ends_early(flow: &Flow<'_, '_, '_>, effects: &mut Effects<'_, '_, '_>, temp: 
         Position::Statement(at) => matches!(&flow.graph.blocks[block].statements[at].statement, Statement::Move { source: place, .. } | Statement::MoveOut { place } if moves(place)),
         Position::Terminator => false,
     });
-    moved || (outside && !containers::stay(flow, effects, arrays, &between)) || (!lent.is_empty() && containers::may_hold(flow, effects, &lent, &between))
+    moved || (outside && !containers::stay(flow, effects, arrays, &between)) || (!lent.is_empty() && containers::may_end(flow, effects, &lent, &between))
 }
 
 /// True when something that runs after `temp` was filled may replace or move an

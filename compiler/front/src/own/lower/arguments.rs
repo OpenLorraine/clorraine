@@ -489,13 +489,25 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
         }
     }
 
-    /// Gives each new value that an arm of a choice makes a kept owner.
+    /// Gives each new value that an arm of a choice makes a kept owner, which
+    /// lasts as long as the function.
     pub(super) fn keep_chosen_owners(&mut self, value: Value) -> Value {
-        if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
+        // A view of an owner that a loop replaces in its next pass is judged
+        // against the block that made it.
+        let stays = is_view(&value.ty) && self.scopes.iter().any(|scope| scope.in_loop);
+        let value = if self.defer_move_outs == 0 && (!self.in_loop_condition || self.loop_condition_statements) {
             self.hoist_view_conditional_arms(value)
         } else {
             self.keep_guarded_arms(value)
+        };
+        if !stays {
+            for id in self.lowered_owner_bindings(&value) {
+                self.move_binding_to_body_scope(id);
+                // A view of it that is stored through a raw pointer is refused.
+                self.bindings[id].kept_owner = false;
+            }
         }
+        value
     }
 
     /// Gives each new value that an arm of a skippable choice makes a kept

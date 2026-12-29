@@ -14,6 +14,11 @@ impl TypeTable {
         self.globals.values().filter_map(move |globals| globals.get(name))
     }
 
+    /// The type of every module-level binding of the program.
+    pub(crate) fn global_types(&self) -> impl Iterator<Item = &Ty> {
+        self.globals.values().flat_map(|globals| globals.values())
+    }
+
     /// True when some module-level binding can hold a `raw` pointer, through
     /// which any function may reach storage whose address was taken.
     pub fn a_module_holds_pointers(&self) -> bool {

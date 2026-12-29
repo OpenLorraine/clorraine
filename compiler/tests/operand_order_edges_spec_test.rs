@@ -499,6 +499,38 @@ fn should_keep_a_variable_that_a_chosen_argument_lends() {
     }
 }
 
+/// So does the value that a condition chose for the call, in an inner block, in an
+/// arm and in a loop: a variable outside it keeps the view.
+#[test]
+fn should_keep_the_chosen_value_that_a_struct_views() {
+    for made in [
+        "keeps(yes() ? stringOf(\"b\") : stringOf(\"c\"))",
+        "keeps(yes() ? stringOf(\"b\") : l)",
+        "keeps(no() ? l : (yes() ? stringOf(\"b\") : stringOf(\"c\")))",
+        "yes() ? keeps(yes() ? stringOf(\"b\") : stringOf(\"c\")) : keeps(l)",
+        "V { v: [view(yes() ? stringOf(\"b\") : l), \"x\"], n: 1 }",
+    ] {
+        for body in [
+            "let o: V = keeps(l); if (yes()) { o = @; } noise(); println(o.v[0]);",
+            "let o: V = keeps(l); { { o = @; } noise(); } println(o.v[0]);",
+            "let o: V = keeps(l); let k: i32 = 0; while (k < 2) { o = @; k++; } noise(); println(o.v[0]);",
+            "let o: V[2] = [keeps(l), keeps(l)]; if (yes()) { o[1] = @; } noise(); println(o[1].v[0]);",
+            "let o: V = @; noise(); println(o.v[0]);",
+            "let o: V = keeps(l); unsafe { let p: raw V = &o; if (yes()) { *p = @; } } noise(); println(o.v[0]);",
+        ] {
+            // A literal may not store a view through a pointer at all.
+            if body.contains("*p") && made.starts_with("V {") {
+                continue;
+            }
+            let body = body.replace('@', made);
+            prints(
+                &format!("func keeps(t: String): V {{ return V {{ v: [view(t), \"x\"], n: 1 }}; }}\nfunc noise(): i32 {{ let a: String = stringOf(\"zz\"); let b: String = stringOf(\"yy\"); return lend(a) + lend(b); }}\nfunc main(): i32 {{ let l: String = stringOf(\"y\"); {body} return 0; }}\n"),
+                "lend zz|lend yy|b",
+            );
+        }
+    }
+}
+
 /// A view does not outlive the value it reads, also inside a struct: one that
 /// ends with its statement, with its round or with a deferred block.
 #[test]

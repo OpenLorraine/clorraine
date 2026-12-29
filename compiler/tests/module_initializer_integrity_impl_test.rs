@@ -737,7 +737,7 @@ func main(): i32 {
         &emitted,
         "typedef struct { i32 *ptr; usize len; } ClSlice_i32;",
     );
-    assert_contains("bodyslice", &emitted, "n = sizeof(ClSlice_i32);");
+    assert_contains("bodyslice", &emitted, "n = (usize)sizeof(ClSlice_i32);");
 }
 
 /// A written slice type argument in a store index emits its typedef.
@@ -765,7 +765,7 @@ func main(): i32 {
     assert_contains(
         "storeslice",
         &emitted,
-        "__cl_tmp0 = ((cl_spec_mii_impl_storeslice_position + sizeof(ClSlice_i32)) - sizeof(ClSlice_i32));",
+        "__cl_tmp0 = ((cl_spec_mii_impl_storeslice_position + (usize)sizeof(ClSlice_i32)) - (usize)sizeof(ClSlice_i32));",
     );
 }
 
@@ -1209,12 +1209,12 @@ func main(): i32 {
     assert_contains(
         "arraysize",
         &emitted,
-        "cl_spec_miiimpl_arraysize_wholeSize = sizeof(i32[2]);",
+        "cl_spec_miiimpl_arraysize_wholeSize = (usize)sizeof(i32[2]);",
     );
-    assert_contains("arraysize", &emitted, "n = sizeof(i32[2]);");
-    assert_contains("arraysize", &emitted, "m = sizeof(i32[2][3]);");
+    assert_contains("arraysize", &emitted, "n = (usize)sizeof(i32[2]);");
+    assert_contains("arraysize", &emitted, "m = (usize)sizeof(i32[2][3]);");
     // The scalar operand keeps the element spelling: the scalar control.
-    assert_contains("arraysize", &emitted, "p = sizeof(i32);");
+    assert_contains("arraysize", &emitted, "p = (usize)sizeof(i32);");
     assert_eq!(
         count(&emitted, "sizeof(i32[2])"),
         2,
@@ -1244,9 +1244,9 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("arraysizeview", source);
-    assert_contains("arraysizeview", &emitted, "q = sizeof(ClS);");
-    assert_contains("arraysizeview", &emitted, "r = sizeof(ClSlice_i32);");
-    assert_contains("arraysizeview", &emitted, "s = sizeof(ClStr);");
+    assert_contains("arraysizeview", &emitted, "q = (usize)sizeof(ClS);");
+    assert_contains("arraysizeview", &emitted, "r = (usize)sizeof(ClSlice_i32);");
+    assert_contains("arraysizeview", &emitted, "s = (usize)sizeof(ClStr);");
 }
 
 /// The whole-type measurement re-emits identically.
@@ -1268,7 +1268,7 @@ func main(): i32 {
         first, second,
         "reemitarraysize: the program re-emitted differently"
     );
-    assert_contains("reemitarraysize", &first, "n = sizeof(i32[2]);");
+    assert_contains("reemitarraysize", &first, "n = (usize)sizeof(i32[2]);");
 }
 
 /// A function-pointer array `sizeof` spells the extents inside the pointer.
@@ -1290,8 +1290,8 @@ func main(): i32 {
 }
 "#;
     let emitted = emit_host("fparraysize", source);
-    assert_contains("fparraysize", &emitted, "n = sizeof(i32 (*[2])(i32));");
-    assert_contains("fparraysize", &emitted, "m = sizeof(i32 (*)(i32));");
+    assert_contains("fparraysize", &emitted, "n = (usize)sizeof(i32 (*[2])(i32));");
+    assert_contains("fparraysize", &emitted, "m = (usize)sizeof(i32 (*)(i32));");
 }
 
 // ===== The nullable-view arms and initializer view stores =====
@@ -2075,7 +2075,7 @@ func main(): i32 {
 "#;
     let emitted = emit_host("extentsize", struct_case);
     assert_contains("extentsize", &emitted, "u8 pad[8] = {0};");
-    assert_contains("extentsize", &emitted, "m = sizeof(ClS);");
+    assert_contains("extentsize", &emitted, "m = (usize)sizeof(ClS);");
 
     let view_case = r#"module spec.miiimpl.extentview;
 
@@ -2089,7 +2089,7 @@ func main(): i32 {
 "#;
     let emitted = emit_host("extentview", view_case);
     assert_contains("extentview", &emitted, "u8 buf[16] = {0};");
-    assert_contains("extentview", &emitted, "m = sizeof(ClStr);");
+    assert_contains("extentview", &emitted, "m = (usize)sizeof(ClStr);");
 
     let (first, second) = emit_twice("extentsize", struct_case);
     assert_eq!(
