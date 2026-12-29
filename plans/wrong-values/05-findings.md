@@ -652,3 +652,11 @@ The reviewer's profile for chosen arrays (`gen2.py` with its contexts) showed th
 A second seed showed that a plain parameter, too, was worse than in v1.5.0 (on the base already): `on && keep(borrow o, on ? c.get(0)[0].v : l, next(borrow ids))` copied the array because `next` grows `ids`. The caller compares now which variables the array lies in with the ones that a freeing call gets. On the way, `get` turned out to count as a function that writes and frees, because the list of library functions that only read lacked `cl_buffer_ptr` and `cl_buffer_len`: a function that reads a container beside an array parameter copied the array for nothing.
 
 Result: 2,700 programs of the profile for chosen arrays and 2,500 of the general one. None that `cb06d928` runs correctly is wrong. Seven are right in v1.5.0 only: the call runs in an arm, gets a choice with an arm in a container, and a later argument grows that same container (#131, written down). 18 are refused with `E10030` (AR-09). The argument matrix and the call chains fail only where the base does; 5,294 programs of the tests without a new difference; the comparison with `cb06d928`: the same 4 jobs of `prism.clo`.
+
+### Gate of phase 5 (task 5.3.4)
+
+On `db906114`, base `cb06d928`, 2026-12-29: `bench-shape`, `corpus-amiga`, `differential` and `ubsan` pass. `asan`: 57 of 58 suites; `should_build_the_deepest_complement_chain_the_parser_accepts` passed its limit of CPU time under load, and its suite passes alone (72 of 72). `check`: every step passes; the test suites ran with `--no-fail-fast`, and three tests of `front_end_limits_spec_test` passed the same kind of limit. They pass alone. The machine was busy with other builds; #457 asks for limits with room.
+
+Issues: #123 is closed. New since phase 4: #455 (vbcc and a captured struct), #457, #458 (`make emission-diff` drops the records of other worktrees).
+
+For the owner: AR-39 (an address names the caller's array), and the reading of AR-09 that a view which a function hands out ends with the container of the array, also when the container grows after the call.

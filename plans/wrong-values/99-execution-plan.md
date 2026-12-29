@@ -2,8 +2,8 @@
 
 > **Document**: 99-execution-plan.md
 > **Parent**: [Index](00-index.md)
-> **Last Updated**: 2026-12-28 13:17
-> **Progress**: 62/80 tasks (78%)
+> **Last Updated**: 2026-12-29 11:36
+> **Progress**: 64/80 tasks (80%)
 > **CodeOps Artifact Schema**: 1
 
 ## Overview
@@ -197,8 +197,8 @@ The generator comes first, so that every later fix is judged by programs nobody 
 
 - [x] 5.3.1 The generator's `arrays` family; implementation tests — `tools/fuzz/model.py`, `compiler/tests/array_copies_impl_test.rs` ✅ (completed: 2026-12-28 13:16)
 - [x] 5.3.2 Measure instructions, size, stack and compile time (AR-26, AR-27) — `05-findings.md` ✅ (completed: 2026-12-28 13:17)
-- [ ] 5.3.3 **Breaking** entry, C guide, ownership page, limitation pages; close the issue — `CHANGELOG.md`, `docs/c-to-clorraine.md`, `site/language/`
-- [ ] 5.3.4 Phase gate; correctness, memory-safety, emission, semantics and Amiga reviews — `05-findings.md`
+- [x] 5.3.3 **Breaking** entry, C guide, ownership page, limitation pages; close the issue — `CHANGELOG.md`, `docs/c-to-clorraine.md`, `site/language/` ✅ (completed: 2026-12-29 11:36)
+- [x] 5.3.4 Phase gate; correctness, memory-safety, emission, semantics and Amiga reviews — `05-findings.md` ✅ (completed: 2026-12-29 11:36)
 
 **Verify (gate)**: `make gate BASE=<phase start>`
 
