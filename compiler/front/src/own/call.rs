@@ -691,7 +691,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                             .as_ref()
                             .and_then(|modes| modes.first())
                             .is_some_and(|mode| matches!(mode, Mode::None | Mode::Const));
-                        let value = if lend && !pin_updates && !receiver_self_pin {
+                        let late = !pin_updates && !receiver_self_pin && self.lends_chosen_array(&value, modes.as_deref(), 0);
+                        let value = if late || (lend && !pin_updates && !receiver_self_pin) {
                             value
                         } else if read_lend {
                             self.pin_lent_argument(value)
@@ -883,7 +884,8 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                         .as_ref()
                         .and_then(|modes| modes.get(position))
                         .is_some_and(|mode| matches!(mode, Mode::None | Mode::Const));
-                    let value = if lend && (value.ty.is_fixed_array() || !(pin_updates || pin_store)) {
+                    let late = !(pin_updates || pin_store) && self.lends_chosen_array(&value, modes.as_deref(), position);
+                    let value = if late || (lend && (value.ty.is_fixed_array() || !(pin_updates || pin_store))) {
                         value
                     } else if read_lend {
                         self.pin_lent_argument(value)
@@ -1043,6 +1045,57 @@ impl<'a, 'd> FunctionChecker<'a, 'd> {
                 .collect(),
         });
         call
+    }
+
+    /// True for a choice of arrays that the `borrow` parameter at `position` gets,
+    /// with an arm that is no variable of this function or part of one.
+    ///
+    /// The call reads such a choice itself, after the later arguments. A copy made
+    /// before them would end with this function, and an address would not follow a
+    /// container that a later argument grows.
+    fn lends_chosen_array(&self, value: &Value, modes: Option<&[Mode]>, position: usize) -> bool {
+        fn arms<'v>(value: &'v Value, found: &mut Vec<&'v Value>) {
+            match &value.kind {
+                ValueKind::Conditional { then_value, else_value, .. } => {
+                    arms(then_value, found);
+                    arms(else_value, found);
+                }
+                _ => found.push(value),
+            }
+        }
+        if !value.ty.is_fixed_array() || !matches!(value.kind, ValueKind::Conditional { .. }) || modes.and_then(|modes| modes.get(position)) != Some(&Mode::Borrow) {
+            return false;
+        }
+        let mut found = Vec::new();
+        arms(value, &mut found);
+        found.into_iter().any(|arm| !self.lies_in_a_variable(arm))
+    }
+
+    /// True when `value` names a variable of the function, or a part of one that
+    /// no view or pointer leads to.
+    fn lies_in_a_variable(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(place) => {
+                let named = |binding: &super::flow::Binding| match (&place.base, &binding.base) {
+                    (ir::PlaceBase::Local(name) | ir::PlaceBase::Param(name), None) => binding.ir_name == *name,
+                    (base, Some(other)) => base == other,
+                    _ => false,
+                };
+                self.bindings.iter().rposition(named).is_some_and(|id| self.stays_inside(id, &place.projections))
+            }
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => !crate::ir::array_params::leaves(&base.ty) && self.lies_in_a_variable(base),
+            _ => false,
+        }
+    }
+
+    /// True when `path` from the binding `id` goes through no view or pointer. The
+    /// element that a loop names lies where the loop's array does.
+    fn stays_inside(&self, id: usize, path: &[ir::Projection]) -> bool {
+        (0..path.len()).all(|steps| !crate::ir::array_params::leaves(&self.projected_type(id, &path[..steps])))
+            && match &self.bindings[id].alias_root {
+                Some(PlaceTarget::Local(root, path)) => self.stays_inside(*root, path),
+                _ => true,
+            }
     }
 
     /// True when a `take` or writable-lend operand of type `ty` keeps its

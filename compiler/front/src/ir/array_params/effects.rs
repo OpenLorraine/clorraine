@@ -1,10 +1,10 @@
 //! Which bodies write memory that is not their own, and which may end some.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::{leaves, owns, passes_storage, Program, READERS};
 use crate::ir::concrete::{self, for_each_operand, ConcreteBody, OperandSite, Position, Slots};
-use crate::ir::{Function, Place, PlaceBase, Projection, Statement, TempId, Value, ValueKind};
+use crate::ir::{call_modes, Function, Place, PlaceBase, Projection, Statement, TempId, Value, ValueKind};
 use crate::ops::{Mode, UnaryOp};
 use crate::types::Ty;
 
@@ -148,6 +148,7 @@ impl Walk<'_, '_, '_> {
                 }
             }
         }
+        self.moved_out(within);
         let graph = self.graph;
         for_each_operand(graph, |site, value| match &value.kind {
             _ if !within(site.block, site.position) => {}
@@ -157,6 +158,52 @@ impl Walk<'_, '_, '_> {
             ValueKind::Call { callee, args, receiver, .. } => self.call(site, callee, args, receiver.is_some()),
             _ => {}
         });
+    }
+
+    /// Counts an owner that the statements read as a whole from storage that is not
+    /// the body's own: it is moved out, and what it owns can end anywhere.
+    fn moved_out(&mut self, within: &dyn Fn(usize, Position) -> bool) {
+        let graph = self.graph;
+        let (types, loaded) = (self.slots.context.types, self.slots.context.loaded);
+        // What an operand only reads a part of, or lends.
+        let mut stays: HashSet<*const Value> = HashSet::new();
+        let lent = |callee: &str, call: &Value, args: &[Value], stays: &mut HashSet<*const Value>| {
+            let foreign = loaded.and_then(|loaded| concrete::resolve_ffi(loaded, &graph.module, callee));
+            let modes = foreign.map(|decl| decl.params.iter().map(|param| param.mode).collect()).or_else(|| call_modes(types, loaded, graph, call));
+            for (at, arg) in args.iter().enumerate() {
+                if modes.as_ref().and_then(|modes| modes.get(at)).is_some_and(|mode| *mode != Mode::Take) {
+                    stays.insert(arg);
+                }
+            }
+        };
+        for instr in graph.blocks.iter().flat_map(|block| &block.statements) {
+            if let Statement::Call { callee, args, receiver, .. } = &instr.statement {
+                let kind = ValueKind::Call { callee: callee.clone(), type_args: Vec::new(), args: args.clone(), receiver: receiver.clone() };
+                lent(callee, &Value::new(Ty::unknown(), kind), args, &mut stays);
+            }
+        }
+        for_each_operand(graph, |site, value| {
+            match &value.kind {
+                ValueKind::Member { base, .. } | ValueKind::Index { base, .. } | ValueKind::Len { value: base, .. } | ValueKind::SliceView { source: base, .. } | ValueKind::Unary { op: UnaryOp::AddressOf, operand: base } => {
+                    stays.insert(&**base);
+                }
+                ValueKind::Call { callee, args, .. } => lent(callee, value, args, &mut stays),
+                _ => {}
+            }
+            if within(site.block, site.position) && !stays.contains(&(value as *const Value)) && self.owned(&self.slots.value_type(value)) && self.elsewhere(value) {
+                self.found.frees = true;
+            }
+        });
+    }
+
+    /// True when `value` names storage that is not the body's own.
+    fn elsewhere(&self, value: &Value) -> bool {
+        match &value.kind {
+            ValueKind::Place(place) => !self.belongs(&place.base) || self.crosses(place),
+            ValueKind::Member { base, .. } | ValueKind::Index { base, .. } => leaves(&self.slots.value_type(base)) || self.elsewhere(base),
+            ValueKind::Unary { op: UnaryOp::Deref, .. } => true,
+            _ => false,
+        }
     }
 
     /// Counts the functions that release what the body owns or stores over.
@@ -187,12 +234,16 @@ impl Walk<'_, '_, '_> {
 
     /// Counts a value that is replaced in or moved out of `place`.
     fn ends(&mut self, place: &Place) {
-        let own = match &place.base {
+        self.found.frees |= (!self.belongs(&place.base) || self.crosses(place)) && self.owned(&self.slots.place_type(place));
+    }
+
+    /// True for a variable whose value the body owns.
+    fn belongs(&self, base: &PlaceBase) -> bool {
+        match base {
             PlaceBase::Local(_) | PlaceBase::Temp(_) => true,
             PlaceBase::Param(name) => self.graph.params.iter().any(|param| param.name == *name && param.mode == Mode::Take),
             _ => false,
-        };
-        self.found.frees |= (!own || self.crosses(place)) && self.owned(&self.slots.place_type(place));
+        }
     }
 
     fn crosses(&self, place: &Place) -> bool {

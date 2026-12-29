@@ -27,7 +27,7 @@ use crate::span::Span;
 use crate::types::{ClosureSite, Ty, TyKind, TypeTable};
 
 /// Functions of the library's `ffi` blocks that only read what they are given.
-pub(crate) const READERS: &[&str] = &["cl_write", "cl_write_line", "Write", "cl_string_len", "cl_string_ptr"];
+pub(crate) const READERS: &[&str] = &["cl_write", "cl_write_line", "Write", "cl_string_len", "cl_string_ptr", "cl_buffer_len", "cl_buffer_ptr"];
 
 /// True for a parameter type that C passes by address although its lend binds a
 /// copy.

@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 const PRELUDE: &str = r#"module m;
 import { println } from std.io;
-import { slice } from std.mem;
+import { slice, Array } from std.mem;
 struct D { v: i32[2]; n: i32; }
 let total: i32 = 0;
 let table: i32[2] = [1, 2];
@@ -66,6 +66,7 @@ fn should_not_copy_an_array_that_is_only_read() {
         "func read(borrow v: i32[]): i32 { return v[0]; }\nfunc f(borrow x: i32[2]): i32 { return read(borrow slice(x, 0, 2)); }\n",
         "func f(x: str[2]): i32 { println(x[0]); return i32(len(x[1])); }\n",
         "func f(x: i32[2]): i32[2] { return [x[1], x[0]]; }\n",
+        "func f(x: i32[2], borrow c: Array<i32>): i32 { return c.get(0)[0] + x[0]; }\n",
     ] {
         let c = emitted(text);
         let f = function(&c, "f");

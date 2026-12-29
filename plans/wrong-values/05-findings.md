@@ -635,3 +635,20 @@ Whether a later argument "may end the storage" now asks only that: a store of a 
 The rule that closes the phase: no accepted program that v1.5.0 or `cb06d928` runs correctly gets worse, except where AR-08, AR-09 and AR-39 say so and for the function value of the fourth review. The reviewer's generator (`gen.py`: 5 element types, 18 places, 3 modes, 16 callees, 12 later arguments, 16 contexts) checks it.
 
 Result: the reviewer's generator with its two seeds and a new one, 2,920 programs: none that v1.5.0 or the base runs correctly is wrong; 18 are refused with `E10030`, because the function changes the parameter whose view it hands out (AR-09). The programs of all five reviews beside the function value and N3; the argument matrix and the call chains fail only where the base does (20 of 3,404 and 12 of 483: the container grows under a `borrow` or `take`, or a view of a local array); 5,294 programs of the tests without a new difference.
+
+### Closing review: `388fcc8f`
+
+Correctness (RV-035, RV-036), by the rule above; its programs and generators (`gen2.py`, `own.py`) decide, no further review.
+
+| Finding | In v1.5.0 | Change |
+|---|---|---|
+| a choice with an arm in a container was handed over in a guarded call or for `borrow`, and the later argument grew the container | right: only choices of the function's own arrays kept their place | a plain parameter: judged like an eager one; `borrow`: the call reads the choice itself after the later arguments, as it did |
+| a later argument whose function moves the container out through a raw pointer (`let u = *gc;`, `eat(take *gc)`) did not count | right | an owner that a body reads as a whole from storage that is not its own counts as ended |
+
+The review asks for one reading of AR-09: `o.push(head(c.get(0)[0].v, bump())); grow(borrow c);` read the right value in v1.5.0, because the caller happened to copy the array for `bump()`; with a constant in its place it read freed memory there too. A function that leaves its parameter alone hands out a view of the caller's storage (AR-09), so the view ends with the container. Written down in the known limitations, and reported to the owner.
+
+The reviewer's profile for chosen arrays (`gen2.py` with its contexts) showed that a copy for `borrow` was worse as well: a view that left the function dangled. Released versions gave such a choice to the call unread.
+
+A second seed showed that a plain parameter, too, was worse than in v1.5.0 (on the base already): `on && keep(borrow o, on ? c.get(0)[0].v : l, next(borrow ids))` copied the array because `next` grows `ids`. The caller compares now which variables the array lies in with the ones that a freeing call gets. On the way, `get` turned out to count as a function that writes and frees, because the list of library functions that only read lacked `cl_buffer_ptr` and `cl_buffer_len`: a function that reads a container beside an array parameter copied the array for nothing.
+
+Result: 2,700 programs of the profile for chosen arrays and 2,500 of the general one. None that `cb06d928` runs correctly is wrong. Seven are right in v1.5.0 only: the call runs in an arm, gets a choice with an arm in a container, and a later argument grows that same container (#131, written down). 18 are refused with `E10030` (AR-09). The argument matrix and the call chains fail only where the base does; 5,294 programs of the tests without a new difference; the comparison with `cb06d928`: the same 4 jobs of `prism.clo`.
