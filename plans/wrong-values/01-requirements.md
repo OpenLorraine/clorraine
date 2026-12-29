@@ -33,7 +33,7 @@ An ordinary Clorraine program that compiles must print the right values, run exa
 ## Technical Requirements
 
 - **Performance:** `make bench-compare` stays within 1% for GCC and vbcc size and vamos instructions; compile time as in AR-26; array copies as in AR-08 and AR-27.
-- **Compatibility:** two **Breaking** changes, both in the changelog: arrays are copied (AR-07), and two types of one name are rejected (AR-14).
+- **Compatibility:** three **Breaking** changes, all in the changelog: arrays are copied (AR-07), two types of one name are rejected (AR-14), and an initializer that reads itself through a called lambda is a cycle (AR-04).
 - **Security:** no new input, dependency or privilege. The memory-safety rules of R4, R5 and R8 are the security surface.
 
 ## Issue sources

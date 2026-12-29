@@ -83,7 +83,7 @@ def of_functions(functions: Sequence[Function]) -> Pack:
         f'    println("#{f.name}"); println($"> {{{f.name}(true)}}"); println($"> {{{f.name}(false)}}");\n'
         for f in functions
     )
-    source = model.PRELUDE + arrays.PRELUDE + "".join(f"{f.text}\n" for f in functions)
+    source = model.PRELUDE + arrays.PRELUDE + divisions.PRELUDE + "".join(f"{f.text}\n" for f in functions)
     return Pack(f"{source}func main(): i32 {{\n{calls}    return 0;\n}}\n", tuple(functions))
 
 

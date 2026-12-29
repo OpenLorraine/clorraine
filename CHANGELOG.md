@@ -24,8 +24,8 @@
   when one is an enum or a handle. Two structs or two handles were already; two
   enums, or types of two kinds, were accepted, and a member could read the other
   module's value (#148). **Breaking:** rename one of them. A program that
-  declares a type of a library module it imports (`struct File` beside `std.io`)
-  has to rename its own.
+  declares a type that a library module has which it loads, directly or through
+  another module (`struct File` beside `std.io`), has to rename its own.
 - The C backend builds a typed tree of the C it writes, and one printer turns
   the tree into text. Names, casts, literals and `#line` rules each have one
   place. The backend is a crate that depends on the new crate `clc-ir`
@@ -191,8 +191,8 @@ Programs that ran with a wrong value or freed memory twice:
 - A function of the program named `cl_assert_fail`, or like another function of
   the runtime, took the compiler's own calls: `assert` could do nothing (#348).
 - A module-level initializer that calls a lambda read a later binding of its
-  module as zero; the binding is initialized first now (#377). One that reads
-  itself in this way is `E11100`.
+  module as zero; the binding is initialized first now (#377). **Breaking:** one
+  that reads itself in this way, which read zero, is `E11100`.
 - `return *p;` of a fixed array returned zeros (#394), and `*(&x)` of an array
   parameter read past it (#396).
 - `[borrow s]` of a local that has moved was accepted and read an empty value; it
@@ -201,8 +201,9 @@ Programs that ran with a wrong value or freed memory twice:
 Programs that were accepted and failed the C build:
 
 - A signed division whose dividend was cast from a narrower type
-  (`i32(small) / n` with `small: u8`), and one of a masked, shifted or chosen
-  value (#111).
+  (`i32(small) / n` with `small: u8`) or an enum, and one of a masked, shifted or
+  chosen value (#111); a divisor that the C compiler folds to zero
+  (`a / (b - b)`), which traps at run time now (#382).
 - A copy of a `volatile` array into a variable, a field, an argument's temporary
   or a result; the compiler copies it element by element (#150).
 - A conditional with an array literal as an arm, passed to a call that `&&`,

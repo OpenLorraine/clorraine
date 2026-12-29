@@ -952,6 +952,11 @@ pub struct OpaqueIndex {
     pub base: Option<String>,
 }
 
+/// True when `message` has the identifier `name` as a word.
+fn names(message: &str, name: &str) -> bool {
+    message.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '_').any(|word| word == name)
+}
+
 /// Checks every module of the loaded program and records the result.
 pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -> SemaOutput {
     let table = TypeTable::build(loaded, AbiLayout::for_profile(profile));
@@ -1003,14 +1008,14 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
     // Every constant folder of the compilation shares one result table, so a
     // module constant is folded once however many modules and stages read it.
     let const_results = Rc::new(ConstResults::default());
-    // A name that stands for two types would only produce dependent errors.
-    for module in loaded.modules.values().filter(|_| collisions.is_empty()) {
+    for module in loaded.modules.values() {
+        let mut held = Diagnostics::new(false, None);
         let mut checker = Checker::new(
             module,
             &table,
             loaded,
             profile,
-            diagnostics,
+            if collisions.is_empty() { &mut *diagnostics } else { &mut held },
             next_closure_id,
             (&cycles, &growth),
             &const_results,
@@ -1041,6 +1046,12 @@ pub fn check(loaded: &Loaded, profile: Profile, diagnostics: &mut Diagnostics) -
         type_casts.extend(std::mem::take(&mut checker.type_casts));
         dot_intrinsic_calls.extend(std::mem::take(&mut checker.dot_intrinsic_calls));
         volatile_dot_calls.extend(std::mem::take(&mut checker.volatile_dot_calls));
+        // A report about a name that stands for two types follows from the
+        // collision, and so does every report in the library.
+        let follows = |diagnostic: &Diagnostic| module.embedded || collisions.iter().any(|collision| names(&diagnostic.message, &collision.name));
+        for diagnostic in held.items().iter().filter(|diagnostic| !follows(diagnostic)) {
+            diagnostics.push(diagnostic.clone());
+        }
     }
     SemaOutput {
         table,

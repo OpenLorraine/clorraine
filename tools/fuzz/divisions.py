@@ -23,6 +23,14 @@ from model import State
 TYPES = {"i8": (True, 8), "u8": (False, 8), "i16": (True, 16), "u16": (False, 16), "i32": (True, 32), "u32": (False, 32)}
 
 
+# What the module has beside the model's prelude: an enum of each sign, with the
+# ends of its range among its members.
+PRELUDE = """enum Up : u8 { None = 0, One = 1, Most = 255 }
+enum Down : i16 { Least = -32768, Minus = -1, Two = 2 }
+"""
+MEMBERS = {"Up": {"None": 0, "One": 1, "Most": 255}, "Down": {"Least": -32768, "Minus": -1, "Two": 2}}
+
+
 def bounds(ty: str) -> tuple[int, int]:
     signed, bits = TYPES[ty]
     return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
@@ -93,6 +101,10 @@ class Divisions(values.Values):
             inner = self.number(self.one_of(list(TYPES)), sub)
             return Number(f"{ty}({inner.text})", ty, lambda f: wrapped(ty, inner.run(f)))
 
+        def member() -> Number:
+            enum = self.one_of(list(MEMBERS))
+            return Number(f"{ty}(e{enum})", ty, lambda f: wrapped(ty, MEMBERS[enum][self.members[enum]]))
+
         def bits() -> Number:
             left, right = self.number(ty, sub), self.number(ty, 0)
             operator, apply = self.one_of(
@@ -117,7 +129,7 @@ class Divisions(values.Values):
             then, other = self.number(ty, sub), self.number(ty, sub)
             return Number(f"(f ? {then.text} : {other.text})", ty, lambda f: (then if f else other).run(f))
 
-        return self.one_of([*simple[:2], cast, cast, bits, bits, shifted, arithmetic, choice, lambda: self.divided(ty, sub)])()
+        return self.one_of([*simple[:2], cast, cast, member, bits, bits, shifted, arithmetic, choice, lambda: self.divided(ty, sub)])()
 
     def divided(self, ty: str, depth: int) -> Number:
         """A quotient or a remainder of type `ty`: one operand has that type,
@@ -142,6 +154,9 @@ class Divisions(values.Values):
 
     def function(self) -> tuple[str, str, Callable[[State], Any]]:
         start, self.own = self.variables()
+        self.members = {enum: self.one_of(list(values)) for enum, values in MEMBERS.items()}
+        # A call hides the value from the C compiler.
+        start += "".join(f" let e{enum}: {enum} = given(1) == 1 ? {enum}.{name} : {enum}.{next(iter(MEMBERS[enum]))};" for enum, name in self.members.items())
         shown = [self.divided(self.one_of(list(TYPES)), self.below(4)) for _ in range(1 + self.below(4))]
         # A compound assignment divides its target.
         ty = self.one_of(["i32", "u32", "i16"])

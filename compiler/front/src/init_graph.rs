@@ -17,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ast::{
-    Block, ConstStmt, ElseBranch, Expr, ExprKind, ForInit, IfStmt, IntrinsicArg, Item, LambdaBody, LetStmt, QualifiedName, Stmt, SwitchLabel, TemplatePiece, Type, TypeKind,
+    AssignOp, Block, ConstStmt, ElseBranch, Expr, ExprKind, ForInit, IfStmt, IntrinsicArg, Item, LambdaBody, LetStmt, QualifiedName, Stmt, SwitchLabel, TemplatePiece, Type, TypeKind,
 };
 use crate::load::{DeclKind, Loaded, Module};
 use crate::span::Span;
@@ -435,8 +435,8 @@ impl<'a> Collector<'a> {
                 self.walk(left);
                 self.walk(right);
             }
-            ExprKind::Assign { target, value, .. } => {
-                self.walk(target);
+            ExprKind::Assign { op, target, value } => {
+                if *op == AssignOp::Assign { self.walk_stored(target) } else { self.walk(target) }
                 self.walk(value);
             }
             ExprKind::Conditional {
@@ -486,6 +486,24 @@ impl<'a> Collector<'a> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Walks the target of a plain assignment, which reads no value: a stored
+    /// binding orders nothing, but its module counts.
+    fn walk_stored(&mut self, target: &Expr) {
+        match &target.kind {
+            ExprKind::Name(_) | ExprKind::Qualified(_) => {
+                self.stored += 1;
+                self.walk(target);
+                self.stored -= 1;
+            }
+            ExprKind::Member { base, .. } => self.walk_stored(base),
+            ExprKind::Index { base, index } => {
+                self.walk_stored(base);
+                self.walk(index);
+            }
+            _ => self.walk(target),
         }
     }
 

@@ -59,8 +59,6 @@ pub(super) struct Names<'a> {
     ffi: BTreeMap<&'a str, Vec<&'a FfiId>>,
     /// The module-level bindings of each simple name, by module.
     globals: BTreeMap<&'a str, Vec<&'a GlobalId>>,
-    /// How many modules declare an enum of each name.
-    enums: BTreeMap<&'a str, usize>,
 }
 
 impl<'a> Names<'a> {
@@ -78,13 +76,7 @@ impl<'a> Names<'a> {
         for id in declarations.globals.keys() {
             globals.entry(&id.name).or_default().push(id);
         }
-        let mut enums: BTreeMap<&str, usize> = BTreeMap::new();
-        for module in loaded.modules.values() {
-            for (name, _) in module.decls.iter().filter(|(_, decl)| matches!(decl.kind, DeclKind::Enum)) {
-                *enums.entry(name).or_default() += 1;
-            }
-        }
-        Self { declarations, loaded, functions, ffi, globals, enums }
+        Self { declarations, loaded, functions, ffi, globals }
     }
 
     /// Records every callee and dotted value of one graph.
@@ -231,12 +223,6 @@ impl<'a> Names<'a> {
             return ValueName::Unresolved;
         };
         let (first, rest) = match self.enum_path(module, segments) {
-            // The program's types tell enums apart by name only, so a name
-            // that several modules declare has no answer: one module's values
-            // would meet the other's in a comparison. The member stays a name
-            // nothing declares, and the C build fails instead of the program
-            // reading a plausible wrong value.
-            Some((name, _)) if self.enums.get(name.as_str()) != Some(&1) => return ValueName::Unresolved,
             Some((name, member)) => (name, std::slice::from_ref(member)),
             None => (first, rest),
         };

@@ -152,10 +152,32 @@ fn should_report_the_programs_type_when_the_library_has_one() {
     }
 }
 
+/// Every declaration that has to be renamed is reported, and so is an error that
+/// has another cause. What only follows from the name is not.
+#[test]
+fn should_report_independent_errors_beside_a_shared_name() {
+    let main = "module m;\nimport { println } from std.io;\nstruct File { n: i32; }\nfunc f(): i32 { let q: File = File { n: 1 }; let n: i32 = \"x\"; return n + q.size; }\nfunc main(): i32 { return f(); }\n";
+    let output = compile(&ScratchDir::new(), "host", &[("main.clo", main), ("z.clo", "module z;\nenum File : u8 { One = 1 }\n")]);
+    let mut found = errors(&output);
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "error E10200: cannot convert 'static str' to 'i32' implicitly",
+            "error E11101: duplicate declaration of 'File' in module 'm'",
+            "error E11101: duplicate declaration of 'File' in module 'z'",
+        ],
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// The language declares the handle `String`: a program may have a struct of that
-/// name, but not a second handle.
+/// name, but not a second handle, and no enum, which the handle would hide.
 #[test]
 fn should_accept_a_struct_named_string_and_no_second_handle() {
+    let output = compile(&ScratchDir::new(), "host", &[("main.clo", "module m;\nenum String : u8 { A = 1 }\nfunc main(): i32 { let s: String = String.A; return i32(s); }\n")]);
+    assert_eq!(errors(&output), ["error E11101: duplicate declaration of 'String' in module 'm'"], "{}", String::from_utf8_lossy(&output.stderr));
     let output = compile(&ScratchDir::new(), "host", &[("main.clo", "module m;\nstruct String { x: i32; }\nfunc main(): i32 { let s: String = String { x: 1 }; return s.x - 1; }\n")]);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
     let output = compile(&ScratchDir::new(), "host", &[("main.clo", "module m;\nhandle String freedBy freeIt;\nffi l { func FreeIt(take s: String): void; }\nfunc freeIt(take s: String): void { FreeIt(s); }\nfunc main(): i32 { return 0; }\n")]);
@@ -209,6 +231,11 @@ fn should_trap_on_a_zero_divisor() {
 /// the Amiga profiles.
 #[test]
 fn should_build_a_division_of_a_widened_unsigned_value() {
+    // A divisor that the C compiler could fold to zero, and an enum.
+    writes(
+        &format!("{NUMBERS}enum Level : u8 {{ Low = 1, High = 9 }}\nfunc f(v: Level, n: i32): i32 {{ return i32(v) / n + 100 / i32(v) + n % i32(v); }}\nfunc z(a: i32, b: i32): i32 {{ return b == 0 ? a / (b - b) + a % (b * 0) : a; }}\nfunc main(): i32 {{ println($\"{{f(Level.High, num(4))}} {{z(3, num(1))}}\"); return 0; }}\n"),
+        b"17 3\n",
+    );
     let source = format!(
         "{NUMBERS}func a(small: u8, zz: i32): i32 {{ return i32(small) / zz; }}\nfunc b(small: u16, zz: i32): i32 {{ return i32(small) % zz; }}\nfunc c(small: u8, zz: i32): i32 {{ let v: i32 = i32(small) / zz; v += i32(small) % zz; return v; }}\nfunc d(x: i32, zz: i32): i32 {{ return (x & 255) / zz; }}\nfunc e(f: bool, small: u8, zz: i32): i32 {{ return (f ? i32(small) : 3) / zz; }}\nlet g: i32 = i32(u8(200)) / num(7);\nfunc main(): i32 {{ println($\"{{a(200, 7)}} {{b(60000, 7)}} {{c(200, 7)}} {{d(300, -4)}} {{e(true, 9, -3)}} {{g}}\"); return 0; }}\n"
     );
@@ -293,6 +320,17 @@ fn should_reject_a_binding_that_a_called_lambda_of_its_own_reads() {
         let errors = errors(&output);
         assert!(!errors.is_empty() && errors.iter().all(|error| error.starts_with("error E11100")), "{text}\n{}", String::from_utf8_lossy(&output.stderr));
     }
+}
+
+/// A called lambda that only writes a binding reads nothing.
+#[test]
+fn should_accept_a_called_lambda_that_writes_its_binding() {
+    writes(
+        "module m;\nimport { println } from std.io;\nstruct P { n: i32; }\nlet x: i32 = (() => { x = 3; p.n = 4; return 1; })();\nlet p: P = P { n: 2 };\nfunc main(): i32 { println($\"{x} {p.n}\"); return 0; }\n",
+        b"1 2\n",
+    );
+    let output = compile(&ScratchDir::new(), "host", &[("main.clo", "module m;\nlet x: i32 = (() => { x += 3; return 1; })();\nfunc main(): i32 { return x; }\n")]);
+    assert_eq!(errors(&output).len(), 1, "a compound assignment reads:\n{}", String::from_utf8_lossy(&output.stderr));
 }
 
 /// A lambda that is only stored, or passed on, orders nothing.

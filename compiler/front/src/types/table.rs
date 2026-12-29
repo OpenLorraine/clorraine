@@ -139,7 +139,7 @@ enum DeclaredKind {
     Enum,
     Handle,
     /// The handle `String`, which the language itself declares. A program may
-    /// have a struct or an enum of that name, but no other handle.
+    /// have a struct of that name, but no other handle and no enum.
     Predeclared,
 }
 
@@ -192,25 +192,24 @@ pub struct TypeTable {
 }
 
 impl TypeTable {
-    /// The types of one name that two modules declare, each once.
+    /// The types of one name that two modules declare: each declaration that has
+    /// to be renamed.
     ///
-    /// The table keys types by simple name, whatever their kind, so the second
-    /// one cannot be told from the first. A duplicate inside one module is the
-    /// loader's declaration error. When the library declares one of the two, the
-    /// program's is the one that can be renamed.
+    /// The table keys types by simple name, whatever their kind, so one cannot be
+    /// told from the other. A duplicate inside one module is the loader's
+    /// declaration error. Where the library declares the name, every declaration
+    /// of the program is reported, and otherwise every one after the first.
     pub fn type_collisions(&self) -> Vec<TypeCollision> {
         let mut collisions = Vec::new();
         for (name, origins) in &self.type_origins {
-            let handles = origins.iter().any(|origin| origin.kind == DeclaredKind::Handle);
-            let origins: Vec<&TypeOrigin> = origins.iter().filter(|origin| origin.kind != DeclaredKind::Predeclared || handles).collect();
-            let Some(first) = origins.first() else {
+            let other_kind = origins.iter().any(|origin| matches!(origin.kind, DeclaredKind::Handle | DeclaredKind::Enum));
+            let origins: Vec<&TypeOrigin> = origins.iter().filter(|origin| origin.kind != DeclaredKind::Predeclared || other_kind).collect();
+            let Some(kept) = origins.iter().find(|origin| origin.library).or(origins.first()) else {
                 continue;
             };
-            let Some(second) = origins.iter().find(|origin| origin.module != first.module) else {
-                continue;
-            };
-            let (reported, other) = if second.library && !first.library { (first, second) } else { (second, first) };
-            collisions.push(TypeCollision { name: name.clone(), module: reported.module.clone(), span: reported.span, other: other.module.clone() });
+            for origin in origins.iter().filter(|origin| origin.module != kept.module && !origin.library) {
+                collisions.push(TypeCollision { name: name.clone(), module: origin.module.clone(), span: origin.span, other: kept.module.clone() });
+            }
         }
         collisions
     }

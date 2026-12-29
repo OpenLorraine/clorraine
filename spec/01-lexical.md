@@ -21,6 +21,9 @@ nothing depends on the machine's locale or text mode.
 | LEX-3 | String contents are Unicode scalar values encoded as UTF-8 bytes | - |
 | LEX-4 | A character literal holds exactly one encoded byte | E20007 |
 
+LEX-3 has one exception: `\xHH` in a string is that single byte, also above
+`\x7F`.
+
 Because strings are byte-oriented, their length counts bytes, not characters.
 A multi-byte character such as `€` is one scalar value but three bytes, so it
 may appear inside a string but never as a whole character literal.
@@ -247,7 +250,7 @@ let bad: u8 = '\q';      // E20003: unknown escape
 
 A double-quoted string has type `static str`: its bytes live in static storage
 (T3). It widens implicitly to `str`, the immutable view type. An empty string
-`""` is legal. `\xHH` in a string is that single byte, also above `\x7F`.
+`""` is legal.
 
 A template string begins with `$"` and interpolates expressions with `{...}`.
 `{{` and `}}` are literal braces. Templates are summarized here and specified

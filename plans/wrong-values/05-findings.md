@@ -698,10 +698,36 @@ Differences from the design: the range analysis of the first draft (`&`, `|`, `^
 
 ### The generator
 
-A fourth family, `divisions`: variables of all six integer types, often at the end of their range, divided through casts, bit operations, shifts, choices and compound assignments. 6,000 functions find nothing, on the host with sanitizers and `-Werror`, 240 of them also on m68k. It found the forms above and #456, an old warning of GCC for `(a / b) | u16(65535)`.
+A fourth family, `divisions`: variables of all six integer types, often at the end of their range, divided through casts, bit operations, shifts, choices and compound assignments. 8,400 functions find nothing, on the host with sanitizers and `-Werror`, 360 of them also on m68k. It found the forms above and #456, an old warning of GCC for `(a / b) | u16(65535)`.
 
 ### Existing programs
 
 50 of 2,331 comparison jobs differ. `E11210_division_by_zero.clo` and four examples that divide a constant by zero on purpose lose the overflow part of the check (25 jobs). Four examples compute a compared operand such as `z + CAMERA` once and store it (16 jobs): `boing-showcase`, `first-light`, `hello-intro` and `cube`, where the frame that `W10004` reports for `drawScene` grows from 1,465 to 1,473 bytes. The fixture with three enums of one name is refused (9 jobs); it has three names now. The 5,294 programs in the tests give the same results as after phase 5.
 
 Seven implementation tests moved: the names of the compiler's calls, the check of a constant dividend, and four that had two types of one name in two modules.
+
+### Semantics review of `e1cdc899`
+
+| Finding | Change |
+|---|---|
+| the lambda that is passed on and reads a later binding (AR-17) was written down nowhere | a row in both limitation pages |
+| `let x: i32 = (() => x)();` is refused now and was not marked **Breaking** | marked; `01-requirements.md` counts three |
+| `i32(level) / n` with an enum failed the strict build, as in v1.5.0 (#111) | an enum is stored first, and the generator has two enums: it finds 39 of 400 functions in `e1cdc899` and none now |
+| the sentence about `\xHH` stood in section 10 and contradicted LEX-3 | beside LEX-3, as an exception to it (AR-10) |
+| the sentence in chapter 10 did not say what the reading does; a called lambda that only writes its own binding was refused | the effect is named, in the words of AR-04; a plain assignment reads nothing |
+| `enum String` was accepted and could not be used | `E11101`; a struct of that name stays allowed |
+| one shared name hid every other error, and a third declaration of it | every declaration of the program is reported, and every error that does not name the type |
+| the texts spoke of library modules that a program imports | of those that it loads |
+| #382 (`a / (b - b)`) builds now, because the divisor is stored | the row is gone, a test holds it |
+
+### Correctness review of `e1cdc899`
+
+RV-001 to RV-009. No wrong value, no operand evaluated twice or in another order, no memory error; 19,678 divisions with values at the ends of every range agree with the reviewer's own model. RV-001 to RV-005 and RV-008 are the points of the semantics review. Beside them:
+
+| Finding | Change |
+|---|---|
+| the row of #456 did not say with which types the build fails | said |
+| the test about an enum member that no enum has lost its subject | it stands on the program of #387, which still gets there |
+| a branch and a count for enums of one name in several modules can no longer be reached | removed |
+
+As old as v1.5.0 and not made worse: a `volatile` divisor or index is read up to three times (#459, new, with a row); a constant that is zero or overflows fails the strict build.

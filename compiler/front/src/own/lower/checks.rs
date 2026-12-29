@@ -488,13 +488,13 @@ fn integer_range(value: &Value) -> (i128, i128) {
 
 /// Which operands of a division its check compares although their form tells a C
 /// compiler more about their values than their type does: `x & 6` is never 5,
-/// `65535 - x` is `~x`, and an `i8` cast twice is never -32768. A comparison that
+/// `65535 - x` is `~x`, and an `i8` cast twice, or an enum, is never -32768. A comparison that
 /// says so is a warning, so the division reads such an operand from a temporary.
 pub(crate) fn compared_forms(dividend: &Value, divisor: &Value) -> (bool, bool) {
     fn shows(value: &Value) -> bool {
         match &value.kind {
             ValueKind::Binary { .. } | ValueKind::Conditional { .. } | ValueKind::Unary { op: UnaryOp::Neg | UnaryOp::BitNot, .. } => true,
-            ValueKind::Cast { value: inner, .. } => matches!(inner.kind, ValueKind::Cast { .. }) || shows(inner),
+            ValueKind::Cast { value: inner, .. } => matches!(inner.kind, ValueKind::Cast { .. }) || matches!(inner.ty.kind, TyKind::Enum(_)) || shows(inner),
             _ => false,
         }
     }

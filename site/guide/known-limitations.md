@@ -104,7 +104,10 @@ appear in the validation corpus. Most are tracked together in issue #150.
 Examples include:
 
 - Two modules cannot declare types of one name: the program is rejected with
-  `E11101` (issue #148). Give types unique names across the program.
+  `E11101` (issue #148). That includes the types of every library module that the
+  program loads, such as `File` in `std.io`. Give types unique names.
+- A lambda in a module-level initializer that is passed to a function reads a
+  later binding of its own module as zero; declare that binding first.
 
 - An imported enum or handle type used as a cast is rejected with `E10309`.
 - A non-integer explicit enum member is accepted without a type check.

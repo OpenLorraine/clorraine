@@ -1527,6 +1527,21 @@ export func libRed(): i32 {
     assert!(!scratch.path().join("again.c").exists(), "no C file is written");
 }
 
+/// A member that its enum does not have is written as a name nothing in the unit
+/// declares, so the C build fails and no plausible wrong value such as `(0)`
+/// reaches the program, even beside a local of the spelled name. The path of a
+/// function whose first name is an enum's still gets there.
+#[test]
+fn should_write_a_member_that_no_enum_has_as_an_undeclared_name() {
+    let main = "module app;\nimport { high } from Mode.low;\nenum Mode: u8 { low = 1 }\nfunc main(): i32 { let Mode_low: i32 = 2; let f: func(): i32 = Mode.low.high; return f() + high() + Mode_low; }\n";
+    let low = "module Mode.low;\nexport func high(): i32 { return 5; }\n";
+    let (_scratch, c_path, status) = emit_files("enum-member", "host", &[("main.clo", main), ("low.clo", low)]);
+    assert_eq!(status, 0, "the front end accepts the path");
+    let c = std::fs::read_to_string(&c_path).expect("read the emitted C");
+    let main_text = function_text(&c, "cl_app_main");
+    assert!(identifiers(main_text).contains("__cl_undeclared_Mode_low"), "{main_text}");
+}
+
 // ---------------------------------------------------------------------------
 // Generated symbols
 // ---------------------------------------------------------------------------
